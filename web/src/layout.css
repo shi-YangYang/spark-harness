@@ -1,0 +1,121 @@
+.workbench { display: flex; height: 100dvh; min-height: 0 }
+.workspace { min-width: 0; flex: 1; display: flex; flex-direction: column; position: relative }
+.sidebar { width: clamp(248px, 20vw, 286px); flex: none; display: flex; flex-direction: column; min-height: 0;
+  background: var(--canvas); border-right: 1px solid var(--edge); padding-top: env(safe-area-inset-top) }
+.brand { min-height: 74px; padding-inline: 23px; gap: 10px; font-size: 18px; font-weight: 670; letter-spacing: -.55px }
+.nav-main { display: grid; gap: 10px; padding: 6px 16px 0 }
+.new-button { justify-content: flex-start; box-shadow: 0 2px 3px #473abb14, inset 0 1px 1px #fff2;
+  background: linear-gradient(110deg, #6557ed, #5546d9); gap: 10px }
+.new-button:hover { filter: brightness(.97) }
+.search-button { width: 40px; padding: 0; color: var(--muted) }
+.search-button[aria-pressed=true] { border-color: #afa7f1; color: var(--brand) }
+.nav-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 15px 18px }
+.nav-scroll h3 { font-size: 12px; color: var(--quiet); font-weight: 520; margin: 22px 10px 8px; letter-spacing: .4px }
+.nav-row { display: flex; align-items: center; width: 100%; min-width: 0; min-height: 40px;
+  gap: 11px; text-align: left; padding: 9px 11px; color: #474957; border-radius: 10px;
+  transition: background .15s, color .15s }
+.nav-row > svg { color: #727486 }
+.nav-row:hover { background: #2325560b }
+.nav-row.selected { color: var(--brand-dark); background: #eae8fc; font-weight: 550 }
+.nav-row.selected > svg { color: var(--brand) }
+.nav-row.session { padding-block: 8px; min-height: 37px; margin-top: 2px; font-size: 13px }
+.nav-row.session > svg { width: 15px; height: 15px }
+.nav-placeholder { display: flex; align-items: center; gap: 10px; color: #76778d; border-radius: 10px;
+  padding: 13px 11px; font-size: 13px; border: 1px dashed #dcdce8; width: 100% }
+.nav-placeholder:hover { border-color: #b4aff0; color: var(--brand) }
+.nav-placeholder svg:last-child { width: 15px; margin-left: auto }
+.nav-empty { color: var(--quiet); font-size: 13px; padding: 6px 10px }
+.friend-shortcut { gap: 9px; padding: 9px }
+.friend-shortcut time { font-size: 11px; color: var(--quiet); font-weight: 400; white-space: nowrap }
+.friend-shortcut small { font-weight: 400; margin-top: 1px }
+.count { display: inline-flex; align-items: center; justify-content: center; line-height: 18px; min-width: 18px;
+  padding: 0 5px; font-weight: 600; color: white; font-size: 11px; background: var(--brand);
+  border-radius: 9px; flex-shrink: 0; font-variant-numeric: tabular-nums }
+.nav-foot { padding: 10px 16px max(15px, env(safe-area-inset-bottom)) }
+.nav-foot .account { border-radius: 0; border-top: 1px solid var(--edge); padding-top: 15px; margin-top: 10px }
+.nav-foot .account:hover { color: var(--brand); background: none }
+.nav-foot .account .truncate { display: block; font-weight: 550 }
+.account svg { width: 21px; height: 21px }
+.account svg:last-child { width: 16px; height: 16px }
+.team-status { font-size: 12px; display: flex; align-items: center; gap: 6px; color: var(--muted); flex-shrink: 0 }
+.team-status i { width: 7px; height: 7px; background: #a4a3b0; border-radius: 50% }
+.team-status.online i { background: #30aa7d; box-shadow: 0 0 0 3px #30aa7d13 }
+.team-status.offline i { background: #cf8b31 }
+.drawer { margin: 0; width: min(86vw, 310px); height: 100dvh; max-height: none; animation: drawer-in .2s ease-out }
+.drawer .modal-inner { padding: 0; height: 100% }
+.drawer .sidebar { width: 100%; height: 100%; border: 0 }
+@keyframes drawer-in { from { transform: translateX(-100%) } to { transform: translateX(0) } }
+.topbar { min-height: calc(65px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 28px 0;
+  border-bottom: 1px solid #ededf3; gap: 12px; display: flex; align-items: center; flex-shrink: 0 }
+.top-title h1 { font-size: 16px; font-weight: 600; letter-spacing: -.15px }
+.top-title small { display: block; line-height: 1.3 }
+.topbar .folder-button { min-width: 0; max-width: 45%; background: var(--canvas); border-radius: 18px;
+  border: 1px solid var(--edge); font-weight: 450 }
+.topbar .folder-button svg:last-child { width: 13px; height: 13px }
+.drawer-button { display: none; position: relative }
+.drawer-button.unread::after { content: ''; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px;
+  background: var(--brand); border-radius: 50%; border: 1px solid white }
+.page-scroll { flex: 1; overflow: auto; min-height: 0; padding-inline: var(--gutter); background: #fcfcfe }
+.page-content { margin: 0 auto; max-width: 740px; padding: 36px 0 max(36px, env(safe-area-inset-bottom));
+  animation: arrive .23s ease-out }
+.panel { padding: 22px; border-radius: 17px; border: 1px solid var(--edge);
+  box-shadow: 0 2px 4px #20254903; background: white; min-width: 0 }
+.panel h2 { font-size: 16px }
+.panel h2 small { margin-left: 5px; font-weight: 450; font-size: 13px }
+.panel h2 > svg { color: var(--brand); width: 19px; height: 19px }
+.note { margin-top: -10px }
+.settings { padding-bottom: 0 }
+.save-bar { padding: 14px 4px max(18px, env(safe-area-inset-bottom)); border-top: 1px solid var(--edge);
+  position: sticky; bottom: 0; background: #fcfcfef5; backdrop-filter: blur(12px) }
+.server-address { overflow-wrap: anywhere; color: var(--quiet); font-size: 12px }
+.auth-layout { display: grid; align-items: center; padding-block: 26px; background:
+  radial-gradient(ellipse at 52% 10%, #f0eeff, transparent 62%), #fcfcfe }
+.auth-card { width: min(100%, 410px); padding: 32px; margin: auto; background: white;
+  border: 1px solid var(--edge); box-shadow: var(--shadow); border-radius: 24px; gap: 20px }
+.auth-head { text-align: center }
+.auth-head img { margin: 0 auto 14px; box-shadow: 0 6px 20px #4633cd1a; border-radius: 14px }
+.auth-head h2 { font-size: 22px; letter-spacing: -.6px; margin-bottom: 3px }
+.auth-alt { text-align: center; font-size: 13px; margin-top: -10px }
+.auth-alt .btn { padding-inline: 3px; color: var(--brand) }
+.auth-card .server-address { padding-top: 14px; border-top: 1px solid var(--edge); text-align: center }
+.account-full { gap: 14px }
+.account-full .flex { gap: 14px; font-size: 13px; margin-top: 2px }
+.contacts-list { padding-top: 20px; padding-bottom: 8px }
+.contacts-list h2 { margin: 0 0 10px }
+.contact-row { display: flex; align-items: center; text-align: left; min-width: 0; gap: 12px;
+  width: 100%; padding-block: 13px; border-top: 1px solid var(--edge) }
+.identity > div { font-weight: 550 }
+.identity small { display: block }
+.contact-row > svg { color: var(--muted) }
+button.contact-row:hover, button.contact-row:hover > svg { color: var(--brand) }
+.empty-block { padding: 24px 0 26px; text-align: center; color: var(--quiet) }
+.empty-block .spin { vertical-align: middle }
+.connection { padding: 9px var(--gutter); color: #8c5819; font-size: 13px; background: #fff6e3;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px }
+.connection button { font-weight: 550; text-decoration: underline; white-space: nowrap }
+.starting { display: grid; place-content: center; justify-items: center; gap: 14px; height: 100%; color: var(--muted) }
+
+@media (max-width: 800px) {
+  .workbench > .sidebar { display: none }
+  .drawer-button { display: inline-flex; margin-left: -6px }
+  .topbar { padding-inline: 16px; min-height: calc(59px + env(safe-area-inset-top)); gap: 8px }
+  .topbar .folder-button { max-width: 42%; font-size: 12px; min-height: 32px; padding: 0 9px; gap: 5px }
+  .topbar .avatar { width: 32px; height: 32px; font-size: 14px }
+  .top-title h1 { font-size: 15px }
+  .sidebar .nav-row { min-height: 44px }
+}
+@media (max-width: 560px) {
+  :root { --gutter: 15px }
+  .page-content { padding-top: 16px; gap: 12px }
+  .panel { padding: 17px 15px; border-radius: 15px }
+  .pair, .account-full { gap: 10px }
+  .account-full .avatar-lg { width: 39px; height: 39px }
+  .account-full .flex { flex-wrap: wrap; gap: 2px 10px }
+  .account-full .btn { padding: 0 4px }
+  .contacts-list { padding-bottom: 6px }
+  .contact-row { gap: 8px; padding-block: 12px }
+  .contact-row .btn { padding: 0 8px }
+  .auth-layout { background: white; display: block; padding: 6dvh 24px 24px }
+  .auth-card { padding: 0; border: none; box-shadow: none; border-radius: 0 }
+  .add-friend .btn { padding-inline: 10px }
+}
