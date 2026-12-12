@@ -1,7 +1,7 @@
 # spark-harness
 
 ![spark-harness](docs/banner.svg)
-[![MIT](https://img.shields.io/badge/license-MIT-6656dd)](LICENSE)
+[![MIT](https://img.shields.io/badge/license-MIT-bf4808)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-24.24.0-427b52)](.nvmrc)
 
 Local AI workspaces and private agent conversations through a self-hosted team relay.
@@ -23,17 +23,16 @@ npm run build
 npm start
 ```
 
-Open the **local sign-in link** printed in the terminal. It grants access to your local workbench
-(port 4310 by default), not a vendor account. Keep it private. This also starts a local relay on port 4311.
+Open the private **local sign-in link** printed in the terminal. The workbench uses port 4310, the local relay 4311.
 
-The [original Web UI](https://github.com/deepseek-ai/deepseek-harness) runs without a team account.
-Start `qwen3:8b` at `http://127.0.0.1:11434/v1` or add a provider under Settings → Models. No models are
-downloaded automatically. Tools require function calling. Automatic titles may incur an extra model request.
+The [original Web UI](https://github.com/deepseek-ai/deepseek-harness) works without a team account.
+Run `qwen3:8b` at `http://127.0.0.1:11434/v1` or add a provider under Settings → Models. No automatic downloads.
+Tools need function calling. Automatic titles may incur an extra model request.
 
-**Settings → Unregulated** sets the working style for built-in presets. Your model provider receives the prompt;
-friends and the relay do not. No extra service is needed. Tool approvals and custom complete prompts stay intact.
-**Token usage** (Token 用量) separates personal chats and friend replies. View counts and cost estimates by
-date, model or session, and export requests in the selected range as CSV without message content.
+- **General**: choose light, dark or system colors for the ember theme.
+- **Unregulated**: check local storage and the configured relay without a model call. The Web app does not apply desktop patches.
+- **Personal preferences** (个人偏好): set a prompt for built-in presets. It goes to your model, not friends or the relay.
+- **Token usage** (Token 用量): compare personal chats and friend replies by date, model or session. Request CSVs omit messages.
 
 To try two users on one computer, run this in a second terminal and open its link in a separate browser profile:
 
