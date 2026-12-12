@@ -1,0 +1,133 @@
+.column { width: min(760px, calc(100% - var(--gutter) * 2)); margin-inline: auto; min-width: 0 }
+.welcome { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column;
+  background: radial-gradient(ellipse 46% 37% at 50% 36%, #f3f0ff88, transparent 95%) }
+.intro { margin-block: auto; padding: 16px 0 clamp(60px, 14dvh, 180px); max-width: 710px;
+  text-align: center; animation: arrive .32s ease-out }
+.constellation { position: relative; display: grid; place-items: center }
+.constellation svg { width: 230px; height: auto }
+.constellation img { position: absolute; border-radius: 18px; transform: rotate(-6deg);
+  box-shadow: 0 9px 20px #6557ea37, 0 0 45px #6653fb19 }
+.intro h2 { margin: 10px 0 30px; font-size: clamp(27px, 3vw, 34px); line-height: 1.25;
+  font-weight: 640; letter-spacing: -1.2px; padding-left: .5em }
+.ideas { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 21px auto 0 }
+.ideas .btn { font-weight: 450; min-height: 36px; padding: 0 15px; border-radius: 20px;
+  border-color: var(--edge); color: #55576a; box-shadow: 0 1px 2px #2d295808 }
+.ideas svg { color: var(--brand) }
+.ideas .btn:nth-child(2) svg { color: #228775 }
+.ideas .btn:nth-child(3) svg { color: #b67528 }
+.compose-bottom { flex: none; padding-bottom: max(26px, env(safe-area-inset-bottom)); padding-top: 10px }
+.composer { background: white; min-width: 0; max-width: 100%; border-radius: 21px; text-align: left;
+  border: 1px solid #dcdce8; padding: 16px 13px 12px;
+  box-shadow: 0 2px 5px #30227908, 0 8px 36px #3022790d;
+  transition: border-color .2s, box-shadow .2s }
+.welcome .composer { box-shadow: 0 3px 8px #2a225d05, 0 14px 40px #30227911; padding: 19px 15px 14px }
+.composer:focus-within { border-color: #a398f4; box-shadow: 0 0 0 3px #7154ed0a, 0 8px 36px #30227912 }
+.composer textarea { display: block; resize: none; width: 100%; min-height: 48px; max-height: 29dvh;
+  line-height: 1.65; padding-inline: 6px; font-size: 15px; scrollbar-width: thin }
+.welcome textarea { min-height: 58px; font-size: 16px }
+.composer-tools { margin-top: 8px; gap: 10px }
+.composer-tools > .grow { gap: 6px }
+.composer-tools svg { width: 19px; height: 19px }
+.composer .divider { width: 1px; height: 16px; background: var(--edge); flex-shrink: 0 }
+.composer .model-picker { min-width: 0; flex-shrink: 1; color: #57596d; padding-inline: 9px; font-weight: 500 }
+.model-picker svg { width: 14px; height: 14px }
+.send-btn { width: 36px; height: 36px; border-radius: 50%; color: white }
+.send-btn svg { stroke-width: 2.2; width: 20px; height: 20px }
+.send-btn:disabled { opacity: 1; background: #b9b4e7; box-shadow: none }
+.attached { position: relative; display: inline-block; margin: 0 0 8px 6px; max-width: 88% }
+.attached img { width: 70px; height: 60px; border-radius: 9px; object-fit: cover }
+.attached .btn { border-radius: 50%; position: absolute; right: -9px; top: -7px; width: 23px; height: 23px }
+.attached svg { width: 14px; height: 14px }
+.other-turn { margin-bottom: 12px }
+.ask-note { color: var(--brand-dark); margin: 0 6px 10px }
+.ask-note svg { width: 16px; height: 16px }
+.segmented { display: flex; gap: 3px; background: var(--soft); padding: 3px; border-radius: 10px }
+.segmented button { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 5px 11px; min-width: 0;
+  font-size: 13px; font-weight: 500; color: var(--muted); border-radius: 8px; white-space: nowrap; transition: color .17s }
+.segmented button:hover { color: var(--ink) }
+.segmented button[aria-pressed=true] { color: var(--brand-dark); background: white; box-shadow: 0 1px 4px #231c4117 }
+.segmented svg { width: 16px; height: 16px }
+.feed-frame { flex: 1; min-height: 0; position: relative }
+.feed { overflow: auto; height: 100%; overflow-anchor: none; scroll-padding-top: 16px }
+.feed-body { display: flex; flex-direction: column; gap: 22px; padding: 32px 0 14px; min-height: 100% }
+.jump { position: absolute; bottom: 14px; left: 50%; translate: -50%; border-radius: 50%; box-shadow: var(--shadow) }
+.feed article { display: flex; flex-direction: column; min-width: 0; align-items: flex-start; animation: arrive .17s ease-out }
+.feed .own { align-items: flex-end }
+.author { font-weight: 580; margin-bottom: 10px }
+.feed time { color: var(--quiet); font-size: 11px; font-variant-numeric: tabular-nums; font-weight: 400 }
+.bubble, .article { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0;
+  font-size: 15px; line-height: 1.76; max-width: 100%; user-select: text }
+.bubble { max-width: 82%; background: var(--soft); color: #292938; border-radius: 4px 17px 17px;
+  padding: 10px 17px }
+.own .bubble { background: var(--tint); color: #292550; border-radius: 17px 4px 17px 17px }
+.bubble img { width: auto; height: auto; max-width: min(100%, 350px); max-height: 250px; border-radius: 10px; margin-block: 5px }
+.article > code { padding: 2px 5px; background: #7367bc10; color: #5141aa; border-radius: 5px }
+.code-block { border: 1px solid var(--edge); border-radius: 13px; background: #f8f8fc; margin: 12px 0; overflow: hidden }
+.code-block > div { padding: 3px 10px 3px 16px; border-bottom: 1px solid var(--edge) }
+.code-block pre { overflow-x: auto; padding: 16px; line-height: 1.6 }
+.entry-tools { margin-top: 4px; flex-wrap: wrap; gap: 4px }
+.entry-tools .btn-ghost { font-weight: 450; color: #737689; font-size: 12px }
+.entry-tools .btn-ghost svg { width: 15px; height: 15px }
+.own .entry-tools { margin-right: -5px }
+.assistant .entry-tools { margin-left: -6px }
+.error-entry { background: #fff2f2; padding: 13px 16px; border-radius: 13px; align-self: flex-start }
+.progress { gap: 12px; overflow-wrap: anywhere }
+.progress-status { color: var(--brand); font-weight: 500 }
+.progress details { font-size: 13px; color: var(--muted) }
+.progress summary { cursor: pointer; width: fit-content }
+.progress ol { margin-top: 7px; line-height: 1.8 }
+.interaction { padding: 20px; border: 1px solid #dcd7fb; background: var(--tint-soft); border-radius: 17px }
+.interaction pre { white-space: pre-wrap; overflow-wrap: anywhere; width: 100%; max-height: 35dvh; overflow: auto }
+.interaction legend { font-size: 13px; color: var(--brand-dark); padding: 0; margin-bottom: 10px }
+.interaction legend svg { vertical-align: middle; margin-right: 6px }
+.interaction fieldset { gap: 10px }
+.choice { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; border-radius: 10px; background: white;
+  padding: 10px; border: 1px solid var(--edge) }
+.choice:has(:checked) { border-color: #ac9ff1; box-shadow: 0 0 0 2px #6f60d10a }
+.choice input { accent-color: var(--brand); margin-top: 4px }
+.choice small { display: block; margin-top: 2px }
+.share-list { margin-top: 14px }
+.load-more { align-self: center }
+.friend-empty { text-align: center; margin: auto; overflow-wrap: anywhere; max-width: 100% }
+.friend-empty .avatar { margin: 0 auto 12px }
+.friend-empty p { margin-top: 8px; color: var(--muted) }
+.friend-message .message-meta { margin-bottom: 6px }
+.message-meta small { color: var(--brand-dark); font-size: 12px; gap: 4px }
+.message-meta svg { width: 15px; height: 15px }
+.quote { font-size: 13px; border-left: 2px solid #c4bdf7; padding-left: 9px; margin-bottom: 8px; color: var(--muted) }
+.answer-action .error { margin: 2px 0 6px }
+.chat-settings .remove { border-top: 1px solid var(--edge); color: var(--danger); margin-top: 4px; border-radius: 0; padding-top: 12px }
+.chat-settings .remove:hover:not(:disabled) { color: var(--danger); background: none }
+.prompt { font-size: 13px; padding: 16px; border-radius: 12px; line-height: 1.7; background: var(--canvas); overflow-wrap: anywhere }
+.prompt p + p { margin-top: 8px }
+.prompt .modal-actions { margin-top: 15px }
+.auto-flag { color: var(--brand); background: var(--tint-soft); border-radius: 20px; font-size: 12px; padding: 6px 10px }
+.auto-flag svg { width: 16px; height: 16px }
+@media (hover: hover) {
+  .friend-message .entry-tools > .btn-icon, .own .entry-tools > .btn-icon { opacity: 0 }
+  .friend-message:hover .entry-tools > .btn-icon, .own:hover .entry-tools > .btn-icon,
+  .entry-tools > .btn-icon:focus-visible { opacity: 1 }
+}
+@media (max-width: 700px) {
+  .intro { padding-bottom: 9dvh }
+  .intro h2 { margin: 7px 0 25px }
+  .constellation img { width: 51px; height: 51px; border-radius: 15px }
+  .constellation svg { width: 202px }
+  .compose-bottom { padding-bottom: max(12px, env(safe-area-inset-bottom)) }
+  .feed-body { padding-top: 20px; gap: 16px }
+  .composer, .welcome .composer { border-radius: 18px; padding: 13px 10px 10px }
+  .composer textarea { font-size: 16px; padding: 0 4px; min-height: 38px; max-height: 24dvh }
+  .welcome .composer textarea { min-height: 68px }
+  .ideas { gap: 7px; margin-top: 16px; flex-wrap: wrap }
+  .ideas .btn { padding-inline: 11px; gap: 5px; font-size: 12px }
+  .ideas svg { width: 15px; height: 15px }
+  .bubble { max-width: 89%; padding: 9px 13px }
+  .interaction { padding: 14px }
+  .auto-flag { gap: 4px; padding: 5px 8px }
+}
+@media (max-height: 540px) {
+  .intro { padding: 15px 0 24px }
+  .constellation { display: none }
+  .intro h2 { font-size: 22px; margin-bottom: 15px }
+  .welcome .composer textarea { min-height: 38px }
+}
