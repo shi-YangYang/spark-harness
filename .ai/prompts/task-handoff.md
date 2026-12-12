@@ -1,4 +1,7 @@
 # Spec 003 交接
+## Status
+已按功能在 dev 本地提交。完整预设修复 `e4cb19a`，独立复验至 `5e76b31` 通过，见
+[验收记录](../../specs/spec-003-builtins/acceptance.md)。本轮未推送、合并或部署。
 ## Role / Goal
 实施或独立验收，EXISTING，/Users/yang/project/spark-harness，dev。按用户最新要求保留上游通用能力，
 用星火新标识，把个人模式与用量内置，不另设中转，保留客户端与服务器通信，禁止上游自动更新。
