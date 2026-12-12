@@ -13,6 +13,7 @@
   },
   "scripts": {
     "dev": "npm run build:web && node src/main.ts",
+    "build:relay": "node scripts/package-relay.mjs",
     "build:web": "vite build web --outDir ../dist/web --emptyOutDir",
     "build": "tsc -p tsconfig.build.json && npm run build:web",
     "start": "node dist/src/main.js",

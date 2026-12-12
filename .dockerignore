@@ -1,0 +1,12 @@
+**
+!LICENSE
+!package*.json
+!scripts/
+!scripts/package-relay.mjs
+!src/
+!src/main.ts
+!src/relay/
+!src/relay/*.ts
+!src/shared/
+!src/shared/database.ts
+!src/shared/team.ts
