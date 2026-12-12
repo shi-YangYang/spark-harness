@@ -1,0 +1,197 @@
+import { z } from 'zod'
+
+export const handleSchema = z.string().regex(/^[a-z0-9_-]{3,32}$/)
+export const displayNameSchema = z.string().trim().min(1).max(48).regex(/^[^\p{Cc}]+$/u)
+export const passwordSchema = z.string().min(8).max(256)
+export const idSchema = z.int().positive()
+export const messageText = z.string().max(16384).refine(s => s.trim().length > 0 && !s.includes('\0'))
+export const friendAction = z.enum(['request', 'accept', 'reject', 'cancel', 'remove'])
+export const messageInput = z.strictObject({
+  to: handleSchema, text: messageText, kind: z.enum(['text', 'ask', 'reply']),
+  friendshipId: z.uuid().optional(),
+  replyTo: idSchema.nullish(), clientId: z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/)
+})
+const message = messageInput.omit({ friendshipId: true }).extend({
+  from: handleSchema, id: idSchema, createdAt: idSchema, replyTo: idSchema.nullable()
+})
+const user = z.strictObject({ handle: handleSchema, displayName: displayNameSchema })
+const session = z.strictObject({ token: z.string().regex(/^[\w-]{43}$/), user })
+const friend = user.extend({
+  friendshipId: z.uuid(), unread: z.int().nonnegative(), last: message.nullable()
+})
+const snapshot = z.strictObject({
+  me: user, friends: z.array(friend), incoming: z.array(user), outgoing: z.array(user)
+})
+const page = z.strictObject({ messages: z.array(message), hasMore: z.boolean() })
+const ok = z.strictObject({ ok: z.literal(true) })
+const failure = z.object({ code: z.string(), message: z.string() })
+
+export type User = z.infer<typeof user>
+export type Friend = z.infer<typeof friend>
+export type FriendAction = z.infer<typeof friendAction>
+export type Session = z.infer<typeof session>
+export type Message = z.infer<typeof message>
+export type SendMessage = z.infer<typeof messageInput>
+export type Snapshot = z.infer<typeof snapshot>
+export type HistoryPage = z.infer<typeof page>
+export type ConnectionState = 'online' | 'offline' | 'expired'
+export type Credentials = { handle: string; password: string }
+export type Registration = Credentials & { displayName: string; invite?: string }
+
+export class TeamError extends Error {
+  readonly status: number
+  readonly code: string
+
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.name = 'TeamError'
+    this.status = status
+    this.code = code
+  }
+}
+
+/** One client binds one session. Keep credentials off URLs and never follow redirects. */
+export class TeamClient {
+  readonly #base: string
+  readonly #token?: string
+
+  constructor(baseUrl: string, token?: string) {
+    const url = new URL(baseUrl)
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+    if ((url.protocol !== 'https:' && !(local && url.protocol === 'http:')) ||
+        url.username || url.password || url.search || url.hash) {
+      throw new TeamError(400, 'invalid_relay', '远程中转必须使用 HTTPS，地址不能包含凭据、参数或片段')
+    }
+    this.#base = url.href.replace(/\/$/, '') + '/v1'
+    this.#token = token
+  }
+
+  register(body: Registration) {
+    return this.#request('/register', session, body)
+  }
+
+  login(body: Credentials) {
+    return this.#request('/login', session, body)
+  }
+
+  async logout() {
+    await this.#request('/logout', ok, {})
+  }
+
+  snapshot() {
+    return this.#request('/snapshot', snapshot)
+  }
+
+  async friend(action: FriendAction, handle: string) {
+    await this.#request('/friend', ok, { action, handle })
+  }
+
+  /** Ascending messages; omit before for the newest page, pass its first id to go back. */
+  history(peer: string, before?: number, limit = 50) {
+    const query = new URLSearchParams({ peer, limit: String(limit) })
+    if (before !== undefined) query.set('before', String(before))
+    return this.#request('/history?' + query, page)
+  }
+
+  async read(peer: string, through: number) {
+    await this.#request('/read', ok, { peer, through })
+  }
+
+  send(body: SendMessage) {
+    return this.#request('/send', message, body)
+  }
+
+  /** Unanswered incoming requests only, oldest first. Pass the last id for another page. */
+  pending(after = 0, limit = 100) {
+    return this.#request('/pending?' + new URLSearchParams({ after: String(after), limit: String(limit) }),
+      z.array(message))
+  }
+
+  /** The initial event and each reconnect invalidate snapshots, including any offline interval. */
+  subscribe(onRefresh: () => void, onState?: (state: ConnectionState) => void): () => void {
+    const abort = new AbortController()
+    void this.#watch(abort.signal, onRefresh, onState)
+    return () => abort.abort()
+  }
+
+  #fetch(path: string, signal: AbortSignal, body?: unknown) {
+    const headers = new Headers({ Accept: path === '/events' ? 'text/event-stream' : 'application/json' })
+    if (this.#token) headers.set('Authorization', 'Bearer ' + this.#token)
+    if (body !== undefined) headers.set('Content-Type', 'application/json')
+    return fetch(this.#base + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers, body: JSON.stringify(body), signal, redirect: 'error', credentials: 'omit'
+    })
+  }
+
+  async #request<T>(path: string, schema: z.ZodType<T>, body?: unknown): Promise<T> {
+    let response: Response
+    let data: unknown
+    try {
+      response = await this.#fetch(path, AbortSignal.timeout(15000), body)
+      data = await response.json()
+    } catch {
+      throw new TeamError(503, 'unreachable', '无法连接中转服务，请检查地址与网络')
+    }
+    if (!response.ok) {
+      const result = failure.safeParse(data)
+      if (result.success) throw new TeamError(response.status, result.data.code, result.data.message)
+      throw new TeamError(response.status, 'http_error', '中转请求失败')
+    }
+    const result = schema.safeParse(data)
+    if (!result.success) throw new TeamError(502, 'protocol', '中转返回了无效数据')
+    return result.data
+  }
+
+  async #watch(signal: AbortSignal, refresh: () => void, state?: (s: ConnectionState) => void) {
+    let delay = 500
+    while (!signal.aborted) {
+      const idle = new AbortController()
+      let timer = setTimeout(() => idle.abort(), 15000)
+      try {
+        const response = await this.#fetch('/events', AbortSignal.any([signal, idle.signal]))
+        if (response.status === 401) {
+          await response.body?.cancel()
+          if (!signal.aborted) state?.('expired')
+          return
+        }
+        if (response.ok && response.body && response.headers.get('content-type')?.startsWith('text/event-stream')) {
+          state?.('online')
+          const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+          let buffer = ''
+          while (!signal.aborted) {
+            const { value, done } = await reader.read()
+            if (done) break
+            clearTimeout(timer)
+            timer = setTimeout(() => idle.abort(), 45000)
+            buffer += value
+            const events = buffer.split('\n\n')
+            buffer = events.pop()!
+            if (buffer.length > 4096) break
+            if (events.includes('data: refresh')) {
+              delay = 500
+              refresh()
+            }
+          }
+        }
+      } catch {
+        // Network errors are transient. A new stream starts with a complete refresh.
+      } finally {
+        clearTimeout(timer)
+        idle.abort()
+      }
+      if (signal.aborted) return
+      state?.('offline')
+      await new Promise<void>(resolve => {
+        const finish = () => {
+          clearTimeout(wait)
+          signal.removeEventListener('abort', finish)
+          resolve()
+        }
+        const wait = setTimeout(finish, delay)
+        signal.addEventListener('abort', finish, { once: true })
+      })
+      delay = Math.min(15000, delay * 2)
+    }
+  }
+}
