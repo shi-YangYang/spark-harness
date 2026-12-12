@@ -14,6 +14,10 @@ function mergeLatest(old: HistoryPage | undefined, next: HistoryPage): HistoryPa
   return { messages: [...old.messages.slice(0, start), ...next.messages], hasMore: old.hasMore }
 }
 
+function awayFromTail(node: HTMLElement) {
+  return node.scrollHeight - node.scrollTop - node.clientHeight > 40
+}
+
 type Props = { client: Team; team: TeamState; friend: Friend }
 
 function Answer({ client, team, friend, id }: Props & { id: number }) {
@@ -36,7 +40,7 @@ const date = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric'
 function Entry({ message, quote, ...props }: Props & { message: Message; quote?: Message }) {
   const { kind, text, createdAt, from } = message
   const own = from !== props.friend.handle
-  return <article className="spark-entry" data-own={own}>
+  return <article className="spark-entry" data-own={own} data-message-id={message.id}>
     <small className="spark-row spark-subtle">
       {kind === 'ask' && <Tag tone="info">{own ? '问对方助手' : '问我的助手'}</Tag>}
       {kind === 'reply' && <Tag>{own ? '我的助手' : '对方助手'}</Tag>}
@@ -50,7 +54,8 @@ function Entry({ message, quote, ...props }: Props & { message: Message; quote?:
 }
 
 export function History(props: Props) {
-  const { client, friend } = props
+  const { client, friend, team } = props
+  const { issue } = client.useView()
   const { handle: peer, friendshipId, unread } = friend
   const newest = friend.last?.id
   const [page, setPage] = useState<HistoryPage>()
@@ -61,8 +66,12 @@ export function History(props: Props) {
   const index = new Map(messages.map(item => [item.id, item]))
   const first = messages[0]?.id
   const last = messages.at(-1)?.id
+  const through = !error && !issue && !team.error && team.status === 'online' && last === newest ? last : undefined
+  // The relay counts incoming messages only. Its read cursor covers the entire prefix.
+  const incoming = (message: Message) => message.from === peer
+  const missing = Math.max(0, unread - messages.filter(incoming).length)
   const scroller = useRef<HTMLDivElement>(null)
-  const previous = useRef<{ savedHeight: number; first: number } | null>(null)
+  const previous = useRef<{ savedHeight: number; first: number; reveal?: number } | null>(null)
   const [away, setAway] = useState(false)
 
   useEffect(() => {
@@ -75,12 +84,14 @@ export function History(props: Props) {
     return () => controller.abort()
   }, [peer, friendshipId, newest, cycle])
 
-  function more() {
+  function more(showUnread = false) {
     if (!first) return
     void run(async () => {
       const older = await api('history', { peer, friendshipId, before: first })
       if (!scroller.current) return
-      previous.current = { first, savedHeight: scroller.current.scrollHeight }
+      // An older page may begin with already-read messages, or contain only our own.
+      const reveal = showUnread ? (older.messages.filter(incoming).slice(-missing)[0] ?? older.messages[0])?.id : undefined
+      previous.current = { first, savedHeight: scroller.current.scrollHeight, reveal }
       setPage(p => p?.messages[0]?.id === first
         ? { messages: [...older.messages, ...p.messages], hasMore: older.hasMore } : p)
     })
@@ -88,8 +99,13 @@ export function History(props: Props) {
 
   useLayoutEffect(() => {
     const node = scroller.current!
-    if (previous.current && first && first < previous.current.first) {
-      node.scrollTop += node.scrollHeight - previous.current.savedHeight
+    const saved = previous.current
+    if (saved && first && first < saved.first) {
+      const target = saved.reveal && node.querySelector(`[data-message-id="${saved.reveal}"]`)
+      node.scrollTop += target
+        ? target.getBoundingClientRect().top - node.getBoundingClientRect().top
+        : node.scrollHeight - saved.savedHeight
+      setAway(awayFromTail(node))
     } else if (!away) {
       node.scrollTop = node.scrollHeight
     }
@@ -99,29 +115,36 @@ export function History(props: Props) {
   // Only acknowledge a visible, up-to-date tail. Scrolling through older pages
   // or receiving updates in a background tab must not clear the unread count.
   useEffect(() => {
-    if (away || !unread || !last || last !== newest) return
+    if (away || !unread || missing || !through) return
     const read = () => {
-      if (!document.hidden) void api('read', { peer, friendshipId, through: last })
-        .catch(error => client.alert(describe(error)))
+      // A prepend can move the viewport before React commits the new scroll state.
+      const node = scroller.current
+      if (document.hidden || !node?.clientHeight || awayFromTail(node)) return
+      void api('read', { peer, friendshipId, through }).catch(error => client.alert(describe(error)))
     }
     read()
     document.addEventListener('visibilitychange', read)
     return () => document.removeEventListener('visibilitychange', read)
-  }, [away, unread, last, newest, peer, friendshipId, client])
+  }, [away, unread, missing, through, peer, friendshipId, client])
 
   return <>
-    <div className="spark-log" role="log" aria-label="对话内容" ref={scroller} onScroll={event => {
-      const node = event.currentTarget
-      setAway(node.scrollHeight - node.scrollTop - node.clientHeight > 40)
-    }}>
+    <div className="spark-log" role="log" aria-label="对话内容" ref={scroller}
+      onScroll={event => setAway(awayFromTail(event.currentTarget))}>
       {error ? <div className="spark-row spark-error" role="alert">{error}
         <Button size="sm" onClick={() => setCycle(n => n + 1)}>重试</Button>
       </div> : !page && <StateDot state="ongoing" />}
-      {page?.hasMore && <Button size="sm" disabled={busy} onClick={more}>加载更早消息</Button>}
+      {page?.hasMore && <Button size="sm" disabled={busy} onClick={() => more()}>加载更早消息</Button>}
       {page && !messages.length && <span className="spark-subtle">发一条私信，或向对方的助手提问。</span>}
       {messages.map(message => <Entry key={message.id} {...props} message={message}
         quote={message.replyTo ? index.get(message.replyTo) : undefined} />)}
     </div>
+    {through && missing > 0 && <div className="spark-row spark-unread">
+      <span className="spark-subtle" role="status">还有 {missing} 条更早的未读消息</span>
+      {page?.hasMore && <Button size="sm" variant="outline" disabled={busy}
+        onClick={() => more(true)}>加载更早未读</Button>}
+      <Button size="sm" disabled={busy}
+        onClick={() => void run(() => api('read', { peer, friendshipId, through }))}>全部标为已读</Button>
+    </div>}
     {away && <Button size="sm" icon={<IconChevronDownOutlineRegular />}
       onClick={() => setAway(false)}>回到最新消息</Button>}
   </>
