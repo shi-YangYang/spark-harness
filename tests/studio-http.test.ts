@@ -1,68 +1,86 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { get } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { createStudio } from '../src/studio/index.ts'
+import { createRelay } from '../src/relay/index.ts'
 import type { StudioState } from '../src/shared/studio.ts'
+import { startStudio } from '../src/studio/index.ts'
 
-test('workbench serves only public files on its own loopback origin and never publishes model secrets', async t => {
+test('native owner login, workspace, team boundary and shutdown', { timeout: 90_000 }, async t => {
   const home = mkdtempSync(join(tmpdir(), 'spark-http-'))
-  const webRoot = join(home, 'web')
-  mkdirSync(join(webRoot, 'assets'), { recursive: true })
-  writeFileSync(join(webRoot, 'index.html'), '<meta name="spark-nonce" content="__SPARK_NONCE__">')
-  writeFileSync(join(webRoot, 'assets', 'app.js'), '/* bundle */')
-  const app = createStudio({ home, webRoot, relay: 'http://127.0.0.1:4311', env: { SPARK_API_KEY: 'private-key' } })
+  const workspace = join(home, 'own')
+  mkdirSync(workspace)
+  const relay = createRelay({ database: ':memory:' }).listen(0, '127.0.0.1')
+  await once(relay, 'listening')
   t.after(async () => {
-    await app.close()
+    await relay[Symbol.asyncDispose]()
     rmSync(home, { recursive: true, force: true })
   })
-  app.server.listen(0, '127.0.0.1')
-  await once(app.server, 'listening')
-  const origin = 'http://127.0.0.1:' + (app.server.address() as AddressInfo).port
-  const page = await fetch(origin)
-  assert.match(page.headers.get('content-security-policy')!, /frame-ancestors 'none'/)
-  const nonce = /content="([\w-]{43})"/.exec(await page.text())![1]
-  assert.equal(await (await fetch(origin + '/assets/app.js')).text(), '/* bundle */')
-  assert.equal((await fetch(origin + '/studio.sqlite')).status, 404)
-  if (process.platform !== 'win32') {
-    symlinkSync(join(home, 'studio.sqlite'), join(webRoot, 'assets', 'private.js'))
-    assert.equal((await fetch(origin + '/assets/private.js')).status, 404)
-  }
-  const wrongHost = get(origin, { headers: { host: 'rebound.invalid' } })
-  const [blocked] = await once(wrongHost, 'response')
-  assert.equal(blocked.statusCode, 403)
-  blocked.resume()
-  const post = (method: string, data: unknown, extra: Record<string, string> = {}) =>
-    fetch(origin + '/api/' + method, {
-      method: 'POST', body: JSON.stringify(data),
-      headers: { origin, 'content-type': 'application/json', 'x-spark-nonce': nonce, ...extra },
-    })
-  assert.equal((await post('state', {}, { origin: 'https://external.invalid' })).status, 403)
-  assert.equal((await post('state', {}, { 'x-spark-nonce': 'bad' })).status, 403)
-  assert.equal((await post('state', {}, { 'content-type': 'text/plain' })).status, 415)
-  assert.equal((await post('constructor', {})).status, 404)
-  assert.equal((await post('send', { kind: 'reply', text: 'forged' })).status, 400)
-  assert.equal((await post('run', { text: ' ' })).status, 400)
-  assert.equal((await post('usage', { days: 7 })).status, 200)
+  const app = await startStudio({
+    home, port: 0, relay: 'http://127.0.0.1:' + (relay.address() as AddressInfo).port,
+    env: { SPARK_MODEL: 'local-test', SPARK_WORKSPACE: workspace, SPARK_API_KEY: 'private-test-key' },
+  })
+  try {
+    const origin = new URL(app.url).origin
+    assert.equal((await fetch(origin + '/spark/events')).status, 401)
+    const login = await fetch(app.url, { redirect: 'manual' })
+    assert.equal(login.status, 303)
+    assert.equal(login.headers.get('location'), './')
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]
+    const page = await (await fetch(origin, { headers: { cookie } })).text()
+    assert.ok(page.includes('<title>spark-harness</title>'))
+    assert.ok(page.includes('./spark.svg'))
+    assert.ok(!page.includes('private-test-key'))
+    const registry = JSON.parse(readFileSync(join(home, 'native', 'storages', 'workspace.json'), 'utf8'))
+    assert.equal(registry.tables.workspaces[registry.global.defaultWorkspaceId].path, realpathSync(workspace))
 
-  const status = await post('state', {})
-  assert.equal(status.status, 200)
-  assert.equal(status.headers.get('access-control-allow-origin'), null)
-  const state = await status.json() as StudioState
-  assert.equal(state.hasKey, true)
-  assert.doesNotMatch(JSON.stringify(state), /private-key/)
-  const events = await fetch(origin + '/api/events')
-  const reader = events.body!.pipeThrough(new TextDecoderStream()).getReader()
-  assert.equal((await reader.read()).value, 'data: refresh\n\n')
-  assert.equal((await post('settings', { ...state.preferences, apiKey: '', model: 'changed' })).status, 200)
-  assert.equal((await reader.read()).value, 'data: refresh\n\n')
-  await app.close()
-  assert.equal((await reader.read()).done, true)
+    const wrongHost = get(origin + '/spark/events', { headers: { cookie, host: 'rebound.invalid' } })
+    const [blocked] = await once(wrongHost, 'response')
+    assert.equal(blocked.statusCode, 403)
+    blocked.resume()
+    const post = (method: string, data: unknown, extra: Record<string, string> = {}) =>
+      fetch(origin + '/spark/' + method, {
+        method: 'POST', body: JSON.stringify(data),
+        headers: { origin, cookie, 'content-type': 'application/json', 'x-spark-client': '1', ...extra },
+      })
+    assert.equal((await post('state', {}, { cookie: '' })).status, 401)
+    assert.equal((await post('state', {}, { origin: 'https://external.invalid' })).status, 403)
+    assert.equal((await post('state', {}, { 'x-spark-client': 'bad' })).status, 403)
+    assert.equal((await post('state', {}, { 'content-type': 'text/plain' })).status, 415)
+    assert.equal((await post('constructor', {})).status, 404)
+    assert.equal((await post('send', { kind: 'reply', text: 'forged' })).status, 400)
+    assert.equal((await post('friend', { action: 'request', handle: 'amy' })).status, 401)
+    for (const method of ['run', 'settings', 'personal', 'usage', 'stop', 'interact']) {
+      assert.equal((await post(method, {})).status, 404)
+    }
+
+    const events = await fetch(origin + '/spark/events', { headers: { cookie } })
+    const reader = events.body!.pipeThrough(new TextDecoderStream()).getReader()
+    assert.equal((await reader.read()).value, 'data: refresh\n\n')
+    const registration = await post('register', { handle: 'sam', displayName: 'Sam', password: randomUUID() })
+    assert.deepEqual(await registration.json(), { ok: true })
+    assert.match((await reader.read()).value!, /^(data: refresh\n\n)+$/)
+    await reader.cancel()
+    const status = await post('state', {})
+    assert.equal(status.status, 200)
+    assert.equal(status.headers.get('access-control-allow-origin'), null)
+    const state = await status.json() as StudioState
+    assert.equal(state.model, 'local-test')
+    assert.equal(state.team.user?.handle, 'sam')
+    assert.doesNotMatch(JSON.stringify(state), /private-test-key|token|password|workspace/i)
+    assert.equal((await post('logout', {})).status, 200)
+    assert.equal((await (await post('state', {})).json() as StudioState).team.status, 'signed-out')
+  } finally {
+    await Promise.all([app.close(), app.close()])
+  }
+  assert.equal(readdirSync(home).some(file => file.startsWith('.launch-')), false)
+  await assert.rejects(fetch(new URL(app.url).origin))
 })
 
 test('relay mode will not listen beyond loopback without an invitation', () => {
