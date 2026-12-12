@@ -2,10 +2,15 @@ import { z } from 'zod'
 import {
   TeamError, displayNameSchema, friendAction, handleSchema, idSchema, messageInput, messageText, passwordSchema,
 } from '../shared/team.ts'
-import type { StudioApi } from '../shared/studio.ts'
+import { personalPromptLimit, type StudioApi } from '../shared/studio.ts'
 import type { Social } from './social.ts'
+import type { Unregulated } from './unregulated.ts'
 
 const empty = z.strictObject({})
+const personalMode = z.strictObject({
+  enabled: z.boolean(),
+  prompt: z.string().max(personalPromptLimit).refine(text => !text.includes('\0') && text.isWellFormed()),
+}).refine(({ enabled, prompt }) => !enabled || prompt.trim().length > 0)
 const credentials = z.strictObject({ handle: handleSchema, password: passwordSchema })
 const registration = credentials.extend({ displayName: displayNameSchema, invite: z.string().max(256).optional() })
 const friend = z.strictObject({ handle: handleSchema, action: friendAction })
@@ -21,11 +26,20 @@ type Methods = {
   [K in keyof StudioApi]: (input: unknown) => StudioApi[K][1] | Promise<StudioApi[K][1]>
 }
 /** Only explicitly enumerated methods are reachable; there is no generic SDK dispatch surface. */
-export function studioRoutes(social: Social, model: string) {
+export function studioRoutes(social: Social, model: string, personal: Unregulated) {
   const methods: Methods = {
     state(input) {
       empty.parse(input)
       return { model, team: social.state() }
+    },
+    unregulated(input) {
+      empty.parse(input)
+      return personal.state()
+    },
+    saveUnregulated: input => personal.save(personalMode.parse(input)),
+    resetUnregulated(input) {
+      empty.parse(input)
+      return personal.reset()
     },
     login: input => social.login(credentials.parse(input)),
     register: input => social.register(registration.parse(input)),

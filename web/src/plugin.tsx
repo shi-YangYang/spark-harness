@@ -1,18 +1,22 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SidebarBrandMarkOwnerProps } from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
-import { IconUsersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconPersonalizationOutlineRegular, IconUsersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createTeam } from './team.ts'
 import { Friends, Unread } from './Friends.tsx'
 import { Share } from './Share.tsx'
+import { Unregulated } from './Unregulated.tsx'
 import { brandLocale } from './brandLocale.ts'
 import branding from './brand.css'
 import styles from './friends.css'
+import personalStyles from './unregulated.css'
 
 const brand = 'spark-harness'
 const panel = 'spark-friends' as MainPanelId
+const personalSection = 'spark-unregulated'
 
 function BrandMark({ size }: SidebarBrandMarkOwnerProps) {
   return <img src={size >= 32 ? '/spark.png' : '/spark.svg'} width={size} height={size} alt="" />
@@ -49,10 +53,16 @@ export function apply(ctx: Context) {
   ctx.effect(client.connect, 'spark-harness: team events')
   ctx.effect(() => {
     const style = document.createElement('style')
-    style.textContent = branding + '\n' + styles
+    style.textContent = [branding, styles, personalStyles].join('\n')
     document.head.append(style)
     return () => style.remove()
-  }, 'spark-harness: friend layout')
+  }, 'spark-harness: client styles')
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section', id: personalSection, order: 30, label: 'Unregulated',
+  }, Unregulated))
+  ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+    name: 'settings.section.icon', id: personalSection,
+  }, ({ size }) => <IconPersonalizationOutlineRegular size={size} />))
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: panel,
   }, () => <Friends client={client} />))

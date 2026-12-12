@@ -31,6 +31,13 @@ export type StudioState = {
   team: TeamState
 }
 
+export const personalPromptLimit = 32768
+export type UnregulatedState = {
+  enabled: boolean
+  prompt: string
+  source: 'default' | 'environment' | 'local'
+}
+
 export type Counts = {
   uncachedInputTokens: number
   outputTokens: number
@@ -61,6 +68,9 @@ type Empty = Record<string, never>
 /** Same-origin RPC surface. Team tokens, provider credentials and SDK handles never cross it. */
 export type StudioApi = {
   state: [Empty, StudioState]
+  unregulated: [Empty, UnregulatedState]
+  saveUnregulated: [Pick<UnregulatedState, 'enabled' | 'prompt'>, UnregulatedState]
+  resetUnregulated: [Empty, UnregulatedState]
   login: [Credentials, Result]
   register: [Registration, Result]
   logout: [Empty, Result]

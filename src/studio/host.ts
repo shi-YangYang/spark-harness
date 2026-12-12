@@ -7,7 +7,6 @@ import type {} from '@deepseek-ai/dsh-llm-pi-ai'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { UsageLedger } from '../plugins/usage.ts'
-import { formatPersona } from '../plugins/vendor/personal/format.ts'
 import { apply as localPluginCatalog } from '../sdk/plugin-catalog.ts'
 import { openDatabase } from '../shared/database.ts'
 import { normalizeModelEndpoint } from '../shared/model-endpoint.ts'
@@ -17,6 +16,7 @@ import { localSpeech } from './local-speech.ts'
 import { peerResponder } from './responder.ts'
 import { studioRoutes } from './routes.ts'
 import { Social } from './social.ts'
+import { Unregulated } from './unregulated.ts'
 
 export const name = 'spark-harness'
 export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'workspaceRegistry', 'llm']
@@ -87,24 +87,20 @@ export async function apply(ctx: Context, config: HostOptions) {
   // web's OS Documents lookup ignores both cwd and HOME on macOS. Seed only an empty registry.
   await ctx.workspaceRegistry.initializeDefault(async () => process.cwd())
   brand(ctx)
-  // Presets may replace the deployment prefix. Contribute a normal section, never replace preset tools.
-  ctx.systemPrompt.section({
-    name: 'spark-harness:persona',
-    order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX') + 1,
-    text: ['你是 spark-harness 个人助手。', formatPersona(process.env.DSH_SPARK_PERSONA || '')].join('\n').trim(),
-  })
   ctx.on('llm-pi-ai/request-headers', ({ baseURL }, _headers, next) => {
     normalizeModelEndpoint(baseURL)
     return next()
   })
   const db = openDatabase(join(config.home, 'studio.sqlite'))
   const http = new StudioHttp()
-  const social = (() => {
+  const { social, personal } = (() => {
     try {
-      return new Social({
+      const personal = new Unregulated(db, process.env.DSH_SPARK_PERSONA || '')
+      const social = new Social({
         db, relay: config.relay, notify: () => http.notify(),
         respond: peerResponder(config.home, config.peer, key, new UsageLedger(db)),
       })
+      return { social, personal }
     } catch (error) {
       db.close()
       throw error
@@ -115,7 +111,14 @@ export async function apply(ctx: Context, config: HostOptions) {
     try { await social.close() }
     finally { db.close() }
   })
-  const handler = http.handler(studioRoutes(social, config.peer.model))
+  // Contribute a normal section, never replace the preset or its tools.
+  ctx.systemPrompt.section({
+    name: 'spark-harness:persona',
+    order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX') + 1,
+    text: context => personal.personalPrompt(context),
+    interpolate: false,
+  })
+  const handler = http.handler(studioRoutes(social, config.peer.model, personal))
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))
   // The native Web app publishes entries only after the loader settles. Collect after all contributors.
   ctx.on('webserver/entry-url', (_base, entries) => {

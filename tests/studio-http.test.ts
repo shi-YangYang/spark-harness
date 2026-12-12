@@ -24,7 +24,10 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
   })
   const app = await startStudio({
     home, port: 0, relay: 'http://127.0.0.1:' + (relay.address() as AddressInfo).port,
-    env: { SPARK_MODEL: 'local-test', SPARK_WORKSPACE: workspace, SPARK_API_KEY: 'private-test-key' },
+    env: {
+      SPARK_MODEL: 'local-test', SPARK_WORKSPACE: workspace, SPARK_API_KEY: 'private-test-key',
+      SPARK_PERSONA: 'private-env-prompt',
+    },
   })
   try {
     const origin = new URL(app.url).origin
@@ -60,6 +63,25 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
       assert.equal((await post(method, {})).status, 404)
     }
 
+    const preferences = { enabled: false, prompt: 'private-local-prompt' }
+    const environment = { enabled: true, prompt: 'private-env-prompt', source: 'environment' }
+    for (const method of ['unregulated', 'saveUnregulated', 'resetUnregulated']) {
+      const input = method === 'saveUnregulated' ? preferences : {}
+      assert.equal((await post(method, input, { cookie: '' })).status, 401)
+      assert.equal((await post(method, input, { origin: 'https://external.invalid' })).status, 403)
+    }
+    const personal = await post('unregulated', {})
+    assert.equal(personal.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(await personal.json(), environment)
+    assert.deepEqual(await (await post('saveUnregulated', preferences)).json(), { ...preferences, source: 'local' })
+    for (const input of [
+      { ...preferences, source: 'environment' }, { ...preferences, enabled: 'false' },
+      { enabled: true, prompt: '  ' }, { ...preferences, prompt: 'x'.repeat(32769) },
+      { ...preferences, prompt: 'truncated\0text' },
+    ]) assert.equal((await post('saveUnregulated', input)).status, 400)
+    assert.equal((await post('resetUnregulated', { force: true })).status, 400)
+    assert.deepEqual(await (await post('unregulated', {})).json(), { ...preferences, source: 'local' })
+
     const events = await fetch(origin + '/spark/events', { headers: { cookie } })
     const reader = events.body!.pipeThrough(new TextDecoderStream()).getReader()
     assert.equal((await reader.read()).value, 'data: refresh\n\n')
@@ -73,9 +95,10 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     const state = await status.json() as StudioState
     assert.equal(state.model, 'local-test')
     assert.equal(state.team.user?.handle, 'sam')
-    assert.doesNotMatch(JSON.stringify(state), /private-test-key|token|password|workspace/i)
+    assert.doesNotMatch(JSON.stringify(state), /private-test-key|private-local-prompt|private-env-prompt|token|password|workspace/i)
     assert.equal((await post('logout', {})).status, 200)
     assert.equal((await (await post('state', {})).json() as StudioState).team.status, 'signed-out')
+    assert.deepEqual(await (await post('resetUnregulated', {})).json(), environment)
   } finally {
     await Promise.all([app.close(), app.close()])
   }

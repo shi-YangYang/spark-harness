@@ -1,0 +1,36 @@
+.spark-unregulated {
+  width: 100%;
+  gap: 24px;
+  padding: 8px 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.spark-unregulated h2 { margin: 0; font-size: 18px; font-weight: 500; line-height: 28px; }
+.spark-unregulated section {
+  gap: 6px;
+  padding: 14px 16px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+}
+.spark-unregulated textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 110px;
+  padding: 12px;
+  resize: vertical;
+  font: inherit;
+  color: inherit;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+}
+.spark-unregulated textarea:focus { outline: 1px solid var(--dsw-alias-state-business-primary); }
+.spark-unregulated [role="alert"] { color: var(--dsw-alias-state-error-primary); }
+.spark-personal-actions { flex-wrap: wrap; justify-content: flex-end; }
+.spark-personal-actions > :first-child { margin-right: auto; }
+
+@media (pointer: coarse) {
+  .spark-unregulated textarea { font-size: 16px; }
+}
