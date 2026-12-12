@@ -28,9 +28,10 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 .spark-signin { margin: auto; width: min(340px, 100% - 40px); padding-block: 20px; }
 .spark-signin label { display: grid; gap: 4px; }
 .spark-contacts, .spark-chat {
-  width: min(720px, 100%);
+  width: min(720px, calc(100% - 32px));
+  min-width: 0;
   margin-inline: auto;
-  padding: 24px clamp(16px, 4vw, 32px);
+  padding-block: 24px;
   display: flex;
   flex-direction: column;
   gap: 24px;
