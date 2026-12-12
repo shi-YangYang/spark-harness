@@ -32,7 +32,7 @@ function loginLink(child: ChildProcess, signal?: AbortSignal) {
   // Neither CLI stream is forwarded. The launch token belongs only in the interactive entry link.
   child.stderr!.setEncoding('utf8').on('data', (chunk: string) => {
     if (chunk.includes('EADDRINUSE')) conflict = true
-    if (/^spark-(?:harness|model|usage) \(/m.test(chunk)) ready.reject(new Error('工作台插件加载失败，请检查构建和配置'))
+    if (/^spark-(?:harness|model) \(/m.test(chunk)) ready.reject(new Error('工作台插件加载失败，请检查构建和配置'))
   })
   child.once('message', ({ sparkLogin }: { sparkLogin?: string }) => {
     if (sparkLogin && /^http:\/\/127\.0\.0\.1:\d+\/\?token=[\w-]+$/.test(sparkLogin)) ready.resolve(sparkLogin)

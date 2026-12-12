@@ -2,11 +2,12 @@ import { z } from 'zod'
 import {
   TeamError, displayNameSchema, friendAction, handleSchema, idSchema, messageInput, messageText, passwordSchema,
 } from '../shared/team.ts'
-import { personalPromptLimit, type StudioApi } from '../shared/studio.ts'
+import { personalPromptLimit, type StudioApi, type UsageQuery, type UsageReport } from '../shared/studio.ts'
 import type { Social } from './social.ts'
 import type { Unregulated } from './unregulated.ts'
 
 const empty = z.strictObject({})
+const usageQuery = z.strictObject({ channel: z.enum(['personal', 'peer']), days: z.literal([0, 1, 7, 30]) })
 const personalMode = z.strictObject({
   enabled: z.boolean(),
   prompt: z.string().max(personalPromptLimit).refine(text => !text.includes('\0') && text.isWellFormed()),
@@ -26,12 +27,14 @@ type Methods = {
   [K in keyof StudioApi]: (input: unknown) => StudioApi[K][1] | Promise<StudioApi[K][1]>
 }
 /** Only explicitly enumerated methods are reachable; there is no generic SDK dispatch surface. */
-export function studioRoutes(social: Social, model: string, personal: Unregulated) {
+export function studioRoutes(social: Social, model: string, personal: Unregulated,
+  usage: (query: UsageQuery) => UsageReport | Promise<UsageReport>) {
   const methods: Methods = {
     state(input) {
       empty.parse(input)
       return { model, team: social.state() }
     },
+    usage: input => usage(usageQuery.parse(input)),
     unregulated(input) {
       empty.parse(input)
       return personal.state()

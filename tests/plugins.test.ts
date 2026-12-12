@@ -10,7 +10,7 @@ test('work style text preserves SDK fields without interpreting arbitrary braces
   assert.equal(formatPersona('Hello {{model}}, {{nope}}'), 'Hello {{model}}, { {nope}}')
 })
 
-test('local plugin replaces usage samples, counts retries and children and never exports message content', () => {
+test('SDK usage replaces samples, counts retries and children and never exports message content', () => {
   const db = new DatabaseSync(':memory:')
   const ledger = new UsageLedger(db)
   const emit = ledger.observe('spark-test', 'personal')
@@ -38,5 +38,20 @@ test('local plugin replaces usage samples, counts retries and children and never
   assert.equal(totalTokens(report.totals), 30)
   assert.equal(costOf(report.totals, { currency: 'USD', input: 1, output: 1, cacheRead: 1, cacheWrite: 1 }), 0.00003)
   assert.doesNotMatch(JSON.stringify(report), /NOT_EXPORTED/)
+  assert.equal(ledger.report(0, 'peer').totals.requests, 0)
+  const peer = ledger.observe('peer-model', 'peer')
+  for (let seq = 0; seq <= 200; seq++) {
+    peer({ method: 'session.event', params: { sessionId: 'private-peer-id', event: {
+      seq, time, type: 'assistant/message', data: { turn: 0, step: seq, usage: { outputTokens: 1 } },
+    } } })
+  }
+  const responder = new UsageLedger(db).report(0, 'peer')
+  assert.equal(responder.totals.requests, 201)
+  assert.equal(responder.recent.length, 201)
+  assert.equal(responder.sessions.length, 1)
+  assert.equal(responder.models[0].label, 'peer-model')
+  assert.equal(responder.totals.unpriced, 201)
+  assert.equal(responder.totals.costUsd, null)
+  assert.doesNotMatch(JSON.stringify(responder), /private-peer-id|spark-test/)
   db.close()
 })

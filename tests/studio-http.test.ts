@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createRelay } from '../src/relay/index.ts'
-import type { StudioState } from '../src/shared/studio.ts'
+import type { StudioState, UsageReport } from '../src/shared/studio.ts'
 import { startStudio } from '../src/studio/index.ts'
 
 test('native owner login, workspace, team boundary and shutdown', { timeout: 90_000 }, async t => {
@@ -59,8 +59,24 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal((await post('constructor', {})).status, 404)
     assert.equal((await post('send', { kind: 'reply', text: 'forged' })).status, 400)
     assert.equal((await post('friend', { action: 'request', handle: 'amy' })).status, 401)
-    for (const method of ['run', 'settings', 'personal', 'usage', 'stop', 'interact']) {
+    for (const method of ['run', 'settings', 'personal', 'stop', 'interact']) {
       assert.equal((await post(method, {})).status, 404)
+    }
+
+    const usage = { channel: 'personal', days: 7 }
+    assert.equal((await post('usage', usage, { cookie: '' })).status, 401)
+    assert.equal((await post('usage', usage, { origin: 'https://external.invalid' })).status, 403)
+    assert.equal((await post('usage', usage, { 'x-spark-client': '' })).status, 403)
+    for (const invalid of [{}, { ...usage, channel: 'all' }, { ...usage, days: '1' }, { ...usage, days: 31 },
+      { ...usage, sessionId: 'private' }]) assert.equal((await post('usage', invalid)).status, 400)
+    for (const channel of ['personal', 'peer']) {
+      const response = await post('usage', { ...usage, channel })
+      assert.equal(response.status, 200)
+      assert.equal(response.headers.get('cache-control'), 'no-store')
+      const report = await response.json() as UsageReport
+      assert.equal(report.totals.requests, 0)
+      assert.deepEqual(report.recent, [])
+      assert.equal(report.partial, 0)
     }
 
     const preferences = { enabled: false, prompt: 'private-local-prompt' }

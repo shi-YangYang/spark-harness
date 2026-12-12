@@ -4,18 +4,23 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SidebarBrandMarkOwnerProps } from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
-import { IconPersonalizationOutlineRegular, IconUsersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import {
+  IconDataOutlineRegular, IconPersonalizationOutlineRegular, IconUsersOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createTeam } from './team.ts'
 import { Friends, Unread } from './Friends.tsx'
 import { Share } from './Share.tsx'
 import { Unregulated } from './Unregulated.tsx'
+import { Usage } from './Usage.tsx'
 import { brandLocale } from './brandLocale.ts'
 import branding from './brand.css'
 import styles from './friends.css'
 import personalStyles from './unregulated.css'
+import usageStyles from './usage.css'
 
 const brand = 'spark-harness'
 const panel = 'spark-friends' as MainPanelId
+const usagePanel = 'spark-token-usage' as MainPanelId
 const personalSection = 'spark-unregulated'
 
 function BrandMark({ size }: SidebarBrandMarkOwnerProps) {
@@ -53,7 +58,7 @@ export function apply(ctx: Context) {
   ctx.effect(client.connect, 'spark-harness: team events')
   ctx.effect(() => {
     const style = document.createElement('style')
-    style.textContent = [branding, styles, personalStyles].join('\n')
+    style.textContent = [branding, styles, personalStyles, usageStyles].join('\n')
     document.head.append(style)
     return () => style.remove()
   }, 'spark-harness: client styles')
@@ -72,6 +77,12 @@ export function apply(ctx: Context) {
   ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register({
     name: 'sidebar.panellist.trailing', id: panel,
   }, ({ wide }) => <Unread client={client} wide={wide} />))
+  ctx.slots.inject('main', () => ctx.slots.register({
+    name: 'main', key: usagePanel,
+  }, Usage))
+  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+    name: 'sidebar.panellist', id: usagePanel, order: 6, label: 'Token 用量',
+  }, ({ size }) => <IconDataOutlineRegular size={size} />))
   ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
     name: 'conversation.chat.assistant-actions', id: 'spark-share', order: 30,
   }, ({ useChat, messageId }) => <Share client={client} useChat={useChat} messageId={messageId}

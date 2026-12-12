@@ -54,7 +54,6 @@
     "@deepseek-ai/dsh-web-app": "0.3.0-rc.1",
     "@deepseek-ai/dsh-web-frontend": "0.3.0-rc.1",
     "@deepseek-ai/dsh-workspace": "0.3.0-rc.1",
-    "@shi-yangyang/dsh-token-dashboard": "file:vendor/dsh-token-dashboard-0.2.4.tgz",
     "react": "^19.2.0",
     "zod": "^4.1.0"
   },

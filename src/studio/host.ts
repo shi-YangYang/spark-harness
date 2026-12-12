@@ -15,11 +15,12 @@ import { StudioHttp } from './http.ts'
 import { localSpeech } from './local-speech.ts'
 import { peerResponder } from './responder.ts'
 import { studioRoutes } from './routes.ts'
+import { createSessionUsage, type UsageStore } from './session-usage.ts'
 import { Social } from './social.ts'
 import { Unregulated } from './unregulated.ts'
 
 export const name = 'spark-harness'
-export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'workspaceRegistry', 'llm']
+export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'sessionPersistence', 'workspaceRegistry', 'llm']
 
 export type HostOptions = {
   home: string
@@ -93,14 +94,15 @@ export async function apply(ctx: Context, config: HostOptions) {
   })
   const db = openDatabase(join(config.home, 'studio.sqlite'))
   const http = new StudioHttp()
-  const { social, personal } = (() => {
+  const { social, personal, ledger } = (() => {
     try {
+      const ledger = new UsageLedger(db)
       const personal = new Unregulated(db, process.env.DSH_SPARK_PERSONA || '')
       const social = new Social({
         db, relay: config.relay, notify: () => http.notify(),
-        respond: peerResponder(config.home, config.peer, key, new UsageLedger(db)),
+        respond: peerResponder(config.home, config.peer, key, ledger),
       })
-      return { social, personal }
+      return { social, personal, ledger }
     } catch (error) {
       db.close()
       throw error
@@ -118,7 +120,9 @@ export async function apply(ctx: Context, config: HostOptions) {
     text: context => personal.personalPrompt(context),
     interpolate: false,
   })
-  const handler = http.handler(studioRoutes(social, config.peer.model, personal))
+  const sessionUsage = createSessionUsage(ctx.get('sessionPersistence') as UsageStore, ctx.sessions)
+  const handler = http.handler(studioRoutes(social, config.peer.model, personal, ({ channel, days }) =>
+    channel === 'peer' ? ledger.report(days, channel) : sessionUsage(days)))
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))
   // The native Web app publishes entries only after the loader settles. Collect after all contributors.
   ctx.on('webserver/entry-url', (_base, entries) => {

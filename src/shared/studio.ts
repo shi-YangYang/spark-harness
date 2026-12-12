@@ -45,21 +45,35 @@ export type Counts = {
   cacheWriteTokens: number
 }
 
-export type UsageRow = Counts & { label: string; requests: number }
+export type UsageQuery = {
+  channel: 'personal' | 'peer'
+  days: 0 | 1 | 7 | 30
+}
+export type UsageRow = Counts & {
+  label: string
+  requests: number
+  costUsd: number | null
+  unpriced: number
+}
 export type UsageRequest = Counts & {
   time: number
   session: string
   model: string
   speed: number | null
   firstToken: number | null
+  costUsd: number | null
 }
 
 export type UsageReport = {
   totals: UsageRow
   days: UsageRow[]
+  hours: UsageRow[]
   models: UsageRow[]
   sessions: UsageRow[]
+  /** All billed attempts in the selected window, newest first. */
   recent: UsageRequest[]
+  partial: number
+  pricingDate: string
 }
 type Result = { ok: true }
 type Peer = { peer: string; friendshipId: string }
@@ -68,6 +82,7 @@ type Empty = Record<string, never>
 /** Same-origin RPC surface. Team tokens, provider credentials and SDK handles never cross it. */
 export type StudioApi = {
   state: [Empty, StudioState]
+  usage: [UsageQuery, UsageReport]
   unregulated: [Empty, UnregulatedState]
   saveUnregulated: [Pick<UnregulatedState, 'enabled' | 'prompt'>, UnregulatedState]
   resetUnregulated: [Empty, UnregulatedState]

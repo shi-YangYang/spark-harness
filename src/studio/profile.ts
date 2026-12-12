@@ -82,7 +82,6 @@ export function profile(home: string, relay: string, settings: Preferences, url:
       { id: 'spark-model', name: require.resolve('@deepseek-ai/dsh-llm-pi-ai/provider'),
         config: { provider: 'spark-model', ...modelRoute(settings, url, false) } },
       { id: 'spark-harness', name: host, config },
-      { id: 'spark-usage', name: require.resolve('@shi-yangyang/dsh-token-dashboard') },
     ] },
   ]
 }
