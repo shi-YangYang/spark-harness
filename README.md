@@ -44,6 +44,7 @@ Open Friends (好友) in the sidebar. Register two accounts, request friendship 
 Send a private message (私信) or ask the friend's assistant (问助手). To share a personal answer, choose
 发给好友助手 underneath it, pick the recipient, review the draft and send. Recipients can answer via their assistant
 once or opt into automatic replies per friendship in 聊天设置. Only new questions qualify, not text or replies.
+Reading is not answering. Load older unread messages or mark them read. Open 待答 to review outstanding requests.
 Automatic replies run one at a time, at most six per minute per workbench. Closing a tab does not stop them.
 The relay retains offline messages. Sign out to revoke auto-replies or remove a friend to close the conversation.
 
