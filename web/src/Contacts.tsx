@@ -3,7 +3,8 @@ import {
   Button, IconChevronRightOutlineRegular, Input, Modal, StateDot, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
-import type { User } from '../../src/shared/team.ts'
+import type { Friend, User } from '../../src/shared/team.ts'
+import { MessageTime } from './History.tsx'
 import { api, useAction, type Team } from './team.ts'
 
 export function Identity({ user }: { user: User }) {
@@ -59,6 +60,26 @@ function Requests({ users, incoming, client }: { users: User[]; incoming: boolea
   </section>
 }
 
+function Contact({ client, friend, pending }: { client: Team; friend: Friend; pending: number }) {
+  const { handle, friendshipId, last, unread } = friend
+  const status = 'spark-contact-' + friendshipId
+  return <Button className="spark-contact" aria-label={'与 @' + handle + ' 聊天'}
+    aria-describedby={status} onClick={() => client.open(friend)}>
+    <span className="spark-grow spark-contact-copy">
+      <Identity user={friend} />
+      {last && <span className="spark-subtle spark-preview" dir="auto">{last.text}</span>}
+    </span>
+    <span className="spark-contact-status spark-subtle" id={status}>
+      {last && <MessageTime createdAt={last.createdAt} />}
+      {(unread > 0 || pending > 0) && <span className="spark-row">
+        {unread > 0 && <Tag tone="info">{unread} 条未读</Tag>}
+        {pending > 0 && <Tag tone="warning">{pending} 条待答</Tag>}
+      </span>}
+    </span>
+    <IconChevronRightOutlineRegular size={16} />
+  </Button>
+}
+
 export function Contacts({ client, team, user }: { client: Team; team: TeamState; user: User }) {
   const { snapshot, relay } = team
   const [handle, setHandle] = useState('')
@@ -93,12 +114,8 @@ export function Contacts({ client, team, user }: { client: Team; team: TeamState
         <section className="spark-stack">
           <h2>通讯录 · {snapshot.friends.length}</h2>
           {!snapshot.friends.length && <span className="spark-subtle">暂无好友</span>}
-          {snapshot.friends.map(friend => <Button className="spark-contact" key={friend.friendshipId}
-            aria-label={'与 @' + friend.handle + ' 聊天'} onClick={() => client.open(friend)}>
-            <Identity user={friend} />
-            {friend.unread > 0 && <Tag tone="info">{friend.unread} 条未读</Tag>}
-            <IconChevronRightOutlineRegular size={16} />
-          </Button>)}
+          {snapshot.friends.map(friend => <Contact key={friend.friendshipId} client={client} friend={friend}
+            pending={team.pendingByFriend[friend.friendshipId]?.length ?? 0} />)}
         </section>
       </> : <div className="spark-row"><StateDot state="ongoing" />正在同步通讯录</div>}
     </div>

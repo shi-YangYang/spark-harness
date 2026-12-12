@@ -59,6 +59,13 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal((await post('constructor', {})).status, 404)
     assert.equal((await post('send', { kind: 'reply', text: 'forged' })).status, 400)
     assert.equal((await post('friend', { action: 'request', handle: 'amy' })).status, 401)
+    const question = { peer: 'amy', friendshipId: randomUUID(), id: 1 }
+    assert.equal((await post('pendingQuestion', question, { cookie: '' })).status, 401)
+    assert.equal((await post('pendingQuestion', question, { origin: 'https://external.invalid' })).status, 403)
+    assert.equal((await post('pendingQuestion', question)).status, 401)
+    for (const invalid of [{ ...question, id: 0 }, { ...question, friendshipId: 'old' }, { ...question, text: 'x' }]) {
+      assert.equal((await post('pendingQuestion', invalid)).status, 400)
+    }
     for (const method of ['run', 'settings', 'personal', 'stop', 'interact']) {
       assert.equal((await post(method, {})).status, 404)
     }
@@ -111,6 +118,7 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     const state = await status.json() as StudioState
     assert.equal(state.model, 'local-test')
     assert.equal(state.team.user?.handle, 'sam')
+    assert.equal((await post('pendingQuestion', question)).status, 409)
     assert.doesNotMatch(JSON.stringify(state), /private-test-key|private-local-prompt|private-env-prompt|token|password|workspace/i)
     assert.equal((await post('logout', {})).status, 200)
     assert.equal((await (await post('state', {})).json() as StudioState).team.status, 'signed-out')

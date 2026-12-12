@@ -76,12 +76,19 @@ export class Social {
 
   state(): TeamState {
     const s = this.#account
+    const pendingByFriend: TeamState['pendingByFriend'] = {}
+    if (s) {
+      for (const { id, friendshipId } of s.pending.values()) {
+        (pendingByFriend[friendshipId] ??= []).push(id)
+      }
+    }
     return {
       relay: this.#relay, user: s?.user ?? null, snapshot: s?.snapshot ?? null,
       status: s?.status ?? (this.#expired ? 'expired' : 'signed-out'),
       error: s?.error ?? (this.#expired ? '团队登录已过期，请重新登录' : null),
       auto: s?.snapshot?.friends.filter(f => s.grants.has(f.friendshipId)).map(f => f.friendshipId) ?? [],
-      pending: s ? [...s.pending.keys()] : [], answering: s?.job ? [s.job.request.id] : [],
+      pending: s ? [...s.pending.keys()] : [], pendingByFriend,
+      answering: s?.job ? [s.job.request.id] : [],
       failures: s ? Object.fromEntries(s.failures) : {}
     }
   }
@@ -328,15 +335,25 @@ export class Social {
     }
   }
 
+  #question(s: Account, input: StudioApi['pendingQuestion'][0]) {
+    const message = s.pending.get(input.id)
+    if (!message || message.from !== input.peer || message.friendshipId !== input.friendshipId) {
+      throw new TeamError(404, 'unknown_request', '未找到待答复的助手请求')
+    }
+    return message
+  }
+
+  pendingQuestion(input: StudioApi['pendingQuestion'][0]) {
+    const { id, text, createdAt } = this.#question(this.#active(input), input)
+    return { id, text, createdAt }
+  }
+
   async answer(input: StudioApi['answer'][0]) {
     const s = this.#active(input)
     await this.#refresh(s)
     this.#check(s, input)
     if (s.error) throw new TeamError(503, 'sync', s.error)
-    const message = s.pending.get(input.id)
-    if (!message || message.from !== input.peer || message.friendshipId !== input.friendshipId) {
-      throw new TeamError(404, 'unknown_request', '未找到待答复的助手请求')
-    }
+    const message = this.#question(s, input)
     if (s.job?.request.id === input.id) return ok
     if (s.job) throw new TeamError(409, 'busy', '助手正在答复其他请求')
     this.#start(s, message, false)

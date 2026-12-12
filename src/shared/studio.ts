@@ -21,6 +21,8 @@ export type TeamState = {
   snapshot: Snapshot | null
   auto: string[]
   pending: number[]
+  /** Incoming unanswered IDs, oldest first, keyed by the current friendship. */
+  pendingByFriend: Record<string, number[]>
   answering: number[]
   failures: Record<number, string>
   error: string | null
@@ -87,6 +89,7 @@ export type UsageReport = {
 }
 type Result = { ok: true }
 type Peer = { peer: string; friendshipId: string }
+type Question = Peer & { id: number }
 type Empty = Record<string, never>
 
 /** Same-origin RPC surface. Team tokens, provider credentials and SDK handles never cross it. */
@@ -105,5 +108,6 @@ export type StudioApi = {
   read: [Peer & { through: number }, Result]
   send: [Peer & { text: string; kind: 'ask' | 'text'; clientId: string }, Message]
   auto: [Peer & { enabled: boolean }, Result]
-  answer: [Peer & { id: number }, Result]
+  pendingQuestion: [Question, Pick<Message, 'id' | 'text' | 'createdAt'>]
+  answer: [Question, Result]
 }

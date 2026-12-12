@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { createRelay } from '../src/relay/index.ts'
-import type { Message, PendingMessage } from '../src/shared/team.ts'
+import { TeamClient, type Message, type PendingMessage } from '../src/shared/team.ts'
 import { Social } from '../src/studio/social.ts'
 
 const password = 'fixture-password'
@@ -89,7 +89,56 @@ test('studio social: explicit consent, manual answers, offline catch-up and fres
   await until(() => owner.state().snapshot?.friends.length === 1)
   assert.deepEqual(p.peer.state().auto, [])
   await assert.rejects(send('旧会话'), { code: 'friendship_changed' })
+  assert.throws(() => p.peer.pendingQuestion({ ...toAlice, id: before.id }), { code: 'friendship_changed' })
   assert.notEqual(p.peer.state().snapshot?.friends[0].friendshipId, toAlice.friendshipId)
+})
+
+test('studio social: pending questions are scoped, independent of reads and answered only once', async t => {
+  const calls: number[] = []
+  const gate = Promise.withResolvers<string>()
+  const { peer, send, until, toAlice, toBob } = await pair(t, async request => {
+    calls.push(request.id)
+    return gate.promise
+  })
+  const { relay } = peer.state()
+  const { token } = await new TeamClient(relay).register({ handle: 'carol', displayName: '卡萝', password })
+  const carol = new TeamClient(relay, token)
+  await carol.friend('request', bob.handle)
+  await until(() => peer.state().snapshot?.incoming[0]?.handle === 'carol')
+  await peer.friend({ action: 'accept', handle: 'carol' })
+  const friendshipId = peer.state().snapshot!.friends.find(f => f.handle === 'carol')!.friendshipId
+  const first = await send('最早的提问')
+  const other = await carol.send({ to: bob.handle, friendshipId, text: '另一会话', kind: 'ask', clientId: 'other' })
+  const second = await send('第二条提问')
+  const latest = await send('后续私信', 'text')
+  await until(() => peer.state().snapshot?.friends[0].last?.id === latest.id && peer.state().pending.length === 3)
+  await peer.read({ ...toAlice, through: latest.id })
+
+  const state = peer.state()
+  assert.deepEqual(state.pending, [first.id, other.id, second.id])
+  assert.deepEqual(state.pendingByFriend, { [toAlice.friendshipId]: [first.id, second.id], [friendshipId]: [other.id] })
+  assert.doesNotMatch(JSON.stringify(state), /最早的提问|第二条提问/)
+  const input = { ...toAlice, id: first.id }
+  assert.deepEqual(peer.pendingQuestion(input), { id: first.id, text: first.text, createdAt: first.createdAt })
+  for (const id of [other.id, latest.id]) {
+    assert.throws(() => peer.pendingQuestion({ ...toAlice, id }), { code: 'unknown_request' })
+  }
+  assert.deepEqual(calls, [])
+  try {
+    await Promise.all([peer.answer(input), peer.answer(input)])
+    assert.deepEqual(calls, [first.id])
+    assert.deepEqual(peer.state().answering, [first.id])
+  } finally {
+    gate.resolve('答复')
+  }
+  await until(() => !peer.state().pending.includes(first.id))
+  assert.throws(() => peer.pendingQuestion(input), { code: 'unknown_request' })
+  assert.deepEqual(peer.state().pendingByFriend, { [toAlice.friendshipId]: [second.id], [friendshipId]: [other.id] })
+  await peer.logout()
+  assert.deepEqual(peer.state().pendingByFriend, {})
+  assert.throws(() => peer.pendingQuestion({ ...toAlice, id: second.id }), { code: 'signed_out' })
+  await peer.login({ handle: alice.handle, password })
+  assert.throws(() => peer.pendingQuestion({ ...toBob, id: second.id }), { code: 'unknown_request' })
 })
 
 test('studio social: failed automatic calls are not replayed; revocation and logout abort jobs', async t => {

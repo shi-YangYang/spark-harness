@@ -20,7 +20,7 @@ const peer = z.strictObject({ peer: handleSchema, friendshipId: z.uuid() })
 const history = peer.extend({ before: idSchema.optional() })
 const read = peer.extend({ through: idSchema })
 const auto = peer.extend({ enabled: z.boolean() })
-const answer = peer.extend({ id: idSchema })
+const question = peer.extend({ id: idSchema })
 const send = peer.extend({
   text: messageText, kind: z.enum(['text', 'ask']), clientId: messageInput.shape.clientId,
 })
@@ -59,7 +59,8 @@ export function studioRoutes(social: Social, model: string, personal: Unregulate
     history: input => social.history(history.parse(input)),
     read: input => social.read(read.parse(input)),
     auto: input => social.auto(auto.parse(input)),
-    answer: input => social.answer(answer.parse(input)),
+    pendingQuestion: input => social.pendingQuestion(question.parse(input)),
+    answer: input => social.answer(question.parse(input)),
     send: input => social.send(send.parse(input)),
   }
   return (name: string, input: unknown) => {

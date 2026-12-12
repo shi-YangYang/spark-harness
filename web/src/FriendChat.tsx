@@ -6,6 +6,7 @@ import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend } from '../../src/shared/team.ts'
 import { Identity } from './Contacts.tsx'
 import { History } from './History.tsx'
+import { PendingQuestions } from './PendingQuestions.tsx'
 import { api, useAction, type Team, type Draft } from './team.ts'
 
 type Props = { client: Team; friend: Friend }
@@ -95,16 +96,24 @@ function MessageDraft({ client, friend }: Props) {
 
 export function FriendChat({ client, friend, team, model }: Props & { team: TeamState; model: string }) {
   const enabled = team.auto.includes(friend.friendshipId)
+  const pending = team.pendingByFriend[friend.friendshipId] ?? []
+  const [showPending, setShowPending] = useState(false)
   return <div className="spark-chat">
     <header className="spark-row">
       <Button size="sm" aria-label="返回好友列表" title="返回好友列表" onClick={() => client.open()}>
         <IconChevronLeftOutlineRegular size={16} />
       </Button>
       <Identity user={friend} />
-      {enabled && <Tag tone="info">自动答复</Tag>}
+      {(enabled || pending.length > 0) && <span className="spark-row spark-chat-status">
+        {enabled && <Tag tone="info">自动答复</Tag>}
+        {pending.length > 0 && <Button size="sm" variant="outline" className="spark-pending" aria-haspopup="dialog"
+          onClick={() => setShowPending(true)}>{pending.length} 条待答</Button>}
+      </span>}
       <ChatSettings client={client} friend={friend} enabled={enabled} model={model} />
     </header>
-    <History client={client} team={team} friend={friend} />
+    <History client={client} team={team} friend={friend} obscured={showPending} />
     <MessageDraft client={client} friend={friend} />
+    {showPending && <PendingQuestions client={client} team={team} friend={friend} model={model}
+      ids={pending} onClose={() => setShowPending(false)} />}
   </div>
 }

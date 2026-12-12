@@ -20,7 +20,7 @@ function awayFromTail(node: HTMLElement) {
 
 type Props = { client: Team; team: TeamState; friend: Friend }
 
-function Answer({ client, team, friend, id }: Props & { id: number }) {
+export function Answer({ client, team, friend, id }: Props & { id: number }) {
   const { busy, run } = useAction(client)
   if (team.answering.includes(id)) return <small className="spark-row"><StateDot state="ongoing" />助手正在答复</small>
   if (!team.pending.includes(id)) return null
@@ -37,6 +37,10 @@ function Answer({ client, team, friend, id }: Props & { id: number }) {
 
 const date = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
+export function MessageTime({ createdAt }: { createdAt: number }) {
+  return <time dateTime={new Date(createdAt).toISOString()}>{date.format(createdAt)}</time>
+}
+
 function Entry({ message, quote, ...props }: Props & { message: Message; quote?: Message }) {
   const { kind, text, createdAt, from } = message
   const own = from !== props.friend.handle
@@ -44,7 +48,7 @@ function Entry({ message, quote, ...props }: Props & { message: Message; quote?:
     <small className="spark-row spark-subtle">
       {kind === 'ask' && <Tag tone="info">{own ? '问对方助手' : '问我的助手'}</Tag>}
       {kind === 'reply' && <Tag>{own ? '我的助手' : '对方助手'}</Tag>}
-      <time dateTime={new Date(createdAt).toISOString()}>{date.format(createdAt)}</time>
+      <MessageTime createdAt={createdAt} />
     </small>
     {quote && <QuotePreview text={quote.text} />}
     {/* Team content is plain text: no local file links, tools or embedded remote images. */}
@@ -53,8 +57,8 @@ function Entry({ message, quote, ...props }: Props & { message: Message; quote?:
   </article>
 }
 
-export function History(props: Props) {
-  const { client, friend, team } = props
+export function History(props: Props & { obscured: boolean }) {
+  const { client, friend, team, obscured } = props
   const { issue } = client.useView()
   const { handle: peer, friendshipId, unread } = friend
   const newest = friend.last?.id
@@ -115,7 +119,7 @@ export function History(props: Props) {
   // Only acknowledge a visible, up-to-date tail. Scrolling through older pages
   // or receiving updates in a background tab must not clear the unread count.
   useEffect(() => {
-    if (away || !unread || missing || !through) return
+    if (obscured || away || !unread || missing || !through) return
     const read = () => {
       // A prepend can move the viewport before React commits the new scroll state.
       const node = scroller.current
@@ -125,7 +129,7 @@ export function History(props: Props) {
     read()
     document.addEventListener('visibilitychange', read)
     return () => document.removeEventListener('visibilitychange', read)
-  }, [away, unread, missing, through, peer, friendshipId, client])
+  }, [obscured, away, unread, missing, through, peer, friendshipId, client])
 
   return <>
     <div className="spark-log" role="log" aria-label="对话内容" ref={scroller}

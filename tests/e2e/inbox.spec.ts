@@ -36,6 +36,8 @@ async function inbox(page: Page) {
     const friendshipId = (await current())!.friendshipId
     return {
       unread: async () => (await current())?.unread,
+      remove: () => remote.friend('remove', 'alpha'),
+      request: () => remote.friend('request', 'alpha'),
       receive: (text: string, kind: 'text' | 'ask' = 'text') => remote.send({
         to: 'alpha', friendshipId, text, kind, clientId: randomUUID(),
       }),
@@ -90,4 +92,70 @@ test('narrow chat counts only incoming rows and goes to the first older unread b
   await expect.poll(beta.unread).toBe(0)
   expect(pair.calls).toHaveLength(0)
   expect(pair.errors).toEqual([])
+})
+
+test('pending questions stay accessible past a page and reads, and do not cross friendships', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { beta, coco, state } = await inbox(alice)
+  const first = await beta.receive('请帮我确认会议日期。', 'ask')
+  const other = await coco.receive('帮我查一下活动地点。', 'ask')
+  const second = await beta.receive('还有什么材料要带？', 'ask')
+  for (let i = 1; i <= 54; i++) await beta.receive('后续讨论 ' + i)
+  const latest = await beta.receive('那就周五见，地点不变。')
+  const contact = button(alice, '与 @beta 聊天')
+  await expect(contact).toContainText(latest.text)
+  await expect(contact).toContainText('2 条待答')
+  await expect(button(alice, '与 @coco 聊天')).toContainText('1 条待答')
+  await expect(contact).not.toContainText(other.text)
+  await capture(alice, 'inbox')
+  await contact.click()
+  await button(alice, '全部标为已读').click()
+  await expect.poll(beta.unread).toBe(0)
+  await expect(alice.getByRole('log')).not.toContainText(first.text)
+  const draft = alice.getByLabel('消息', { exact: true })
+  await draft.fill('先保留这份草稿')
+  await button(alice, '2 条待答').click()
+  const dialog = alice.getByRole('dialog', { name: '待答提问' })
+  await expect(dialog).toContainText(first.text)
+  await expect(dialog).not.toContainText(other.text)
+  await capture(alice, 'pending')
+  const action = (name: string) => dialog.getByRole('button', { name, exact: true })
+  await action('下一条').click()
+  await expect(dialog).toContainText(second.text)
+  await action('上一条').click()
+  await expect(dialog).toContainText(first.text)
+  expect(calls).toHaveLength(0)
+  const release = pair.holdReply()
+  try {
+    await action('让助手答复').click()
+    await expect(dialog).toContainText('助手正在答复')
+    await expect.poll(async () => (await state()).answering).toEqual([first.id])
+  } finally { release() }
+  await expect(dialog).toContainText(second.text, { timeout: 40000 })
+  await expect.poll(async () => (await beta.history()).messages.at(-1)?.replyTo).toBe(first.id)
+  expect(calls).toHaveLength(1)
+  expect(calls[0].tools ?? []).toHaveLength(0)
+  const input = JSON.stringify(calls[0].messages)
+  expect(input).toContain(first.text)
+  for (const text of [other.text, second.text, latest.text, '先保留这份草稿', 'SPARK_TEST_PERSONAL']) {
+    expect(input).not.toContain(text)
+  }
+  expect((await state()).pending.sort((a, b) => a - b)).toEqual([other.id, second.id])
+  await action('关闭').click()
+  await expect(draft).toHaveValue('先保留这份草稿')
+  await button(alice, '1 条待答').click()
+  await expect(dialog).toContainText(second.text)
+  await beta.remove()
+  await expect(dialog).toHaveCount(0)
+  await expect(contact).toHaveCount(0)
+  await beta.request()
+  await button(alice, '同意').click()
+  await expect(contact).toBeVisible()
+  await expect(contact).not.toContainText('待答')
+  await contact.click()
+  await expect(draft).toHaveValue('')
+  expect((await state()).pending).toEqual([other.id])
+  expect(await coco.unread()).toBe(1)
+  expect(calls).toHaveLength(1)
+  expect(errors).toEqual([])
 })
