@@ -2,18 +2,9 @@ import { mkdirSync, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
+import { normalizeModelEndpoint } from '../shared/model-endpoint.ts'
 import type { Preferences } from '../shared/studio.ts'
 import { TeamError } from '../shared/team.ts'
-
-function normalizeEndpoint(value: string) {
-  const url = URL.parse(value)
-  if (!url || url.username || url.password || url.hash || url.search ||
-      !(url.protocol === 'https:' || (url.protocol === 'http:' &&
-        ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)))) {
-    throw new TeamError(400, 'invalid_model_url', '远程模型请使用 HTTPS，地址不能包含凭据、查询参数或片段')
-  }
-  return url.href.replace(/\/+$/, '')
-}
 
 const preferences = z.strictObject({
   baseUrl: z.string().trim().min(1).max(2048),
@@ -38,7 +29,7 @@ function checked(value: unknown) {
   if (!parsed.success || parsed.data.contextWindow <= parsed.data.maxTokens) {
     throw new TeamError(400, 'invalid_settings', '请检查模型设置，输出上限必须小于上下文长度')
   }
-  return { ...parsed.data, baseUrl: normalizeEndpoint(parsed.data.baseUrl) }
+  return { ...parsed.data, baseUrl: normalizeModelEndpoint(parsed.data.baseUrl) }
 }
 
 /** The model key is never written to preferences; it belongs to one endpoint and one process. */
@@ -51,7 +42,7 @@ export class Settings {
     this.#db = db
     db.exec('CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL) STRICT')
     const row = db.prepare('SELECT value FROM settings WHERE id=1').get()
-    const baseUrl = normalizeEndpoint(env.SPARK_BASE_URL || 'http://127.0.0.1:11434/v1')
+    const baseUrl = normalizeModelEndpoint(env.SPARK_BASE_URL || 'http://127.0.0.1:11434/v1')
     const workspace = env.SPARK_WORKSPACE || join(home, 'workspace')
     if (!env.SPARK_WORKSPACE && !row) mkdirSync(workspace, { recursive: true, mode: 0o700 })
     this.#preferences = checked(row ? JSON.parse(String(row.value)) : {

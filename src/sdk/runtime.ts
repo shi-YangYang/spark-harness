@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { DeepSeekHarness as SparkHarness, type DeepSeekHarnessOptions } from '@deepseek-ai/dsh-sdk-client'
 import type { ApprovalRequestParams, ApprovalRequestResult } from './protocol.ts'
 import { formatPersona } from '../plugins/vendor/personal/format.ts'
+import { normalizeModelEndpoint } from '../shared/model-endpoint.ts'
 import type { Preferences } from '../shared/studio.ts'
 import { modelGateway } from './gateway.ts'
 
@@ -72,6 +73,7 @@ function childEnv(token: string, home: string, peer: boolean) {
 export async function openRuntime(launch: Launch) {
   const peer = launch.peer === true
   const settings = launch.preferences
+  const baseUrl = normalizeModelEndpoint(settings.baseUrl)
   const temp = mkdtempSync(join(tmpdir(), 'spark-run-'))
   const home = peer ? join(temp, 'profile') : launch.home
   const workspace = peer ? join(temp, 'workspace') : settings.workspace
@@ -87,7 +89,7 @@ export async function openRuntime(launch: Launch) {
   try {
     mkdirSync(home, { recursive: true, mode: 0o700 })
     if (peer) mkdirSync(workspace, { mode: 0o700 })
-    gateway = await modelGateway(settings.baseUrl, launch.key ?? '', peer)
+    gateway = await modelGateway(baseUrl, launch.key ?? '', peer)
     const config = profilePatch({ ...settings, workspace }, gateway.url, peer)
     writeFileSync(patch, JSON.stringify(config), { mode: 0o600 })
     const harness = new SparkHarness({

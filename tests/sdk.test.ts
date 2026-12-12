@@ -1,10 +1,11 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
+import { openSparkHarness } from '../src/sdk/index.ts'
 import { openRuntime } from '../src/sdk/runtime.ts'
 import { UsageLedger } from '../src/plugins/usage.ts'
 import { totalTokens } from '../src/plugins/vendor/token/shared/model.ts'
@@ -33,6 +34,20 @@ async function environment(t: TestContext) {
     },
   }
 }
+
+test('public SDK: reject insecure model URLs before creating a profile', async t => {
+  const { launch } = await environment(t)
+  for (const baseUrl of [
+    'http://models.example/v1', 'https://user:pass@models.example/v1',
+    'https://models.example/v1?key=test', 'https://models.example/v1#fragment',
+    'https://models.example/v1?', 'https://models.example/v1#',
+  ]) {
+    const preferences = { ...launch.preferences, baseUrl }
+    await assert.rejects(openSparkHarness({ ...launch, preferences }).then(runtime => runtime.close()),
+      { code: 'invalid_model_url' })
+  }
+  assert.equal(existsSync(launch.home), false)
+})
 
 test('native SDK: initialization, commands, session tree, model turn, usage and persisted resume', { timeout: 150000 }, async t => {
   const { model, ledger, launch } = await environment(t)
