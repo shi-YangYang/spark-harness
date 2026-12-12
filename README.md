@@ -26,10 +26,14 @@ npm start
 Open the **local sign-in link** printed in the terminal. It grants access to your local workbench
 (port 4310 by default), not a vendor account. Keep it private. This also starts a local relay on port 4311.
 
-The workbench runs the [upstream Web UI](https://github.com/deepseek-ai/deepseek-harness) directly.
-Personal sessions need no team account. By default it expects `qwen3:8b` at `http://127.0.0.1:11434/v1`.
-No model is downloaded. For tools, choose a model with function calling. To add a personal provider, use
-Settings → Models → Add model provider. The Token usage sidebar plug-in tracks native personal sessions.
+The [original Web UI](https://github.com/deepseek-ai/deepseek-harness) runs without a team account.
+Start `qwen3:8b` at `http://127.0.0.1:11434/v1` or add a provider under Settings → Models. No models are
+downloaded automatically. Tools require function calling. Automatic titles may incur an extra model request.
+
+**Settings → Unregulated** sets the working style for new personal chats. Your model provider receives these
+instructions, not your friends or the team relay. No extra service is needed. Tool approvals remain in effect.
+**Token usage** (Token 用量) separates personal chats and friend replies. View counts and cost estimates by
+date, model or session, and export requests in the selected range as CSV without message content.
 
 To try two users on one computer, run this in a second terminal and open its link in a separate browser profile:
 
@@ -42,8 +46,7 @@ Send a private message (私信) or ask the friend's assistant (问助手). To sh
 发给好友助手 underneath it, pick the recipient, review the draft and send. Recipients can answer via their assistant
 once or opt into automatic replies per friendship in 聊天设置. Only new questions qualify, not text or replies.
 Automatic replies run one at a time, at most six per minute per workbench. Closing a tab does not stop them.
-Stopping the process leaves messages on the relay. Signing out revokes local automatic reply permissions.
-Removing a friend closes that conversation.
+The relay retains offline messages. Sign out to revoke auto-replies or remove a friend to close the conversation.
 
 ## Team deployment
 
@@ -72,20 +75,18 @@ Use one trusted operating-system account per workbench; team logout is not a loc
 
 ## Configuration
 
-- `SPARK_HOME` defaults to `~/.spark-harness`. It holds native sessions and preferences in `native/`, team login
-  and grants in `studio.sqlite` and local relay data in `relay.sqlite`. Stop the processes before backing it up.
-  Personal sessions from the old custom UI are not automatically imported.
+- `SPARK_HOME` defaults to `~/.spark-harness`. Back up `native/` (sessions), `studio.sqlite` (local settings, team
+  sign-in, grants and usage) and `relay.sqlite` (local relay) while stopped. The old custom UI is not auto-imported.
 - `SPARK_WORKSPACE` seeds the first workspace. Use an existing absolute directory; the default is `workspace/` under the data directory.
 - `SPARK_BASE_URL`, `SPARK_MODEL` and optionally `SPARK_API_KEY` configure the default model and friend responder
   via OpenAI-compatible Chat Completions. Restart after changes. Other personal providers are not shared with the responder.
 - Native settings may store personal model credentials. Use trusted HTTPS endpoints for remote relays, models and model discovery.
-- `SPARK_PERSONA` adds instructions to personal sessions only. [Plug-in details and limits](docs/credits.md).
+- `SPARK_PERSONA` sets the initial personal prompt. Reset to restore it or the built-in default. [Components](docs/credits.md).
 
 ## API
 
-The package root re-exports the native client and types, including `SparkHarness` and `HarnessClient`.
-Use `spark-harness/protocol` for wire types and `spark-harness/team` for the relay client.
-[SDK and team examples](docs/api.md).
+The package re-exports the native client and types, including `SparkHarness` and `HarnessClient`. See
+[SDK and team examples](docs/api.md) for `spark-harness/protocol` and `spark-harness/team`.
 
 ## Contributing
 
