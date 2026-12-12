@@ -1,4 +1,7 @@
 import type { Page } from '@playwright/test'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { test, expect } from './team-fixture.ts'
 
@@ -111,6 +114,35 @@ test('native activity label uses the product name without changing quoted text',
   } finally { release() }
   await expect(alice.getByText('请帮我确认会议日期。', { exact: true }).first()).toBeVisible()
   expect(errors).toEqual([])
+})
+
+test('native model discovery rejects remote HTTP and lists models on loopback', async ({ pair }) => {
+  const { alice, errors } = pair
+  const requests: string[] = []
+  const service = createServer((req, res) => {
+    requests.push(req.method + ' ' + req.url)
+    res.writeHead(req.headers.authorization === 'Bearer local-fixture' ? 200 : 401, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ object: 'list', data: [{ id: 'spark-loopback-model', object: 'model' }] }))
+  }).listen(0, '127.0.0.1')
+  await once(service, 'listening')
+  try {
+    await navigate(alice, '设置')
+    await alice.getByText('模型', { exact: true }).first().click()
+    await alice.getByText('添加模型提供商', { exact: true }).first().click()
+    await alice.getByRole('tab', { name: '自定义模型 API' }).click()
+    const form = alice.getByRole('tabpanel', { name: '自定义模型 API' })
+    const endpoint = form.getByRole('textbox', { name: 'API 地址' })
+    const getModels = form.getByRole('button', { name: '获取可用模型' })
+    await endpoint.fill('http://models.invalid/v1')
+    await getModels.click()
+    await expect(form).toContainText('远程模型请使用 HTTPS')
+    await endpoint.fill('http://127.0.0.1:' + (service.address() as AddressInfo).port + '/v1')
+    await form.getByLabel('API 密钥', { exact: true }).fill('local-fixture')
+    await getModels.click()
+    await expect(alice.getByText('spark-loopback-model', { exact: true }).first()).toBeVisible()
+    expect(requests).toEqual(['GET /v1/models'])
+    expect(errors).toEqual([])
+  } finally { await service[Symbol.asyncDispose]() }
 })
 
 test('original workspace: native question, settings, session tools and local Token dashboard', async ({ pair }) => {
