@@ -1,96 +1,126 @@
-import { useEffect, useId, useState } from 'react'
-import { Button, Modal, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { personalPromptLimit, type StudioApi, type UnregulatedState } from '../../src/shared/studio.ts'
-import { api, describe } from './team.ts'
+import { useState, useSyncExternalStore } from 'react'
+import {
+  Button, IconAgentPresetOutlineRegular, IconDatabaseOutlineRegular, IconGaugeOutlineRegular,
+  IconGlobeOutlineRegular, IconRefreshOutlineRegular, IconShieldOutlineRegular, IconUserOutlineRegular,
+  IconWindowOutlineRegular, Modal, StateDot, Tag,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { RuntimeReport } from '../../src/shared/studio.ts'
+import { api } from './team.ts'
 
-type Draft = StudioApi['saveUnregulated'][0]
+const limit = 8
+const timestamp = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hour12: false }).format
+const storage = { readable: '可读取', error: '读取失败' }
+const relay = { healthy: '正常', unavailable: '无法连接', invalid: '响应异常', timeout: '连接超时' }
+const account = { online: '在线', offline: '离线', expired: '登录已过期', 'signed-out': '未登录' }
+type Entry = Pick<RuntimeReport, 'time' | 'storage' | 'relay'> | { time: number; failed: true }
+type View = {
+  phase: 'idle' | 'checking' | 'ready' | 'failed'
+  report?: RuntimeReport
+  log: Entry[]
+}
 
-export function Unregulated() {
-  const promptId = useId()
-  const [current, setCurrent] = useState<UnregulatedState>()
-  const [draft, setDraft] = useState<Draft>()
-  const [retry, setRetry] = useState(0)
-  const [issue, setIssue] = useState('')
-  const [notice, setNotice] = useState('')
-  const [busy, setBusy] = useState(false)
+/** Keep checks across settings visits in this Client only, not in storage or the team event stream. */
+export function createInspection() {
+  const listeners = new Set<() => void>()
+  let view: View = { phase: 'idle', log: [] }
+  function subscribe(listener: () => void) {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  }
+  function publish(next: View) {
+    view = next
+    for (const listener of listeners) listener()
+  }
+  function append(entry: Entry) {
+    return [entry, ...view.log].slice(0, limit)
+  }
+  return {
+    useView() { return useSyncExternalStore(subscribe, () => view) },
+    async check() {
+      if (view.phase === 'checking') return
+      publish({ phase: 'checking', log: view.log })
+      try {
+        const report = await api('inspectRuntime', {}, AbortSignal.timeout(10_000))
+        const { time, storage, relay } = report
+        publish({ phase: 'ready', report, log: append({ time, storage, relay }) })
+      } catch {
+        publish({ phase: 'failed', log: append({ time: Date.now(), failed: true }) })
+      }
+    },
+    clear() { publish({ ...view, log: [] }) },
+  }
+}
+
+function Details({ report }: { report?: RuntimeReport }) {
+  return <dl className="spark-inspection-details">
+    <div><dt><IconWindowOutlineRegular />运行环境</dt>
+      <dd>{report ? <>Web {report.webVersion} · Node.js {report.nodeVersion}</> : '—'}</dd></div>
+    <div><dt><IconDatabaseOutlineRegular />本机存储</dt>
+      <dd>{report ? <Tag tone={report.storage === 'readable' ? 'success' : 'danger'}>{storage[report.storage]}</Tag> : '—'}</dd></div>
+    <div><dt><IconGlobeOutlineRegular />团队中转</dt>
+      <dd>{report ? <Tag tone={report.relay === 'healthy' ? 'success' : 'danger'}>{relay[report.relay]}</Tag> : '—'}</dd></div>
+    <div><dt><IconUserOutlineRegular />团队账号</dt><dd>{report ? account[report.team] : '—'}</dd></div>
+    <div><dt><IconAgentPresetOutlineRegular />代答模型</dt>
+      <dd>{!report ? '—' : report.model === 'configured' ? '已配置 · 未调用' : '未配置'}</dd></div>
+  </dl>
+}
+
+function Log({ entries }: { entries: Entry[] }) {
+  if (!entries.length) return <div className="spark-subtle spark-inspection-empty">暂无检查记录</div>
+  return <ol className="spark-inspection-log" aria-label="检查日志">
+    {entries.map((item, index) => <li key={index}>
+      <time dateTime={new Date(item.time).toISOString()}>{timestamp(item.time)}</time>
+      {'failed' in item ? <span>本机检查失败</span>
+        : <span>存储{storage[item.storage]} · 中转{relay[item.relay]}</span>}
+    </li>)}
+  </ol>
+}
+
+export function Unregulated({ inspection }: { inspection: ReturnType<typeof createInspection> }) {
   const [confirm, setConfirm] = useState(false)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    api('unregulated', {}, controller.signal).then(value => {
-      if (!controller.signal.aborted) setCurrent(value)
-    }).catch(error => {
-      if (!controller.signal.aborted) setIssue(describe(error))
-    })
-    return () => controller.abort()
-  }, [retry])
-
-  if (!current) return issue ? <div role="alert" className="spark-row">
-    {issue}
-    <Button onClick={() => { setIssue(''); setRetry(retry + 1) }}>重试</Button>
-  </div> : <span role="status">正在读取个人模式…</span>
-
-  const { enabled, prompt } = draft ?? current
-  const dirty = enabled !== current.enabled || prompt !== current.prompt
-  const invalid = enabled && !prompt.trim() ? '请输入个人提示词。'
-    : prompt.length > personalPromptLimit ? '提示词不能超过 32,768 个字符。' : ''
-
-  function edit(next: Draft) {
-    setIssue('')
-    setNotice('')
-    setDraft(next)
-  }
-
-  async function submit(reset: boolean) {
-    if (busy) return
-    setConfirm(false)
-    setIssue('')
-    setNotice('')
-    setBusy(true)
-    try {
-      const value = reset ? await api('resetUnregulated', {}) : await api('saveUnregulated', { enabled, prompt })
-      setCurrent(value)
-      setDraft(undefined)
-      setNotice(reset ? '已恢复默认' : '已保存')
-    } catch (error) {
-      setIssue(describe(error))
-    } finally {
-      setBusy(false)
-    }
-  }
-
+  const { phase, report, log } = inspection.useView()
+  const busy = phase === 'checking'
   return <div className="spark-unregulated spark-stack">
-    <h2>Unregulated</h2>
-    <section className="spark-stack">
-      <div className="spark-row">
-        <span>个人模式</span>
-        <Tag tone={current.enabled ? 'success' : 'neutral'}>{current.enabled ? '已启用' : '已关闭'}</Tag>
-        <span className="spark-grow" />
-        <Switch label="启用个人模式" checked={enabled} disabled={busy} onChange={enabled => edit({ enabled, prompt })} />
+    <div className="spark-row">
+      <h2 className="spark-grow">Unregulated</h2>
+      <Button variant="primary" disabled={busy} onClick={() => void inspection.check()}
+        icon={busy ? <StateDot state="ongoing" /> : phase === 'idle' ? <IconGaugeOutlineRegular /> : <IconRefreshOutlineRegular />}>
+        {busy ? '检查中…' : phase === 'idle' ? '一键检查' : '重新检查'}
+      </Button>
+    </div>
+    <section className="spark-row spark-inspection-context">
+      <IconShieldOutlineRegular size={22} />
+      <div>
+        <div className="spark-row">桌面破甲<Tag tone="warning">不适用</Tag></div>
+        <span className="spark-subtle">当前是 Web 工作台，未应用桌面补丁。</span>
       </div>
-      <span className="spark-subtle">启用后，个人提示词会随个人会话发送给所选模型。不影响工具审批和好友代答。</span>
     </section>
     <div className="spark-stack">
       <div className="spark-row">
-        <label className="spark-grow" htmlFor={promptId}>个人提示词</label>
-        {current.source === 'environment' && !dirty && <span className="spark-subtle">来自 SPARK_PERSONA</span>}
+        <h3 className="spark-grow">运行状态</h3>
+        {phase === 'failed' ? <span role="alert">无法完成检查，请重试。</span>
+          : <span role="status" className="spark-subtle">
+            {busy ? '正在检查本机与中转…' : report ? '检查于 ' + timestamp(report.time) : '尚未检查'}
+          </span>}
       </div>
-      <textarea id={promptId} rows={7} value={prompt} disabled={busy} spellCheck={false}
-        placeholder="例如：先给出最小可行方案，必要时再补充其他选择。"
-        onChange={event => edit({ enabled, prompt: event.currentTarget.value })} />
-      <span className="spark-subtle">{'可用变量：{{cwd}} 工作目录、{{provider}} 提供商、{{model}} 模型。'}</span>
-      {(invalid || issue) && <span role="alert">{invalid || issue}</span>}
-      <div className="spark-row spark-personal-actions">
-        <Button disabled={busy} onClick={() => setConfirm(true)}>恢复默认</Button>
-        <span className="spark-subtle" role="status">{busy ? '正在保存…' : notice || (dirty ? '未保存' : '')}</span>
-        <Button variant="primary" disabled={!dirty || busy || !!invalid} onClick={() => void submit(false)}>保存</Button>
-      </div>
+      <Details report={report} />
     </div>
-    <Modal open={confirm} title="恢复默认偏好？" closeLabel="关闭" onClose={() => setConfirm(false)}
-      description="将清除本机修改。若已设置 SPARK_PERSONA，将重新启用其中的提示词；否则将关闭个人模式。"
+    <div className="spark-stack">
+      <div className="spark-row">
+        <h3>检查日志</h3>
+        <span className="spark-subtle spark-grow">本页最近 {limit} 次</span>
+        <Button size="sm" disabled={busy || !log.length} onClick={() => setConfirm(true)}>清空日志</Button>
+      </div>
+      <Log entries={log} />
+    </div>
+    <Modal open={confirm} title="清空检查日志？" closeLabel="关闭" tone="warning" className="spark-modal"
+      description="仅清除本页的检查记录，不影响消息和个人偏好。" onClose={() => setConfirm(false)}
       footer={<>
-        <Button onClick={() => setConfirm(false)}>取消</Button>
-        <Button variant="primary" onClick={() => void submit(true)}>确认恢复</Button>
+        <Button data-modal-autofocus="" onClick={() => setConfirm(false)}>取消</Button>
+        <Button variant="primary" className="spark-danger" onClick={() => {
+          inspection.clear()
+          setConfirm(false)
+        }}>确认清空</Button>
       </>} />
   </div>
 }

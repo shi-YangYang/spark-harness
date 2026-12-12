@@ -3,6 +3,7 @@ import {
   TeamError, displayNameSchema, friendAction, handleSchema, idSchema, messageInput, messageText, passwordSchema,
 } from '../shared/team.ts'
 import { personalPromptLimit, type StudioApi, type UsageQuery, type UsageReport } from '../shared/studio.ts'
+import type { createRuntimeInspector } from './inspection.ts'
 import type { Social } from './social.ts'
 import type { Unregulated } from './unregulated.ts'
 
@@ -28,11 +29,15 @@ type Methods = {
 }
 /** Only explicitly enumerated methods are reachable; there is no generic SDK dispatch surface. */
 export function studioRoutes(social: Social, model: string, personal: Unregulated,
-  usage: (query: UsageQuery) => UsageReport | Promise<UsageReport>) {
+  inspect: ReturnType<typeof createRuntimeInspector>, usage: (query: UsageQuery) => UsageReport | Promise<UsageReport>) {
   const methods: Methods = {
     state(input) {
       empty.parse(input)
       return { model, team: social.state() }
+    },
+    inspectRuntime(input) {
+      empty.parse(input)
+      return inspect()
     },
     usage: input => usage(usageQuery.parse(input)),
     unregulated(input) {

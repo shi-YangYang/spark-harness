@@ -12,6 +12,7 @@ import { openDatabase } from '../shared/database.ts'
 import { normalizeModelEndpoint } from '../shared/model-endpoint.ts'
 import type { Preferences } from '../shared/studio.ts'
 import { StudioHttp } from './http.ts'
+import { createRuntimeInspector } from './inspection.ts'
 import { localSpeech } from './local-speech.ts'
 import { peerResponder } from './responder.ts'
 import { studioRoutes } from './routes.ts'
@@ -121,7 +122,8 @@ export async function apply(ctx: Context, config: HostOptions) {
     text: personalTemplate(),
   })
   const sessionUsage = createSessionUsage(ctx.get('sessionPersistence') as UsageStore, ctx.sessions)
-  const handler = http.handler(studioRoutes(social, config.peer.model, personal, ({ channel, days }) =>
+  const inspect = createRuntimeInspector(db, social, config.peer.model)
+  const handler = http.handler(studioRoutes(social, config.peer.model, personal, inspect, ({ channel, days }) =>
     channel === 'peer' ? ledger.report(days, channel) : sessionUsage(days)))
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))
   // The native Web app publishes entries only after the loader settles. Collect after all contributors.

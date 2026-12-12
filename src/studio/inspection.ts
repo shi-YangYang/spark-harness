@@ -1,0 +1,62 @@
+import { createRequire } from 'node:module'
+import type { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
+import type { RuntimeReport } from '../shared/studio.ts'
+import type { Social } from './social.ts'
+
+const require = createRequire(import.meta.url)
+const health = z.strictObject({ ok: z.literal(true) })
+
+function inspectStorage(db: DatabaseSync): RuntimeReport['storage'] {
+  try {
+    // Exercise the actual studio database without selecting any personal data.
+    db.prepare('SELECT count(*) FROM main.sqlite_schema').get()
+    return 'readable'
+  } catch {
+    return 'error'
+  }
+}
+
+async function inspectRelay(base: string): Promise<RuntimeReport['relay']> {
+  const signal = AbortSignal.timeout(2500)
+  try {
+    // Social already validated and normalized the configured base, including any reverse-proxy prefix.
+    const response = await fetch(base + '/healthz', {
+      headers: { Accept: 'application/json' }, credentials: 'omit', redirect: 'error', signal,
+    })
+    const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+    if (response.status !== 200 || type !== 'application/json' || !response.body) {
+      await response.body?.cancel()
+      return 'invalid'
+    }
+    const chunks: Uint8Array[] = []
+    let bytes = 0
+    for await (const chunk of response.body) {
+      bytes += chunk.length
+      if (bytes > 1024) return 'invalid'
+      chunks.push(chunk)
+    }
+    const data: unknown = JSON.parse(Buffer.concat(chunks).toString())
+    return health.safeParse(data).success ? 'healthy' : 'invalid'
+  } catch (error) {
+    if (signal.aborted) return 'timeout'
+    return error instanceof SyntaxError ? 'invalid' : 'unavailable'
+  }
+}
+
+/** Multiple owner tabs share one in-flight check, never a cached result or a team credential. */
+export function createRuntimeInspector(db: DatabaseSync, social: Social, model: string) {
+  let pending: Promise<RuntimeReport> | undefined
+  async function inspect(): Promise<RuntimeReport> {
+    const { relay, status } = social.state()
+    const storage = inspectStorage(db)
+    const health = await inspectRelay(relay)
+    return {
+      time: Date.now(),
+      webVersion: require('@deepseek-ai/dsh-web-app/package.json').version,
+      nodeVersion: process.versions.node,
+      storage, relay: health, team: status, model: model ? 'configured' : 'missing',
+    }
+  }
+  return () => pending ??= inspect().finally(() => { pending = undefined })
+}

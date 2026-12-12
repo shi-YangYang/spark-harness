@@ -31,6 +31,16 @@ export type StudioState = {
   team: TeamState
 }
 
+export type RuntimeReport = {
+  time: number
+  webVersion: string
+  nodeVersion: string
+  storage: 'readable' | 'error'
+  relay: 'healthy' | 'unavailable' | 'invalid' | 'timeout'
+  team: TeamState['status']
+  model: 'configured' | 'missing'
+}
+
 export const personalPromptLimit = 32768
 export type UnregulatedState = {
   enabled: boolean
@@ -82,6 +92,7 @@ type Empty = Record<string, never>
 /** Same-origin RPC surface. Team tokens, provider credentials and SDK handles never cross it. */
 export type StudioApi = {
   state: [Empty, StudioState]
+  inspectRuntime: [Empty, RuntimeReport]
   usage: [UsageQuery, UsageReport]
   unregulated: [Empty, UnregulatedState]
   saveUnregulated: [Pick<UnregulatedState, 'enabled' | 'prompt'>, UnregulatedState]

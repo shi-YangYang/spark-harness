@@ -48,7 +48,7 @@ async function capture(page: Page, name: string) {
 
 async function openPreferences(page: Page) {
   await navigate(page, '设置')
-  await button(page, 'Unregulated').click()
+  await button(page, '个人偏好').click()
   await expect(field(page, '个人提示词')).toBeVisible()
 }
 
@@ -79,7 +79,7 @@ async function openUsage(page: Page, channel: 'personal' | 'peer') {
   return region
 }
 
-test('Unregulated uses the configured model server, can be disabled and resets to the environment', async ({ pair }) => {
+test('personal preferences use the configured model server, can be disabled and reset to the environment', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const style = '先给出结论，再用简短的清单列出需要我确认的事项。'
   const template = style + '\n涉及模型能力时，请注明当前模型：{{model}}。'
@@ -90,7 +90,7 @@ test('Unregulated uses the configured model server, can be disabled and resets t
   await expect(prompt).toHaveValue('SPARK_TEST_PERSONAL')
   await prompt.fill(template)
   await savePreferences(alice)
-  await capture(alice, 'unregulated')
+  await capture(alice, 'preferences')
   await alice.keyboard.press('Escape')
   await button(alice, '新建会话').last().click()
   await personal(alice, '帮我准备一个问题。')
@@ -170,7 +170,7 @@ test('two devices: official shell, friendship, private messages, manual and auto
   await field(bob, '启用个人模式').click()
   await field(bob, '个人提示词').fill(privateStyle)
   await savePreferences(bob)
-  await capture(bob, 'unregulated-mobile')
+  await capture(bob, 'preferences-mobile')
   await bob.keyboard.press('Escape')
   await expect(button(bob, '收起侧边栏')).toBeVisible()
   await Promise.all([register(alice, 'alice', '小栀'), register(bob, 'bob', '林屿')])
