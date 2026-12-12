@@ -61,13 +61,14 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 .spark-log {
   flex: 1;
   overflow-anchor: none;
+  padding: 12px 4px;
+}
+.spark-log-content {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 20px;
-  padding: 12px 4px;
 }
-.spark-log > * { flex-shrink: 0; }
 .spark-unread { flex-wrap: wrap; justify-content: center; row-gap: 4px; }
 .spark-entry { display: flex; flex-direction: column; align-items: start; align-self: start; max-width: 88%; gap: 6px; }
 .spark-entry[data-own="true"] { align-items: end; align-self: end; }
@@ -75,6 +76,11 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 .spark-editor { display: grid; min-width: 0; margin: 0; padding: 0; border: 0; gap: 6px; }
 .spark-editor [aria-pressed="true"] { color: var(--dsw-alias-state-business-primary); }
 .spark-editor textarea { background: var(--dsw-alias-bg-layer-1); }
+/* InlineEditor measures at height:auto before reapplying its pixel height.
+   Keep the draft at its natural height throughout so the log isn't briefly expanded. */
+@supports (field-sizing: content) {
+  .spark-editor textarea { field-sizing: content; height: auto !important; }
+}
 
 @media (max-width: 600px) {
   .spark-chat { padding-top: 4px; }

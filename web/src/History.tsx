@@ -15,7 +15,8 @@ function mergeLatest(old: HistoryPage | undefined, next: HistoryPage): HistoryPa
 }
 
 function awayFromTail(node: HTMLElement) {
-  return node.scrollHeight - node.scrollTop - node.clientHeight > 40
+  // scrollTop can be fractional even though scrollHeight and clientHeight are rounded.
+  return node.scrollHeight - node.scrollTop - node.clientHeight > 1
 }
 
 type Props = { client: Team; team: TeamState; friend: Friend }
@@ -75,7 +76,11 @@ export function History(props: Props & { obscured: boolean }) {
   const incoming = (message: Message) => message.from === peer
   const missing = Math.max(0, unread - messages.filter(incoming).length)
   const scroller = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
   const previous = useRef<{ savedHeight: number; first: number; reveal?: number } | null>(null)
+  // Last pinned offset, or null while reading older messages. Scroll events and
+  // ResizeObserver callbacks can both run before React commits the button state.
+  const pinnedTop = useRef<number | null>(0)
   const [away, setAway] = useState(false)
 
   useEffect(() => {
@@ -101,6 +106,18 @@ export function History(props: Props & { obscured: boolean }) {
     })
   }
 
+  function rememberPosition(node: HTMLElement) {
+    const reading = awayFromTail(node)
+    pinnedTop.current = reading ? null : node.scrollTop
+    setAway(reading)
+  }
+
+  function toLatest(node: HTMLElement) {
+    if (!node.clientHeight) return
+    node.scrollTop = node.scrollHeight
+    rememberPosition(node)
+  }
+
   useLayoutEffect(() => {
     const node = scroller.current!
     const saved = previous.current
@@ -109,12 +126,25 @@ export function History(props: Props & { obscured: boolean }) {
       node.scrollTop += target
         ? target.getBoundingClientRect().top - node.getBoundingClientRect().top
         : node.scrollHeight - saved.savedHeight
-      setAway(awayFromTail(node))
-    } else if (!away) {
-      node.scrollTop = node.scrollHeight
+      rememberPosition(node)
+    } else if (pinnedTop.current !== null) {
+      // A scroll up can precede its scroll event when a new page is committed.
+      if (node.scrollTop < pinnedTop.current && awayFromTail(node)) rememberPosition(node)
+      else toLatest(node)
     }
     previous.current = null
-  }, [first, last, away])
+  }, [first, last, obscured])
+
+  useLayoutEffect(() => {
+    const node = scroller.current!
+    const observer = new ResizeObserver(() => {
+      // Resizing itself can clamp scrollTop. Honor the last observed scroll intent.
+      if (pinnedTop.current !== null) toLatest(node)
+    })
+    observer.observe(node) // viewport, including composer height changes
+    observer.observe(content.current!) // wrapping and inline controls
+    return () => observer.disconnect()
+  }, [])
 
   // Only acknowledge a visible, up-to-date tail. Scrolling through older pages
   // or receiving updates in a background tab must not clear the unread count.
@@ -123,7 +153,7 @@ export function History(props: Props & { obscured: boolean }) {
     const read = () => {
       // A prepend can move the viewport before React commits the new scroll state.
       const node = scroller.current
-      if (document.hidden || !node?.clientHeight || awayFromTail(node)) return
+      if (document.hidden || !node?.clientHeight || pinnedTop.current === null || awayFromTail(node)) return
       void api('read', { peer, friendshipId, through }).catch(error => client.alert(describe(error)))
     }
     read()
@@ -133,14 +163,18 @@ export function History(props: Props & { obscured: boolean }) {
 
   return <>
     <div className="spark-log" role="log" aria-label="对话内容" ref={scroller}
-      onScroll={event => setAway(awayFromTail(event.currentTarget))}>
-      {error ? <div className="spark-row spark-error" role="alert">{error}
-        <Button size="sm" onClick={() => setCycle(n => n + 1)}>重试</Button>
-      </div> : !page && <StateDot state="ongoing" />}
-      {page?.hasMore && <Button size="sm" disabled={busy} onClick={() => more()}>加载更早消息</Button>}
-      {page && !messages.length && <span className="spark-subtle">发一条私信，或向对方的助手提问。</span>}
-      {messages.map(message => <Entry key={message.id} {...props} message={message}
-        quote={message.replyTo ? index.get(message.replyTo) : undefined} />)}
+      onScroll={({ currentTarget: node }) => {
+        if (node.scrollTop !== pinnedTop.current) rememberPosition(node)
+      }}>
+      <div className="spark-log-content" ref={content}>
+        {error ? <div className="spark-row spark-error" role="alert">{error}
+          <Button size="sm" onClick={() => setCycle(n => n + 1)}>重试</Button>
+        </div> : !page && <StateDot state="ongoing" />}
+        {page?.hasMore && <Button size="sm" disabled={busy} onClick={() => more()}>加载更早消息</Button>}
+        {page && !messages.length && <span className="spark-subtle">发一条私信，或向对方的助手提问。</span>}
+        {messages.map(message => <Entry key={message.id} {...props} message={message}
+          quote={message.replyTo ? index.get(message.replyTo) : undefined} />)}
+      </div>
     </div>
     {through && missing > 0 && <div className="spark-row spark-unread">
       <span className="spark-subtle" role="status">还有 {missing} 条更早的未读消息</span>
@@ -150,6 +184,6 @@ export function History(props: Props & { obscured: boolean }) {
         onClick={() => void run(() => api('read', { peer, friendshipId, through }))}>全部标为已读</Button>
     </div>}
     {away && <Button size="sm" icon={<IconChevronDownOutlineRegular />}
-      onClick={() => setAway(false)}>回到最新消息</Button>}
+      onClick={() => toLatest(scroller.current!)}>回到最新消息</Button>}
   </>
 }
