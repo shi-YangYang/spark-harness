@@ -24,7 +24,9 @@
 .spark-usage [role="alert"] { color: var(--dsw-alias-state-error-primary); }
 .spark-usage-filters { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .spark-usage-filters [aria-pressed="false"] { color: var(--dsw-alias-label-secondary); }
-.spark-usage-filters [aria-pressed="true"] { font-weight: 500; background: var(--dsw-alias-interactive-bg-hover); }
+.spark-usage [role="tab"][aria-selected="true"],
+.spark-usage-filters [aria-pressed="true"] { color: var(--dsw-alias-state-business-primary); }
+.spark-usage-filters [aria-pressed="true"] { font-weight: 500; background: var(--dsw-alias-button-ghost-active-fill); }
 .spark-usage-summary {
   display: grid;
   gap: 18px;
@@ -40,10 +42,10 @@
 .spark-usage-stats strong { display: block; font-size: 22px; font-weight: 500; line-height: 1.4; }
 .spark-usage-stats > :first-child strong { font-size: 36px; font-weight: 600; letter-spacing: -0.02em; }
 .spark-usage-strip { display: flex; height: 9px; border-radius: 6px; overflow: hidden; background: var(--dsw-alias-interactive-bg-hover); }
-.spark-usage [data-measure="uncachedInputTokens"] { background: var(--dsw-alias-state-business-primary); }
+.spark-usage [data-measure="uncachedInputTokens"] { background: var(--dsw-alias-chart-messages); }
 .spark-usage [data-measure="cacheReadTokens"] { background: var(--dsw-alias-state-success-primary); }
-.spark-usage [data-measure="cacheWriteTokens"] { background: var(--dsw-alias-state-warn-primary); }
-.spark-usage [data-measure="outputTokens"] { background: #9273da; }
+.spark-usage [data-measure="cacheWriteTokens"] { background: var(--dsw-alias-chart-tools); }
+.spark-usage [data-measure="outputTokens"] { background: var(--dsw-alias-chart-system); }
 .spark-usage-measures { grid-template-columns: repeat(4, 1fr); margin: 0; }
 .spark-usage-measures dt { display: flex; align-items: center; gap: 7px; }
 .spark-usage-measures i { width: 8px; height: 8px; border-radius: 50%; }
@@ -65,7 +67,7 @@
 .spark-usage-head > :first-child, .spark-usage-label { text-align: start; }
 .spark-usage-label b { display: block; font-weight: 500; }
 .spark-usage-label div { height: 3px; margin-top: 6px; border-radius: 4px; background: var(--dsw-alias-interactive-bg-hover); }
-.spark-usage-label i { display: block; height: 100%; border-radius: inherit; background: var(--dsw-alias-state-business-primary); }
+.spark-usage-label i { display: block; height: 100%; border-radius: inherit; background: var(--dsw-alias-brand-primary); }
 .spark-usage-timing { display: flex; flex-wrap: wrap; grid-column: 1 / -1; gap: 4px 16px; margin-top: 6px; }
 .spark-usage-pages { justify-content: flex-end; margin-top: 12px; }
 

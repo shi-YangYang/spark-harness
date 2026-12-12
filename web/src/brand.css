@@ -4,3 +4,17 @@
 a[href="#spark-no-vendor-guide"] {
   display: none;
 }
+
+body::selection { background-color: var(--dsw-alias-bg-document-selection); }
+
+/* Native panel and session rows share their fill with hover. Only the
+   current destination gets accent ink, including the Settings navigation. */
+[data-sidebar-scrollport] nav button[aria-current="page"],
+[data-sidebar-scrollport] [role="treeitem"][aria-selected="true"],
+[data-shortcut-modal="settings"] nav button[aria-current="true"] {
+  color: var(--dsw-alias-state-business-primary);
+}
+
+[data-composer-card]:has([contenteditable="true"]:focus) {
+  --dsw-elevation-stroke-color: var(--dsw-alias-button-ghost-active-border);
+}

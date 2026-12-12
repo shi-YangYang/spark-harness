@@ -29,7 +29,8 @@ function ChatSettings({ client, friend, enabled, model }: Props & { enabled: boo
       title="聊天设置" className="spark-modal" contentClassName="spark-scroll"
       footer={confirm ? <>
         <Button disabled={busy} onClick={() => setStep('settings')}>取消</Button>
-        <Button variant="primary" disabled={busy} onClick={step === 'remove' ? remove : () => toggle(true)}>
+        <Button variant="primary" className={step === 'remove' ? 'spark-danger' : undefined}
+          disabled={busy} onClick={step === 'remove' ? remove : () => toggle(true)}>
           {step === 'remove' ? '确认删除' : '确认开启'}
         </Button>
       </> : undefined}>

@@ -25,6 +25,10 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 .spark-grow { flex: 1; min-width: 0; }
 .spark-subtle { color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .spark-team .spark-error, .spark-modal .spark-error { color: var(--dsw-alias-state-error-primary); }
+.spark-modal .spark-danger {
+  --dsw-alias-button-primary-fill: var(--dsw-alias-state-error-primary);
+  --dsw-alias-button-primary-hover: var(--dsw-alias-state-error-secondary);
+}
 .spark-signin { margin: auto; width: min(340px, 100% - 40px); padding-block: 20px; }
 .spark-signin label { display: grid; gap: 4px; }
 .spark-contacts, .spark-chat {
@@ -55,6 +59,8 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 .spark-entry[data-own="true"] { align-items: end; align-self: end; }
 .spark-message { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font-size: var(--dsh-content-font-size, 14px); }
 .spark-editor { display: grid; min-width: 0; margin: 0; padding: 0; border: 0; gap: 6px; }
+.spark-editor [aria-pressed="true"] { color: var(--dsw-alias-state-business-primary); }
+.spark-editor textarea { background: var(--dsw-alias-bg-layer-1); }
 
 @media (max-width: 600px) {
   .spark-chat { padding-top: 4px; }

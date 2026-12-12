@@ -13,6 +13,7 @@ import { Share } from './Share.tsx'
 import { Unregulated } from './Unregulated.tsx'
 import { Usage } from './Usage.tsx'
 import { brandLocale } from './brandLocale.ts'
+import { emberTokens } from './theme.ts'
 import branding from './brand.css'
 import styles from './friends.css'
 import personalStyles from './unregulated.css'
@@ -42,9 +43,10 @@ function brandTitle() {
   return () => observer.disconnect()
 }
 
-export const inject = ['slots', 'layout', 'locale']
+export const inject = ['slots', 'layout', 'locale', 'theme']
 
 export function apply(ctx: Context) {
+  ctx.effect(() => ctx.theme.overrideTokens(brand, emberTokens), 'spark-harness: ember palette')
   ctx.effect(brandTitle, 'spark-harness: document title')
   brandLocale(ctx, brand)
   ctx.slots.inject('sidebar.brand.mark', () =>
