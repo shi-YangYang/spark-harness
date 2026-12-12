@@ -1,13 +1,15 @@
-import { test as base, type Page } from '@playwright/test'
+import { test as base, expect, type Page } from '@playwright/test'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import type { Server } from 'node:http'
+import { createRequire } from 'node:module'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { createRelay } from '../../src/relay/index.ts'
-import type { createStudio } from '../../src/studio/index.ts'
+import type { startStudio } from '../../src/studio/index.ts'
 import { startProvider, type ModelCall } from '../provider.ts'
 
 async function listen(server: Server) {
@@ -16,9 +18,14 @@ async function listen(server: Server) {
   return 'http://127.0.0.1:' + (server.address() as AddressInfo).port
 }
 
-type Pair = { alice: Page; bob: Page; calls: ModelCall[]; errors: string[] }
+type Pair = { alice: Page; openBob: () => Promise<Page>; calls: ModelCall[]; errors: string[] }
 
-// Import compiled entry points and serve dist/web; do not depend on a dev server or an owner's home.
+// Check the bytes actually loaded by Chromium, not a look-alike DOM or a dependency entry.
+const index = createRequire(import.meta.url).resolve('@deepseek-ai/dsh-web-frontend/dist/index.html')
+const entry = readFileSync(index, 'utf8').match(/<script [^>]*src="\.\/(assets\/[^"]+\.js)"/)![1]
+const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex')
+const installed = digest(readFileSync(join(dirname(index), entry)))
+
 async function product(module: 'relay' | 'studio') {
   return import(pathToFileURL(resolve('dist/src/' + module + '/index.js')).href)
 }
@@ -26,7 +33,7 @@ async function product(module: 'relay' | 'studio') {
 export const test = base.extend<{ pair: Pair }>({
   pair: async ({ browser }, use) => {
     const relayModule: { createRelay: typeof createRelay } = await product('relay')
-    const studioModule: { createStudio: typeof createStudio } = await product('studio')
+    const studioModule: { startStudio: typeof startStudio } = await product('studio')
     const folder = mkdtempSync(join(tmpdir(), 'spark-ui-'))
     const relayServer = relayModule.createRelay({ database: join(folder, 'relay.sqlite') })
     const relay = await listen(relayServer)
@@ -47,26 +54,33 @@ export const test = base.extend<{ pair: Pair }>({
       const answer = call.messages.find(m => m.role === 'tool')
       return JSON.stringify(answer ?? '').includes('书店') ? '地点定在书店。' : '请帮我确认会议日期。'
     })
-    const studios: ReturnType<typeof createStudio>[] = []
+    const studios: Awaited<ReturnType<typeof startStudio>>[] = []
     const pages: Page[] = []
     const errors: string[] = []
     async function open(name: string, width: number) {
-      const studio = studioModule.createStudio({
-        home: join(folder, name), relay, webRoot: resolve('dist/web'),
-        env: { SPARK_MODEL: 'spark-test', SPARK_BASE_URL: model.baseUrl },
+      const studio = await studioModule.startStudio({
+        home: join(folder, name), relay, port: 0,
+        env: { SPARK_MODEL: 'spark-demo', SPARK_BASE_URL: model.baseUrl, SPARK_PERSONA: 'SPARK_TEST_PERSONAL' },
       })
       studios.push(studio)
-      const url = await listen(studio.server)
       const page = await browser.newPage({ viewport: { width, height: 860 }, locale: 'zh-CN' })
       pages.push(page)
       page.on('pageerror', err => errors.push(err.message))
-      await page.goto(url)
+      const [bundle] = await Promise.all([
+        page.waitForResponse(r => new URL(r.url()).pathname === '/' + entry),
+        page.goto(studio.url),
+      ])
+      expect(digest(await bundle.body())).toBe(installed)
+      expect(new URL(page.url()).search).toBe('')
+      await expect(page).toHaveTitle('spark-harness')
+      await expect(page.locator('[data-composer-input="true"]')).toBeVisible()
+      await expect(page.getByRole('button', { name: '选择模型，当前 spark-demo' })).toBeVisible()
+      await expect(page.locator('body')).not.toContainText(/DeepSeek Harness|DSH 本地构建|DeepSeek API|插件市场/)
       return page
     }
     try {
       const alice = await open('alice', 1360)
-      const bob = await open('bob', 390)
-      await use({ alice, bob, calls: model.calls, errors })
+      await use({ alice, openBob: () => open('bob', 390), calls: model.calls, errors })
     } finally {
       await Promise.all(pages.map(page => page.close()))
       await Promise.all(studios.map(studio => studio.close()))
@@ -77,4 +91,4 @@ export const test = base.extend<{ pair: Pair }>({
   },
 })
 
-export { expect } from '@playwright/test'
+export { expect }
