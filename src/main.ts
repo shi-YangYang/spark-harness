@@ -62,7 +62,8 @@ const stop = () => stopping ??= (async () => {
   finally { team?.close() }
 })()
 
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => void stop())
+// npm can forward a signal already delivered to the process group. Keep joining the same shutdown.
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void stop())
 try {
   await start()
 } catch (error) {
