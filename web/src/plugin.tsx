@@ -7,7 +7,7 @@ import { IconUsersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/c
 import { createTeam } from './team.ts'
 import { Friends, Unread } from './Friends.tsx'
 import { Share } from './Share.tsx'
-import { remoteBrand } from './remoteBrand.tsx'
+import { brandLocale } from './brandLocale.ts'
 import styles from './friends.css'
 
 const brand = 'spark-harness'
@@ -32,11 +32,11 @@ function brandTitle() {
   return () => observer.disconnect()
 }
 
-export const inject = ['slots', 'layout']
+export const inject = ['slots', 'layout', 'locale']
 
 export function apply(ctx: Context) {
   ctx.effect(brandTitle, 'spark-harness: document title')
-  remoteBrand(ctx, brand)
+  brandLocale(ctx, brand)
   ctx.slots.inject('sidebar.brand.mark', () =>
     ctx.slots.register({ name: 'sidebar.brand.mark' }, BrandMark))
   ctx.slots.inject('sidebar.brand.name', () =>

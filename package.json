@@ -33,7 +33,7 @@
     "@deepseek-ai/cordis": "4.2.0",
     "@deepseek-ai/cordis-plugin-include": "1.2.0",
     "@deepseek-ai/dsh": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-remote-connection": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-ui-chat": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-ui-conversation": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-ui-layout": "0.3.0-rc.1",
@@ -50,8 +50,6 @@
     "@deepseek-ai/dsh-web-frontend": "0.3.0-rc.1",
     "@deepseek-ai/dsh-workspace": "0.3.0-rc.1",
     "@shi-yangyang/dsh-token-dashboard": "file:vendor/dsh-token-dashboard-0.2.4.tgz",
-    "clsx": "^2.1.1",
-    "lucide-react": "^1.0.0",
     "react": "^19.2.0",
     "zod": "^4.1.0"
   },
