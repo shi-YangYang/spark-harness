@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
+import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-llm-pi-ai'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-workspace'
@@ -16,12 +17,31 @@ import { studioRoutes } from './routes.ts'
 import { Social } from './social.ts'
 
 export const name = 'spark-harness'
-export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'workspaceRegistry']
+export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'workspaceRegistry', 'llm']
 
 export type HostOptions = {
   home: string
   relay: string
   peer: Preferences
+}
+
+// Native model discovery bypasses the inference header hook and may resolve a stored key.
+export function guardModelDiscovery(ctx: Context) {
+  const llm = ctx.llm
+  const previous = Object.getOwnPropertyDescriptor(llm, 'discoverModels')
+  const original = llm.discoverModels
+  const guarded: typeof original = async function (this: LlmRuntime, settingsNs, request, signal) {
+    const draft = request.baseURL ? { ...request, baseURL: normalizeModelEndpoint(request.baseURL) } : request
+    return original.call(this, settingsNs, draft, signal)
+  }
+  return ctx.effect(() => {
+    Object.defineProperty(llm, 'discoverModels', { value: guarded, writable: true, configurable: true })
+    return () => {
+      if (Object.getOwnPropertyDescriptor(llm, 'discoverModels')?.value !== guarded) return
+      if (previous) Object.defineProperty(llm, 'discoverModels', previous)
+      else Reflect.deleteProperty(llm, 'discoverModels')
+    }
+  }, 'spark-harness: model discovery endpoint')
 }
 
 function brand(ctx: Context) {
@@ -46,6 +66,7 @@ function brand(ctx: Context) {
 export async function apply(ctx: Context, config: HostOptions) {
   const key = process.env.SPARK_ROUTE_TOKEN
   if (!key) throw new Error('缺少本机工作台模型路由')
+  guardModelDiscovery(ctx)
   if (process.connected) {
     const shutdown = () => process.kill(process.pid, 'SIGTERM')
     process.once('disconnect', shutdown)
