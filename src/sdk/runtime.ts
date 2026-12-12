@@ -51,6 +51,8 @@ function profilePatch(settings: Preferences, url: string, peer: boolean) {
   return [
     ...common, adapter,
     { id: 'agent-default-model', config: { provider, model } },
+    // Keep normal workspace skills without mounting the upstream desktop handbook.
+    { id: 'skill-filesystem', config: { customSkillDirs: [] } },
     ...disable(['llm-deepseek-account', 'deepseek-account', 'tool-plugin-manager',
       'plugin-recommendations', 'session-telemetry-otel']),
   ]
