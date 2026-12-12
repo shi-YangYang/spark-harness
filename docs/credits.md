@@ -8,3 +8,5 @@
   The host patcher, command wrappers and bundled prompt are not installed or run.
 - SDK client, protocol and runtime are installed by npm under their respective licenses.
   They are not copied into the repository.
+- [beUI](https://beui.dev): the motion button and input are adapted from the local dashboard's
+  beUI subset for React 19 and the workbench theme. [Component license](../web/src/beui/LICENSE).
