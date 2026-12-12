@@ -1,0 +1,75 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { TeamState } from '../../src/shared/studio.ts'
+import type { Friend, Message } from '../../src/shared/team.ts'
+import { api, describe, useAction, type Team } from './team.ts'
+
+export function Answer({ client, team, friend, id }: {
+  client: Team; team: TeamState; friend: Friend; id: number
+}) {
+  const { busy, run } = useAction(client)
+  if (team.answering.includes(id)) return <small className="spark-row"><StateDot state="ongoing" />助手正在答复</small>
+  if (!team.pending.includes(id)) return null
+  const failure = team.failures[id]
+  return <>
+    {failure && <small role="alert" className="spark-error">{failure}</small>}
+    <Button variant="outline" size="sm" disabled={busy || team.answering.length > 0}
+      title="只将这条提问交给模型，答复直接发回好友，可能产生费用"
+      onClick={() => void run(() => api('answer', { peer: friend.handle, friendshipId: friend.friendshipId, id }))}>
+      {failure ? '重试答复' : '让助手答复'}
+    </Button>
+  </>
+}
+
+const date = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+
+export function MessageTime({ createdAt }: { createdAt: number }) {
+  return <time dateTime={new Date(createdAt).toISOString()}>{date.format(createdAt)}</time>
+}
+
+export type QuestionRef = Pick<Message, 'id' | 'from' | 'to'>
+
+export function matchesQuestion(item: Message, target: QuestionRef) {
+  return item.kind === 'ask' && item.id === target.id && item.from === target.from && item.to === target.to
+}
+
+type QuestionSource =
+  | { source: 'pending'; id: number; children: ReactNode }
+  | { source: 'original'; target: QuestionRef; children?: never }
+
+export function QuestionContent(props: QuestionSource & { friend: Friend }) {
+  const { handle: peer, friendshipId } = props.friend
+  const target = props.source === 'original' ? props.target : undefined
+  const id = props.source === 'pending' ? props.id : props.target.id
+  const [question, setQuestion] = useState<Pick<Message, 'text' | 'createdAt'>>()
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    // History has an exclusive upper bound. Keep the lookup separate from the conversation's read cursor.
+    const request = target
+      ? api('history', { peer, friendshipId, before: id + 1 }, controller.signal).then(({ messages }) => {
+        const match = messages.find(item => matchesQuestion(item, target))
+        if (!match) throw new Error('未找到原提问')
+        return match
+      })
+      : api('pendingQuestion', { peer, friendshipId, id }, controller.signal)
+    void request.then(data => {
+      if (!controller.signal.aborted) setQuestion(data)
+    }).catch(e => { if (!controller.signal.aborted) setError(describe(e)) })
+    return () => controller.abort()
+  }, [peer, friendshipId, id, target, attempt])
+
+  if (error) return <div className="spark-stack spark-error" role="alert">{error}
+    <Button size="sm" onClick={() => { setError(''); setAttempt(n => n + 1) }}>重试</Button>
+  </div>
+  if (!question) return <div className="spark-row" role="status"><StateDot state="ongoing" />正在加载提问</div>
+  return <div className="spark-stack">
+    <div className="spark-row spark-subtle">
+      <span className="spark-grow">@{target?.from ?? peer}</span>
+      <MessageTime createdAt={question.createdAt} />
+    </div>
+    <div className="spark-question spark-message spark-scroll" dir="auto" tabIndex={0}>{question.text}</div>
+    {props.children}
+  </div>
+}

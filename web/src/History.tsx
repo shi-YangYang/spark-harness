@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  Button, IconChevronDownOutlineRegular, QuotePreview, StateDot, Tag, UserMessageBubble,
+  Button, IconChevronDownOutlineRegular, Modal, QuotePreview, StateDot, Tag, UserMessageBubble,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend, HistoryPage, Message } from '../../src/shared/team.ts'
+import { Answer, matchesQuestion, MessageTime, QuestionContent, type QuestionRef } from './MessageParts.tsx'
 import { api, describe, useAction, type Team } from './team.ts'
 
 // After reconnect the latest page may no longer overlap. Do not imply continuity.
@@ -21,37 +22,22 @@ function awayFromTail(node: HTMLElement) {
 
 type Props = { client: Team; team: TeamState; friend: Friend }
 
-export function Answer({ client, team, friend, id }: Props & { id: number }) {
-  const { busy, run } = useAction(client)
-  if (team.answering.includes(id)) return <small className="spark-row"><StateDot state="ongoing" />助手正在答复</small>
-  if (!team.pending.includes(id)) return null
-  const failure = team.failures[id]
-  return <>
-    {failure && <small role="alert" className="spark-error">{failure}</small>}
-    <Button variant="outline" size="sm" disabled={busy || team.answering.length > 0}
-      title="只将这条提问交给模型，答复直接发回好友，可能产生费用"
-      onClick={() => void run(() => api('answer', { peer: friend.handle, friendshipId: friend.friendshipId, id }))}>
-      {failure ? '重试答复' : '让助手答复'}
-    </Button>
-  </>
-}
-
-const date = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-
-export function MessageTime({ createdAt }: { createdAt: number }) {
-  return <time dateTime={new Date(createdAt).toISOString()}>{date.format(createdAt)}</time>
-}
-
-function Entry({ message, quote, ...props }: Props & { message: Message; quote?: Message }) {
-  const { kind, text, createdAt, from } = message
+function Entry({ message, quote, onLookup, ...props }: Props & {
+  message: Message; quote?: Message; onLookup: (target: QuestionRef) => void
+}) {
+  const { kind, text, createdAt, from, to, replyTo } = message
   const own = from !== props.friend.handle
+  const original = kind === 'reply' && replyTo ? { id: replyTo, from: to, to: from } : undefined
   return <article className="spark-entry" data-own={own} data-message-id={message.id}>
     <small className="spark-row spark-subtle">
       {kind === 'ask' && <Tag tone="info">{own ? '问对方助手' : '问我的助手'}</Tag>}
       {kind === 'reply' && <Tag>{own ? '我的助手' : '对方助手'}</Tag>}
       <MessageTime createdAt={createdAt} />
     </small>
-    {quote && <QuotePreview text={quote.text} />}
+    {original && (quote && matchesQuestion(quote, original) ? <QuotePreview text={quote.text} />
+      : <Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => onLookup(original)}>
+        查看原提问
+      </Button>)}
     {/* Team content is plain text: no local file links, tools or embedded remote images. */}
     {own ? <UserMessageBubble>{text}</UserMessageBubble> : <div className="spark-message">{text}</div>}
     {!own && kind === 'ask' && <Answer {...props} id={message.id} />}
@@ -59,7 +45,9 @@ function Entry({ message, quote, ...props }: Props & { message: Message; quote?:
 }
 
 export function History(props: Props & { obscured: boolean }) {
-  const { client, friend, team, obscured } = props
+  const { client, friend, team } = props
+  const [lookup, setLookup] = useState<QuestionRef>()
+  const obscured = props.obscured || !!lookup
   const { issue } = client.useView()
   const { handle: peer, friendshipId, unread } = friend
   const newest = friend.last?.id
@@ -172,7 +160,7 @@ export function History(props: Props & { obscured: boolean }) {
         </div> : !page && <StateDot state="ongoing" />}
         {page?.hasMore && <Button size="sm" disabled={busy} onClick={() => more()}>加载更早消息</Button>}
         {page && !messages.length && <span className="spark-subtle">发一条私信，或向对方的助手提问。</span>}
-        {messages.map(message => <Entry key={message.id} {...props} message={message}
+        {messages.map(message => <Entry key={message.id} {...props} message={message} onLookup={setLookup}
           quote={message.replyTo ? index.get(message.replyTo) : undefined} />)}
       </div>
     </div>
@@ -185,5 +173,9 @@ export function History(props: Props & { obscured: boolean }) {
     </div>}
     {away && <Button size="sm" icon={<IconChevronDownOutlineRegular />}
       onClick={() => toLatest(scroller.current!)}>回到最新消息</Button>}
+    {lookup && <Modal open title="原提问" closeLabel="关闭" onClose={() => setLookup(undefined)}
+      className="spark-modal" contentClassName="spark-scroll">
+      <QuestionContent key={lookup.id} source="original" friend={friend} target={lookup} />
+    </Modal>}
   </>
 }

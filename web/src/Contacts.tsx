@@ -4,7 +4,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend, User } from '../../src/shared/team.ts'
-import { MessageTime } from './History.tsx'
+import { MessageTime } from './MessageParts.tsx'
 import { api, useAction, type Team } from './team.ts'
 
 export function Identity({ user }: { user: User }) {

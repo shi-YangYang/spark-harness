@@ -42,6 +42,10 @@ async function inbox(page: Page) {
         to: 'alpha', friendshipId, text, kind, clientId: randomUUID(),
       }),
       send: (text: string) => post('send', { peer: handle, friendshipId, text, kind: 'text', clientId: randomUUID() }),
+      ask: (text: string) => post('send', { peer: handle, friendshipId, text, kind: 'ask', clientId: randomUUID() }),
+      reply: (replyTo: number, text: string) => remote.send({
+        to: 'alpha', friendshipId, text, kind: 'reply', replyTo, clientId: randomUUID(),
+      }),
       history: () => remote.history('alpha'),
     }
   }
@@ -200,4 +204,55 @@ test('tail stays visible across a resize without stealing the reader’s positio
   expect((await beta.history()).messages.at(-2)?.replyTo).toBe(first.id)
   expect(calls).toHaveLength(1)
   expect(errors).toEqual([])
+})
+
+test('a reply to an older question resolves only that question without reading through a gap', async ({ pair }) => {
+  const bob = await pair.openBob()
+  const { beta, coco } = await inbox(bob)
+  await beta.ask('先前的另一条提问')
+  const ask = await beta.ask('周五的活动是否改到下午？')
+  await coco.receive('这是另外一位好友发来的消息。')
+  for (let i = 1; i <= 55; i++) await beta.receive('其他讨论 ' + i)
+  const answer = await beta.reply(ask.id, '是的，改到三点。')
+  await expect(bob.getByText('56 条未读', { exact: true })).toBeVisible()
+  const cursors: number[] = []
+  bob.on('request', request => {
+    if (new URL(request.url()).pathname !== '/spark/history') return
+    const { before } = request.postDataJSON()
+    if (before) cursors.push(before)
+  })
+  await button(bob, '与 @beta 聊天').click()
+  const log = bob.getByRole('log')
+  const article = log.getByRole('article').filter({ hasText: answer.text })
+  await expect(article).toBeInViewport()
+  await expect(log).not.toContainText(ask.text)
+  const editor = bob.getByLabel('消息', { exact: true })
+  await editor.fill('草稿保留')
+  const lookup = article.getByRole('button', { name: '查看原提问' })
+  await expect(lookup).toBeInViewport()
+  expect(cursors).toEqual([])
+  await lookup.click()
+  const dialog = bob.getByRole('dialog', { name: '原提问' })
+  await expect(dialog.getByText(ask.text, { exact: true })).toBeInViewport()
+  await expect(dialog).not.toContainText('先前的另一条提问')
+  await expect(dialog).not.toContainText('另外一位好友')
+  expect(cursors).toEqual([ask.id + 1])
+  await capture(bob, 'original-mobile')
+  await dialog.getByRole('button', { name: '关闭' }).click()
+  await expect(log.getByRole('article')).toHaveCount(50)
+  await expect(editor).toHaveValue('草稿保留')
+  expect(await beta.unread()).toBe(56)
+  await button(bob, '全部标为已读').click()
+  await expect.poll(beta.unread).toBe(0)
+  await lookup.click()
+  await expect(dialog).toContainText(ask.text)
+  const fresh = await beta.receive('时间改在三点半。')
+  await expect(bob.getByRole('log', { includeHidden: true })).toContainText(fresh.text)
+  expect(await beta.unread()).toBe(1)
+  await beta.remove()
+  await expect(dialog).toHaveCount(0)
+  await expect(button(bob, '与 @beta 聊天')).toHaveCount(0)
+  expect(await coco.unread()).toBe(1)
+  expect(pair.calls).toHaveLength(0)
+  expect(pair.errors).toEqual([])
 })
