@@ -28,6 +28,6 @@ if (result.outputFiles.length !== 1 || out !== './dist/web') throw new Error('é¢
 // Discard any obsolete SPA output from earlier checkouts, not the upstream dist.
 await rm(out, { recursive: true, force: true })
 await mkdir(out, { recursive: true })
-await copyFile('web/public/spark.svg', out + '/spark.svg')
+for (const icon of ['spark.svg', 'spark.png']) await copyFile('web/public/' + icon, out + '/' + icon)
 await writeFile(file, result.outputFiles[0].contents)
 console.log('spark-harness Â· Client extension:', file, result.outputFiles[0].contents.length, 'bytes')

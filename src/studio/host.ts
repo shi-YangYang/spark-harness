@@ -45,20 +45,28 @@ export function guardModelDiscovery(ctx: Context) {
 }
 
 function brand(ctx: Context) {
-  const icon = readFileSync(new URL(import.meta.url.endsWith('.ts') ? '../../web/public/spark.svg' : '../../web/spark.svg', import.meta.url))
+  const assets = new URL(import.meta.url.endsWith('.ts') ? '../../web/public/' : '../../web/', import.meta.url)
+  const icons = [
+    { src: './spark.svg', sizes: 'any', type: 'image/svg+xml' },
+    { src: './spark.png', sizes: '1254x1254', type: 'image/png' },
+  ]
   ctx.effect(() => ctx.webServer.tapIndex(html => html
     .replace('<title>DeepSeek Harness</title>', '<title>spark-harness</title>')
     .replace('name="apple-mobile-web-app-title" content="DSH"', 'name="apple-mobile-web-app-title" content="spark-harness"')
-    .replaceAll(/\.\/(?:favicon(?:-dark)?\.svg|apple-touch-icon\.png)/g, './spark.svg')))
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact', path: '/spark.svg', auth: 'anonymous',
-    resource: async () => new Response(icon, { headers: { 'content-type': 'image/svg+xml' } }),
-  }))
+    .replaceAll(/\.\/favicon(?:-dark)?\.svg/g, './spark.svg')
+    .replace('./apple-touch-icon.png', './spark.png')))
+  for (const { src, type } of icons) {
+    const data = readFileSync(new URL(src, assets))
+    ctx.effect(() => ctx.webServer.register({
+      kind: 'exact', path: src.slice(1), auth: 'anonymous',
+      resource: async () => new Response(data, { headers: { 'content-type': type } }),
+    }))
+  }
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact', path: '/manifest.webmanifest', auth: 'anonymous',
     resource: async () => Response.json({
       name, short_name: name, start_url: './', scope: './', display: 'standalone',
-      icons: [{ src: './spark.svg', sizes: 'any', type: 'image/svg+xml' }],
+      icons,
     }, { headers: { 'content-type': 'application/manifest+json' } }),
   }))
 }

@@ -14,7 +14,7 @@ const brand = 'spark-harness'
 const panel = 'spark-friends' as MainPanelId
 
 function BrandMark({ size }: SidebarBrandMarkOwnerProps) {
-  return <img src="/spark.svg" width={size} height={size} alt="" />
+  return <img src={size >= 32 ? '/spark.png' : '/spark.svg'} width={size} height={size} alt="" />
 }
 
 // The distributed DocumentTitle uses a build-time name, even after tapIndex.
