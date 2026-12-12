@@ -2,7 +2,7 @@ import js from '@eslint/js'
 import ts from 'typescript-eslint'
 
 export default ts.config(
-  { ignores: ['dist/**', '**/vendor/**', 'web/src/beui/**'] },
+  { ignores: ['dist/**', '**/vendor/**'] },
   js.configs.recommended,
   ts.configs.recommended,
   {
