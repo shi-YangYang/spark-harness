@@ -8,6 +8,7 @@ import { createTeam } from './team.ts'
 import { Friends, Unread } from './Friends.tsx'
 import { Share } from './Share.tsx'
 import { brandLocale } from './brandLocale.ts'
+import branding from './brand.css'
 import styles from './friends.css'
 
 const brand = 'spark-harness'
@@ -48,7 +49,7 @@ export function apply(ctx: Context) {
   ctx.effect(client.connect, 'spark-harness: team events')
   ctx.effect(() => {
     const style = document.createElement('style')
-    style.textContent = styles
+    style.textContent = branding + '\n' + styles
     document.head.append(style)
     return () => style.remove()
   }, 'spark-harness: friend layout')

@@ -2,8 +2,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { LocaleFace, Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 
-// Only product copy from the pinned Web Profile. Provider names, authentication,
-// billing, commands, help links and technical identifiers are not product copy.
+// Only static copy from the pinned Web Profile. Never rewrite user-provided
+// names or descriptions, commands or technical identifiers.
 const productKeys = new Map<string, string[]>([
   ['common', ['brand.localBuild']],
   ['sidebar', ['brand.localBuild']],
@@ -27,7 +27,18 @@ const productKeys = new Map<string, string[]>([
     'guideStandardExplanation', 'guideCordisExplanation', 'guideCordisUsage',
   ]],
   ['schedule.manager', ['recommend.pluginCompat.description', 'recommend.pluginCompat.prompt']],
-  ['connectors', ['stdio.body', 'stdio.enableBody', 'import.blocked.template', 'import.blocked.draft', 'import.risk']],
+  ['connectors', ['official', 'stdio.body', 'stdio.enableBody', 'import.blocked.template', 'import.blocked.draft', 'import.risk']],
+  ['settings.webSearch', ['searchAutoHint', 'searchGuideUrl', 'searchGuide']],
+  ['voice-input', [
+    'selection.autoHelp', 'setup.local', 'local', 'downloadAdvice.network', 'downloadAdvice.dns',
+    'downloadAdvice.timeout', 'downloadAdvice.certificate', 'downloadAdvice.storage', 'downloadAdvice.unknown',
+  ]],
+  ['read-aloud', ['settings.billing', 'settings.languages', 'settings.guide', 'settings.guideUrl']],
+])
+
+const localCopy = new Set([
+  'dialog.hint', 'install', 'infoDescription', 'installUpgradeNotice', 'official', 'searchAutoHint',
+  'selection.autoHelp', 'settings.billing', 'settings.languages',
 ])
 
 function productText(template: string, key: string, brand: string) {
@@ -55,9 +66,9 @@ export function brandLocale(ctx: Context, brand: string) {
       if (!active || !keys.includes(key)) return native(key, params)
       // Fetch the untranslated-parameter template first. Only interpolate once,
       // after branding, so even user values containing brand words are opaque.
-      if (namespace === 'feedback' || key === 'install' || key === 'infoDescription' || key === 'installUpgradeNotice') {
-        return status(key)
-      }
+      if (localCopy.has(key)) return status(key)
+      if (key === 'searchGuideUrl' || key === 'settings.guideUrl') return '#spark-no-vendor-guide'
+      if (key === 'searchGuide' || key === 'settings.guide') return ''
       const template = native(key)
       if (namespace === 'chat' && template.startsWith('深度求索中')) return status(key, params)
       const text = productText(template, key, brand)
@@ -87,11 +98,21 @@ export function brandLocale(ctx: Context, brand: string) {
     install: '管理插件',
     infoDescription: '管理本机插件及其配置，也可以手动安装受信任的第三方插件。',
     installUpgradeNotice: '这里仅管理本机插件，不会自动更新工作台。',
+    official: '连接器管理',
+    searchAutoHint: '自动选择已配置的搜索服务。未安装搜索服务时，仍可直接获取网页。',
+    'selection.autoHelp': '自动选择可用的语音识别服务。首次在本机听写前，需要下载识别模型。',
+    'settings.billing': 'macOS 自带的朗读服务在本机合成语音。',
+    'settings.languages': '可用的语言与音色取决于当前语音服务。',
   }), 'spark-harness: local copy (zh)')
   ctx.effect(() => ctx.locale.register('spark-harness', 'en', {
     'dialog.hint': 'Feedback is saved with this local session and is not sent to a vendor.',
     install: 'Manage plugins',
     infoDescription: 'Manage local plugins and settings, or install a trusted third-party plugin.',
     installUpgradeNotice: 'Managing local plugins here does not automatically update the workbench.',
+    official: 'Manage connectors',
+    searchAutoHint: 'Select a configured search provider automatically. Direct page fetching also works without search.',
+    'selection.autoHelp': 'Select an available provider automatically. Download a model to dictate locally for the first time.',
+    'settings.billing': 'The built-in macOS voice service synthesizes speech on this computer.',
+    'settings.languages': 'Available voices and languages depend on the active speech service.',
   }), 'spark-harness: local copy (en)')
 }

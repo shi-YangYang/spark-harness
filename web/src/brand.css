@@ -1,0 +1,6 @@
+/* In the stock Connectors tab only the vendor catalog is hard-coded.
+   Keep the native add/import actions and the custom MCP server slots. */
+[data-connectors] > ul:has(> [data-connector]),
+a[href="#spark-no-vendor-guide"] {
+  display: none;
+}
