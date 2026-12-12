@@ -1,0 +1,98 @@
+import type { DatabaseSync } from 'node:sqlite'
+import { transaction } from '../shared/database.ts'
+import { TeamError, type HistoryPage, type Message, type PendingMessage, type SendMessage } from '../shared/team.ts'
+import type { Contacts } from './contacts.ts'
+
+const fields = 'id, sender AS "from", recipient AS "to", kind, text, createdAt, clientId, replyTo'
+
+export class Messages {
+  readonly #db: DatabaseSync
+  readonly #contacts: Contacts
+
+  constructor(db: DatabaseSync, contacts: Contacts) {
+    this.#db = db
+    this.#contacts = contacts
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS messages (
+        id INTEGER PRIMARY KEY, friendshipId TEXT NOT NULL REFERENCES friendships,
+        sender TEXT NOT NULL REFERENCES users, recipient TEXT NOT NULL REFERENCES users,
+        text TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('text', 'ask', 'reply')),
+        replyTo INTEGER UNIQUE REFERENCES messages, clientId TEXT NOT NULL, createdAt INTEGER NOT NULL,
+        CHECK(sender <> recipient), CHECK((kind = 'reply') = (replyTo IS NOT NULL)),
+        UNIQUE(sender, clientId)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS conversation ON messages(friendshipId, id);
+      CREATE INDEX IF NOT EXISTS unread ON messages(friendshipId, recipient, id);
+      CREATE INDEX IF NOT EXISTS asks ON messages(recipient, id) WHERE kind = 'ask';
+    `)
+  }
+
+  send(me: string, body: SendMessage) {
+    const { to, text, kind, clientId } = body
+    const replyTo = body.replyTo ?? null
+    if ((kind === 'reply') !== (replyTo !== null)) {
+      throw new TeamError(400, 'invalid_reply', '只有助手答复需要关联原始请求')
+    }
+    const db = this.#db
+    return transaction(db, () => {
+      const friendshipId = this.#contacts.requireFriend(me, to)
+      if (body.friendshipId !== undefined && body.friendshipId !== friendshipId) {
+        throw new TeamError(409, 'friendship_changed', '好友关系已变化，请重新打开会话')
+      }
+      const previous = db.prepare(`SELECT friendshipId, ${fields} FROM messages WHERE sender = ? AND clientId = ?`)
+        .get(me, clientId) as (Message & { friendshipId: string }) | undefined
+      if (previous) {
+        const { friendshipId: link, ...message } = previous
+        if (link !== friendshipId || message.text !== text || message.kind !== kind || message.replyTo !== replyTo) {
+          throw new TeamError(409, 'id_conflict', '发送标识已用于其他消息')
+        }
+        return { message, created: false }
+      }
+      if (replyTo !== null) {
+        const ask = db.prepare(`
+          SELECT 1 FROM messages
+          WHERE id = ? AND friendshipId = ? AND recipient = ? AND sender = ? AND kind = 'ask'
+        `).get(replyTo, friendshipId, me, to)
+        if (!ask) throw new TeamError(404, 'unknown_request', '未找到可答复的助手请求')
+        if (db.prepare('SELECT 1 FROM messages WHERE replyTo = ?').get(replyTo)) {
+          throw new TeamError(409, 'answered', '该请求已有答复')
+        }
+      }
+      const message = db.prepare(`
+        INSERT INTO messages (friendshipId, sender, recipient, text, kind, replyTo, clientId, createdAt)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${fields}
+      `).get(friendshipId, me, to, text, kind, replyTo, clientId, Date.now()) as Message
+      return { message, created: true }
+    })
+  }
+
+  history(me: string, peer: string, limit: number, before?: number): HistoryPage {
+    const friendshipId = this.#contacts.requireFriend(me, peer)
+    const rows = this.#db.prepare(`
+      SELECT ${fields} FROM messages WHERE friendshipId = ? AND id < ? ORDER BY id DESC LIMIT ?
+    `).all(friendshipId, before ?? Number.MAX_SAFE_INTEGER, limit + 1) as Message[]
+    return { messages: rows.slice(0, limit).reverse(), hasMore: rows.length > limit }
+  }
+
+  pending(me: string, after: number, limit: number) {
+    return this.#db.prepare(`
+      SELECT friendshipId, ${fields} FROM messages m
+      WHERE m.recipient = ? AND m.kind = 'ask' AND m.id > ?
+        AND EXISTS (SELECT 1 FROM friendships f WHERE f.id = m.friendshipId AND f.state = 'accepted')
+        AND NOT EXISTS (SELECT 1 FROM messages reply WHERE reply.replyTo = m.id)
+      ORDER BY m.id LIMIT ?
+    `).all(me, after, limit) as PendingMessage[]
+  }
+
+  read(me: string, peer: string, through: number) {
+    const id = this.#contacts.requireFriend(me, peer)
+    if (!this.#db.prepare('SELECT 1 FROM messages WHERE id = ? AND friendshipId = ?').get(through, id)) {
+      throw new TeamError(404, 'unknown_message', '会话中没有这条消息')
+    }
+    const column = me < peer ? 'readLo' : 'readHi'
+    const result = this.#db.prepare(`
+      UPDATE friendships SET ${column} = ? WHERE id = ? AND state = 'accepted' AND ${column} < ?
+    `).run(through, id, through)
+    return result.changes > 0
+  }
+}

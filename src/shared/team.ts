@@ -14,6 +14,9 @@ export const messageInput = z.strictObject({
 const message = messageInput.omit({ friendshipId: true }).extend({
   from: handleSchema, id: idSchema, createdAt: idSchema, replyTo: idSchema.nullable()
 })
+const pendingMessage = message.extend({
+  kind: z.literal('ask'), replyTo: z.null(), friendshipId: z.uuid()
+})
 const user = z.strictObject({ handle: handleSchema, displayName: displayNameSchema })
 const session = z.strictObject({ token: z.string().regex(/^[\w-]{43}$/), user })
 const friend = user.extend({
@@ -31,6 +34,7 @@ export type Friend = z.infer<typeof friend>
 export type FriendAction = z.infer<typeof friendAction>
 export type Session = z.infer<typeof session>
 export type Message = z.infer<typeof message>
+export type PendingMessage = z.infer<typeof pendingMessage>
 export type SendMessage = z.infer<typeof messageInput>
 export type Snapshot = z.infer<typeof snapshot>
 export type HistoryPage = z.infer<typeof page>
@@ -104,7 +108,7 @@ export class TeamClient {
   /** Unanswered incoming requests only, oldest first. Pass the last id for another page. */
   pending(after = 0, limit = 100) {
     return this.#request('/pending?' + new URLSearchParams({ after: String(after), limit: String(limit) }),
-      z.array(message))
+      z.array(pendingMessage))
   }
 
   /** The initial event and each reconnect invalidate snapshots, including any offline interval. */

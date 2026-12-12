@@ -1,23 +1,38 @@
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { z } from 'zod'
-import { TeamError, displayNameSchema, handleSchema, passwordSchema } from '../shared/team.ts'
-import { Accounts } from './accounts.ts'
 import { openDatabase } from '../shared/database.ts'
+import {
+  TeamError, displayNameSchema, friendAction, handleSchema, idSchema, messageInput, passwordSchema
+} from '../shared/team.ts'
+import { Accounts } from './accounts.ts'
+import { Contacts } from './contacts.ts'
+import { RelayServer } from './events.ts'
 import { json, Limits, parse, readJson, respondError } from './http.ts'
+import { Messages } from './messages.ts'
 
 const credentials = z.strictObject({ handle: handleSchema, password: passwordSchema })
 const registration = credentials.extend({ displayName: displayNameSchema, invite: z.string().max(256).optional() })
 const authHelp = '账号需为 3 至 32 位小写字母、数字、下划线或短横线，密码需为 8 至 256 位'
+const relationship = z.strictObject({ handle: handleSchema, action: friendAction })
+const cursor = z.strictObject({ peer: handleSchema, through: idSchema })
+const limit = z.coerce.number().int().min(1).max(100)
+const history = z.strictObject({
+  peer: handleSchema, before: z.coerce.number().int().positive().optional(), limit: limit.default(50)
+})
+const pending = z.strictObject({ after: z.coerce.number().int().nonnegative().default(0), limit: limit.default(100) })
 
 export type RelayOptions = { database: string; invite?: string }
 
-export function createRelay({ database, invite }: RelayOptions) {
+export function createRelay({ database, invite }: RelayOptions): Server {
   const db = openDatabase(database)
   const accounts = new Accounts(db, invite)
+  const contacts = new Contacts(db)
+  const messages = new Messages(db, contacts)
   const limits = new Limits()
 
   async function route(req: IncomingMessage, res: ServerResponse) {
-    const url = new URL(req.url!, 'http://relay')
+    const url = URL.parse(req.url!, 'http://relay')
+    if (!url) throw new TeamError(400, 'invalid_url', '无效的请求地址')
     const route = req.method + ' ' + url.pathname
     if (route === 'GET /healthz') return json(res, { ok: true })
     const body = req.method === 'POST' ? await readJson(req) : undefined
@@ -34,9 +49,43 @@ export function createRelay({ database, invite }: RelayOptions) {
     }
 
     const session = accounts.authenticate(req.headers.authorization)
+    const me = session.handle
+    limits.take('user:' + me, 1200)
     switch (route) {
       case 'POST /v1/logout': {
         accounts.logout(session)
+        server.revoke(session)
+        return json(res, { ok: true })
+      }
+      case 'GET /v1/events':
+        return server.subscribe(session, res)
+      case 'GET /v1/snapshot':
+        return json(res, contacts.snapshot(me))
+      case 'POST /v1/friend': {
+        limits.take('contacts:' + me, 60)
+        const { handle, action } = parse(relationship, body)
+        contacts.change(me, action, handle)
+        server.refresh(me, handle)
+        return json(res, { ok: true })
+      }
+      case 'GET /v1/history': {
+        const query = parse(history, Object.fromEntries(url.searchParams))
+        return json(res, messages.history(me, query.peer, query.limit, query.before))
+      }
+      case 'GET /v1/pending': {
+        const query = parse(pending, Object.fromEntries(url.searchParams))
+        return json(res, messages.pending(me, query.after, query.limit))
+      }
+      case 'POST /v1/send': {
+        const input = parse(messageInput, body, '消息不能为空，最多 16384 个字符，请检查发送参数')
+        limits.take('send:' + me, 240)
+        const { message, created } = messages.send(me, input)
+        if (created) server.refresh(me, message.to)
+        return json(res, message, created ? 201 : 200)
+      }
+      case 'POST /v1/read': {
+        const { peer, through } = parse(cursor, body)
+        if (messages.read(me, peer, through)) server.refresh(me)
         return json(res, { ok: true })
       }
       default:
@@ -44,7 +93,7 @@ export function createRelay({ database, invite }: RelayOptions) {
     }
   }
 
-  const server = createServer({ requestTimeout: 30000, headersTimeout: 15000 }, (req, res) => {
+  const server = new RelayServer({ requestTimeout: 30000, headersTimeout: 15000 }, (req, res) => {
     void route(req, res).catch(error => respondError(res, error))
   })
   server.once('close', () => db.close())

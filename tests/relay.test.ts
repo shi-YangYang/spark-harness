@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -83,4 +83,100 @@ test('team client: reject insecure remote origins and do not follow redirects ca
   }))
   await assert.rejects(new TeamClient(url).register(alice), denied(503))
   assert.equal(calls, 1)
+})
+
+test('relay social: consent, private conversations, assistant replies and reconnect', { timeout: 25000 }, async t => {
+  const database = storage(t)
+  const server = createRelay({ database })
+  const url = await start(t, server)
+  const guest = new TeamClient(url)
+  const [a, b, c] = await Promise.all([alice, { ...alice, handle: 'bob', displayName: '阿布' },
+    { ...alice, handle: 'chris', displayName: '小陈' }].map(user => guest.register(user)))
+  const owner = new TeamClient(url, a.token)
+  const peer = new TeamClient(url, b.token)
+  const third = new TeamClient(url, c.token)
+  const events = new EventEmitter()
+  const wait = (name: string) => once(events, name, { signal: AbortSignal.timeout(5000) })
+  const initial = wait('refresh')
+  const unsubscribe = peer.subscribe(() => events.emit('refresh'), state => events.emit(state))
+  t.after(unsubscribe)
+  await initial
+
+  const send = { to: 'bob', text: '你好！', kind: 'text' as const, clientId: 'client:1' }
+  await assert.rejects(guest.snapshot(), denied(401))
+  await assert.rejects(owner.friend('request', 'alice'), denied(400, 'self'))
+  await assert.rejects(owner.friend('request', 'missing'), denied(404))
+  const changed = wait('refresh')
+  await owner.friend('request', 'bob')
+  await changed
+  assert.deepEqual((await peer.snapshot()).incoming, [a.user])
+  assert.deepEqual((await owner.snapshot()).outgoing, [b.user])
+  await assert.rejects(peer.friend('request', 'alice'), denied(409))
+  await assert.rejects(owner.friend('accept', 'bob'), denied(403))
+  await assert.rejects(peer.friend('cancel', 'alice'), denied(403))
+  await assert.rejects(owner.send(send), denied(403, 'not_friends'))
+  await peer.friend('reject', 'alice')
+  await owner.friend('request', 'bob')
+  await owner.friend('cancel', 'bob')
+  assert.deepEqual((await peer.snapshot()).incoming, [])
+  await owner.friend('request', 'bob')
+  await peer.friend('accept', 'alice')
+  const { friendshipId } = (await owner.snapshot()).friends[0]
+  assert.deepEqual((await peer.snapshot()).friends, [{ ...a.user, friendshipId, last: null, unread: 0 }])
+
+  const spoofed = { ...send, from: 'chris' }
+  await assert.rejects(owner.send(spoofed), denied(400))
+  await assert.rejects(third.history('alice'), denied(403))
+  await assert.rejects(owner.send({ ...send, text: '   ' }), denied(400))
+  const [first, repeated] = await Promise.all([owner.send(send), owner.send(send)])
+  assert.deepEqual(first, repeated)
+  await assert.rejects(owner.send({ ...send, text: '新内容' }), denied(409, 'id_conflict'))
+  const ask = await owner.send({ ...send, friendshipId, kind: 'ask', clientId: 'client:2' })
+  assert.deepEqual(await peer.pending(), [{ ...ask, friendshipId }])
+  assert.deepEqual(await peer.pending(ask.id), [])
+  assert.deepEqual(await third.pending(), [])
+  const latest = await peer.history('alice', undefined, 1)
+  assert.deepEqual(latest, { messages: [ask], hasMore: true })
+  assert.deepEqual(await peer.history('alice', ask.id, 1), { messages: [first], hasMore: false })
+  assert.equal((await peer.snapshot()).friends[0].unread, 2)
+  await peer.read('alice', ask.id)
+  await peer.read('alice', first.id)
+  assert.deepEqual((await peer.snapshot()).friends[0], { ...a.user, friendshipId, last: ask, unread: 0 })
+
+  const reply = { to: 'alice', text: '助手收到', kind: 'reply' as const, clientId: 'r1', replyTo: ask.id }
+  await assert.rejects(peer.send({ ...reply, replyTo: first.id }), denied(404))
+  await assert.rejects(owner.send({ ...reply, to: 'bob' }), denied(404))
+  await third.friend('request', 'alice')
+  await owner.friend('accept', 'chris')
+  await assert.rejects(third.send(reply), denied(404))
+  await assert.rejects(third.read('alice', ask.id), denied(404))
+  const outcomes = await Promise.allSettled([peer.send(reply), peer.send({ ...reply, clientId: 'r2' })])
+  const winner = outcomes.find(result => result.status === 'fulfilled')
+  const loser = outcomes.find(result => result.status === 'rejected')
+  assert.ok(winner && loser && denied(409, 'answered')(loser.reason))
+  assert.deepEqual(await peer.send({ ...reply, clientId: winner.value.clientId }), winner.value)
+  assert.deepEqual(await peer.pending(), [])
+  assert.deepEqual(await owner.pending(), [])
+  await assert.rejects(owner.send({ ...reply, to: 'bob', replyTo: winner.value.id }), denied(404))
+
+  const offline = wait('offline')
+  await server[Symbol.asyncDispose]()
+  await offline
+  const back = wait('refresh')
+  await start(t, createRelay({ database }), Number(new URL(url).port))
+  await back
+  assert.deepEqual((await owner.history('bob')).messages, [first, ask, winner.value])
+  const old = await owner.send({ ...send, kind: 'ask', clientId: 'old' })
+  await owner.friend('remove', 'bob')
+  await assert.rejects(peer.history('alice'), denied(403))
+  await assert.rejects(owner.send(send), denied(403))
+  await peer.friend('request', 'alice')
+  await owner.friend('accept', 'bob')
+  assert.deepEqual((await peer.history('alice')).messages, [])
+  assert.deepEqual(await peer.pending(), [])
+  await assert.rejects(peer.send({ ...reply, clientId: 'late', replyTo: old.id }), denied(404))
+  await assert.rejects(owner.send({ ...send, clientId: 'late', friendshipId }), denied(409, 'friendship_changed'))
+  const expired = wait('expired')
+  await peer.logout()
+  await expired
 })

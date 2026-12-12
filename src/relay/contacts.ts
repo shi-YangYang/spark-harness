@@ -1,0 +1,99 @@
+import { randomUUID } from 'node:crypto'
+import type { DatabaseSync } from 'node:sqlite'
+import { TeamError, type FriendAction, type Message, type Snapshot, type User } from '../shared/team.ts'
+import { transaction } from '../shared/database.ts'
+
+type Link = { id: string; requester: string; state: 'pending' | 'accepted' }
+type SummaryRow = User & Omit<Link, 'id'> & { friendshipId: string; unread: number }
+  & (Message | { id: null })
+
+export class Contacts {
+  readonly #db: DatabaseSync
+
+  constructor(db: DatabaseSync) {
+    this.#db = db
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS friendships (
+        id TEXT PRIMARY KEY,
+        lo TEXT NOT NULL REFERENCES users, hi TEXT NOT NULL REFERENCES users,
+        requester TEXT NOT NULL CHECK(requester IN (lo, hi)),
+        state TEXT NOT NULL CHECK(state IN ('pending', 'accepted', 'closed')),
+        readLo INTEGER NOT NULL DEFAULT 0, readHi INTEGER NOT NULL DEFAULT 0,
+        CHECK(lo < hi)
+      ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS active_pair ON friendships(lo, hi) WHERE state <> 'closed';
+      CREATE INDEX IF NOT EXISTS active_high ON friendships(hi) WHERE state <> 'closed';
+    `)
+  }
+
+  #link(me: string, peer: string) {
+    return this.#db.prepare(`
+      SELECT id, requester, state FROM friendships
+      WHERE lo = min(?, ?) AND hi = max(?, ?) AND state <> 'closed'
+    `).get(me, peer, me, peer) as Link | undefined
+  }
+
+  requireFriend(me: string, peer: string) {
+    const link = this.#link(me, peer)
+    if (link?.state !== 'accepted') throw new TeamError(403, 'not_friends', '仅好友可访问该会话')
+    return link.id
+  }
+
+  change(me: string, action: FriendAction, peer: string) {
+    if (me === peer) throw new TeamError(400, 'self', '不能添加自己为好友')
+    const db = this.#db
+    transaction(db, () => {
+      const link = this.#link(me, peer)
+      if (action === 'request') {
+        if (!db.prepare('SELECT 1 FROM users WHERE handle = ?').get(peer)) {
+          throw new TeamError(404, 'unknown_user', '未找到这个账号')
+        }
+        if (link) throw new TeamError(409, 'exists', '已有好友关系或待处理的申请')
+        const [lo, hi] = [me, peer].sort()
+        db.prepare(`
+          INSERT INTO friendships (id, lo, hi, requester, state) VALUES (?, ?, ?, ?, 'pending')
+        `).run(randomUUID(), lo, hi, me)
+      } else if (action === 'remove') {
+        // Re-adding creates a new relationship; old history and agent consents stay isolated.
+        db.prepare("UPDATE friendships SET state = 'closed' WHERE id = ?").run(this.requireFriend(me, peer))
+      } else {
+        if (link?.state !== 'pending') throw new TeamError(409, 'not_pending', '申请已失效')
+        if ((action === 'cancel') !== (link.requester === me)) {
+          throw new TeamError(403, 'wrong_party', '不能代替对方处理申请')
+        }
+        if (action === 'accept') {
+          db.prepare("UPDATE friendships SET state = 'accepted' WHERE id = ?").run(link.id)
+        } else {
+          db.prepare('DELETE FROM friendships WHERE id = ?').run(link.id)
+        }
+      }
+    })
+  }
+
+  snapshot(me: string): Snapshot {
+    const profile = this.#db.prepare('SELECT handle, displayName FROM users WHERE handle = ?').get(me) as User
+    const result: Snapshot = { me: profile, friends: [], incoming: [], outgoing: [] }
+    const rows = this.#db.prepare(`
+      SELECT f.id AS friendshipId, f.state, f.requester, u.handle, u.displayName,
+        (SELECT COUNT(*) FROM messages t WHERE t.friendshipId = f.id AND t.recipient = $me
+           AND t.id > CASE WHEN f.lo = $me THEN f.readLo ELSE f.readHi END) AS unread,
+        m.id, m.sender AS "from", m.recipient AS "to", m.kind, m.text, m.createdAt, m.clientId, m.replyTo
+      FROM friendships f
+      JOIN users u ON u.handle = CASE WHEN f.lo = $me THEN f.hi ELSE f.lo END
+      LEFT JOIN messages m ON m.id = (SELECT MAX(t.id) FROM messages t WHERE t.friendshipId = f.id)
+      WHERE f.state <> 'closed' AND (f.lo = $me OR f.hi = $me)
+      ORDER BY m.id DESC, u.handle
+    `).all({ me }) as SummaryRow[]
+    for (const row of rows) {
+      const { friendshipId, state, requester, handle, displayName, unread, ...last } = row
+      const user = { handle, displayName }
+      if (state === 'accepted') {
+        result.friends.push({ ...user, friendshipId, unread, last: last.id === null ? null : last })
+      } else {
+        const requests = requester === me ? result.outgoing : result.incoming
+        requests.push(user)
+      }
+    }
+    return result
+  }
+}
