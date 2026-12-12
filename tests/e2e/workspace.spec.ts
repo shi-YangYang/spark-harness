@@ -10,7 +10,10 @@ const field = (page: Page, label: string) => page.getByLabel(label, { exact: tru
 const chat = (page: Page, text: string) => page.getByRole('log').getByText(text, { exact: true }).first()
 
 async function navigate(page: Page, label: string) {
-  if ((page.viewportSize()?.width ?? 0) < 600) await button(page, '打开侧边栏').click()
+  // The mobile settings sheet returns to the open drawer, unlike full-screen panels.
+  if ((page.viewportSize()?.width ?? 0) < 600 && !await button(page, '收起侧边栏').isVisible()) {
+    await button(page, '打开侧边栏').click()
+  }
   await button(page, label).click()
 }
 
@@ -42,6 +45,57 @@ async function capture(page: Page, name: string) {
   }
 }
 
+async function openPreferences(page: Page) {
+  await navigate(page, '设置')
+  await button(page, 'Unregulated').click()
+  await expect(field(page, '个人提示词')).toBeVisible()
+}
+
+async function savePreferences(page: Page) {
+  await button(page, '保存').click()
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+}
+
+test('Unregulated uses the configured model server, can be disabled and resets to the environment', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const style = '先给出结论，再用简短的清单列出需要我确认的事项。'
+  const template = style + '\n涉及模型能力时，请注明当前模型：{{model}}。'
+  await openPreferences(alice)
+  const toggle = field(alice, '启用个人模式')
+  const prompt = field(alice, '个人提示词')
+  await expect(toggle).toBeChecked()
+  await expect(prompt).toHaveValue('SPARK_TEST_PERSONAL')
+  await prompt.fill(template)
+  await savePreferences(alice)
+  await capture(alice, 'unregulated')
+  await alice.keyboard.press('Escape')
+  await button(alice, '新建会话').last().click()
+  await personal(alice, '帮我准备一个问题。')
+  await expect(alice.getByText('请帮我确认会议日期。', { exact: true }).first()).toBeVisible()
+  expect(calls[0].model).toBe('spark-demo')
+  expect(calls[0].tools?.length).toBeGreaterThan(0)
+  expect(JSON.stringify(calls[0].messages)).toContain(style)
+  expect(JSON.stringify(calls[0].messages)).toContain('当前模型：spark-demo。')
+  expect(JSON.stringify(calls[0].messages)).not.toContain('SPARK_TEST_PERSONAL')
+  await openPreferences(alice)
+  await expect(prompt).toHaveValue(template)
+  await toggle.click()
+  await savePreferences(alice)
+  await alice.keyboard.press('Escape')
+  await button(alice, '新建会话').last().click()
+  await personal(alice, '再拟一个问题。')
+  await expect.poll(() => calls.length).toBe(2)
+  expect(JSON.stringify(calls[1].messages)).not.toContain(style)
+  expect(JSON.stringify(calls[1].messages)).not.toContain('SPARK_TEST_PERSONAL')
+  await openPreferences(alice)
+  await expect(toggle).not.toBeChecked()
+  await button(alice, '恢复默认').click()
+  await button(alice, '确认恢复').click()
+  await expect(prompt).toHaveValue('SPARK_TEST_PERSONAL')
+  await expect(toggle).toBeChecked()
+  expect(errors).toEqual([])
+})
+
 test('two devices: official shell, friendship, private messages, manual and automatic answers, sharing, removal', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const bob = await pair.openBob()
@@ -49,6 +103,15 @@ test('two devices: official shell, friendship, private messages, manual and auto
   await expect(button(alice, '添加工作区')).toBeVisible()
   await expect(button(alice, '自动化任务')).toBeVisible()
   await capture(alice, 'home')
+  const privateStyle = '写会议摘要时，用三句话概括本次讨论的重点。'
+  await openPreferences(bob)
+  await expect(field(bob, '启用个人模式')).not.toBeChecked()
+  await field(bob, '启用个人模式').click()
+  await field(bob, '个人提示词').fill(privateStyle)
+  await savePreferences(bob)
+  await capture(bob, 'unregulated-mobile')
+  await bob.keyboard.press('Escape')
+  await expect(button(bob, '收起侧边栏')).toBeVisible()
   await Promise.all([register(alice, 'alice', '小栀'), register(bob, 'bob', '林屿')])
   await field(alice, '好友账号').fill('bob')
   await button(alice, '发送申请').click()
@@ -66,6 +129,7 @@ test('two devices: official shell, friendship, private messages, manual and auto
   await expect(chat(alice, '来自好友助手：已收到提问。')).toBeVisible()
   expect(calls).toHaveLength(1)
   expect(calls[0].tools ?? []).toHaveLength(0)
+  expect(JSON.stringify(calls[0].messages)).not.toContain(privateStyle)
   await button(bob, '聊天设置').click()
   await field(bob, '自动答复').click()
   await button(bob, '确认开启').click()
@@ -88,6 +152,7 @@ test('two devices: official shell, friendship, private messages, manual and auto
   expect(calls[2].tools ?? []).toHaveLength(0)
   expect(JSON.stringify(calls[2].messages)).not.toContain('帮我拟一个短问题')
   expect(JSON.stringify(calls[2].messages)).not.toContain('SPARK_TEST_PERSONAL')
+  expect(JSON.stringify(calls[2].messages)).not.toContain(privateStyle)
   const editor = await field(bob, '消息').boundingBox()
   const submit = await button(bob, '发送').boundingBox()
   expect(editor!.x).toBeGreaterThanOrEqual(12)

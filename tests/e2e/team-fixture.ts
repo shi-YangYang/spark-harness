@@ -83,7 +83,10 @@ export const test = base.extend<{ pair: Pair }>({
     async function open(name: string, width: number) {
       const studio = await studioModule.startStudio({
         home: join(folder, name), relay, port: 0,
-        env: { SPARK_MODEL: 'spark-demo', SPARK_BASE_URL: model.baseUrl, SPARK_PERSONA: 'SPARK_TEST_PERSONAL' },
+        env: {
+          SPARK_MODEL: 'spark-demo', SPARK_BASE_URL: model.baseUrl,
+          SPARK_PERSONA: name === 'alice' ? 'SPARK_TEST_PERSONAL' : '',
+        },
       })
       studios.push(studio)
       const page = await browser.newPage({ viewport: { width, height: 860 }, locale: 'zh-CN' })
