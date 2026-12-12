@@ -88,10 +88,12 @@ try {
 
 `team.subscribe(refresh, connectionChanged)` returns an unsubscribe function. Refresh the
 snapshot and read `team.history(handle, before?, limit?)` after invalidations or reconnection;
-a reply has `kind === 'reply'` and `replyTo === ask.id`. Team passwords and tokens are server-side only.
+a reply has `kind === 'reply'` and `replyTo === ask.id`. Keep credentials out of browser bundles.
+The local workbench saves a revocable session token in its private database, not your password.
 
 `team.subscribe` 返回取消订阅函数。通知和重连后重新取快照与历史，可用
 `team.history(handle, before?, limit?)` 向前翻页。不要把团队凭据写入前端源码。
+本机工作台在私有数据库保存可撤销的会话令牌，不保存密码。
 
 ## Local model check · 本机模型验证
 
