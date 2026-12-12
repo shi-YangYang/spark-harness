@@ -23,20 +23,24 @@ npm run build
 npm start
 ```
 
-打开[本机工作台](http://127.0.0.1:4310)。同一命令也会在 4311 端口启动本机中转。
-个人会话无需注册。到「设置」填写兼容 OpenAI Chat Completions 的服务地址和模型名。
-初始值为 `http://127.0.0.1:11434/v1` 和 `qwen3:8b`，不会自动下载模型。使用工具需选择支持工具调用的模型。
+打开终端打印的**本机登录链接**。它用于进入本机工作台（默认端口 4310），不是厂商账号登录。
+链接包含凭据，不要分享。这个命令还会在 4311 端口启动本机中转。
 
-想在同一台电脑试用两个账号？另开终端运行以下命令，再打开[第二个工作台](http://127.0.0.1:4312)：
+工作台直接运行[上游开源 Web 界面](https://github.com/deepseek-ai/deepseek-harness)。个人会话无需注册团队账号。
+默认连接 `http://127.0.0.1:11434/v1` 上的 `qwen3:8b`，不自动下载模型。使用工具需模型支持工具调用。
+也可在「设置 → 模型 → 添加模型提供商」配置其他个人模型。侧栏的 Token 用量插件统计原生个人会话。
+
+想在同一台电脑试用两个账号？另开终端运行以下命令，用另一个浏览器配置文件打开新打印的链接：
 
 ```sh
 SPARK_HOME="$HOME/.spark-harness-2" SPARK_PORT=4312 npm run studio
 ```
 
-分别注册两个团队账号，输入对方账号申请好友，在另一端通过申请。
-可以发普通私信，也可以直接问对方的助手。收件人可以逐条让助手作答，或单独为这位好友打开自动答复。
+在侧栏「好友」分别注册团队账号，输入对方账号申请好友，在另一端通过申请。
+选择「私信」或「问助手」。也可在个人助手答复下点击「发给好友助手」，选人、核对草稿后再发送。
+收件人可以逐条让助手作答，或在「聊天设置」中单独为这位好友开启自动答复。
 自动答复只处理开启后的新提问，不处理普通私信或助手答复。每台工作台串行处理，每分钟最多自动回答 6 次。
-关闭工作台后离线消息保留，显式退出团队账号还会清除本机自动代答授权。删除好友后原会话关闭。
+关闭浏览器不等于停止代答。停止工作台进程后离线消息保留；退出团队账号会清除本机自动代答授权。删除好友后原会话关闭。
 
 ## 团队部署
 
@@ -64,10 +68,13 @@ SPARK_RELAY_URL=https://relay.example.org npm run studio
 
 ## 配置
 
-数据保存在 `SPARK_HOME`（默认 `~/.spark-harness`），请限制访问并停服后备份。
-`SPARK_WORKSPACE`、`SPARK_BASE_URL` 和 `SPARK_MODEL` 提供初始值，保存后的设置优先。
-界面输入的密钥只在当前进程有效。环境变量 `SPARK_API_KEY` 仅用于匹配的 `SPARK_BASE_URL`。
-远程模型与中转地址必须使用 HTTPS。[组件来源与边界](docs/credits.md)。
+- `SPARK_HOME` 默认是 `~/.spark-harness`。原生设置和会话在 `native/`，团队登录和授权在 `studio.sqlite`，
+  本机中转数据在 `relay.sqlite`。停服后备份整个目录。旧版自建界面的个人记录不会自动导入。
+- `SPARK_WORKSPACE` 指定首次打开的工作区，须为已有目录的绝对路径；默认使用数据目录下的 `workspace/`。
+- `SPARK_BASE_URL`、`SPARK_MODEL` 和可选的 `SPARK_API_KEY` 配置默认模型和好友代答，使用兼容 OpenAI
+  Chat Completions 的接口。修改后重启。个人设置中另加的模型及密钥不自动用于好友代答。
+- 原生设置可能保存个人模型凭据。远程中转、模型推理及探测模型列表都应使用可信 HTTPS 地址。
+- `SPARK_PERSONA` 只给个人会话追加提示，不作用于好友代答。[插件来源与边界](docs/credits.md)。
 
 ## API
 
@@ -77,7 +84,7 @@ SPARK_RELAY_URL=https://relay.example.org npm run studio
 ## 参与贡献
 
 欢迎提交带复现步骤的 Issue 或聚焦单一功能的 PR。请勿附带密钥或私人聊天记录。
-跨模块修改使用 `npm run lint`、`npm run typecheck`、`npm test`、`npm run build`。
+跨模块修改依次使用 `npm run lint`、`npm run typecheck`、`npm run build`、`npm test`。
 浏览器验证先执行 `npx playwright install chromium`，再运行 `npm run test:e2e`。
 
 ## 许可证
