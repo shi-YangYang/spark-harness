@@ -1,0 +1,398 @@
+import type { DatabaseSync } from 'node:sqlite'
+import { transaction } from '../shared/database.ts'
+import type { StudioApi, TeamState } from '../shared/studio.ts'
+import {
+  TeamClient, TeamError, type ConnectionState, type Credentials, type PendingMessage,
+  type Registration, type Session, type Snapshot, type User
+} from '../shared/team.ts'
+
+type Options = {
+  db: DatabaseSync
+  relay: string
+  notify: () => void
+  respond: (message: PendingMessage, signal: AbortSignal) => Promise<string>
+}
+
+type Peer = Pick<StudioApi['history'][0], 'peer' | 'friendshipId'>
+type Job = { request: PendingMessage; automatic: boolean; abort: AbortController; done: Promise<void> }
+type Account = {
+  user: User
+  client: TeamClient
+  status: ConnectionState
+  snapshot: Snapshot | null
+  stop: () => void
+  error: string | null
+  pending: Map<number, PendingMessage>
+  grants: Map<string, number>
+  failures: Map<number, string>
+  enabling: Map<string, symbol>
+  refresh?: Promise<void>
+  dirty: boolean
+  retry?: NodeJS.Timeout
+  retryDelay: number
+  job?: Job
+  attempts: number[]
+  cooldown?: NodeJS.Timeout
+}
+
+const ok = { ok: true } as const
+const stale = () => new TeamError(409, 'session_changed', '团队登录状态已变化')
+const changed = () => new TeamError(409, 'friendship_changed', '好友关系已变化，请重新打开会话')
+
+/** Remote tokens live only in this local store; the browser sees TeamState, not Account. */
+export class Social {
+  readonly #db: DatabaseSync
+  readonly #relay: string
+  readonly #notify: Options['notify']
+  readonly #respond: Options['respond']
+  readonly #guest: TeamClient
+  #account?: Account
+  #closed = false
+  #signingIn = false
+  #expired = false
+
+  constructor({ db, relay, notify, respond }: Options) {
+    this.#db = db
+    this.#guest = new TeamClient(relay)
+    this.#relay = new URL(relay).href.replace(/\/$/, '')
+    this.#notify = notify
+    this.#respond = respond
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS local_team (
+        relay TEXT PRIMARY KEY, handle TEXT NOT NULL, displayName TEXT NOT NULL, token TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS local_grants (
+        relay TEXT NOT NULL, owner TEXT NOT NULL, friendshipId TEXT NOT NULL, through INTEGER NOT NULL,
+        PRIMARY KEY (relay, owner, friendshipId)
+      ) STRICT;
+    `)
+    const saved = db.prepare('SELECT handle, displayName, token FROM local_team WHERE relay = ?')
+      .get(this.#relay) as (User & { token: string }) | undefined
+    if (saved) {
+      const { token, ...user } = saved
+      this.#attach({ token, user })
+    }
+  }
+
+  state(): TeamState {
+    const s = this.#account
+    return {
+      relay: this.#relay, user: s?.user ?? null, snapshot: s?.snapshot ?? null,
+      status: s?.status ?? (this.#expired ? 'expired' : 'signed-out'),
+      error: s?.error ?? (this.#expired ? '团队登录已过期，请重新登录' : null),
+      auto: s?.snapshot?.friends.filter(f => s.grants.has(f.friendshipId)).map(f => f.friendshipId) ?? [],
+      pending: s ? [...s.pending.keys()] : [], answering: s?.job ? [s.job.request.id] : [],
+      failures: s ? Object.fromEntries(s.failures) : {}
+    }
+  }
+
+  register(body: Registration) {
+    return this.#signIn(() => this.#guest.register(body))
+  }
+
+  login(body: Credentials) {
+    return this.#signIn(() => this.#guest.login(body))
+  }
+
+  async #signIn(authenticate: () => Promise<Session>) {
+    if (this.#closed) throw stale()
+    if (this.#account || this.#signingIn) throw new TeamError(409, 'signed_in', '请先退出当前团队账号')
+    this.#signingIn = true
+    try {
+      const session = await authenticate()
+      if (this.#closed) {
+        await new TeamClient(this.#relay, session.token).logout()
+        throw stale()
+      }
+      this.#db.prepare('INSERT INTO local_team (relay, handle, displayName, token) VALUES (?, ?, ?, ?)')
+        .run(this.#relay, session.user.handle, session.user.displayName, session.token)
+      const s = this.#attach(session)
+      await this.#refresh(s)
+      this.#check(s)
+      return ok
+    } finally {
+      this.#signingIn = false
+    }
+  }
+
+  #attach({ user, token }: Session) {
+    const rules = this.#db.prepare('SELECT friendshipId, through FROM local_grants WHERE relay = ? AND owner = ?')
+      .all(this.#relay, user.handle)
+    const s: Account = {
+      user, client: new TeamClient(this.#relay, token), status: 'offline', snapshot: null,
+      grants: new Map(rules.map(row => [String(row.friendshipId), Number(row.through)])),
+      pending: new Map(), failures: new Map(), enabling: new Map(), dirty: false,
+      attempts: [], retryDelay: 1000, error: null, stop: () => {}
+    }
+    this.#account = s
+    this.#expired = false
+    s.stop = s.client.subscribe(() => void this.#refresh(s), status => {
+      if (s !== this.#account) return
+      if (status === 'expired') return this.#forget(s, true)
+      s.status = status
+      this.#notify()
+    })
+    return s
+  }
+
+  #detach(s: Account) {
+    this.#account = undefined
+    s.stop()
+    clearTimeout(s.retry)
+    clearTimeout(s.cooldown)
+    s.job?.abort.abort()
+  }
+
+  #forget(s: Account, expired: boolean) {
+    transaction(this.#db, () => {
+      this.#db.prepare('DELETE FROM local_team WHERE relay = ?').run(this.#relay)
+      this.#db.prepare('DELETE FROM local_grants WHERE relay = ? AND owner = ?').run(this.#relay, s.user.handle)
+    })
+    this.#expired = expired
+    this.#detach(s)
+    this.#notify()
+  }
+
+  async logout() {
+    const s = this.#active()
+    this.#forget(s, false)
+    try {
+      await s.client.logout()
+    } catch (error) {
+      if (!(error instanceof TeamError && error.status === 401)) {
+        throw new TeamError(503, 'local_logout', '本机已退出，未能确认中转会话已撤销')
+      }
+    }
+    return ok
+  }
+
+  async close() {
+    this.#closed = true
+    const s = this.#account
+    if (!s) return
+    this.#detach(s)
+    await s.job?.done
+  }
+
+  #active(peer?: Peer) {
+    const s = this.#account
+    if (!s) throw new TeamError(401, 'signed_out', '请先登录团队账号')
+    this.#check(s, peer)
+    return s
+  }
+
+  #check(s: Account, peer?: Peer) {
+    if (this.#account !== s) throw stale()
+    if (peer && !s.snapshot?.friends.some(f => f.handle === peer.peer && f.friendshipId === peer.friendshipId)) {
+      throw changed()
+    }
+  }
+
+  async #inbox(s: Account) {
+    let after = 0
+    const pending = new Map<number, PendingMessage>()
+    for (;;) {
+      const page = await s.client.pending(after)
+      this.#check(s)
+      for (const request of page) {
+        if (request.id <= after || request.to !== s.user.handle) {
+          throw new TeamError(502, 'protocol', '中转请求列表有误')
+        }
+        pending.set(request.id, request)
+        after = request.id
+      }
+      if (page.length < 100) return pending
+    }
+  }
+
+  // Coalesce invalidations, but never miss a change that landed during the previous read.
+  async #refresh(s: Account) {
+    if (this.#account !== s) return
+    s.dirty = true
+    if (s.refresh) return s.refresh
+    clearTimeout(s.retry)
+    s.refresh = this.#pull(s).finally(() => {
+      s.refresh = undefined
+      if (this.#account !== s) return
+      if (s.dirty) void this.#refresh(s)
+      else this.#pump(s)
+    })
+    return s.refresh
+  }
+
+  async #pull(s: Account) {
+    try {
+      do {
+        s.dirty = false
+        const [snapshot, pending] = await Promise.all([s.client.snapshot(), this.#inbox(s)])
+        if (this.#account !== s) return
+        if (snapshot.me.handle !== s.user.handle) return this.#forget(s, true)
+        const friends = new Map(snapshot.friends.map(f => [f.friendshipId, f.handle]))
+        for (const [id, request] of pending) {
+          if (friends.get(request.friendshipId) !== request.from) pending.delete(id)
+        }
+        for (const id of s.grants.keys()) if (!friends.has(id)) this.#revoke(s, id)
+        for (const id of s.failures.keys()) if (!pending.has(id)) s.failures.delete(id)
+        if (s.job && !pending.has(s.job.request.id)) s.job.abort.abort()
+        s.snapshot = snapshot
+        s.pending = pending
+        s.error = null
+        s.retryDelay = 1000
+        this.#notify()
+      } while (s.dirty && this.#account === s)
+    } catch (error) {
+      if (this.#account !== s) return
+      if (error instanceof TeamError && error.status === 401) return this.#forget(s, true)
+      s.error = '暂时无法同步团队消息，正在重连'
+      this.#notify()
+      s.retry = setTimeout(() => void this.#refresh(s), s.retryDelay)
+      s.retryDelay = Math.min(s.retryDelay * 2, 30000)
+    }
+  }
+
+  async friend({ handle, action }: StudioApi['friend'][0]) {
+    const s = this.#active()
+    if (action === 'remove') {
+      const current = s.snapshot?.friends.find(f => f.handle === handle)
+      if (!current) throw changed()
+      this.#revoke(s, current.friendshipId)
+      if (s.job?.request.from === handle) s.job.abort.abort()
+      this.#notify()
+    }
+    await s.client.friend(action, handle)
+    this.#check(s)
+    await this.#refresh(s)
+    this.#check(s)
+    return ok
+  }
+
+  async history(input: StudioApi['history'][0]) {
+    const s = this.#active(input)
+    const page = await s.client.history(input.peer, input.before)
+    this.#check(s, input)
+    return page
+  }
+
+  async read(input: StudioApi['read'][0]) {
+    const s = this.#active(input)
+    await s.client.read(input.peer, input.through)
+    if (s.snapshot?.friends.some(f => f.friendshipId === input.friendshipId && f.unread)) await this.#refresh(s)
+    this.#check(s, input)
+    return ok
+  }
+
+  async send(input: StudioApi['send'][0]) {
+    const s = this.#active(input)
+    const { peer: to, friendshipId, text, kind, clientId } = input
+    const result = await s.client.send({ to, friendshipId, text, kind, clientId })
+    this.#check(s, input)
+    await this.#refresh(s)
+    this.#check(s, input)
+    return result
+  }
+
+  #revoke(s: Account, friendshipId: string) {
+    s.enabling.delete(friendshipId)
+    this.#db.prepare('DELETE FROM local_grants WHERE relay = ? AND owner = ? AND friendshipId = ?')
+      .run(this.#relay, s.user.handle, friendshipId)
+    s.grants.delete(friendshipId)
+    if (s.job?.automatic && s.job.request.friendshipId === friendshipId) s.job.abort.abort()
+  }
+
+  async auto(input: StudioApi['auto'][0]) {
+    const s = this.#active(input)
+    const { friendshipId, enabled } = input
+    if (!enabled) {
+      this.#revoke(s, friendshipId)
+      this.#notify()
+      return ok
+    }
+    if (s.grants.has(friendshipId)) return ok
+    const change = Symbol()
+    s.enabling.set(friendshipId, change)
+    try {
+      // A fresh server cursor is the boundary of consent, not the possibly stale local preview.
+      const snapshot = await s.client.snapshot()
+      this.#check(s, input)
+      const friend = snapshot.friends.find(f => f.handle === input.peer && f.friendshipId === friendshipId)
+      if (!friend || s.enabling.get(friendshipId) !== change || snapshot.me.handle !== s.user.handle) throw changed()
+      const through = friend.last?.id ?? 0
+      this.#db.prepare('INSERT INTO local_grants (relay, owner, friendshipId, through) VALUES (?, ?, ?, ?)')
+        .run(this.#relay, s.user.handle, friendshipId, through)
+      s.grants.set(friendshipId, through)
+      this.#notify()
+      this.#pump(s)
+      return ok
+    } finally {
+      if (s.enabling.get(friendshipId) === change) s.enabling.delete(friendshipId)
+    }
+  }
+
+  async answer(input: StudioApi['answer'][0]) {
+    const s = this.#active(input)
+    await this.#refresh(s)
+    this.#check(s, input)
+    if (s.error) throw new TeamError(503, 'sync', s.error)
+    const message = s.pending.get(input.id)
+    if (!message || message.from !== input.peer || message.friendshipId !== input.friendshipId) {
+      throw new TeamError(404, 'unknown_request', '未找到待答复的助手请求')
+    }
+    if (s.job?.request.id === input.id) return ok
+    if (s.job) throw new TeamError(409, 'busy', '助手正在答复其他请求')
+    this.#start(s, message, false)
+    return ok
+  }
+
+  #pump(s: Account) {
+    if (this.#account !== s || s.job || s.refresh || s.error || s.status !== 'online' || s.cooldown) return
+    for (const request of s.pending.values()) {
+      const { id, friendshipId } = request
+      const through = s.grants.get(friendshipId)
+      if (through === undefined || id <= through || s.failures.has(id)) continue
+      const now = Date.now()
+      s.attempts = s.attempts.filter(at => at + 60000 > now)
+      if (s.attempts.length >= 6) {
+        s.cooldown = setTimeout(() => {
+          s.cooldown = undefined
+          void this.#refresh(s)
+        }, s.attempts[0] + 60000 - now)
+        return
+      }
+      // Claim before inference: a crash, failed run or lost delivery must not cause automatic rebilling.
+      const claim = this.#db.prepare(`
+        UPDATE local_grants SET through = ?
+        WHERE relay = ? AND owner = ? AND friendshipId = ? AND through < ?
+      `).run(id, this.#relay, s.user.handle, friendshipId, id)
+      s.grants.set(friendshipId, id)
+      if (!claim.changes) continue
+      s.attempts.push(now)
+      this.#start(s, request, true)
+      return
+    }
+  }
+
+  #start(s: Account, request: PendingMessage, automatic: boolean) {
+    const abort = new AbortController()
+    const { id, from: to, friendshipId } = request
+    s.failures.delete(id)
+    const done = Promise.resolve().then(async () => {
+      if (abort.signal.aborted) return
+      const text = await this.#respond(request, abort.signal)
+      if (abort.signal.aborted || this.#account !== s || !s.pending.has(id)) return
+      this.#check(s, { peer: to, friendshipId })
+      await s.client.send({ to, friendshipId, text, kind: 'reply', replyTo: id, clientId: 'reply:' + id })
+      s.pending.delete(id)
+    }).catch(error => {
+      if (this.#account === s && !abort.signal.aborted) {
+        s.failures.set(id, error instanceof TeamError ? error.message : '助手答复失败，请检查模型设置后重试')
+      }
+    }).finally(() => {
+      s.job = undefined
+      if (this.#account !== s) return
+      this.#notify()
+      void this.#refresh(s)
+    })
+    s.job = { request, automatic, abort, done }
+    this.#notify()
+  }
+}
