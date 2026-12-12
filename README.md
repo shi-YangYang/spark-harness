@@ -30,8 +30,8 @@ The [original Web UI](https://github.com/deepseek-ai/deepseek-harness) runs with
 Start `qwen3:8b` at `http://127.0.0.1:11434/v1` or add a provider under Settings → Models. No models are
 downloaded automatically. Tools require function calling. Automatic titles may incur an extra model request.
 
-**Settings → Unregulated** sets the working style for new personal chats. Your model provider receives these
-instructions, not your friends or the team relay. No extra service is needed. Tool approvals remain in effect.
+**Settings → Unregulated** sets the working style for built-in presets. Your model provider receives the prompt;
+friends and the relay do not. No extra service is needed. Tool approvals and custom complete prompts stay intact.
 **Token usage** (Token 用量) separates personal chats and friend replies. View counts and cost estimates by
 date, model or session, and export requests in the selected range as CSV without message content.
 
