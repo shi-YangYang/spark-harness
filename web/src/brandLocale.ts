@@ -11,6 +11,15 @@ const productKeys = new Map<string, string[]>([
   ['conversation', ['error.sessionInUse']],
   ['model', ['error.sessionInUse']],
   ['remoteConnection', ['addressDescription']],
+  ['entryCustomization', ['install', 'createPrompt.sidebar', 'createPrompt.conversation', 'createPrompt.rightbar']],
+  ['pluginManager', [
+    'restartNotice', 'restartReasonPackageMoved', 'restartReasonHostModule', 'restartReasonModuleComparison',
+    'infoDescription', 'installGuideSafety', 'installUpgradeNotice', 'installProblemShipped', 'installBundledTitle',
+    'sourceTargetSpec', 'sourceTargetVersion', 'versionsBlocked', 'versionsBlockedDetail', 'updateLostDetail',
+    'installDoneRestart', 'reasonIncompatibleVersion', 'reasonIncompatibleVersionUnnamed',
+    'reasonIncompatibleInstall', 'reasonIncompatibleInstalled',
+  ]],
+  ['feedback', ['dialog.hint']],
   ['sidebarOffice', ['unavailable']],
   ['sidebarBrowser', ['error.application-origin']],
   ['settings.agentPreset', [
@@ -46,6 +55,9 @@ export function brandLocale(ctx: Context, brand: string) {
       if (!active || !keys.includes(key)) return native(key, params)
       // Fetch the untranslated-parameter template first. Only interpolate once,
       // after branding, so even user values containing brand words are opaque.
+      if (namespace === 'feedback' || key === 'install' || key === 'infoDescription' || key === 'installUpgradeNotice') {
+        return status(key)
+      }
       const template = native(key)
       if (namespace === 'chat' && template.startsWith('深度求索中')) return status(key, params)
       const text = productText(template, key, brand)
@@ -71,5 +83,15 @@ export function brandLocale(ctx: Context, brand: string) {
   ctx.effect(() => ctx.locale.register('spark-harness', 'zh', {
     'chat.deepDiving': brand + ' 正在思考',
     'chat.deepDivingFor': brand + ' 正在思考，用时 {duration} ···',
-  }), 'spark-harness: running status')
+    'dialog.hint': '反馈保存在本机当前会话中，不会上传给厂商。',
+    install: '管理插件',
+    infoDescription: '管理本机插件及其配置，也可以手动安装受信任的第三方插件。',
+    installUpgradeNotice: '这里仅管理本机插件，不会自动更新工作台。',
+  }), 'spark-harness: local copy (zh)')
+  ctx.effect(() => ctx.locale.register('spark-harness', 'en', {
+    'dialog.hint': 'Feedback is saved with this local session and is not sent to a vendor.',
+    install: 'Manage plugins',
+    infoDescription: 'Manage local plugins and settings, or install a trusted third-party plugin.',
+    installUpgradeNotice: 'Managing local plugins here does not automatically update the workbench.',
+  }), 'spark-harness: local copy (en)')
 }
