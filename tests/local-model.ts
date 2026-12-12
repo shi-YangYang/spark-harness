@@ -8,7 +8,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createRelay } from '../src/relay/index.ts'
-import { Personal } from '../src/studio/personal.ts'
+import { openSparkHarness } from '../src/sdk/index.ts'
+import { peerResponder } from '../src/studio/responder.ts'
+import { studioSettings } from '../src/studio/settings.ts'
+import { UsageLedger } from '../src/plugins/usage.ts'
 import { Social } from '../src/studio/social.ts'
 
 const baseUrl = URL.parse(process.env.SPARK_BASE_URL || '')
@@ -31,15 +34,16 @@ async function until(ok: () => unknown) {
 function workspace(handle: string) {
   const db = new DatabaseSync(':memory:')
   const notify = () => { changes.emit('updated') }
-  const agent = new Personal(db, join(root, handle), {
+  const home = join(root, handle)
+  const preferences = studioSettings(home, {
     SPARK_BASE_URL: baseUrl!.href, SPARK_MODEL: model,
-  }, notify)
-  const team = new Social({ db, relay, notify, respond: (message, abort) => agent.respond(message, abort) })
+  })
+  const usage = new UsageLedger(db)
+  const team = new Social({ db, relay, notify, respond: peerResponder(home, preferences, '', usage) })
   return {
-    agent, team,
+    home, preferences, usage, team,
     async close() {
       await team.close()
-      await agent.close()
       db.close()
     },
   }
@@ -58,12 +62,16 @@ try {
   const direct = process.argv.includes('--direct')
   let question = '请回答地理问题：法国的首都是哪座城市？请只写城市名。'
   if (!direct) {
-    const { sessionId } = a.agent.run({ text: '只用中文问一个关于法国首都的问题。只输出问题本身，不回答，不使用工具。' })
-    await until(() => !a.agent.active || a.agent.active.interactions.length)
-    assert.equal(a.agent.active, null, '本次模型意外请求了主机交互，已停止')
-    const result = a.agent.history.entries(sessionId).at(-1)!
-    assert.equal(result.role, 'assistant', result.text)
-    question = result.text
+    const sender = await openSparkHarness({ home: a.home, preferences: a.preferences })
+    try {
+      const result = await sender.harness.run('只用中文问一个关于法国首都的问题。只输出问题本身，不回答，不使用工具。', {
+        onNotification: a.usage.observe(model, 'personal'),
+      })
+      assert.equal(result.finishReason, 'completed')
+      question = result.finalResponse
+    } finally {
+      await sender.close()
+    }
   }
   assert.ok(question.trim())
   const ask = await a.team.send({ peer: 'bob', friendshipId, kind: 'ask', text: question, clientId: randomUUID() })
@@ -80,7 +88,7 @@ try {
   assert.equal(a.team.state().pending.length, 0)
   console.log(JSON.stringify({
     model, question, reply: reply.text, messages: messages.length,
-    alice: a.agent.usage.report(0).totals, bob: b.agent.usage.report(0).totals,
+    alice: a.usage.report(0).totals, bob: b.usage.report(0).totals,
   }))
   if (direct) assert.match(reply.text, /巴黎|Paris/i)
 } finally {

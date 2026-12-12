@@ -19,9 +19,9 @@ export type Launch = {
 
 const provider = 'spark-model'
 
-function profilePatch(settings: Preferences, url: string, peer: boolean) {
-  const { model, personaEnabled, persona, maxTokens, contextWindow, vision, effort } = settings
-  const route = {
+export function modelRoute(settings: Preferences, url: string, peer: boolean) {
+  const { model, maxTokens, contextWindow, vision, effort } = settings
+  return {
     displayName: 'spark-harness', api: 'openai-completions', baseURL: url, apiKeyEnv: 'SPARK_ROUTE_TOKEN',
     retryPolicy: { mode: 'normal', maxRetries: 0 },
     compat: { supportsDeveloperRole: false, supportsStore: false, supportsUsageInStreaming: true,
@@ -31,7 +31,11 @@ function profilePatch(settings: Preferences, url: string, peer: boolean) {
       reasoningEfforts: effort ? { low: 'low', medium: 'medium', high: 'high' } : false,
     }],
   }
-  const adapter = { id: 'llm-pi-ai', config: { providers: { [provider]: route } } }
+}
+
+function profilePatch(settings: Preferences, url: string, peer: boolean) {
+  const { model, personaEnabled, persona } = settings
+  const adapter = { id: 'llm-pi-ai', config: { providers: { [provider]: modelRoute(settings, url, peer) } } }
   const disable = (ids: string[]) => ids.map(id => ({ id, disabled: true }))
   const common = [
     ...disable(['llm-deepseek', 'deepseek-auth']),
