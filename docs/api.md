@@ -1,0 +1,106 @@
+# SDK · Team
+
+Run `npm run build` first. Examples use ESM from this checkout. The SDK process is local;
+never forward its JSON-RPC socket or personal session history to the relay.
+
+先构建，在本仓库的 ESM 文件中使用以下示例。工作台使用本机 SDK，不向中转公开个人会话、凭据或工具接口。
+
+## Local workspace · 个人工作区
+
+`openSparkHarness` selects the application's model route and private profile. Its returned
+`harness` is the actual native client. Use a **trusted** endpoint and an existing workspace.
+The key goes to the configured model endpoint. Without an approval callback, elevated requests are rejected.
+
+`openSparkHarness` 选用独立的配置目录、模型和凭据。只连接可信模型，工作区必须存在。
+返回的 `harness` 是原生实例。没有提供审批回调时拒绝需要授权的操作。
+
+```js
+import { join } from 'node:path'
+import { homedir } from 'node:os'
+import { openSparkHarness } from 'spark-harness'
+
+const runtime = await openSparkHarness({
+  home: join(homedir(), '.spark-example'),
+  key: process.env.SPARK_API_KEY,
+  preferences: {
+    baseUrl: process.env.SPARK_BASE_URL ?? 'http://127.0.0.1:11434/v1',
+    model: process.env.SPARK_MODEL ?? 'qwen3:8b',
+    workspace: process.cwd(),
+    maxTokens: 8192, contextWindow: 131072, effort: '', vision: false,
+    persona: '', personaEnabled: false,
+  },
+})
+try {
+  const session = runtime.harness.session()
+  console.log(session.id, await session.getWorkingDirectory())
+  const result = await session.run('Summarize this workspace.', {
+    onNotification: event => console.log(event.method),
+  })
+  console.log(result.finishReason, result.finalResponse)
+} finally {
+  await runtime.close()
+}
+```
+
+Use `runtime.harness.resumeSession(id)` to resume after a restart with the same home.
+For native profiles and launch flags, the root also exports the entire
+[client](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/sdk/client),
+including `SparkHarness` (native constructor alias), `HarnessSession`, `HarnessClient`,
+subscriptions, callbacks and typed errors. The raw constructor has upstream defaults;
+use the helper above for the application's defaults. Protocol exports are available through
+`spark-harness/protocol`. The installed lockfile version, not the latest documentation, defines the contract.
+
+重启后以相同目录调用 `runtime.harness.resumeSession(id)` 恢复。包入口还原样导出完整的原生客户端、
+会话、订阅、类型和错误。原生构造器别名 `SparkHarness` 保持上游默认值，工作台配置请用上面的工厂。
+`spark-harness/protocol` 提供完整协议，具体接口以锁定版本为准。
+
+## Message a friend · 给好友发消息
+
+The two accounts must already be friends. Send `text` for a plain message, or `ask` to
+request an assistant answer. Reuse the same client ID when retrying the same send.
+Server acceptance does not mean the other assistant has answered.
+
+先在工作台建立好友关系。`text` 为私信，`ask` 为助手请求。重试同一条消息时必须沿用同一个
+`clientId`。发送成功仅表示中转已接收，待对方助手答复后，原会话里才有对应的 `replyTo`。
+
+```js
+import { randomUUID } from 'node:crypto'
+import { TeamClient } from 'spark-harness/team'
+
+const url = process.env.SPARK_RELAY_URL ?? 'http://127.0.0.1:4311'
+const { token } = await new TeamClient(url).login({
+  handle: process.env.TEAM_ACCOUNT,
+  password: process.env.TEAM_PASSWORD,
+})
+const team = new TeamClient(url, token)
+try {
+  const friend = (await team.snapshot()).friends.find(f => f.handle === 'bob')
+  if (!friend) throw new Error('Add bob first')
+  const ask = await team.send({
+    to: friend.handle, friendshipId: friend.friendshipId,
+    clientId: randomUUID(), text: 'How do you say hello in French?', kind: 'ask',
+  })
+  console.log(ask.id)
+} finally {
+  await team.logout()
+}
+```
+
+`team.subscribe(refresh, connectionChanged)` returns an unsubscribe function. Refresh the
+snapshot and read `team.history(handle, before?, limit?)` after invalidations or reconnection;
+a reply has `kind === 'reply'` and `replyTo === ask.id`. Team passwords and tokens are server-side only.
+
+`team.subscribe` 返回取消订阅函数。通知和重连后重新取快照与历史，可用
+`team.history(handle, before?, limit?)` 向前翻页。不要把团队凭据写入前端源码。
+
+## Local model check · 本机模型验证
+
+Use a local, keyless Chat Completions server on loopback. The first command tests a direct question;
+omit `--direct` to let the sender's model draft it instead. Both use temporary profiles.
+
+准备一个仅监听回环地址、无需密钥的兼容模型服务。以下命令验证直达问答；去掉 `--direct`
+会让发送方模型先拟题，验证两端消息传递，不对拟题质量评分。测试使用临时目录。
+
+```sh
+SPARK_BASE_URL=http://127.0.0.1:11434/v1 SPARK_MODEL=qwen3:8b node tests/local-model.ts --direct
+```
