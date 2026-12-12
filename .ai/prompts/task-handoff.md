@@ -1,9 +1,9 @@
 # 工作台交接
 
 项目为 NEW；分支 dev。用户授权技术决策与按功能本地提交，协调者负责 Git，不推送。
-已完成中转、SDK 运行配置、插件适配、本机服务与中文 Web 的实施和集成测试。独立验收请参考
-specs/spec-001-team/ 的 Spec、Plan、实施报告、Decision 001、两份专项规则和相对 89a1ab4 的变更。
-以 src/shared/studio.ts 为工作台契约。检查权限、工作台行为及交付边界，不重复已明确通过的测试。
+spec-001-team 已完成，公开工厂的地址校验已修复并通过独立复验。范围和限制见
+specs/spec-001-team/ 的验收记录、实施报告与 Decision 001。未部署、推送或发起 PR。
+以 src/shared/studio.ts 为工作台契约。产品基线 89a1ab4，仅含用户原有 LICENSE。
 不读桌面用户配置、不访问真实账号或付费接口。测试用临时目录、临时端口和 tests/provider.ts。
 采用 node 24.24.0、npm 锁文件；构建、验证命令见 constitution/tech-stack.md。
 
