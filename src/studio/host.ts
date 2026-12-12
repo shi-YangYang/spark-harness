@@ -17,7 +17,7 @@ import { peerResponder } from './responder.ts'
 import { studioRoutes } from './routes.ts'
 import { createSessionUsage, type UsageStore } from './session-usage.ts'
 import { Social } from './social.ts'
-import { Unregulated } from './unregulated.ts'
+import { personalStyleVariable, personalTemplate, Unregulated } from './unregulated.ts'
 
 export const name = 'spark-harness'
 export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'sessionPersistence', 'workspaceRegistry', 'llm']
@@ -113,12 +113,12 @@ export async function apply(ctx: Context, config: HostOptions) {
     try { await social.close() }
     finally { db.close() }
   })
-  // Contribute a normal section, never replace the preset or its tools.
+  // Complete personas suppress the ordinary section and reference the same variable themselves.
+  ctx.systemPrompt.variable(personalStyleVariable, context => personal.personalStyle(context))
   ctx.systemPrompt.section({
     name: 'spark-harness:persona',
     order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX') + 1,
-    text: context => personal.personalPrompt(context),
-    interpolate: false,
+    text: personalTemplate(),
   })
   const sessionUsage = createSessionUsage(ctx.get('sessionPersistence') as UsageStore, ctx.sessions)
   const handler = http.handler(studioRoutes(social, config.peer.model, personal, ({ channel, days }) =>

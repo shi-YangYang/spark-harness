@@ -2,8 +2,14 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import { formatPersona } from '../plugins/vendor/personal/format.ts'
 import type { StudioApi, UnregulatedState } from '../shared/studio.ts'
 
-const brand = '你是 spark-harness 个人助手。'
+export const personalBrand = '你是 spark-harness 个人助手。'
+export const personalStyleVariable = 'spark_personal_style'
 const defaultPrompt = '先给出结论或可执行的下一步，再简要说明理由。区分已验证的结果和推测，遇到关键歧义先问我。'
+
+/** Only this placeholder, never the workbench's preference, belongs in a saved template. */
+export function personalTemplate(prefix = personalBrand) {
+  return prefix + '\n{{' + personalStyleVariable + '}}'
+}
 
 type PersonalContext = {
   session?: { header: { cwd?: string } }
@@ -49,14 +55,13 @@ export class Unregulated {
     return this.state()
   }
 
-  /** Resolve once in this section: the native loop supplies model/provider but no cwd variable. */
-  personalPrompt({ session, modelSelection }: PersonalContext) {
-    if (!session) return brand
+  /** The registry inserts this value literally, without re-interpolating paths or user text. */
+  personalStyle({ session, modelSelection }: PersonalContext) {
+    if (!session) return ''
     const { enabled, prompt } = this.state()
-    if (!enabled) return brand
+    if (!enabled) return ''
     const values = { cwd: session.header.cwd, provider: modelSelection?.provider, model: modelSelection?.model }
-    const text = formatPersona(prompt).replace(/\{\{(cwd|provider|model)\}\}/g,
+    return formatPersona(prompt).replace(/\{\{(cwd|provider|model)\}\}/g,
       (token, name: keyof typeof values) => values[name] ?? token)
-    return [brand, text].join('\n').trim()
   }
 }

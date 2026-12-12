@@ -11,6 +11,8 @@ import { apply as localPluginCatalog } from '../src/sdk/plugin-catalog.ts'
 import { profile, seedProfile } from '../src/studio/profile.ts'
 import { studioSettings } from '../src/studio/settings.ts'
 
+type Preset = { id: string; config: { plugins: { id: string; config?: Record<string, unknown> }[] } }
+
 function directory(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), 'spark-profile-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
@@ -36,14 +38,20 @@ test('native presets keep workspace tools; editable settings and peer input stay
   assert.match(seed, /tool-bash/)
   assert.match(seed, /tool-fs/)
   assert.doesNotMatch(seed, /tool-plugin-market|深度求索/)
-  type Row = { id: string; config: { plugins: { id: string }[] } }
-  const rows = parseEntryYaml(seed) as Row[]
+  const rows = parseEntryYaml(seed) as Preset[]
   const require = createRequire(import.meta.url)
-  for (const id of ['standard', 'chat', 'ptc', 'cordis']) {
+  for (const id of ['standard', 'chat', 'ptc', 'minimal', 'cordis']) {
     const path = require.resolve('@deepseek-ai/dsh-web-app/presets/' + id + '.patch.yml')
-    const [{ insert: [original] }] = parseEntryYaml(readFileSync(path, 'utf8')) as [{ insert: [Row] }]
-    const retained = rows.find(row => row.id === original.id)!.config.plugins.filter(p => p.id !== 'persona')
-    assert.deepEqual(retained, original.config.plugins.filter(p => p.id !== 'persona' && p.id !== 'tool-plugin-market'))
+    const [{ insert: [original] }] = parseEntryYaml(readFileSync(path, 'utf8')) as [{ insert: [Preset] }]
+    const plugins = rows.find(row => row.id === original.id)!.config.plugins
+    assert.deepEqual(plugins.filter(p => p.id !== 'persona'),
+      original.config.plugins.filter(p => p.id !== 'persona' && p.id !== 'tool-plugin-market'))
+    const persona = plugins.find(p => p.id === 'persona')!.config!
+    const upstream = original.config.plugins.find(p => p.id === 'persona')!.config!
+    if (upstream.complete) {
+      const identity = id === 'chat' ? '你是 spark-harness 个人助手。' : upstream.prefix
+      assert.deepEqual(persona, { ...upstream, prefix: identity + '\n{{spark_personal_style}}' })
+    } else assert.doesNotMatch(String(persona.prefix), /spark_personal_style/)
   }
   const user = '\n- id: llm-pi-ai\n  config: { providers: {} }\n'
   appendFileSync(file, user)
@@ -82,7 +90,6 @@ test('upgrade restores only exact old factory presets, preserving adjacent user 
   const native = directory(t)
   const path = join(native, 'profiles/web/cordis.patch.yml')
   seedProfile(native)
-  type Preset = { id: string; config: { plugins: { id: string; config?: object }[] } }
   const rows = parseEntryYaml(readFileSync(path, 'utf8')) as Preset[]
   const standard = rows.find(row => row.id === 'preset-standard')!
   const expected = stringifyEntryYaml([standard])
@@ -96,6 +103,32 @@ test('upgrade restores only exact old factory presets, preserving adjacent user 
   writeFileSync(path, stringifyEntryYaml([standard]) + tail)
   seedProfile(native)
   assert.equal(readFileSync(path, 'utf8'), expected + tail)
+})
+
+test('old profiles gain the complete templates without replacing custom chat or duplicating minimal', t => {
+  const native = directory(t)
+  const path = join(native, 'profiles/web/cordis.patch.yml')
+  seedProfile(native)
+  const rows = parseEntryYaml(readFileSync(path, 'utf8')) as Preset[]
+  const chat = rows.find(row => row.id === 'preset-chat')!
+  const expected = stringifyEntryYaml([chat])
+  const minimal = stringifyEntryYaml([rows.find(row => row.id === 'preset-minimal')!])
+  const persona = chat.config.plugins.find(p => p.id === 'persona')!.config!
+  persona.prefix = '你是 spark-harness 个人助手。'
+  const old = stringifyEntryYaml([chat])
+  const customMinimal = "- {id: 'preset-minimal', config: {plugins: []}} # user override\n"
+  const upgrade = (source: string) => {
+    writeFileSync(path, source)
+    seedProfile(native)
+    return readFileSync(path, 'utf8')
+  }
+  assert.equal(upgrade(old), minimal + expected)
+  assert.equal(upgrade(old + customMinimal), expected + customMinimal)
+  persona.prefix = 'My own complete instructions'
+  const customChat = stringifyEntryYaml([chat])
+  assert.equal(upgrade(customChat), minimal + customChat)
+  const differentlyFormatted = old.replace('id: preset-chat', "id: 'preset-chat'")
+  assert.equal(upgrade(differentlyFormatted + customMinimal), differentlyFormatted + customMinimal)
 })
 
 test('native manager keeps local capabilities and user plugins, excluding the market and unsolicited offers', async () => {

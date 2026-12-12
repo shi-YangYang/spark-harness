@@ -119,6 +119,44 @@ test('Unregulated uses the configured model server, can be disabled and resets t
   expect(errors).toEqual([])
 })
 
+test('complete native presets honor personal mode without changing tools or restoring other sections', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const presets = [
+    { name: '聊天模式', prefix: '你是 spark-harness 个人助手。', tool: 'web_fetch' },
+    { name: '极简模式', prefix: 'You are a helpful software engineer assistant.', tool: 'read_image' },
+  ]
+  const toolSets = new Map<string, string[]>()
+  for (const enabled of [true, false]) {
+    if (!enabled) {
+      await openPreferences(alice)
+      await field(alice, '启用个人模式').click()
+      await savePreferences(alice)
+      await alice.keyboard.press('Escape')
+    }
+    for (const { name, prefix, tool } of presets) {
+      const index = calls.length
+      if (index) await button(alice, '新建会话').last().click()
+      const mode = alice.getByRole('button', { name: /^(标准模式|聊天模式|极简模式)$/ })
+      if (await mode.innerText() !== name) {
+        await mode.click()
+        await alice.getByRole('menuitem', { name: new RegExp('^' + name) }).click()
+      }
+      await expect(button(alice, name)).toBeVisible()
+      await personal(alice, '给我一个简短示例 ' + (index + 1))
+      await expect(alice.getByText('请帮我确认会议日期。', { exact: true }).first()).toBeVisible()
+      const request = calls[index]
+      const system = request.messages.filter(m => m.role === 'system').map(m => m.content)
+      expect(system).toEqual([enabled ? prefix + '\nSPARK_TEST_PERSONAL' : prefix])
+      const tools = request.tools?.map(t => t.function.name).sort() ?? []
+      expect(tools).toContain(tool)
+      if (enabled) toolSets.set(name, tools)
+      else expect(tools).toEqual(toolSets.get(name))
+    }
+  }
+  expect(calls).toHaveLength(4)
+  expect(errors).toEqual([])
+})
+
 test('two devices: official shell, friendship, private messages, manual and automatic answers, sharing, removal', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const bob = await pair.openBob()

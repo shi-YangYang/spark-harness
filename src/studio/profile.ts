@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseEntryYaml, stringifyEntryYaml } from '@deepseek-ai/cordis-plugin-include'
+import { parseEntryYaml, stringifyEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { modelRoute, vendorRows } from '../sdk/runtime.ts'
 import type { Preferences } from '../shared/studio.ts'
 import type { HostOptions } from './host.ts'
+import { personalBrand, personalTemplate } from './unregulated.ts'
 
 const require = createRequire(import.meta.url)
 const disabled = [
@@ -25,8 +26,11 @@ function preset(id: string) {
   row.config.plugins = row.config.plugins.filter(p => p.id !== 'tool-plugin-market')
   for (const plugin of row.config.plugins) {
     if (plugin.id !== 'persona') continue
-    if (id === 'chat') plugin.config = { ...plugin.config, prefix: '你是 spark-harness 个人助手。' }
+    if (id === 'chat') plugin.config = { ...plugin.config, prefix: personalBrand }
     if (id === 'cordis') plugin.config = { ...plugin.config, prefix: 'You help the user customize spark-harness.' }
+    if (plugin.config?.complete === true && typeof plugin.config.prefix === 'string') {
+      plugin.config.prefix = personalTemplate(plugin.config.prefix)
+    }
   }
   return { id: row.id, config: row.config }
 }
@@ -36,14 +40,27 @@ function upgradePresets(path: string, presets: Preset[]) {
   const source = readFileSync(path, 'utf8')
   const replacements = new Map<string, string>()
   for (const current of presets) {
-    if (!current.config.plugins.some(p => p.id === 'tool-plugin-manager')) continue
     const old = structuredClone(current)
-    old.config.plugins = old.config.plugins.filter(p => p.id !== 'tool-plugin-manager')
-    const skills = old.config.plugins.find(p => p.id === 'skill-filesystem')
-    if (skills) skills.config = { ...skills.config, customSkillDirs: [] }
+    if (current.id === 'preset-chat') {
+      const persona = old.config.plugins.find(p => p.id === 'persona')!
+      persona.config = { ...persona.config, prefix: personalBrand }
+    } else if (old.config.plugins.some(p => p.id === 'tool-plugin-manager')) {
+      old.config.plugins = old.config.plugins.filter(p => p.id !== 'tool-plugin-manager')
+      const skills = old.config.plugins.find(p => p.id === 'skill-filesystem')
+      if (skills) skills.config = { ...skills.config, customSkillDirs: [] }
+    } else continue
     replacements.set(stringifyEntryYaml([old]), stringifyEntryYaml([current]))
   }
-  const next = source.split(/^(?=- )/m).map(row => replacements.get(row) ?? row).join('')
+  let next = source.split(/^(?=- )/m).map(row => replacements.get(row) ?? row).join('')
+  // Old workbenches inherited minimal. Check parsed IDs (including quoted/inline overrides)
+  // before adding its editable row to an existing block list, without rewriting user YAML.
+  const patches = parseEntryYaml(source) as PatchOptions[]
+  if (!Array.isArray(patches)) return
+  const has = (id: string) => patches.some(p => p.id === id || p.insert?.some(row => row.id === id))
+  if (has('preset-chat') && !has('preset-minimal')) {
+    const minimal = presets.find(row => row.id === 'preset-minimal')!
+    next = next.replace(/^- /m, start => stringifyEntryYaml([minimal]) + start)
+  }
   if (source === next) return
   const temp = path + '.' + randomUUID() + '.tmp'
   try {
@@ -54,11 +71,11 @@ function upgradePresets(path: string, presets: Preset[]) {
   }
 }
 
-/** An overlay would lock the native settings editor. Minimal uses the unmodified upstream preset. */
+/** An overlay would lock the native settings editor. */
 export function seedProfile(native: string) {
   const dir = join(native, 'profiles', 'web')
   const path = join(dir, 'cordis.patch.yml')
-  const presets = ['standard', 'chat', 'ptc', 'cordis'].map(preset)
+  const presets = ['standard', 'chat', 'ptc', 'minimal', 'cordis'].map(preset)
   if (existsSync(path)) return upgradePresets(path, presets)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const rows = [
