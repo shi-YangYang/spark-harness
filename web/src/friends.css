@@ -1,0 +1,61 @@
+.spark-team {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding-top: var(--dsh-frame-top-clearance, 0px);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.spark-team h1, .spark-team h2 { margin: 0; font-weight: 500; }
+.spark-team h1 { font-size: 20px; line-height: 28px; }
+.spark-team h2 { font-size: 16px; }
+.spark-team > [role="alert"] { padding: 8px 16px; text-align: center; }
+.spark-team > [data-state="ongoing"] { margin: auto; }
+.spark-modal { max-height: 100%; }
+.spark-scroll, .spark-page, .spark-log { overflow: auto; min-height: 0; }
+.spark-page { flex: 1; display: flex; flex-direction: column; }
+.spark-stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.spark-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.spark-grow { flex: 1; min-width: 0; }
+.spark-subtle { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.spark-team .spark-error, .spark-modal .spark-error { color: var(--dsw-alias-state-error-primary); }
+.spark-signin { margin: auto; width: min(340px, 100% - 40px); padding-block: 20px; }
+.spark-signin label { display: grid; gap: 4px; }
+.spark-contacts, .spark-chat {
+  width: min(720px, 100%);
+  margin-inline: auto;
+  padding: 24px clamp(16px, 4vw, 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.spark-identity { display: flex; flex-direction: column; text-align: start; }
+.spark-identity > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spark-stack .spark-contact { flex: none; height: auto; min-height: 44px; padding: 6px 8px; gap: 8px; }
+
+.spark-chat { flex: 1; min-height: 0; gap: 12px; padding-block: 14px max(14px, env(safe-area-inset-bottom)); }
+.spark-log {
+  flex: 1;
+  overflow-anchor: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  padding: 12px 4px;
+}
+.spark-log > * { flex-shrink: 0; }
+.spark-entry { display: flex; flex-direction: column; align-items: start; align-self: start; max-width: 88%; gap: 6px; }
+.spark-entry[data-own="true"] { align-items: end; align-self: end; }
+.spark-message { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font-size: var(--dsh-content-font-size, 14px); }
+.spark-editor { display: grid; min-width: 0; margin: 0; padding: 0; border: 0; gap: 6px; }
+
+@media (max-width: 600px) {
+  .spark-chat { padding-top: 4px; }
+  .spark-contacts { padding-top: 8px; }
+  .spark-editor textarea { font-size: 16px; }
+}

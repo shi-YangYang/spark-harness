@@ -2,8 +2,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SidebarBrandMarkOwnerProps } from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
+import { IconUsersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { createTeam } from './team.ts'
+import { Friends, Unread } from './Friends.tsx'
+import styles from './friends.css'
 
 const brand = 'spark-harness'
+const panel = 'spark-friends' as MainPanelId
 
 function BrandMark({ size }: SidebarBrandMarkOwnerProps) {
   return <img src="/spark.svg" width={size} height={size} alt="" />
@@ -12,8 +18,8 @@ function BrandMark({ size }: SidebarBrandMarkOwnerProps) {
 // The distributed DocumentTitle uses a build-time name, even after tapIndex.
 // Change only that final product segment, never the session's own title.
 function brandTitle() {
-  const title = document.querySelector('title')
-  if (!title) return
+  // The Web Profile always serves a title element from the host index.
+  const title = document.querySelector('title')!
   const update = () => {
     const next = document.title.replace(/(^| — )DeepSeek Harness$/, '$1' + brand)
     if (next !== document.title) document.title = next
@@ -24,7 +30,7 @@ function brandTitle() {
   return () => observer.disconnect()
 }
 
-export const inject = ['slots']
+export const inject = ['slots', 'layout']
 
 export function apply(ctx: Context) {
   ctx.effect(brandTitle, 'spark-harness: document title')
@@ -34,4 +40,22 @@ export function apply(ctx: Context) {
     ctx.slots.register({ name: 'sidebar.brand.name' }, () => brand))
   ctx.slots.inject('conversation.hero.brand.mark', () =>
     ctx.slots.register({ name: 'conversation.hero.brand.mark' }, BrandMark))
+
+  const client = createTeam()
+  ctx.effect(client.connect, 'spark-harness: team events')
+  ctx.effect(() => {
+    const style = document.createElement('style')
+    style.textContent = styles
+    document.head.append(style)
+    return () => style.remove()
+  }, 'spark-harness: friend layout')
+  ctx.slots.inject('main', () => ctx.slots.register({
+    name: 'main', key: panel,
+  }, () => <Friends client={client} />))
+  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+    name: 'sidebar.panellist', id: panel, order: 5, label: '好友',
+  }, ({ size }) => <IconUsersOutlineRegular size={size} />))
+  ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register({
+    name: 'sidebar.panellist.trailing', id: panel,
+  }, ({ wide }) => <Unread client={client} wide={wide} />))
 }
