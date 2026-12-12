@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
+import { Context } from '@deepseek-ai/cordis'
+import { parseEntryYaml, stringifyEntryYaml } from '@deepseek-ai/cordis-plugin-include'
+import type { PluginManager } from '@deepseek-ai/dsh-plugin-manager'
+import { apply as localPluginCatalog } from '../src/sdk/plugin-catalog.ts'
 import { profile, seedProfile } from '../src/studio/profile.ts'
 import { studioSettings } from '../src/studio/settings.ts'
 
@@ -31,7 +35,16 @@ test('native presets keep workspace tools; editable settings and peer input stay
   const seed = readFileSync(file, 'utf8')
   assert.match(seed, /tool-bash/)
   assert.match(seed, /tool-fs/)
-  assert.doesNotMatch(seed, /tool-plugin-(?:manager|market)|深度求索/)
+  assert.doesNotMatch(seed, /tool-plugin-market|深度求索/)
+  type Row = { id: string; config: { plugins: { id: string }[] } }
+  const rows = parseEntryYaml(seed) as Row[]
+  const require = createRequire(import.meta.url)
+  for (const id of ['standard', 'chat', 'ptc', 'cordis']) {
+    const path = require.resolve('@deepseek-ai/dsh-web-app/presets/' + id + '.patch.yml')
+    const [{ insert: [original] }] = parseEntryYaml(readFileSync(path, 'utf8')) as [{ insert: [Row] }]
+    const retained = rows.find(row => row.id === original.id)!.config.plugins.filter(p => p.id !== 'persona')
+    assert.deepEqual(retained, original.config.plugins.filter(p => p.id !== 'persona' && p.id !== 'tool-plugin-market'))
+  }
   const user = '\n- id: llm-pi-ai\n  config: { providers: {} }\n'
   appendFileSync(file, user)
   seedProfile(native)
@@ -44,6 +57,15 @@ test('native presets keep workspace tools; editable settings and peer input stay
   })
   const gateway = 'http://127.0.0.1:23456/v1'
   const overlay = profile(home, 'http://127.0.0.1:4311', settings, gateway)
+  const disabled = new Set(overlay.filter(row => 'disabled' in row && row.disabled).map(row => row.id))
+  for (const id of ['session-title-llm', 'message-feedback', 'ui-message-feedback', 'command-feedback',
+    'plugin-manager', 'ui-plugin-manager', 'mcp-manager', 'ui-connector-account', 'mcp-account',
+    'entry-customization', 'action-cards', 'client-ui-action-cards', 'creation-recommendations',
+    'client-ui-creation-recommendations']) assert.equal(disabled.has(id), false, id)
+  for (const id of ['llm-deepseek', 'deepseek-auth', 'ui-settings-account', 'deepseek-account',
+    'plugin-market', 'ui-plugin-market', 'plugin-recommendations', 'session-telemetry-otel',
+    'session-log-deepseek', 'plugin-package-inventory-deepseek',
+    'speech-to-text-deepseek', 'text-to-speech-deepseek']) assert.equal(disabled.has(id), true, id)
   assert.doesNotMatch(JSON.stringify(overlay), /models\.example|PRIVATE_PERSONA|PRIVATE_KEY/)
   assert.ok(!overlay.some(row => row.id === 'llm-pi-ai' || row.id === 'agent-default-model'))
   const target = overlay.find(row => 'insert' in row && row.insert)
@@ -54,4 +76,64 @@ test('native presets keep workspace tools; editable settings and peer input stay
   assert.equal(team.config.peer.model, 'spark-stub')
   assert.equal(team.config.peer.workspace, '')
   assert.equal(team.config.peer.personaEnabled, false)
+})
+
+test('upgrade restores only exact old factory presets, preserving adjacent user edits and comments', t => {
+  const native = directory(t)
+  const path = join(native, 'profiles/web/cordis.patch.yml')
+  seedProfile(native)
+  type Preset = { id: string; config: { plugins: { id: string; config?: object }[] } }
+  const rows = parseEntryYaml(readFileSync(path, 'utf8')) as Preset[]
+  const standard = rows.find(row => row.id === 'preset-standard')!
+  const expected = stringifyEntryYaml([standard])
+  const custom = rows.find(row => row.id === 'preset-ptc')!
+  for (const row of [standard, custom]) {
+    row.config.plugins = row.config.plugins.filter(p => p.id !== 'tool-plugin-manager')
+    row.config.plugins.find(p => p.id === 'skill-filesystem')!.config = { customSkillDirs: [] }
+  }
+  custom.config.plugins.find(p => p.id === 'persona')!.config = { prefix: 'My custom preset' }
+  const tail = stringifyEntryYaml([custom]) + '# user settings\n- id: agent-default-model\n  config: { model: mine }\n'
+  writeFileSync(path, stringifyEntryYaml([standard]) + tail)
+  seedProfile(native)
+  assert.equal(readFileSync(path, 'utf8'), expected + tail)
+})
+
+test('native manager keeps local capabilities and user plugins, excluding the market and unsolicited offers', async () => {
+  const ctx = new Context()
+  const market = '@deepseek-ai/dsh-experimental-plugin-market-bundle'
+  const entries = [
+    { name: 'local', installed: true }, { name: 'optional', official: true, availability: 'installation' },
+    { name: 'owned', official: true, installed: true, availability: 'profile' },
+    { name: market, official: true, availability: 'installation' },
+    { name: 'offer', official: true, availability: 'missing' },
+    { name: '@deepseek-ai/dsh-experimental-voice-input-bundle', official: true, availability: 'installation',
+      rows: [{ rowId: 'speech-to-text-sensevoice' }, { rowId: 'speech-to-text-deepseek' }] },
+    { name: '@deepseek-ai/dsh-client-ui-connectors', official: true, availability: 'installation', rows: [] },
+    { name: '@deepseek-ai/dsh-read-aloud-bundle', official: true, availability: 'installation',
+      rows: [{ rowId: 'read-aloud' }, { rowId: 'text-to-speech-deepseek' }] },
+  ]
+  const original = async () => entries
+  const manager = {
+    listBundles: original,
+    async setBundleEnabled(target: string) { return { target, changed: true } },
+    async installBundle(target: string) { return { target, changed: true } },
+    async inspect() { return { status: 'accepted' } },
+  } as unknown as PluginManager
+  ctx.provide('pluginManager', manager)
+  localPluginCatalog(ctx)
+  const bundles = await manager.listBundles()
+  assert.deepEqual(bundles.slice(0, 3), entries.slice(0, 3))
+  assert.equal(bundles.length, 6)
+  assert.match(JSON.stringify(bundles[3].meta), /SenseVoice/)
+  assert.deepEqual(bundles[3].rows, [{ rowId: 'speech-to-text-sensevoice' }])
+  assert.match(JSON.stringify(bundles[4].meta), /MCP/)
+  assert.match(JSON.stringify(bundles[5].meta), /macOS/)
+  assert.deepEqual(bundles[5].rows, [{ rowId: 'read-aloud' }])
+  assert.deepEqual(await manager.readBundleDetail(bundles[4].name, 'zh'), { status: 'none' })
+  assert.equal((await manager.setBundleEnabled(market, true)).changed, false)
+  assert.equal((await manager.inspect(market)).status, 'refused')
+  assert.equal((await manager.installBundle(market + '@latest')).changed, false)
+  assert.equal((await manager.installBundle('personal-addon')).changed, true)
+  await ctx.fiber.dispose()
+  assert.equal(manager.listBundles, original)
 })

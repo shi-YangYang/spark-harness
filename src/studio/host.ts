@@ -8,10 +8,12 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { UsageLedger } from '../plugins/usage.ts'
 import { formatPersona } from '../plugins/vendor/personal/format.ts'
+import { apply as localPluginCatalog } from '../sdk/plugin-catalog.ts'
 import { openDatabase } from '../shared/database.ts'
 import { normalizeModelEndpoint } from '../shared/model-endpoint.ts'
 import type { Preferences } from '../shared/studio.ts'
 import { StudioHttp } from './http.ts'
+import { localSpeech } from './local-speech.ts'
 import { peerResponder } from './responder.ts'
 import { studioRoutes } from './routes.ts'
 import { Social } from './social.ts'
@@ -75,6 +77,8 @@ export async function apply(ctx: Context, config: HostOptions) {
   const key = process.env.SPARK_ROUTE_TOKEN
   if (!key) throw new Error('缺少本机工作台模型路由')
   guardModelDiscovery(ctx)
+  ctx.inject(['pluginManager'], localPluginCatalog)
+  ctx.inject(['textToSpeech'], localSpeech)
   if (process.connected) {
     const shutdown = () => process.kill(process.pid, 'SIGTERM')
     process.once('disconnect', shutdown)

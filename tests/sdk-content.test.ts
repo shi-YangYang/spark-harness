@@ -43,7 +43,9 @@ test('the native personal tool loop handles an image, reads a workspace fixture 
     assert.equal(endpoint.calls.length, 2)
     const profile = JSON.stringify(endpoint.calls[0].messages)
     assert.ok(profile.includes('spark-harness'))
-    assert.deepEqual(profile.match(/dsh-doc|deepseek harness|plugin_manager/gi) ?? [], [])
+    assert.match(profile, /dsh-doc/)
+    assert.doesNotMatch(profile, /official-plugins|plugin_market/)
+    assert.doesNotMatch(JSON.stringify(endpoint.calls[0].messages.filter(m => m.role === 'system')), /deepseek harness/i)
     // The SDK normalizes uploaded PNGs into a WebP model preview.
     const images = endpoint.calls[0].messages.flatMap(m => Array.isArray(m.content)
       ? m.content.filter(item => item.type === 'image_url').map(item => item.image_url.url as string) : [])

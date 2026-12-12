@@ -1,6 +1,7 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { DeepSeekHarness as SparkHarness, type DeepSeekHarnessOptions } from '@deepseek-ai/dsh-sdk-client'
 import type { ApprovalRequestParams, ApprovalRequestResult } from './protocol.ts'
 import { formatPersona } from '../plugins/vendor/personal/format.ts'
@@ -18,6 +19,16 @@ export type Launch = {
 }
 
 const provider = 'spark-model'
+
+// sdk-minimal has no account, web providers or plugin manager. Never add personal tools to a peer.
+const vendorCore = [
+  'llm-deepseek', 'deepseek-auth', 'deepseek-llm-api-extensions',
+  'session-log-deepseek', 'plugin-package-inventory-deepseek',
+]
+export const vendorRows = [
+  ...vendorCore, 'llm-deepseek-account', 'deepseek-account', 'session-telemetry-otel',
+  'web-search-deepseek', 'web-deepseek-api', 'plugin-recommendations', 'plugin-market',
+]
 
 export function modelRoute(settings: Preferences, url: string, peer: boolean) {
   const { model, maxTokens, contextWindow, vision, effort } = settings
@@ -38,7 +49,7 @@ function profilePatch(settings: Preferences, url: string, peer: boolean) {
   const adapter = { id: 'llm-pi-ai', config: { providers: { [provider]: modelRoute(settings, url, peer) } } }
   const disable = (ids: string[]) => ids.map(id => ({ id, disabled: true }))
   const common = [
-    ...disable(['llm-deepseek', 'deepseek-auth']),
+    ...disable(peer ? vendorCore : vendorRows),
     { id: 'system-prompt', config: {
       includeHarnessIdentity: false, includeRuntimeContext: !peer,
       personaPrefix: peer
@@ -56,10 +67,9 @@ function profilePatch(settings: Preferences, url: string, peer: boolean) {
   return [
     ...common, adapter,
     { id: 'agent-default-model', config: { provider, model } },
-    // Keep normal workspace skills without mounting the upstream desktop handbook.
-    { id: 'skill-filesystem', config: { customSkillDirs: [] } },
-    ...disable(['llm-deepseek-account', 'deepseek-account', 'tool-plugin-manager',
-      'plugin-recommendations', 'session-telemetry-otel']),
+    { insert: [{ id: 'spark-plugin-catalog', name: fileURLToPath(new URL(
+      import.meta.url.endsWith('.ts') ? './plugin-catalog.ts' : './plugin-catalog.js', import.meta.url,
+    )) }] },
   ]
 }
 

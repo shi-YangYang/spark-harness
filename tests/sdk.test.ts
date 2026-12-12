@@ -72,8 +72,9 @@ test('native SDK: initialization, commands, session tree, model turn, usage and 
     tree.close()
     assert.ok(result.events.some(e => e.type === 'assistant/message'))
     assert.ok(result.notifications.some(n => n.method === 'session.status'))
-    assert.ok(model.calls[0].tools?.length)
-    assert.equal(model.calls[0].tools?.some(tool => tool.function.name === 'plugin_manager'), false)
+    const tools = model.calls[0].tools?.map(tool => tool.function.name) ?? []
+    assert.ok(tools.includes('plugin_manager'))
+    assert.ok(!tools.includes('plugin_market'))
     assert.match(JSON.stringify(model.calls[0].messages), /PERSONAL_WORK_STYLE/)
     assert.equal(totalTokens(ledger.report(0).totals), 30)
   } finally {
