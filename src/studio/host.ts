@@ -66,15 +66,21 @@ export async function apply(ctx: Context, config: HostOptions) {
   })
   const db = openDatabase(join(config.home, 'studio.sqlite'))
   const http = new StudioHttp()
-  let social: Social | undefined
+  const social = (() => {
+    try {
+      return new Social({
+        db, relay: config.relay, notify: () => http.notify(),
+        respond: peerResponder(config.home, config.peer, key, new UsageLedger(db)),
+      })
+    } catch (error) {
+      db.close()
+      throw error
+    }
+  })()
   ctx.effect(() => async () => {
     http.close()
-    try { await social?.close() }
+    try { await social.close() }
     finally { db.close() }
-  })
-  social = new Social({
-    db, relay: config.relay, notify: () => http.notify(),
-    respond: peerResponder(config.home, config.peer, key, new UsageLedger(db)),
   })
   const handler = http.handler(studioRoutes(social, config.peer.model))
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))
