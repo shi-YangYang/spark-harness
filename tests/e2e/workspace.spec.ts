@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { once } from 'node:events'
+import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -54,6 +55,28 @@ async function openPreferences(page: Page) {
 async function savePreferences(page: Page) {
   await button(page, '保存').click()
   await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+}
+
+const privateContent = /SPARK_TEST_PERSONAL|请帮我确认地点|书店|确认地点与安排|周五下午见|写会议摘要|帮我整理|spark-ui-/
+
+async function openUsage(page: Page, channel: 'personal' | 'peer') {
+  const report = page.waitForResponse(r => new URL(r.url()).pathname === '/spark/usage'
+    && r.request().postDataJSON().channel === channel)
+  await navigate(page, 'Token 用量')
+  const region = page.getByRole('region', { name: 'Token 用量' })
+  if (channel === 'peer') await region.getByRole('tab', { name: '好友代答' }).click()
+  const response = await report
+  expect(response.status()).toBe(200)
+  const stats = await response.json()
+  expect(stats.totals).toMatchObject({
+    requests: 2, uncachedInputTokens: 40, outputTokens: 14, cacheReadTokens: 6, cacheWriteTokens: 0,
+  })
+  expect(stats.sessions).toHaveLength(channel === 'peer' ? 2 : 1)
+  expect(stats.recent).toHaveLength(2)
+  expect(JSON.stringify(stats)).not.toMatch(privateContent)
+  await expect(region.getByText('60', { exact: true }).first()).toBeVisible()
+  await expect(region).toContainText('spark-demo')
+  return region
 }
 
 test('Unregulated uses the configured model server, can be disabled and resets to the environment', async ({ pair }) => {
@@ -163,6 +186,8 @@ test('two devices: official shell, friendship, private messages, manual and auto
   await button(alice, '删除好友').click()
   await button(alice, '确认删除').click()
   await expect(chat(bob, '周五下午见。')).toHaveCount(0)
+  await openUsage(bob, 'peer')
+  await capture(bob, 'usage-mobile')
   expect(errors).toEqual([])
 })
 
@@ -233,7 +258,7 @@ test('native plugin management retains local tools and custom MCP without the ve
   expect(errors).toEqual([])
 })
 
-test('original workspace: native question, settings, session tools and local Token dashboard', async ({ pair }) => {
+test('original workspace: native question, settings, session tools and built-in Token usage', async ({ pair }) => {
   const { alice, calls, errors, titleCalls } = pair
   await expect(button(alice, '插件')).toBeVisible()
   await expect(alice.locator('img[src="/spark.svg"]')).toBeVisible()
@@ -267,15 +292,32 @@ test('original workspace: native question, settings, session tools and local Tok
   expect(tools).toContain('plugin_manager')
   expect(tools).not.toContain('plugin_market')
   await capture(alice, 'conversation')
-  await alice.getByRole('button', { name: /Token (用量|usage)/ }).first().click()
-  const chinese = button(alice, '中文')
-  await expect(chinese).toBeVisible()
-  await chinese.click()
-  await expect(chinese).toHaveAttribute('aria-pressed', 'true')
-  await expect(alice.getByText('60', { exact: true }).first()).toBeVisible()
-  const stats = await alice.evaluate(async () => (await fetch('/dsh-token-dashboard/stats')).json())
-  expect(stats.requests).toBe(2)
-  expect(stats.totals).toMatchObject({ uncachedInputTokens: 40, outputTokens: 14, cacheReadTokens: 6 })
+  const usage = await openUsage(alice, 'personal')
   await capture(alice, 'usage')
+  for (const name of ['按会话', '按时间', '请求明细']) {
+    const tab = usage.getByRole('tab', { name })
+    await tab.click()
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+  }
+  await expect(usage).toContainText('spark-demo')
+  const pending = alice.waitForEvent('download')
+  await usage.getByRole('button', { name: '导出 CSV' }).click()
+  const file = await pending
+  expect(file.suggestedFilename()).toBe('spark-usage-personal-7d.csv')
+  const csv = await readFile(await file.path(), 'utf8')
+  expect(csv.trim().split(/\r?\n/)).toHaveLength(3)
+  expect(csv).toContain('spark-demo')
+  expect(csv).not.toMatch(privateContent)
+  await usage.getByRole('button', { name: '全部', exact: true }).click()
+  await expect(usage.getByText('60', { exact: true }).first()).toBeVisible()
+  const legacy = await alice.evaluate(async () => {
+    const r = await fetch('/dsh-token-dashboard/stats')
+    return r.ok && r.headers.get('content-type')?.startsWith('application/json')
+  })
+  expect(legacy).toBeFalsy()
+  const restored = await pair.readAfterRestart()
+  expect(restored.partial).toBe(0)
+  expect(restored.totals).toMatchObject({ requests: 2, uncachedInputTokens: 40, outputTokens: 14, cacheReadTokens: 6 })
+  expect(JSON.stringify(restored)).not.toMatch(privateContent)
   expect(errors).toEqual([])
 })

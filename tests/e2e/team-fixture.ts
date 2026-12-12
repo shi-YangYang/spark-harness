@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { createRelay } from '../../src/relay/index.ts'
 import type { startStudio } from '../../src/studio/index.ts'
+import type { UsageReport } from '../../src/shared/studio.ts'
 import { startProvider, type ModelCall } from '../provider.ts'
 
 async function listen(server: Server) {
@@ -21,6 +22,7 @@ async function listen(server: Server) {
 type Pair = {
   alice: Page
   openBob: () => Promise<Page>
+  readAfterRestart: () => Promise<UsageReport>
   calls: ModelCall[]
   titleCalls: ModelCall[]
   errors: string[]
@@ -80,7 +82,7 @@ export const test = base.extend<{ pair: Pair }>({
     const studios: Awaited<ReturnType<typeof startStudio>>[] = []
     const pages: Page[] = []
     const errors: string[] = []
-    async function open(name: string, width: number) {
+    async function start(name: string) {
       const studio = await studioModule.startStudio({
         home: join(folder, name), relay, port: 0,
         env: {
@@ -89,6 +91,10 @@ export const test = base.extend<{ pair: Pair }>({
         },
       })
       studios.push(studio)
+      return studio
+    }
+    async function open(name: string, width: number) {
+      const studio = await start(name)
       const page = await browser.newPage({ viewport: { width, height: 860 }, locale: 'zh-CN' })
       pages.push(page)
       page.on('pageerror', err => errors.push(err.message))
@@ -106,10 +112,26 @@ export const test = base.extend<{ pair: Pair }>({
     }
     try {
       const alice = await open('alice', 1360)
-      await use({ alice, openBob: () => open('bob', 390), calls, titleCalls, errors, holdReply })
+      async function readAfterRestart(): Promise<UsageReport> {
+        await alice.close()
+        await studios[0].close()
+        // No browser attaches to the new process: a live conversation can't mask a missing disk record.
+        const restored = await start('alice')
+        const login = await fetch(restored.url, { redirect: 'manual' })
+        expect(login.status).toBe(303)
+        const cookie = login.headers.get('set-cookie')!.split(';')[0]
+        const origin = new URL(restored.url).origin
+        const response = await fetch(origin + '/spark/usage', {
+          method: 'POST', headers: { origin, cookie, 'content-type': 'application/json', 'x-spark-client': '1' },
+          body: JSON.stringify({ channel: 'personal', days: 0 }),
+        })
+        expect(response.status).toBe(200)
+        return response.json() as Promise<UsageReport>
+      }
+      await use({ alice, openBob: () => open('bob', 390), calls, titleCalls, errors, holdReply, readAfterRestart })
     } finally {
       gate?.resolve()
-      await Promise.all(pages.map(page => page.close()))
+      await Promise.all(pages.filter(page => !page.isClosed()).map(page => page.close()))
       await Promise.all(studios.map(studio => studio.close()))
       await relayServer[Symbol.asyncDispose]()
       model.close()
