@@ -3,7 +3,6 @@ import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { createRelay } from './relay/index.ts'
 
 const env = process.env
@@ -11,7 +10,8 @@ const mode = process.argv[2] ?? 'all'
 const home = resolve(env.SPARK_HOME || join(homedir(), '.spark-harness'))
 const local = '127.0.0.1'
 let team: Server | undefined
-let studio: { server: Server; close(): Promise<void> } | undefined
+let studio: { close(): Promise<void> } | undefined
+const interrupt = new AbortController()
 
 function port(value: string | undefined, fallback: number) {
   if (value === undefined) return fallback
@@ -40,24 +40,31 @@ async function start() {
     console.log('spark-harness 中转：http://' + (host.includes(':') ? '[' + host + ']' : host) + ':' + relayPort)
   }
   if (mode === 'relay') return
-  const { createStudio } = await import('./studio/index.ts')
-  const webRoot = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? '../dist/web/' : '../web/', import.meta.url))
+  const { startStudio } = await import('./studio/index.ts')
   const relay = env.SPARK_RELAY_URL || 'http://' + (host === '::1' ? '[::1]' : local) + ':' + relayPort
-  studio = createStudio({ home, relay, webRoot })
-  const studioPort = await listen(studio.server, local, port(env.SPARK_PORT, 4310))
-  console.log('spark-harness 工作台：http://' + local + ':' + studioPort)
+  const app = await startStudio({ home, relay, port: port(env.SPARK_PORT, 4310), signal: interrupt.signal })
+  studio = app
+  console.log('spark-harness 本机登录链接（请勿分享）：' + app.url)
+  void app.stopped.then(() => {
+    if (!stopping) {
+      console.error('工作台进程意外退出')
+      process.exitCode = 1
+      void stop()
+    }
+  })
 }
 
 let stopping: Promise<void> | undefined
 const stop = () => stopping ??= (async () => {
+  interrupt.abort()
   try { await studio?.close() }
   catch { console.error('工作台关闭异常'); process.exitCode = 1 }
   finally { team?.close() }
 })()
 
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => void stop())
 try {
   await start()
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => void stop())
 } catch (error) {
   await stop()
   const code = (error as NodeJS.ErrnoException).code

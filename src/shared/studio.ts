@@ -1,5 +1,3 @@
-import type { SdkEncodedImageBlock, SdkUserQuestionRequest, SdkUserQuestionResult } from '../sdk/index.ts'
-import type { ApprovalRequestParams, ApprovalRequestResult } from '../sdk/protocol.ts'
 import type {
   ConnectionState, Credentials, FriendAction, HistoryPage, Message, Registration, Snapshot, User,
 } from './team.ts'
@@ -16,34 +14,6 @@ export type Preferences = {
   vision: boolean
 }
 
-export type PersonalSession = {
-  id: string
-  title: string
-  workspace: string
-  updatedAt: number
-}
-
-export type Entry = {
-  id: number
-  role: 'user' | 'assistant' | 'error'
-  text: string
-  time: number
-  image?: SdkEncodedImageBlock
-}
-
-export type Interaction = { id: string } & (
-  | { kind: 'approval'; request: ApprovalRequestParams }
-  | { kind: 'question'; request: SdkUserQuestionRequest }
-)
-
-export type Progress = {
-  sessionId: string
-  status: string
-  events: string[]
-  partial: string
-  interactions: Interaction[]
-}
-
 export type TeamState = {
   user: User | null
   relay: string
@@ -57,10 +27,7 @@ export type TeamState = {
 }
 
 export type StudioState = {
-  preferences: Preferences
-  hasKey: boolean
-  sessions: PersonalSession[]
-  active: Progress | null
+  model: string
   team: TeamState
 }
 
@@ -94,12 +61,6 @@ type Empty = Record<string, never>
 /** Same-origin RPC surface. Team tokens, provider credentials and SDK handles never cross it. */
 export type StudioApi = {
   state: [Empty, StudioState]
-  settings: [Preferences & { apiKey?: string }, Result]
-  usage: [{ days: 1 | 7 | 30 | 365 | 0 }, UsageReport]
-  run: [{ sessionId?: string; text: string; image?: SdkEncodedImageBlock }, { sessionId: string }]
-  personal: [{ sessionId: string }, Entry[]]
-  stop: [{ sessionId: string }, Result]
-  interact: [{ id: string; answer: SdkUserQuestionResult | ApprovalRequestResult }, Result]
   login: [Credentials, Result]
   register: [Registration, Result]
   logout: [Empty, Result]

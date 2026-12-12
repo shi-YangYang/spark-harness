@@ -1,0 +1,88 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-host-webserver'
+import type {} from '@deepseek-ai/dsh-llm-pi-ai'
+import type {} from '@deepseek-ai/dsh-system-prompt'
+import type {} from '@deepseek-ai/dsh-workspace'
+import { UsageLedger } from '../plugins/usage.ts'
+import { formatPersona } from '../plugins/vendor/personal/format.ts'
+import { openDatabase } from '../shared/database.ts'
+import { normalizeModelEndpoint } from '../shared/model-endpoint.ts'
+import type { Preferences } from '../shared/studio.ts'
+import { StudioHttp } from './http.ts'
+import { peerResponder } from './responder.ts'
+import { studioRoutes } from './routes.ts'
+import { Social } from './social.ts'
+
+export const name = 'spark-harness'
+export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'workspaceRegistry']
+
+export type HostOptions = {
+  home: string
+  relay: string
+  peer: Preferences
+}
+
+function brand(ctx: Context) {
+  const icon = readFileSync(new URL(import.meta.url.endsWith('.ts') ? '../../web/public/spark.svg' : '../../web/spark.svg', import.meta.url))
+  ctx.effect(() => ctx.webServer.tapIndex(html => html
+    .replace('<title>DeepSeek Harness</title>', '<title>spark-harness</title>')
+    .replace('name="apple-mobile-web-app-title" content="DSH"', 'name="apple-mobile-web-app-title" content="spark-harness"')
+    .replaceAll(/\.\/(?:favicon(?:-dark)?\.svg|apple-touch-icon\.png)/g, './spark.svg')))
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact', path: '/spark.svg', auth: 'anonymous',
+    resource: async () => new Response(icon, { headers: { 'content-type': 'image/svg+xml' } }),
+  }))
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact', path: '/manifest.webmanifest', auth: 'anonymous',
+    resource: async () => Response.json({
+      name, short_name: name, start_url: './', scope: './', display: 'standalone',
+      icons: [{ src: './spark.svg', sizes: 'any', type: 'image/svg+xml' }],
+    }, { headers: { 'content-type': 'application/manifest+json' } }),
+  }))
+}
+
+export async function apply(ctx: Context, config: HostOptions) {
+  const key = process.env.SPARK_ROUTE_TOKEN
+  if (!key) throw new Error('缺少本机工作台模型路由')
+  if (process.connected) {
+    const shutdown = () => process.kill(process.pid, 'SIGTERM')
+    process.once('disconnect', shutdown)
+    ctx.effect(() => () => { process.off('disconnect', shutdown) })
+  }
+  // web's OS Documents lookup ignores both cwd and HOME on macOS. Seed only an empty registry.
+  await ctx.workspaceRegistry.initializeDefault(async () => process.cwd())
+  brand(ctx)
+  // Presets may replace the deployment prefix. Contribute a normal section, never replace preset tools.
+  ctx.systemPrompt.section({
+    name: 'spark-harness:persona',
+    order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX') + 1,
+    text: ['你是 spark-harness 个人助手。', formatPersona(process.env.DSH_SPARK_PERSONA || '')].join('\n').trim(),
+  })
+  ctx.on('llm-pi-ai/request-headers', ({ baseURL }, _headers, next) => {
+    normalizeModelEndpoint(baseURL)
+    return next()
+  })
+  const db = openDatabase(join(config.home, 'studio.sqlite'))
+  const http = new StudioHttp()
+  let social: Social | undefined
+  ctx.effect(() => async () => {
+    http.close()
+    try { await social?.close() }
+    finally { db.close() }
+  })
+  social = new Social({
+    db, relay: config.relay, notify: () => http.notify(),
+    respond: peerResponder(config.home, config.peer, key, new UsageLedger(db)),
+  })
+  const handler = http.handler(studioRoutes(social, config.peer.model))
+  ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))
+  // The native Web app publishes entries only after the loader settles. Collect after all contributors.
+  ctx.on('webserver/entry-url', (_base, entries) => {
+    queueMicrotask(() => {
+      const entry = entries.find(item => item.open)
+      if (entry && process.connected) process.send?.({ sparkLogin: entry.url })
+    })
+  })
+}
