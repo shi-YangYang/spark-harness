@@ -6,6 +6,7 @@ import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import { IconUsersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createTeam } from './team.ts'
 import { Friends, Unread } from './Friends.tsx'
+import { Share } from './Share.tsx'
 import styles from './friends.css'
 
 const brand = 'spark-harness'
@@ -58,4 +59,8 @@ export function apply(ctx: Context) {
   ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register({
     name: 'sidebar.panellist.trailing', id: panel,
   }, ({ wide }) => <Unread client={client} wide={wide} />))
+  ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
+    name: 'conversation.chat.assistant-actions', id: 'spark-share', order: 30,
+  }, ({ useChat, messageId }) => <Share client={client} useChat={useChat} messageId={messageId}
+    showFriends={() => ctx.layout.selectPanel(panel)} />))
 }
