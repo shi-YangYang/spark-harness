@@ -18,7 +18,13 @@ async function listen(server: Server) {
   return 'http://127.0.0.1:' + (server.address() as AddressInfo).port
 }
 
-type Pair = { alice: Page; openBob: () => Promise<Page>; calls: ModelCall[]; errors: string[] }
+type Pair = {
+  alice: Page
+  openBob: () => Promise<Page>
+  calls: ModelCall[]
+  errors: string[]
+  holdReply: () => () => void
+}
 
 // Check the bytes actually loaded by Chromium, not a look-alike DOM or a dependency entry.
 const index = createRequire(import.meta.url).resolve('@deepseek-ai/dsh-web-frontend/dist/index.html')
@@ -38,7 +44,14 @@ export const test = base.extend<{ pair: Pair }>({
     const relayServer = relayModule.createRelay({ database: join(folder, 'relay.sqlite') })
     const relay = await listen(relayServer)
     let asked = false
-    const model = await startProvider(call => {
+    // Inspect the native running indicator without relying on a slow machine or a timed response.
+    let gate: PromiseWithResolvers<void> | undefined
+    function holdReply() {
+      gate = Promise.withResolvers<void>()
+      return gate.resolve
+    }
+    const model = await startProvider(async call => {
+      if (gate) await gate.promise
       const input = JSON.stringify(call.messages.filter(m => m.role === 'user' || m.role === 'tool'))
       if (!call.tools?.length) {
         if (input.includes('会议日期')) return '周五下午见。'
@@ -80,8 +93,9 @@ export const test = base.extend<{ pair: Pair }>({
     }
     try {
       const alice = await open('alice', 1360)
-      await use({ alice, openBob: () => open('bob', 390), calls: model.calls, errors })
+      await use({ alice, openBob: () => open('bob', 390), calls: model.calls, errors, holdReply })
     } finally {
+      gate?.resolve()
       await Promise.all(pages.map(page => page.close()))
       await Promise.all(studios.map(studio => studio.close()))
       await relayServer[Symbol.asyncDispose]()

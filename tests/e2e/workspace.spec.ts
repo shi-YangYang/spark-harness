@@ -98,6 +98,21 @@ test('two devices: official shell, friendship, private messages, manual and auto
   expect(errors).toEqual([])
 })
 
+test('native activity label uses the product name without changing quoted text', async ({ pair }) => {
+  const { alice, errors } = pair
+  const quote = '请保留原文：DeepSeek Harness、DSH、深度求索中。'
+  const release = pair.holdReply()
+  try {
+    await personal(alice, quote)
+    const active = alice.locator('[data-chat-running]:not([data-holding])')
+    await expect(active).toContainText('spark-harness')
+    await expect(active).not.toContainText('深度求索中')
+    await expect(alice.getByText(quote, { exact: true }).last()).toBeVisible()
+  } finally { release() }
+  await expect(alice.getByText('请帮我确认会议日期。', { exact: true }).first()).toBeVisible()
+  expect(errors).toEqual([])
+})
+
 test('original workspace: native question, settings, session tools and local Token dashboard', async ({ pair }) => {
   const { alice, calls, errors } = pair
   await navigate(alice, '设置')

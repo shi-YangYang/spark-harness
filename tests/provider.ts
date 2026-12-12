@@ -11,7 +11,7 @@ export type ModelCall = {
 type Answer = string | { tool: string; args: Record<string, unknown> }
 
 /** A deterministic OpenAI-compatible HTTP peer. The actual SDK and its subprocess are not mocked. */
-export async function startProvider(reply: (call: ModelCall) => Answer = () => '收到，来自本机助手。') {
+export async function startProvider(reply: (call: ModelCall) => Answer | Promise<Answer> = () => '收到，来自本机助手。') {
   const calls: ModelCall[] = []
   const server = createServer(async (req, res) => {
     if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
@@ -22,7 +22,7 @@ export async function startProvider(reply: (call: ModelCall) => Answer = () => '
     for await (const chunk of req) chunks.push(chunk)
     const call = JSON.parse(Buffer.concat(chunks).toString()) as ModelCall
     calls.push(call)
-    const answer = reply(call)
+    const answer = await reply(call)
     const id = 'chatcmpl-' + calls.length
     const base = { id, created: Math.floor(Date.now() / 1000), model: call.model }
     const usage = { prompt_tokens: 23, completion_tokens: 7, total_tokens: 30, prompt_tokens_details: { cached_tokens: 3 } }
