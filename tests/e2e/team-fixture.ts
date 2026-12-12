@@ -22,6 +22,7 @@ type Pair = {
   alice: Page
   openBob: () => Promise<Page>
   calls: ModelCall[]
+  titleCalls: ModelCall[]
   errors: string[]
   holdReply: () => () => void
 }
@@ -44,6 +45,8 @@ export const test = base.extend<{ pair: Pair }>({
     const relayServer = relayModule.createRelay({ database: join(folder, 'relay.sqlite') })
     const relay = await listen(relayServer)
     let asked = false
+    const calls: ModelCall[] = []
+    const titleCalls: ModelCall[] = []
     // Inspect the native running indicator without relying on a slow machine or a timed response.
     let gate: PromiseWithResolvers<void> | undefined
     function holdReply() {
@@ -53,6 +56,13 @@ export const test = base.extend<{ pair: Pair }>({
     const model = await startProvider(async call => {
       if (gate) await gate.promise
       const input = JSON.stringify(call.messages.filter(m => m.role === 'user' || m.role === 'tool'))
+      // The native session title is an auxiliary model call, not an incoming question.
+      if (input.includes('Generate the session title from this JSON array of human messages:') &&
+        JSON.stringify(call.messages[0]?.content).includes('Create a concise title for an AI coding-assistant session')) {
+        titleCalls.push(call)
+        return input.includes('确认地点') ? '确认地点与安排' : '讨论会议日期'
+      }
+      calls.push(call)
       if (!call.tools?.length) {
         if (input.includes('会议日期')) return '周五下午见。'
         return '来自好友助手：已收到提问。'
@@ -93,7 +103,7 @@ export const test = base.extend<{ pair: Pair }>({
     }
     try {
       const alice = await open('alice', 1360)
-      await use({ alice, openBob: () => open('bob', 390), calls: model.calls, errors, holdReply })
+      await use({ alice, openBob: () => open('bob', 390), calls, titleCalls, errors, holdReply })
     } finally {
       gate?.resolve()
       await Promise.all(pages.map(page => page.close()))

@@ -145,8 +145,34 @@ test('native model discovery rejects remote HTTP and lists models on loopback', 
   } finally { await service[Symbol.asyncDispose]() }
 })
 
+test('native plugin management retains local tools and custom MCP without the vendor catalog', async ({ pair }) => {
+  const { alice, errors } = pair
+  await navigate(alice, '插件')
+  await expect(button(alice, '添加插件')).toBeEnabled()
+  for (const feature of ['子智能体', '网页搜索与获取', '终端', 'Agent 循环', '语音朗读', '语音输入']) {
+    await expect(button(alice, '查看 ' + feature)).toBeVisible()
+  }
+  const unwanted = /DeepSeek|插件市场|Unregulated|dsh-token-dashboard|Token 用量/i
+  await expect(alice.getByRole('listitem').filter({ hasText: unwanted })).toHaveCount(0)
+  await capture(alice, 'plugins')
+  await alice.getByRole('switch', { name: '启用 连接器' }).click()
+  await alice.getByRole('tab', { name: '连接器' }).click()
+  await expect(button(alice, '添加 MCP 服务器')).toBeVisible()
+  await expect(alice.getByRole('heading', { name: '自定义 MCP 服务器' })).toBeVisible()
+  await expect(alice.locator('[data-connectors] [data-connector]:visible')).toHaveCount(0)
+  await alice.getByRole('tab', { name: '已安装' }).click()
+  await button(alice, '查看 网页搜索与获取').click()
+  await expect(alice.getByText('本机直接获取', { exact: true })).toBeVisible()
+  await expect(alice.locator('body')).not.toContainText(/DeepSeek|插件市场/)
+  await expect(alice.locator('a[href*="api-docs.deepseek.com"]')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
 test('original workspace: native question, settings, session tools and local Token dashboard', async ({ pair }) => {
-  const { alice, calls, errors } = pair
+  const { alice, calls, errors, titleCalls } = pair
+  await expect(button(alice, '插件')).toBeVisible()
+  await expect(alice.locator('img[src="/spark.svg"]')).toBeVisible()
+  await expect(alice.locator('img[src="/spark.png"]')).toBeVisible()
   await navigate(alice, '设置')
   await alice.getByText('模型', { exact: true }).first().click()
   await expect(alice.getByText('添加模型提供商', { exact: true })).toBeVisible()
@@ -164,14 +190,17 @@ test('original workspace: native question, settings, session tools and local Tok
   await button(alice, '提交').click()
   await expect(alice.getByText('地点定在书店。', { exact: true }).first()).toBeVisible()
   await expect(alice.getByRole('tab', { name: '轨迹' })).toBeVisible()
-  await expect(alice).toHaveTitle(/确认地点.*spark-harness/)
+  await expect(alice).toHaveTitle(/确认地点与安排.*spark-harness/)
+  expect(titleCalls).toHaveLength(1)
+  await expect(button(alice, '好的回答')).toBeVisible()
   await expect(alice.locator('body')).not.toContainText(/deepseek-harness|DeepSeek Harness/i)
   expect(calls[0].model).toBe('spark-demo')
   expect(calls).toHaveLength(2)
   expect(JSON.stringify(calls[0].messages)).toContain('SPARK_TEST_PERSONAL')
   const tools = calls[0].tools?.map(t => t.function.name)
   expect(tools).toContain('ask_user_question')
-  expect(tools).not.toContain('plugin_manager')
+  expect(tools).toContain('plugin_manager')
+  expect(tools).not.toContain('plugin_market')
   await capture(alice, 'conversation')
   await alice.getByRole('button', { name: /Token (用量|usage)/ }).first().click()
   const chinese = button(alice, '中文')
