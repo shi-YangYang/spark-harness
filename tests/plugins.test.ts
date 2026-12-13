@@ -60,3 +60,33 @@ test('SDK usage replaces samples, counts retries and children and never exports 
   assert.doesNotMatch(JSON.stringify(responder), /private-peer-id|spark-test/)
   db.close()
 })
+
+test('releasing one usage fold preserves billed samples and active children without reusing its model', t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const ledger = new UsageLedger(db)
+  const emit = ledger.observe('default-model', 'peer')
+  const time = Date.now()
+  const message = (sessionId: string, seq: number, turn: number, outputTokens: number) => emit({
+    method: 'session.event', params: { sessionId, event: {
+      seq, time, type: 'assistant/message', data: { turn, step: 0, usage: { outputTokens } },
+    } },
+  })
+  emit({ method: 'session.event', params: { sessionId: 'parent', event: {
+    seq: 0, time, type: 'request/header', data: { header: { config: { model: 'first-model' } } },
+  } } })
+  message('parent', 1, 0, 3)
+  message('child', 1, 0, 99)
+  emit.release('parent')
+  assert.equal(ledger.isPeerSession('parent'), true)
+  message('child', 2, 0, 5)
+  message('parent', 2, 1, 7)
+  emit.release('child')
+  emit.release('parent')
+  const report = new UsageLedger(db).report(0, 'peer')
+  assert.equal(report.totals.requests, 3)
+  assert.equal(report.totals.outputTokens, 15)
+  assert.deepEqual(Object.fromEntries(report.models.map(row => [row.label, row.outputTokens])), {
+    'first-model': 3, 'default-model': 12,
+  })
+})

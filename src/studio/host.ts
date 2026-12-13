@@ -122,6 +122,7 @@ export async function apply(ctx: Context, config: HostOptions) {
   ctx.on('session/event', (session, event) => {
     if (ledger.isPeerSession(session.id)) observePeer({ method: 'session.event', params: { sessionId: session.id, event } })
   }, { global: true })
+  ctx.on('session/disposed', session => observePeer.release(session.id), { global: true })
   // Complete personas suppress the ordinary section and reference the same variable themselves.
   ctx.systemPrompt.variable(personalStyleVariable, context => personal.personalStyle(context))
   ctx.systemPrompt.section({

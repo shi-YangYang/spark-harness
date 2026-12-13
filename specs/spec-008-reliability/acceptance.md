@@ -62,3 +62,8 @@
 - Spec Coverage：兼容代理换行、完整消息与跨块元数据；超长和无关帧不触发，取消及重连保留。
 - Validation：S3。独立核对 HTTP 对照、4/4 定向结果、TS 构建与独立包边界。
 - Issues / Required Rework：无。Regression Risks：真实公网代理不在本次回环覆盖范围。
+
+## 09 · PASS — 计量生命周期
+- Spec Coverage：按会话回收，活动子会话不受影响，保留既有同一步替换、重试及持久明细。
+- Validation：S3。独立复核原生事件绑定、事务和预编译；定向 2/2、编译和类型、长会话及前后两次 60 条原生来信冷重启对照通过。
+- Issues / Required Rework：无。Regression Risks：观察器堆分配下降不代表整个工作台常驻内存同比例下降。
