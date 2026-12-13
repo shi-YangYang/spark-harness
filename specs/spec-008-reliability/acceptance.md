@@ -103,3 +103,8 @@
 - Spec Coverage：返回时读取当前团队和默认模型，保留共享探测、2.5 秒超时与响应限制。未发送模型请求。
 - Validation：S2。独立核对同输入对照、Node 3/3、Chrome 2/2、类型和构建结果。
 - Issues / Required Rework：无。Regression Risks：“已配置”不等于真实模型可用。
+
+## 15 · PASS — 偏好编辑连续性
+- Spec Coverage：按 Client 隔离草稿和写入回执。过期保存与恢复返回 409，可明确放弃或覆盖；授权不变。
+- Validation：S2。独立核对 390px 对照、Node 3/3、Chrome 首轮 3/4 与修正测试上下文后单例通过。
+- Issues / Required Rework：无。Regression Risks：刷新后丢弃草稿，旧客户端无 ifMatch 时按原语义提交。

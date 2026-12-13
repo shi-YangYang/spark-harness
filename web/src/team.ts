@@ -7,6 +7,14 @@ const reopen = '请从本机登录链接重新打开工作台'
 const disconnected = '实时更新中断，正在重连'
 class LoginRequired extends Error {}
 
+export class ApiError extends Error {
+  readonly code: string
+  constructor(message: string, code: string) {
+    super(message)
+    this.code = code
+  }
+}
+
 export async function api<K extends keyof StudioApi>(
   method: K, input: StudioApi[K][0], signal?: AbortSignal,
 ): Promise<StudioApi[K][1]> {
@@ -21,7 +29,7 @@ export async function api<K extends keyof StudioApi>(
   }
   if (!json) throw new Error(reopen)
   const data = await response.json()
-  if (!response.ok) throw new Error(data.message)
+  if (!response.ok) throw new ApiError(data.message, data.code)
   return data
 }
 

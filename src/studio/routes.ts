@@ -9,7 +9,8 @@ import type { Unregulated } from './unregulated.ts'
 
 const empty = z.strictObject({})
 const usageQuery = z.strictObject({ channel: z.enum(['personal', 'peer']), days: z.literal([0, 1, 7, 30]) })
-const personalMode = z.strictObject({
+const preferenceChange = z.strictObject({ ifMatch: z.string().regex(/^[a-f0-9]{64}$/).optional() })
+const personalMode = preferenceChange.extend({
   enabled: z.boolean(),
   prompt: z.string().max(personalPromptLimit).refine(text => !text.includes('\0') && text.isWellFormed()),
 }).refine(({ enabled, prompt }) => !enabled || prompt.trim().length > 0)
@@ -47,10 +48,7 @@ export function studioRoutes(social: Social, model: () => string, personal: Unre
       return personal.state()
     },
     saveUnregulated: input => personal.save(personalMode.parse(input)),
-    resetUnregulated(input) {
-      empty.parse(input)
-      return personal.reset()
-    },
+    resetUnregulated: input => personal.reset(preferenceChange.parse(input)),
     login: input => social.login(credentials.parse(input)),
     register: input => social.register(registration.parse(input)),
     logout(input) {

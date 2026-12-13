@@ -11,6 +11,7 @@ import { createTeam } from './team.ts'
 import { Friends, Unread } from './Friends.tsx'
 import { Share } from './Share.tsx'
 import { PersonalPreferences } from './PersonalPreferences.tsx'
+import { createPreferences } from './preferences.ts'
 import { createInspection, RuntimeInspection } from './RuntimeInspection.tsx'
 import { Usage } from './Usage.tsx'
 import { brandLocale } from './brandLocale.ts'
@@ -60,6 +61,7 @@ export function apply(ctx: Context) {
 
   const client = createTeam()
   const inspection = createInspection()
+  const preferences = createPreferences()
   ctx.effect(client.connect, 'spark-harness: team events')
   ctx.effect(() => {
     const style = document.createElement('style')
@@ -78,7 +80,7 @@ export function apply(ctx: Context) {
   }, ({ size }) => <IconGaugeOutlineRegular size={size} />))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: personalSection, order: 31, label: '个人偏好',
-  }, PersonalPreferences))
+  }, () => <PersonalPreferences preferences={preferences} />))
   ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
     name: 'settings.section.icon', id: personalSection,
   }, ({ size }) => <IconPersonalizationOutlineRegular size={size} />))

@@ -39,7 +39,7 @@ The first build needs about 1.6 GB extra; original dependencies and installed DS
 
 - **General**: choose light, dark or system colors for the ember theme.
 - **Runtime checks** (运行检查): check storage, relay connectivity, team sign-in and default model configuration. This does not call the model or test its availability.
-- **Personal preferences** (个人偏好): set a prompt for built-in presets. It goes to your model, not friends or the relay.
+- **Personal preferences** (个人偏好): set a prompt for built-in presets. It goes to your model, not friends or the relay. Drafts survive switching settings sections. Save to apply changes before reloading or closing the page.
 - **Token usage** (Token 用量): compare personal chats and friend replies by date, model or session. Request CSVs omit messages.
 
 To try two users on one computer, run this in a second terminal and open its link in a separate browser profile:

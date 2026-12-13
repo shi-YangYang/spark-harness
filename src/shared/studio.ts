@@ -59,6 +59,13 @@ export type UnregulatedState = {
   source: 'default' | 'environment' | 'local'
 }
 
+/** Stable input for the editor's change check, independent of object key order. */
+export function personalRevisionInput({ enabled, prompt, source }: UnregulatedState) {
+  return JSON.stringify([enabled, prompt, source])
+}
+
+type PreferenceChange = { ifMatch?: string }
+
 export type Counts = {
   uncachedInputTokens: number
   outputTokens: number
@@ -110,8 +117,8 @@ export type StudioApi = {
   inspectRuntime: [Empty, RuntimeReport]
   usage: [UsageQuery, UsageReport]
   unregulated: [Empty, UnregulatedState]
-  saveUnregulated: [Pick<UnregulatedState, 'enabled' | 'prompt'>, UnregulatedState]
-  resetUnregulated: [Empty, UnregulatedState]
+  saveUnregulated: [Pick<UnregulatedState, 'enabled' | 'prompt'> & PreferenceChange, UnregulatedState]
+  resetUnregulated: [PreferenceChange, UnregulatedState]
   login: [Credentials, Result]
   register: [Registration, Result]
   logout: [Empty, Result]

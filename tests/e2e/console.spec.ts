@@ -83,3 +83,96 @@ test('Runtime status and action fit the native narrow settings sheet', async ({ 
   expect(pair.calls).toHaveLength(0)
   expect(pair.errors).toEqual([])
 })
+
+test('personal preferences keep a local draft and never overwrite a newer tab silently', async ({ pair, browser }) => {
+  const { alice, calls, errors } = pair
+  const context = await browser.newContext({ locale: 'zh-CN', storageState: await alice.context().storageState() })
+  try {
+    const other = await context.newPage()
+    other.on('pageerror', error => errors.push(error.message))
+    await other.goto(alice.url())
+    for (const page of [alice, other]) {
+      await button(page, '打开运行检查').click()
+      await button(page, '个人偏好').click()
+      await expect(page.getByLabel('个人提示词', { exact: true })).toHaveValue('SPARK_TEST_PERSONAL')
+    }
+    const prompt = alice.getByLabel('个人提示词', { exact: true })
+    const toggle = alice.getByRole('switch', { name: '启用个人模式' })
+    const local = '保留在当前标签页的草稿'
+    await prompt.fill(local)
+    await toggle.click()
+    await button(alice, '运行检查').click()
+    await button(alice, '个人偏好').click()
+    await expect(prompt).toHaveValue(local)
+    await expect(toggle).not.toBeChecked()
+    await expect(alice.getByText('保存后关闭', { exact: true })).toBeVisible()
+    await expect(alice.getByText('未保存', { exact: true })).toBeVisible()
+    const remote = other.getByLabel('个人提示词', { exact: true })
+    await expect(remote).toHaveValue('SPARK_TEST_PERSONAL')
+    await remote.fill('其他窗口的第一次保存')
+    await button(other, '保存').click()
+    await expect(other.getByText('已保存', { exact: true })).toBeVisible()
+    const stale = alice.waitForResponse('**/spark/saveUnregulated')
+    await button(alice, '保存').click()
+    expect((await stale).status()).toBe(409)
+    await expect(button(alice, '覆盖保存')).toBeVisible()
+    await expect(prompt).toHaveValue(local)
+    await button(alice, '放弃更改').click()
+    await expect(prompt).toHaveValue('其他窗口的第一次保存')
+    await expect(toggle).toBeChecked()
+    await prompt.fill(local)
+    await button(alice, '运行检查').click()
+    await remote.fill('其他窗口的第二次保存')
+    await button(other, '保存').click()
+    await expect(other.getByText('已保存', { exact: true })).toBeVisible()
+    await button(alice, '个人偏好').click()
+    await expect(alice.getByRole('alert')).toContainText('其他窗口已更新偏好')
+    await button(alice, '覆盖保存').click()
+    await expect(alice.getByText('已保存', { exact: true })).toBeVisible()
+    await button(other, '运行检查').click()
+    await button(other, '个人偏好').click()
+    await expect(remote).toHaveValue(local)
+    expect(calls).toHaveLength(0)
+    expect(errors).toEqual([])
+  } finally { await context.close() }
+})
+
+test('preference writes remain pending across settings visits until their receipt arrives', async ({ pair }) => {
+  const bob = await pair.openBob()
+  await button(bob, '打开侧边栏').click()
+  await button(bob, '设置').click()
+  await button(bob, '个人偏好').click()
+  const prompt = bob.getByLabel('个人提示词', { exact: true })
+  await expect(prompt).toBeEnabled()
+  const initial = await prompt.inputValue()
+  const draft = '窄屏草稿'
+  await prompt.fill(draft)
+  await bob.getByRole('switch', { name: '启用个人模式' }).click()
+  for (const method of ['saveUnregulated', 'resetUnregulated']) {
+    const release = Promise.withResolvers<void>()
+    const applied = Promise.withResolvers<number>()
+    await bob.route('**/spark/' + method, async route => {
+      const response = await route.fetch()
+      applied.resolve(response.status())
+      await release.promise
+      await route.fulfill({ response })
+    }, { times: 1 })
+    const reset = method === 'resetUnregulated'
+    try {
+      if (reset) await button(bob, '恢复默认').click()
+      await button(bob, reset ? '确认恢复' : '保存').click()
+      expect(await applied.promise).toBe(200)
+      await button(bob, '运行检查').click()
+      await button(bob, '个人偏好').click()
+      await expect(prompt).toHaveValue(draft)
+      await expect(prompt).toBeDisabled()
+      await expect(button(bob, '保存')).toBeDisabled()
+      await expect(bob.getByText('正在保存…', { exact: true })).toBeVisible()
+    } finally { release.resolve() }
+    await expect(prompt).toBeEnabled()
+    await expect(prompt).toHaveValue(reset ? initial : draft)
+    await expect(bob.getByText(reset ? '已恢复默认' : '已保存', { exact: true })).toBeVisible()
+  }
+  expect(pair.calls).toHaveLength(0)
+  expect(pair.errors).toEqual([])
+})

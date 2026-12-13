@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { get } from 'node:http'
@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createRelay } from '../src/relay/index.ts'
-import type { StudioState, UsageReport } from '../src/shared/studio.ts'
+import { personalRevisionInput, type StudioState, type UsageReport } from '../src/shared/studio.ts'
 import { startStudio } from '../src/studio/index.ts'
 
 test('native owner login, workspace, team boundary and shutdown', { timeout: 90_000 }, async t => {
@@ -103,7 +103,7 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     }
 
     const preferences = { enabled: false, prompt: 'private-local-prompt' }
-    const environment = { enabled: true, prompt: 'private-env-prompt', source: 'environment' }
+    const environment = { enabled: true, prompt: 'private-env-prompt', source: 'environment' } as const
     for (const method of ['unregulated', 'saveUnregulated', 'resetUnregulated']) {
       const input = method === 'saveUnregulated' ? preferences : {}
       assert.equal((await post(method, input, { cookie: '' })).status, 401)
@@ -113,6 +113,14 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal(personal.headers.get('cache-control'), 'no-store')
     assert.deepEqual(await personal.json(), environment)
     assert.deepEqual(await (await post('saveUnregulated', preferences)).json(), { ...preferences, source: 'local' })
+    const ifMatch = createHash('sha256').update(personalRevisionInput(environment)).digest('hex')
+    for (const input of [{ ...preferences, prompt: 'old-draft', ifMatch }, { ifMatch }]) {
+      const method = 'prompt' in input ? 'saveUnregulated' : 'resetUnregulated'
+      const stale = await post(method, input)
+      assert.equal(stale.status, 409)
+      assert.equal((await stale.json()).code, 'preferences_changed')
+      assert.equal((await post(method, { ...input, ifMatch: 'invalid' })).status, 400)
+    }
     for (const input of [
       { ...preferences, source: 'environment' }, { ...preferences, enabled: 'false' },
       { enabled: true, prompt: '  ' }, { ...preferences, prompt: 'x'.repeat(32769) },

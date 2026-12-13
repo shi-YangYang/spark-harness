@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto'
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import { formatPersona } from '../plugins/vendor/personal/format.ts'
-import type { StudioApi, UnregulatedState } from '../shared/studio.ts'
+import { transaction } from '../shared/database.ts'
+import { personalRevisionInput, type StudioApi, type UnregulatedState } from '../shared/studio.ts'
+import { TeamError } from '../shared/team.ts'
 
 export const personalBrand = '你是 spark-harness 个人助手。'
 export const personalStyleVariable = 'spark_personal_style'
@@ -42,17 +45,27 @@ export class Unregulated {
     return { enabled: false, prompt: defaultPrompt, source: 'default' }
   }
 
-  save({ enabled, prompt }: StudioApi['saveUnregulated'][0]) {
-    this.#db.prepare(`
-      INSERT INTO local_unregulated (id, enabled, prompt) VALUES (1, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, prompt = excluded.prompt
-    `).run(Number(enabled), prompt)
-    return this.state()
+  #change(ifMatch: string | undefined, write: () => void) {
+    return transaction(this.#db, () => {
+      if (ifMatch && createHash('sha256').update(personalRevisionInput(this.state())).digest('hex') !== ifMatch) {
+        throw new TeamError(409, 'preferences_changed', '个人偏好已在其他窗口更新')
+      }
+      write()
+      return this.state()
+    })
   }
 
-  reset() {
-    this.#db.prepare('DELETE FROM local_unregulated WHERE id = 1').run()
-    return this.state()
+  save({ enabled, prompt, ifMatch }: StudioApi['saveUnregulated'][0]) {
+    return this.#change(ifMatch, () => {
+      this.#db.prepare(`
+        INSERT INTO local_unregulated (id, enabled, prompt) VALUES (1, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, prompt = excluded.prompt
+      `).run(Number(enabled), prompt)
+    })
+  }
+
+  reset({ ifMatch }: StudioApi['resetUnregulated'][0] = {}) {
+    return this.#change(ifMatch, () => this.#db.prepare('DELETE FROM local_unregulated WHERE id = 1').run())
   }
 
   /** The registry inserts this value literally, without re-interpolating paths or user text. */
