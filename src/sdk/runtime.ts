@@ -1,20 +1,20 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { DeepSeekHarness as SparkHarness, type DeepSeekHarnessOptions } from '@deepseek-ai/dsh-sdk-client'
+import { SparkHarness, type SparkHarnessOptions } from './spark.ts'
 import type { ApprovalRequestParams, ApprovalRequestResult } from './protocol.ts'
 import { formatPersona } from '../plugins/vendor/personal/format.ts'
 import { normalizeModelEndpoint } from '../shared/model-endpoint.ts'
 import type { Preferences } from '../shared/studio.ts'
 import { modelGateway } from './gateway.ts'
-import { kernelRequire } from '../kernel.ts'
+import { TeamError } from '../shared/team.ts'
 
 export type Launch = {
   home: string
   preferences: Preferences
   key?: string
-  question?: DeepSeekHarnessOptions['onUserQuestion']
+  question?: SparkHarnessOptions['onUserQuestion']
   approval?: (request: ApprovalRequestParams) => Promise<ApprovalRequestResult>
 }
 
@@ -77,9 +77,12 @@ function childEnv(token: string) {
 export async function openRuntime(launch: Launch) {
   const settings = launch.preferences
   const baseUrl = normalizeModelEndpoint(settings.baseUrl)
+  const workspace = settings.workspace
+  if (!workspace || !statSync(workspace, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new TeamError(400, 'invalid_workspace', '工作区必须是本机已有目录')
+  }
   const temp = mkdtempSync(join(tmpdir(), 'spark-run-'))
   const home = launch.home
-  const workspace = settings.workspace
   const patch = join(temp, 'spark.patch.yml')
   let gateway: Awaited<ReturnType<typeof modelGateway>> | undefined
   let runtime: SparkHarness | undefined
@@ -95,11 +98,10 @@ export async function openRuntime(launch: Launch) {
     const config = profilePatch(settings, gateway.url)
     writeFileSync(patch, JSON.stringify(config), { mode: 0o600 })
     const harness = new SparkHarness({
-      dshBin: kernelRequire().resolve('@deepseek-ai/dsh/lib/bin.js'),
       dshHome: home, processCwd: workspace, cwd: workspace, profile: 'sdk',
       patches: [patch], env: childEnv(gateway.token), provider, model: settings.model,
       maxTokens: settings.maxTokens, initializeTimeoutMs: 60_000,
-      ...(settings.effort && { reasoningEffort: settings.effort as DeepSeekHarnessOptions['reasoningEffort'] }),
+      ...(settings.effort && { reasoningEffort: settings.effort as SparkHarnessOptions['reasoningEffort'] }),
       onUserQuestion: launch.question, approvalRequests: true,
     })
     runtime = harness

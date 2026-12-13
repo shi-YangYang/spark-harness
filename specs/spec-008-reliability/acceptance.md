@@ -67,3 +67,8 @@
 - Spec Coverage：按会话回收，活动子会话不受影响，保留既有同一步替换、重试及持久明细。
 - Validation：S3。独立复核原生事件绑定、事务和预编译；定向 2/2、编译和类型、长会话及前后两次 60 条原生来信冷重启对照通过。
 - Issues / Required Rework：无。Regression Risks：观察器堆分配下降不代表整个工作台常驻内存同比例下降。
+
+## 10 · PASS — 同一 SDK 构造
+- Spec Coverage：工厂返回真实 SparkHarness，显式目录、内核启动选项与上游导出兼容，无效工作区没有创建配置。
+- Validation：S3。独立核对四种子进程目录、SDK 5 例、构建与类型、入口及工作区对照通过。
+- Issues / Required Rework：无。Regression Risks：以前依赖父进程 DSH_HOME 的 Spark 调用方需显式设置 dshHome。

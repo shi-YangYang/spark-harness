@@ -1,13 +1,13 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { kernelRoot } from '../src/kernel.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
-import { openSparkHarness } from '../src/sdk/index.ts'
+import { SparkHarness, openSparkHarness } from '../src/sdk/index.ts'
 import { openRuntime } from '../src/sdk/runtime.ts'
 import { UsageLedger } from '../src/plugins/usage.ts'
 import { totalTokens } from '../src/plugins/vendor/token/shared/model.ts'
@@ -51,14 +51,44 @@ test('public SDK: reject insecure model URLs before creating a profile', async t
   assert.equal(existsSync(launch.home), false)
 })
 
+test('public SDK: reject missing and non-directory workspaces before creating a profile', async t => {
+  const { launch } = await environment(t)
+  const file = join(launch.preferences.workspace, 'note.txt')
+  writeFileSync(file, 'fixture')
+  for (const workspace of [join(launch.preferences.workspace, 'missing'), file]) {
+    const preferences = { ...launch.preferences, workspace }
+    await assert.rejects(openSparkHarness({ ...launch, preferences }).then(runtime => runtime.close()),
+      { code: 'invalid_workspace' })
+  }
+  assert.equal(existsSync(launch.home), false)
+})
+
+test('named SDK: Spark home by default, explicit native launch overrides remain authoritative', async t => {
+  const { launch } = await environment(t)
+  const isolated = new SparkHarness({ env: { SPARK_HOME: launch.home } })
+  const env = { DSH_HOME: join(launch.home, 'child') }
+  const child = new SparkHarness({ env })
+  const custom = new SparkHarness({ env, dshHome: launch.home, dshBin: 'custom.js' })
+  t.after(async () => { await Promise.all([isolated.close(), child.close(), custom.close()]) })
+  assert.equal(isolated.client.options.dshHome, join(launch.home, 'sdk'))
+  assert.equal(child.client.options.dshHome, undefined)
+  assert.equal(child.client.options.env?.DSH_HOME, env.DSH_HOME)
+  assert.equal(custom.client.options.dshHome, launch.home)
+  assert.equal(custom.client.options.dshBin, 'custom.js')
+})
+
 test('native SDK: initialization, commands, session tree, model turn, usage and persisted resume', { timeout: 150000 }, async t => {
   const { model, ledger, launch } = await environment(t)
   const id = randomUUID()
   const { workspace } = launch.preferences
   const child = join(workspace, 'nested')
   mkdirSync(child)
-  const first = await openRuntime(launch)
+  const first = await openSparkHarness({
+    ...launch, preferences: { ...launch.preferences, workspace: relative(process.cwd(), workspace) },
+  })
   try {
+    assert.ok(first.harness instanceof SparkHarness)
+    assert.equal(first.harness.client.options.dshHome, launch.home)
     assert.ok(first.harness.client.options.dshBin?.startsWith(kernelRoot))
     await first.harness.start()
     const session = first.harness.session(id)
