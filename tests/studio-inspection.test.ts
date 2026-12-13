@@ -68,6 +68,25 @@ test('runtime inspection is owner-only, explicit, credential-free and confined t
     }
   })
 
+test('runtime inspection reads team status and default model at the end of each health check', async t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  let model = ''
+  let status: RuntimeReport['team'] = 'signed-out'
+  const relay = await endpoint(t, (_req, res) => {
+    model = model ? '' : 'fixture-model'
+    status = status === 'signed-out' ? 'online' : 'signed-out'
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}')
+  })
+  const inspect = createRuntimeInspector(db, { relay, get status() { return status } }, () => model)
+  const first = await inspect()
+  assert.equal(first.team, 'online')
+  assert.equal(first.model, 'configured')
+  const second = await inspect()
+  assert.equal(second.team, 'signed-out')
+  assert.equal(second.model, 'missing')
+})
+
 test('runtime inspection shares active work and recovers after rejected or stalled responses', { timeout: 15_000 }, async t => {
   const requests: string[] = []
   let mode = 'timeout'
@@ -84,7 +103,7 @@ test('runtime inspection shares active work and recovers after rejected or stall
     await social.close()
     if (db.isOpen) db.close()
   })
-  const inspect = createRuntimeInspector(db, social, 'fixture-model')
+  const inspect = createRuntimeInspector(db, social, () => 'fixture-model')
   const first = inspect()
   assert.equal(inspect(), first)
   assert.equal((await first).relay, 'timeout')

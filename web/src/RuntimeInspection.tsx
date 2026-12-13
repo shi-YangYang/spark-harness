@@ -60,7 +60,7 @@ function Details({ report }: { report?: RuntimeReport }) {
     <div><dt><IconGlobeOutlineRegular />团队中转</dt>
       <dd>{report ? <Tag tone={report.relay === 'healthy' ? 'success' : 'danger'}>{relay[report.relay]}</Tag> : '—'}</dd></div>
     <div><dt><IconUserOutlineRegular />团队账号</dt><dd>{report ? account[report.team] : '—'}</dd></div>
-    <div><dt><IconAgentPresetOutlineRegular />代答模型</dt>
+    <div><dt><IconAgentPresetOutlineRegular />当前默认模型</dt>
       <dd>{!report ? '—' : report.model === 'configured' ? '已配置 · 未调用' : '未配置'}</dd></div>
   </dl>
 }
@@ -92,7 +92,7 @@ export function RuntimeInspection({ inspection }: { inspection: ReturnType<typeo
       <IconShieldOutlineRegular size={22} />
       <div>
         <div className="spark-row">Web 工作台<Tag>本机</Tag></div>
-        <span className="spark-subtle">检查存储和中转连接，不调用模型。</span>
+        <span className="spark-subtle">检查本机存储、中转连接和默认模型配置，不调用模型。</span>
       </div>
     </section>
     <div className="spark-stack">

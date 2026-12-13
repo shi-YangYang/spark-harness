@@ -38,7 +38,7 @@ without an activation page or switch. It includes the bundled prompt and approva
 The first build needs about 1.6 GB extra; original dependencies and installed DSH stay untouched. Each person retains their own data and configuration.
 
 - **General**: choose light, dark or system colors for the ember theme.
-- **Runtime checks** (运行检查): check storage and the relay without calling a model.
+- **Runtime checks** (运行检查): check storage, relay connectivity, team sign-in and default model configuration. This does not call the model or test its availability.
 - **Personal preferences** (个人偏好): set a prompt for built-in presets. It goes to your model, not friends or the relay.
 - **Token usage** (Token 用量): compare personal chats and friend replies by date, model or session. Request CSVs omit messages.
 

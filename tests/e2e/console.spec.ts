@@ -15,6 +15,7 @@ async function inspect(page: Page, trigger: string) {
   expect(JSON.stringify(data)).not.toMatch(/SPARK_TEST_PERSONAL|spark-demo|http:|token|prompt|account|password/i)
   const panel = page.locator('.spark-inspection')
   await expect(panel.getByText('可读取', { exact: true })).toBeVisible()
+  await expect(panel.getByText('当前默认模型', { exact: true })).toBeVisible()
   await expect(panel.getByText('已配置 · 未调用', { exact: true })).toBeVisible()
   await expect(panel.getByText('未登录', { exact: true })).toBeVisible()
   const bounds = await panel.evaluate(e => {

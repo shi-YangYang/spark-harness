@@ -79,6 +79,12 @@ export class Social {
     }
   }
 
+  get relay() { return this.#relay }
+
+  get status(): TeamState['status'] {
+    return this.#account?.status ?? (this.#expired ? 'expired' : 'signed-out')
+  }
+
   state(): TeamState {
     const s = this.#account
     const pendingByFriend: TeamState['pendingByFriend'] = {}
@@ -98,8 +104,7 @@ export class Social {
       }
     }
     return {
-      relay: this.#relay, user: s?.user ?? null, snapshot: s?.snapshot ?? null,
-      status: s?.status ?? (this.#expired ? 'expired' : 'signed-out'),
+      relay: this.relay, user: s?.user ?? null, snapshot: s?.snapshot ?? null, status: this.status,
       error: s?.error ?? (this.#expired ? '团队登录已过期，请重新登录' : null),
       auto: s?.snapshot?.friends.filter(f => s.grants.has(f.friendshipId)).map(f => f.friendshipId) ?? [],
       pending: s ? [...s.pending.keys()] : [], pendingByFriend,

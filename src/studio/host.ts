@@ -133,7 +133,7 @@ export async function apply(ctx: Context, config: HostOptions) {
   const sessionUsage = createSessionUsage(ctx.get('sessionPersistence') as UsageStore, ctx.sessions, id => ledger.isPeerSession(id))
   const currentModel = () => ctx.agentDefaultModel.currentSelection().model
   ctx.on('settings/document-updated', () => http.notify())
-  const inspect = createRuntimeInspector(db, social, currentModel())
+  const inspect = createRuntimeInspector(db, social, currentModel)
   const handler = http.handler(studioRoutes(social, currentModel, personal, inspect, ({ channel, days }) =>
     channel === 'peer' ? ledger.report(days, channel) : sessionUsage(days)))
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))

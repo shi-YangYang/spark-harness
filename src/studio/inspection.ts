@@ -45,17 +45,16 @@ async function inspectRelay(base: string): Promise<RuntimeReport['relay']> {
 }
 
 /** Multiple owner tabs share one in-flight check, never a cached result or a team credential. */
-export function createRuntimeInspector(db: DatabaseSync, social: Social, model: string) {
+export function createRuntimeInspector(db: DatabaseSync, social: Pick<Social, 'relay' | 'status'>, currentModel: () => string) {
   let pending: Promise<RuntimeReport> | undefined
   async function inspect(): Promise<RuntimeReport> {
-    const { relay, status } = social.state()
-    const storage = inspectStorage(db)
-    const health = await inspectRelay(relay)
+    const relay = await inspectRelay(social.relay)
+    // A different owner tab may have signed in or changed the default model during the probe.
     return {
       time: Date.now(),
       webVersion: require('@deepseek-ai/dsh-web-app/package.json').version,
       nodeVersion: process.versions.node,
-      storage, relay: health, team: status, model: model ? 'configured' : 'missing',
+      storage: inspectStorage(db), relay, team: social.status, model: currentModel() ? 'configured' : 'missing',
     }
   }
   return () => pending ??= inspect().finally(() => { pending = undefined })

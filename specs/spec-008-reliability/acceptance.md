@@ -98,3 +98,8 @@
 - Spec Coverage：核对正式测试和发布脚本与隔离候选一致，含旧目录、新目录、真实预设、个性化及工具不变。
 - Validation：S3 / 返工 S2。复核构建、清单、CLI、故障恢复、Node 51/51，Chrome 首轮 20/23 及修改后原失败三项 3/3。无全量重复运行。
 - Issues / Required Rework：无。Regression Risks：按 Decision 012 保留强杀后的人工恢复边界。
+
+## 14 · PASS — 运行检查
+- Spec Coverage：返回时读取当前团队和默认模型，保留共享探测、2.5 秒超时与响应限制。未发送模型请求。
+- Validation：S2。独立核对同输入对照、Node 3/3、Chrome 2/2、类型和构建结果。
+- Issues / Required Rework：无。Regression Risks：“已配置”不等于真实模型可用。
