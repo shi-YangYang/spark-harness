@@ -42,7 +42,8 @@ The first build needs about 1.6 GB extra; original dependencies and installed DS
 - **Personal preferences** (个人偏好): set a prompt for built-in presets. It goes to your model, not friends or the relay. Drafts survive switching settings sections. Save to apply changes before reloading or closing the page.
 - **Token usage** (Token 用量): compare personal chats and friend replies by date, model or session. Request CSVs omit messages.
 
-To try two users on one computer, run this in a second terminal and open its link in a separate browser profile:
+Run only one workbench per data directory. You can open more tabs in your signed-in browser.
+For two users on one computer, choose a separate directory and port in a second terminal, then open its link in a separate browser profile:
 
 ```sh
 SPARK_HOME="$HOME/.spark-harness-2" SPARK_PORT=4312 npm run studio

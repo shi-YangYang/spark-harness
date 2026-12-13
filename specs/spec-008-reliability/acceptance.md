@@ -108,3 +108,8 @@
 - Spec Coverage：按 Client 隔离草稿和写入回执。过期保存与恢复返回 409，可明确放弃或覆盖；授权不变。
 - Validation：S2。独立核对 390px 对照、Node 3/3、Chrome 首轮 3/4 与修正测试上下文后单例通过。
 - Issues / Required Rework：无。Regression Risks：刷新后丢弃草稿，旧客户端无 ifMatch 时按原语义提交。
+
+## 16 · PASS — 工作台运行目录
+- Spec Coverage：同目录（含别名）第二实例被拒绝，原实例可用。不同目录可并行，生命周期结束可重用目录。
+- Validation：S3。独立核对启动互斥、生命周期 2/2、真正 CLI 的路径别名、登录和强杀恢复对照。
+- Issues / Required Rework：无。Regression Risks：依赖本地 SQLite 文件锁；强杀覆盖启动完成后的进程。

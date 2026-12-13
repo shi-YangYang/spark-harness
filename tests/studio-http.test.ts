@@ -12,6 +12,31 @@ import { createRelay } from '../src/relay/index.ts'
 import { personalRevisionInput, type StudioState, type UsageReport } from '../src/shared/studio.ts'
 import { startStudio } from '../src/studio/index.ts'
 
+test('studio reserves its home before setup and releases it on failure, abort and shutdown', { timeout: 90_000 }, async t => {
+  const home = mkdtempSync(join(tmpdir(), 'spark-owner-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const options = { home, port: 0, relay: 'http://127.0.0.1:1', env: { SPARK_MODEL: 'local-test' } }
+  // An invalid workspace reaches settings only if the caller acquired the home.
+  const invalid = { ...options, env: { SPARK_WORKSPACE: 'relative' } }
+  await assert.rejects(startStudio(invalid), { code: 'invalid_workspace' })
+  const controller = new AbortController()
+  const opening = startStudio({ ...options, signal: controller.signal })
+  const duplicate = startStudio(invalid)
+  controller.abort()
+  await Promise.all([
+    assert.rejects(opening, { name: 'AbortError' }),
+    assert.rejects(duplicate, /SPARK_HOME.*SPARK_PORT/),
+  ])
+
+  const app = await startStudio(options)
+  try {
+    await assert.rejects(startStudio(invalid), /SPARK_HOME.*SPARK_PORT/)
+    assert.equal(readdirSync(home).filter(file => file.startsWith('.launch-')).length, 1)
+  } finally { await app.close() }
+  await assert.rejects(startStudio(invalid), { code: 'invalid_workspace' })
+  assert.equal(readdirSync(home).some(file => file.startsWith('.launch-')), false)
+})
+
 test('native owner login, workspace, team boundary and shutdown', { timeout: 90_000 }, async t => {
   const home = mkdtempSync(join(tmpdir(), 'spark-http-'))
   const workspace = join(home, 'own')

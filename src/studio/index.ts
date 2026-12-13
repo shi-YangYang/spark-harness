@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { modelGateway } from '../sdk/gateway.ts'
 import type { Preferences } from '../shared/studio.ts'
 import { TeamClient } from '../shared/team.ts'
@@ -8,6 +9,27 @@ import { profile, seedProfile } from './profile.ts'
 import { studioSettings } from './settings.ts'
 import { kernelRequire } from '../kernel.ts'
 
+// Keep one OS-backed write reservation on a dedicated empty file, never on studio.sqlite.
+// Closing the connection or exiting releases it. Unlinking it could create two owners.
+function claimHome(home: string) {
+  mkdirSync(home, { recursive: true, mode: 0o700 })
+  const path = join(home, '.studio-owner.sqlite')
+  const file = lstatSync(path, { throwIfNoEntry: false })
+  if (file && (!file.isFile() || file.nlink !== 1 || file.size !== 0)) {
+    throw new Error('工作台锁文件异常，请检查数据目录中的 .studio-owner.sqlite')
+  }
+  const lock = new DatabaseSync(path, { timeout: 0 })
+  try {
+    lock.exec('PRAGMA journal_mode = MEMORY; BEGIN IMMEDIATE')
+    return lock
+  } catch (error) {
+    lock.close()
+    if (error instanceof Error && 'errcode' in error && error.errcode === 5) { // SQLITE_BUSY
+      throw new Error('此数据目录已有工作台运行，请使用原工作台。另开实例请指定不同的 SPARK_HOME 和 SPARK_PORT')
+    }
+    throw error
+  }
+}
 
 function environment(home: string, token: string, settings: Preferences) {
   const env: NodeJS.ProcessEnv = {
@@ -58,20 +80,17 @@ export async function startStudio({ home, relay, port, env = process.env, signal
   signal?.throwIfAborted()
   new TeamClient(relay)
   home = resolve(home)
-  const settings = studioSettings(home, env)
-  const native = join(home, 'native')
-  mkdirSync(native, { recursive: true, mode: 0o700 })
-  const runtimeRequire = kernelRequire()
-  seedProfile(native, runtimeRequire.resolve)
-  const temp = mkdtempSync(join(home, '.launch-'))
-  const patch = join(temp, 'spark.patch.yml')
+  const lock = claimHome(home)
+  let temp: string | undefined
   let gateway: Awaited<ReturnType<typeof modelGateway>> | undefined
   let child: ChildProcess | undefined
   let closing: Promise<void> | undefined
   const stopped = Promise.withResolvers<void>()
   const cleanup = () => {
-    gateway?.close()
-    rmSync(temp, { force: true, recursive: true })
+    try {
+      gateway?.close()
+      if (temp) rmSync(temp, { force: true, recursive: true })
+    } finally { lock.close() }
   }
   const close = () => closing ??= (async () => {
     if (!child) return cleanup()
@@ -81,6 +100,13 @@ export async function startStudio({ home, relay, port, env = process.env, signal
     finally { clearTimeout(timer) }
   })()
   try {
+    const settings = studioSettings(home, env)
+    const native = join(home, 'native')
+    mkdirSync(native, { recursive: true, mode: 0o700 })
+    const runtimeRequire = kernelRequire()
+    seedProfile(native, runtimeRequire.resolve)
+    temp = mkdtempSync(join(home, '.launch-'))
+    const patch = join(temp, 'spark.patch.yml')
     gateway = await modelGateway(settings.baseUrl, env.SPARK_API_KEY ?? '')
     writeFileSync(patch, JSON.stringify(profile(home, relay, settings, gateway.url, runtimeRequire.resolve)), { mode: 0o600 })
     signal?.throwIfAborted()
