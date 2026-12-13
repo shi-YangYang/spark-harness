@@ -1,3 +1,8 @@
+# Spec 008 当前任务
+EXISTING / dev。Spec 005–007 已随 f917534 提交。按用户要求从该提交后迭代至少五小时；每轮验收后由协调者本地 commit，不 push、部署或同步。
+阅读 specs/spec-008-reliability、Decision 007、.ai/workflows/implementation.md；仅实施分配轮次，禁止另派 Agent 或改动本机 DSH、依赖原件和外部账号。
+证据 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round008；Node 24.24.0 在其 tool/node_modules/node/bin。旧轮次授权和待办不作为新任务。
+
 # Spec 007 当前任务
 ## Status
 已完成并独立验收PASS。默认1.2.0内核与无管理页方案保留；消息直接进入接收方运行中的Harness，共用实时模型/预设/个性化/正常工具，没有好友SDK分叉。

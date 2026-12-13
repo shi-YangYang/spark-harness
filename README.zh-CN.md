@@ -8,6 +8,8 @@
 
 [English](README.md)
 
+[安装](#安装) · [使用](#使用) · [团队部署](#团队部署) · [配置](#配置) · [API](#api) · [参与贡献](#参与贡献) · [许可证](#许可证)
+
 ## 安装
 
 在仓库目录中使用 Node.js 24.24.0 和 npm。使用 nvm 时先在仓库中运行 `nvm install`。
@@ -52,8 +54,6 @@ SPARK_HOME="$HOME/.spark-harness-2" SPARK_PORT=4312 npm run studio
 自动答复只处理开启后的新提问，不处理普通私信或助手答复。每台工作台串行处理，每分钟最多自动回答 6 次。
 关闭浏览器不等于停止代答。停止工作台进程后离线消息保留；退出团队账号会清除本机自动代答授权。删除好友后原会话关闭。
 
-构建后的内核默认包含提示词，不再提供启停开关或更新页面。每个人的偏好同时用于本人会话和自己的 Harness 收到的来信。Spark 不更新或修改本机已安装的 DSH 与全局命令。
-
 ## 团队部署
 
 只把中转服务放到 HTTPS 反向代理后，对事件流关闭代理缓冲，并保留数据卷。
@@ -66,7 +66,8 @@ docker run -d --name spark-relay --restart unless-stopped \
 curl http://127.0.0.1:4311/healthz
 ```
 
-不用 Docker 时，运行 `npm run build:relay`，只将 `dist/relay` 复制到服务器，在该目录执行 `npm ci && npm start`。
+不用 Docker 时，运行 `npm run build:relay`，**只复制 `dist/relay`** 到服务器，在该目录执行 `npm ci && npm start`。
+将数据目录 `SPARK_HOME` 设在发布包之外。重新打包时，若旧包内容不同，脚本会保留旧目录并打印路径，不要把备份一起上传。
 如需更改监听地址和端口，设置 `SPARK_RELAY_HOST`、`SPARK_RELAY_PORT`。
 每位成员在自己的电脑启动工作台：
 

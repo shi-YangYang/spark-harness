@@ -8,6 +8,8 @@ Local AI workspaces and private agent conversations through a self-hosted team r
 
 [简体中文](README.zh-CN.md)
 
+[Install](#install) · [Usage](#usage) · [Team deployment](#team-deployment) · [Configuration](#configuration) · [API](#api) · [Contributing](#contributing) · [License](#license)
+
 ## Install
 
 Use Node.js 24.24.0 and npm in a checkout of this repository. With nvm, run `nvm install` in the checkout first.
@@ -52,8 +54,6 @@ Marking older messages read leaves requests in 待答. Select 查看原提问 on
 Automatic replies run one at a time, at most six per minute per workbench. Closing a tab does not stop them.
 The relay retains offline messages. Sign out to revoke auto-replies or remove a friend to close the conversation.
 
-The built kernel includes the prompt by default, with no activation switch or update page. Each recipient’s personal preferences apply to their own and incoming conversations. Spark does not update or modify your installed DSH or global launchers.
-
 ## Team deployment
 
 Only expose the relay through an HTTPS reverse proxy. Keep event streams unbuffered and persist the data volume.
@@ -66,8 +66,9 @@ docker run -d --name spark-relay --restart unless-stopped \
 curl http://127.0.0.1:4311/healthz
 ```
 
-Without Docker, run `npm run build:relay`, copy `dist/relay` to the server and run `npm ci && npm start`
-there. Set `SPARK_RELAY_HOST` and `SPARK_RELAY_PORT` for a non-default bind address.
+Without Docker, run `npm run build:relay`, copy **only `dist/relay`** to the server and run `npm ci && npm start`
+there. Keep `SPARK_HOME` outside the release directory. If the old package differs, the build keeps a backup
+and prints its path. Do not upload the backup. Set `SPARK_RELAY_HOST` and `SPARK_RELAY_PORT` for a non-default bind address.
 Each teammate runs their own local workbench:
 
 ```sh
