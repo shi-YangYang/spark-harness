@@ -66,3 +66,8 @@
 - Spec Coverage：申请独立滚动，处理后保留附近位置和非操作焦点，失败后可继续编辑；收发切换、关闭、撤回与未读符合预期。
 - Validation：S2 独立审查 diff、构建、双端用例 1/1、n3-observe 和 n3-flow；320×260 仍有 104px 列表区域。操作前后另一好友未读均为 1。
 - Issues / Regression Risks / Required Rework：无阻断，无需返工。
+
+## H、H2 · PASS
+- Spec Coverage：原生首页、模式、工作区、侧栏和设置导航按界面清单检查，使用说明与实际入口一致。
+- Validation：只读审查 H 系列证据、7/7 定向用例、类型检查、17 个 TypeScript 文件 ESLint 结果和双语 README diff（文档 S0）。桌面与窄屏关闭菜单后保留草稿。
+- Issues / Regression Risks / Required Rework：无阻断。自定义好友模式只有自身的简介和查看配置，没有上游内置模式专属的说明按钮。未创建真实任务或访问外部服务。

@@ -42,7 +42,7 @@ The first build needs about 1.6 GB extra; original dependencies and installed DS
 
 ### Choose a model
 
-Open **Settings → API** (设置 → API). If the default model needs setup, the sidebar also offers a **Configure API** (配置 API) shortcut.
+Open **Settings → API** (设置 → API). If the default model needs setup, **Configure API** (配置 API) appears in the sidebar or, when it's collapsed, above the message box in personal chats.
 
 - **Subscription → OpenCode Go**: if the source is DSH Desktop (本机 DSH), no key entry is needed. You can also use a separate Go key in Spark.
 - **Subscription → DeepSeek official API**: enter your [DeepSeek API](https://api-docs.deepseek.com/) key and select `deepseek-flash` or `deepseek-v4-pro`. A Go key is not a DeepSeek key.
@@ -66,7 +66,10 @@ For two users on one computer, choose a separate directory and port in a second 
 SPARK_HOME="$HOME/.spark-harness-2" SPARK_PORT=4312 npm run studio
 ```
 
-Open Friends (好友) in the sidebar, register, request friendship by handle and wait for acceptance.
+Open **Friends** (好友) in the sidebar and sign in or register a team account in the dialog.
+Choose **Add friend** (添加好友) and enter their handle to send a request.
+In **Friend requests** (好友申请), accept or decline incoming requests under **Received** (收到的) or withdraw yours under **Sent** (已发送).
+Once connected, search your contacts by nickname or `@handle` and select a friend to chat.
 
 **Chat with a friend's Agent.** In a new conversation, open the Standard mode (标准模式) menu and choose Friend mode (好友模式). Try:
 
