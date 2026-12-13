@@ -190,6 +190,36 @@ test('friend mode previews the literal question, waits and checks only its own r
   expect(errors).toEqual([])
 })
 
+test('friend search restores the selected row but not a removed friendship', async ({ pair }) => {
+  const { alice } = pair
+  const { beta, coco } = await inbox(alice)
+  const search = alice.getByLabel('搜索好友', { exact: true })
+  const contact = button(alice, '与 @beta 聊天')
+  const other = button(alice, '与 @coco 聊天')
+  await search.fill('知夏')
+  await expect(contact).toBeVisible()
+  await expect(other).toHaveCount(0)
+  await coco.receive('一条未读消息')
+  await search.fill('@未知')
+  await expect(alice.getByText('没有找到好友')).toBeVisible()
+  await button(alice, '清空搜索').click()
+  await expect(other).toContainText('1 条未读')
+  await search.fill('@BETA')
+  await contact.click()
+  await button(alice, '返回好友列表').click()
+  await expect(search).toHaveValue('@BETA')
+  await expect(contact).toBeFocused()
+  await search.press('Escape')
+  await expect(other).toBeVisible()
+  expect(await coco.unread()).toBe(1)
+  await search.fill('beta')
+  await contact.click()
+  await beta.remove()
+  await expect(search).toHaveValue('')
+  await expect(other).toBeVisible()
+  await expect(contact).toHaveCount(0)
+})
+
 test('a pending draft survives chat switches and retries a lost receipt with the same id', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const { beta, coco } = await inbox(alice)
@@ -638,6 +668,10 @@ test('tail stays visible across a resize without stealing the reader’s positio
   const editor = alice.getByLabel('消息', { exact: true })
   await editor.fill('更改草稿高度\n'.repeat(9))
   await expect.soft(reply).toBeInViewport({ timeout: 1500 })
+  const send = button(alice, '发送')
+  await expect.poll(() => send.evaluate(node => node.scrollHeight <= node.clientHeight)).toBe(true)
+  const bottom = (el: HTMLElement | SVGElement) => el.getBoundingClientRect().bottom
+  expect(await send.evaluate(bottom)).toBeCloseTo(await editor.evaluate(bottom), 0)
   await capture(alice, 'tail-mobile')
   await log.evaluate(node => { node.scrollTop = 0 })
   await expect(button(alice, '回到最新消息')).toBeVisible()

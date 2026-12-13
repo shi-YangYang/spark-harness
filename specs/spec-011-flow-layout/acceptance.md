@@ -21,3 +21,8 @@
 - Spec Coverage：默认只展示找人和聊天入口。申请分收发、添加、账号与退出确认均独立。
 - Validation：S2，独立验收审阅 diff、定向 4/4、窗口边界和截图，未重复执行；320×568 首屏完整可见 0→5，管理操作不变更未读。
 - Issues / Regression Risks / Required Rework：无阻断，N2 另验。
+
+## N2 + B · PASS
+- Spec Coverage：昵称与账号查找、同名核对、筛选返回、关系隔离和多行发送对齐。
+- Validation：S2 独立验收审阅 diff、构建、5/5 定向结果与截图。320×568 保留 5 条完整联系人，单行/多行发送均为 57×40 且底边差 0。
+- Issues / Regression Risks / Required Rework：本轮无阻断。极短高叠加提示的记录区高度随 C 处理。

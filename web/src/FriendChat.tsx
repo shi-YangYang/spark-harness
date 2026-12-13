@@ -4,7 +4,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend } from '../../src/shared/team.ts'
-import { Identity } from './Contacts.tsx'
+import { FriendAvatar, Identity } from './Contacts.tsx'
 import { canAsk } from './drafts.ts'
 import { History } from './History.tsx'
 import { PendingQuestions } from './PendingQuestions.tsx'
@@ -99,7 +99,7 @@ function MessageDraft({ client, friend }: Props) {
       : asking && <small className="spark-subtle">好友和对方的助手都能看到这条提问。</small>}
     {tooLong && <small role="alert" className="spark-error">消息不能超过 16,384 个字符。</small>}
     {draft.error && <small role="alert" className="spark-error">{draft.error}</small>}
-    <div className="spark-row">
+    <div className="spark-row spark-compose-line">
       <InlineEditor label="消息" value={text} onChange={text => client.drafts.edit(friendshipId, { text })}
         onSave={() => { if (!draft.shared) send() }} onCancel={() => client.open()} />
       <Button variant="primary" disabled={!canSend} aria-busy={sending} onClick={send}>
@@ -118,6 +118,7 @@ export function FriendChat({ client, friend, team, model }: Props & { team: Team
       <Button size="sm" aria-label="返回好友列表" title="返回好友列表" onClick={() => client.open()}>
         <IconChevronLeftOutlineRegular size={16} />
       </Button>
+      <FriendAvatar user={friend} />
       <Identity user={friend} />
       {(enabled || pending.length > 0) && <span className="spark-row spark-chat-status">
         {enabled && <Tag tone="info">自动答复</Tag>}

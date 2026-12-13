@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import {
-  Button, IconChevronRightOutlineRegular, IconMailReadOutlineRegular, IconMailUnreadOutlineRegular,
-  IconPlusOutlineRegular, IconUserOutlineRegular, IconUsersOutlineRegular, Input, Modal, SegmentedControl, StateDot, Tag,
+  Button, IconCloseOutlineRegular, IconMailReadOutlineRegular, IconMailUnreadOutlineRegular,
+  IconPlusOutlineRegular, IconSearchOutlineRegular, IconUserOutlineRegular, IconUsersOutlineRegular,
+  Input, Modal, SegmentedControl, StateDot, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend, User } from '../../src/shared/team.ts'
@@ -13,6 +14,13 @@ export function Identity({ user }: { user: User }) {
     <span>{user.displayName}</span>
     <small className="spark-subtle">@{user.handle}</small>
   </span>
+}
+
+const initials = new Intl.Segmenter()
+
+export function FriendAvatar({ user }: { user: User }) {
+  const initial = initials.segment(user.displayName).containing(0)?.segment
+  return <span className="spark-avatar" aria-hidden="true" data-tint={user.handle.charCodeAt(0) % 4}>{initial}</span>
 }
 
 const directions = [{ value: 'incoming', label: '收到的' }, { value: 'outgoing', label: '已发送' }] as const
@@ -117,11 +125,14 @@ function Account({ client, user, team, close }: Props & { close: () => void }) {
   </Modal>
 }
 
-function Contact({ client, friend, pending }: { client: Team; friend: Friend; pending: number }) {
+function Contact({ friend, pending, open, restore }: {
+  friend: Friend; pending: number; open: () => void; restore?: Ref<HTMLButtonElement>
+}) {
   const { handle, friendshipId, last, unread } = friend
   const status = 'spark-contact-' + friendshipId
-  return <Button className="spark-contact" aria-label={'与 @' + handle + ' 聊天'}
-    aria-describedby={status} onClick={() => client.open(friend)}>
+  return <Button ref={restore} className="spark-contact" aria-label={'与 @' + handle + ' 聊天'}
+    aria-describedby={status} onClick={open}>
+    <FriendAvatar user={friend} />
     <span className="spark-grow spark-contact-copy">
       <Identity user={friend} />
       {last && <span className="spark-subtle spark-preview" dir="auto">{last.text}</span>}
@@ -133,13 +144,28 @@ function Contact({ client, friend, pending }: { client: Team; friend: Friend; pe
         {pending > 0 && <Tag tone="warning">{pending} 条待答</Tag>}
       </span>}
     </span>
-    <IconChevronRightOutlineRegular size={16} />
   </Button>
 }
 
-export function Contacts({ client, team, user }: Props) {
+export type ContactPosition = { friendshipId: string; query: string }
+
+export function Contacts({ client, team, user, position, onOpen }: Props & {
+  position?: ContactPosition; onOpen: (friend: Friend, query: string) => void
+}) {
   const [view, setView] = useState<'add' | 'incoming' | 'account'>()
   const { snapshot } = team
+  const restore = useRef<HTMLButtonElement>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const [query, setQuery] = useState(() => position && snapshot?.friends.some(f => f.friendshipId === position.friendshipId)
+    ? position.query : '')
+  const term = query.trim().toLowerCase()
+  const matches = snapshot?.friends.filter(({ handle, displayName }) => term.startsWith('@')
+    ? handle.includes(term.slice(1)) : handle.includes(term) || displayName.toLowerCase().includes(term))
+  useLayoutEffect(() => { restore.current?.focus() }, [])
+  const clear = () => {
+    setQuery('')
+    search.current?.focus()
+  }
   const count = snapshot?.incoming.length ?? 0
   const Mail = count ? IconMailUnreadOutlineRegular : IconMailReadOutlineRegular
   const close = () => setView(undefined)
@@ -162,9 +188,23 @@ export function Contacts({ client, team, user }: Props) {
           <IconUsersOutlineRegular size={32} />
           <h2>暂无好友</h2>
           <span className="spark-subtle">{count ? '打开好友申请，查看谁想添加你。' : '添加好友后，就可以和对方或对方的助手聊天。'}</span>
-        </div> : <section aria-label="通讯录" className="spark-stack">
-          {snapshot.friends.map(friend => <Contact key={friend.friendshipId} client={client} friend={friend}
-            pending={team.pendingByFriend[friend.friendshipId]?.length ?? 0} />)}
+        </div> : <section aria-label="通讯录" className="spark-stack spark-directory">
+          <div className="spark-contact-search">
+            <Input ref={search} icon={<IconSearchOutlineRegular size={16} />} aria-label="搜索好友"
+              autoCapitalize="none" autoCorrect="off" autoComplete="off" placeholder="搜索昵称或 @账号"
+              value={query} onChange={event => setQuery(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === 'Escape' && !event.nativeEvent.isComposing && query) {
+                  event.preventDefault()
+                  clear()
+                }
+              }} />
+            {query && <Button aria-label="清空搜索" onClick={clear}><IconCloseOutlineRegular size={16} /></Button>}
+          </div>
+          {!matches?.length && <span className="spark-subtle" role="status">没有找到好友</span>}
+          {matches?.map(friend => <Contact key={friend.friendshipId} friend={friend}
+            restore={position?.friendshipId === friend.friendshipId ? restore : undefined}
+            open={() => onOpen(friend, query)} pending={team.pendingByFriend[friend.friendshipId]?.length ?? 0} />)}
         </section>}
     </div>
     {view === 'account' ? <Account client={client} team={team} user={user} close={close} />
