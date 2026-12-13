@@ -100,7 +100,7 @@ function MessageDraft({ client, friend }: Props) {
     <div className="spark-stack spark-draft-notes">
       {tooLong && <small role="alert" className="spark-error">消息不能超过 16,384 个字符。</small>}
       {draft.error && <small role="alert" className="spark-error">{draft.error}</small>}
-      {draft.shared && <small className="spark-subtle">这是个人助手的答复草稿，请核对后点击发送。</small>}
+      {draft.shared && <small className="spark-subtle">发给 <bdi>@{friend.handle}</bdi> 的答复草稿，请核对后点击发送。</small>}
       {blocked ? <small role="status" className="spark-subtle">对方已关闭 Agent 聊天，仍可发送私信。</small>
         : asking && <small className="spark-subtle">好友和对方的助手都能看到这条提问。</small>}
     </div>

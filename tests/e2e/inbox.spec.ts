@@ -58,8 +58,38 @@ async function inbox(page: Page, open = true) {
     if (!await button(page, '好友').isVisible()) await button(page, '打开侧边栏').click()
     await button(page, '好友').click()
   }
-  return { beta, coco, state }
+  return { beta, coco, state, add }
 }
+
+test('share recipients show complete accounts for namesakes in the picker and draft', async ({ pair }) => {
+  const { alice, replies } = pair
+  const { add } = await inbox(alice, false)
+  const prefix = 'design_team_and_qa_members_v200'
+  const name = '设计评审组 · 林夏'
+  const first = await add(prefix + '1', name)
+  const other = await add(prefix + '2', name)
+  await other.allow(false)
+  await alice.setViewportSize({ width: 320, height: 568 })
+  const text = '周五上午九点碰面。'
+  replies.push(text)
+  await presetTurn(alice, '帮我约个时间', text)
+  await button(alice, '发给好友助手').click()
+  const recipient = (suffix: string) => button(alice, '选择 @' + prefix + suffix)
+  await expect(recipient('2')).toBeDisabled()
+  await expect(recipient('2')).toContainText('已关闭 Agent 聊天')
+  for (const suffix of ['1', '2']) {
+    const handle = recipient(suffix).getByText('@' + prefix + suffix, { exact: true })
+    await expect(handle).toBeVisible()
+    expect(await handle.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }
+  await recipient('1').click()
+  await expect(alice.locator('.spark-editor').getByText('@' + prefix + '1', { exact: true })).toBeVisible()
+  await alice.getByLabel('消息', { exact: true }).press('Enter')
+  expect((await first.history()).messages).toHaveLength(0)
+  await button(alice, '发送').click()
+  await expect.poll(async () => (await first.history()).messages).toMatchObject([{ text, kind: 'ask' }])
+  expect((await other.history()).messages).toHaveLength(0)
+})
 
 function desktopSession(home: string, summary: string) {
   const dir = join(home, '.dsh', 'sessions', '_no-cwd', 'example')

@@ -36,3 +36,8 @@
 - Spec Coverage：后果确认、权限变化、待答翻页、原问题和极短视口已按计划覆盖。
 - Validation：S2 独立审查 diff、8/8 定向结果和 c-ui、c-live 实测。三项警示完整可见；长题的操作按钮可达，392×260 记录区 38px，发送完整。
 - Issues / Regression Risks / Required Rework：无阻断。短高为浏览器视口，不能等同于真机输入法。
+
+## G · PASS
+- Spec Coverage：完整账号区分、草稿替换、撤权、点击才发以及好友模式预览、批准、拒绝与查收。
+- Validation：独立审阅代码、分享与好友模式各 3/3、g-mobile 和 g-ui，S2。320px 选人裁切从 26/136 降至 0。
+- Issues / Regression Risks / Required Rework：无阻断。临时账号、隔离资料与受控模型，不代表真实账号或真实推理。
