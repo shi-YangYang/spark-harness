@@ -1,123 +1,124 @@
-import { useId, useState } from 'react'
+import { useId, useLayoutEffect, useState } from 'react'
 import {
-  Button, IconChevronLeftOutlineRegular, IconEllipsisOutlineRegular, InlineEditor, Modal, Pill, StateDot, Switch, Tag,
+  Button, IconChevronLeftOutlineRegular, IconEllipsisOutlineRegular, InlineEditor, Modal, SegmentedControl, StateDot, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
-import type { Friend } from '../../src/shared/team.ts'
+import type { Friend, TeamChannel } from '../../src/shared/team.ts'
 import { FriendAvatar, Identity } from './Contacts.tsx'
-import { canAsk } from './drafts.ts'
+import { taskRevision } from './drafts.ts'
 import { History } from './History.tsx'
-import { PendingQuestions } from './PendingQuestions.tsx'
+import { TaskQueue } from './PendingQuestions.tsx'
 import { api, useAction, type Team } from './team.ts'
 
-type Props = { client: Team; friend: Friend }
-type Step = 'closed' | 'settings' | 'remove' | { action: 'consent' | 'block'; revision?: number }
-const accessLabel = '允许对方与我的 Agent 聊天'
+type Props = { client: Team; friend: Friend; team: TeamState }
+const accessLabel = '允许对方完全访问我的 Agent'
+const upgrade = '请升级中转服务，才能使用 Agent 任务和分开的已读状态。'
 
-function ChatSettings({ client, friend, enabled, model }: Props & { enabled: boolean; model: string }) {
-  const [dialog, setStep] = useState<Step>('closed')
-  const { busy, run } = useAction(client)
+function ChatSettings({ client, friend, team }: Props) {
+  const [step, setStep] = useState<'closed' | 'settings' | 'remove'>('closed')
+  const [error, setError] = useState<string>()
+  const { busy, run } = useAction(client, setError)
   const { handle, friendshipId, agentAccess } = friend
-  const revision = agentAccess?.revision
-  // A second device may revoke and reopen while this confirmation is still on screen.
-  const step = typeof dialog !== 'object' ? dialog : dialog.revision === revision ? dialog.action : 'changed'
+  const { issue } = client.useView()
+  const offline = team.status !== 'online' || issue
+  const local = team.localTaskAccess.includes(friendshipId)
   const help = useId()
-  const update = (setting: 'auto' | 'agentAccess', value: boolean) => void run(async () => {
-    const target = { peer: handle, friendshipId, revision }
-    if (setting === 'auto') await api('auto', { ...target, enabled: value })
-    else await api('agentAccess', { ...target, allowed: value })
-    setStep(current => current === 'closed' ? 'closed' : 'settings')
-  })
+  const close = () => { if (!busy) { setStep('closed'); setError(undefined) } }
   const remove = () => void run(() => api('friend', { action: 'remove', handle, friendshipId }))
-  const confirm = step === 'consent' || step === 'block' || step === 'remove'
   return <>
-    <Button size="sm" aria-label="聊天设置" title="聊天设置" onClick={() => setStep('settings')}>
+    <Button size="sm" aria-label="聊天设置" title="聊天设置" aria-haspopup="dialog" onClick={() => setStep('settings')}>
       <IconEllipsisOutlineRegular size={18} />
     </Button>
-    {confirm ? <Modal key="confirm" open onClose={() => setStep('closed')} closeLabel="关闭"
-      title={step === 'remove' ? '删除好友？' : step === 'block' ? '关闭 Agent 聊天？' : '开启自动答复？'}
+    {step === 'remove' ? <Modal key="remove" open onClose={close} closeLabel="关闭" title="删除好友？"
       tone="warning" className="spark-modal spark-chat-dialog" contentClassName="spark-scroll"
       footer={<>
-        <Button data-modal-autofocus disabled={busy} onClick={() => setStep('settings')}>取消</Button>
-        <Button variant="primary" className={step === 'consent' ? undefined : 'spark-danger'}
-          disabled={busy} onClick={step === 'remove' ? remove
-            : step === 'block' ? () => update('agentAccess', false) : () => update('auto', true)}>
-          {step === 'remove' ? '确认删除' : step === 'block' ? '确认关闭' : '确认开启'}
-        </Button>
+        <Button data-modal-autofocus disabled={busy} onClick={() => { setStep('settings'); setError(undefined) }}>取消</Button>
+        <Button variant="primary" className="spark-danger" disabled={busy} onClick={remove}>确认删除</Button>
       </>}>
       <div className="spark-stack" role="alert">
-        {step === 'block' && <>关闭后，@{handle} 的待答提问将失效，自动答复授权也会撤销。已发送的消息会保留。</>}
-        {step === 'consent' && <>
-          本机在线时，@{handle} 的新提问由当前模型（{model}）按我的个人偏好和此前问答直接回复。只聊天，不调用工具。可能产生费用，请只授权可信好友。
-        </>}
-        {step === 'remove' && <>删除 @{handle} 后将无法互发消息，同时撤销自动答复授权。</>}
+        删除 @{handle} 后将无法互发消息，同时撤销双方的 Agent 授权。
+        {error && <span className="spark-error">{error}</span>}
       </div>
-    </Modal> : <Modal open={step !== 'closed'} onClose={() => setStep('closed')} closeLabel="关闭"
+    </Modal> : <Modal open={step === 'settings'} onClose={close} closeLabel="关闭"
       title="聊天设置" className="spark-modal spark-chat-dialog" contentClassName="spark-scroll">
       <div className="spark-stack">
-        {step === 'changed' && !busy && <div role="alert">聊天权限已变更，请重新选择。</div>}
         <Identity user={friend} />
-        {agentAccess ? <>
+        {team.taskAccessSupported && agentAccess ? <>
           <div className="spark-row">
             <span className="spark-grow">{accessLabel}</span>
-            <Switch label={accessLabel} checked={agentAccess.allowed} disabled={busy} describedBy={help}
-              onChange={next => next ? update('agentAccess', true) : setStep({ action: 'block', revision })} />
+            <Switch label={accessLabel} checked={agentAccess.allowed} describedBy={help}
+              disabled={busy || (!agentAccess.allowed && !!(offline || team.error))}
+              onChange={allowed => void run(() => api('taskAccess', {
+                peer: handle, friendshipId, allowed, revision: agentAccess.revision,
+              }))} />
           </div>
-          <small className="spark-subtle" id={help}>{agentAccess.allowed
-            ? '不影响私信，也不会改变对方为我设置的权限。'
-            : '对方仍可发私信。重新允许后，新提问需要我逐条确认。'}</small>
-        </> : <small className="spark-subtle">请升级中转服务，以管理 Agent 聊天权限。</small>}
-        <div className="spark-row">
-          <span className="spark-grow">自动答复</span>
-          <Switch label="自动答复" checked={enabled} disabled={busy || agentAccess?.allowed === false}
-            onChange={next => next ? setStep({ action: 'consent', revision }) : update('auto', false)} />
-        </div>
-        {agentAccess?.allowed !== false && <small className="spark-subtle">{enabled
-          ? '只自动答复这位好友的新提问，不答复私信。' : '默认由我逐条确认是否答复。'}</small>}
-        <Button className="spark-error" disabled={busy} onClick={() => setStep('remove')}>删除好友</Button>
+          <div id={help} className="spark-stack spark-access">
+            <span role="status">{busy ? '正在保存…' : offline ? '连接中断，授权状态待同步。'
+              : !agentAccess.allowed ? '未开启。此开关不改变对方给我的权限。'
+                : !agentAccess.onThisDevice ? '已在其他设备开启。如需改用本机，请先关闭再开启。'
+                  : local ? '已在本机开启。' : '缺少本机授权，任务不会在这里执行。请先关闭再开启。'}</span>
+            <span>仅授权信任的好友。开启后，<bdi>@{handle}</bdi> 可以直接交办任务，使用我的模型、上下文和工具读写本机工作区，可能产生费用。</span>
+            <span>结果可能包含读取的内容。关闭授权无法撤销已执行的操作。</span>
+          </div>
+        </> : <small className="spark-subtle">{upgrade}</small>}
+        {error && <span className="spark-error" role="alert">{error}</span>}
+        <Button className="spark-error" disabled={busy} onClick={() => { setError(undefined); setStep('remove') }}>删除好友</Button>
       </div>
     </Modal>}
   </>
 }
 
-function MessageDraft({ client, friend }: Props) {
-  const { friendshipId } = friend
-  const draft = client.drafts.useDraft(friendshipId)
-  const { text, kind, sending } = draft
-  const asking = kind === 'ask'
-  const blocked = !canAsk(friend)
+function MessageDraft({ client, friend, team, channel }: Props & { channel: TeamChannel }) {
+  const { issue } = client.useView()
+  const draft = client.drafts.useDraft(friend.friendshipId, channel)
+  // Remount for a fresh undo stack, but suppress InlineEditor's autoFocus during tab switches.
+  const [mountedChannel, setMountedChannel] = useState(channel)
+  useLayoutEffect(() => { setMountedChannel(channel) }, [channel])
+  const { text, sending } = draft
+  const task = channel === 'agent'
+  const revision = taskRevision(friend)
+  const blocked = task && (!team.taskAccessSupported || team.status !== 'online' || !!issue || !!team.error || revision === undefined)
+  const stale = task && text && draft.taskRevision !== revision
   const tooLong = text.length > 16384
-  const canSend = !sending && !(asking && blocked) && !tooLong && text.trim().length > 0
+  const canSend = !sending && !blocked && !stale && !tooLong && text.trim().length > 0
   function send() {
-    if (canSend) void client.drafts.send(friend, draft)
+    if (canSend) void client.drafts.send(friend, channel, draft)
   }
-  return <fieldset disabled={sending} className="spark-editor">
-    <div className="spark-row" role="group" aria-label="消息类型">
-      <Pill active={!asking} aria-pressed={!asking} onClick={() => client.drafts.edit(friendshipId, { kind: 'text' })}>私信</Pill>
-      <Pill active={asking} aria-pressed={asking} disabled={blocked}
-        onClick={() => client.drafts.edit(friendshipId, { kind: 'ask' })}>问助手</Pill>
-    </div>
+  return <fieldset disabled={sending || blocked} className="spark-editor">
     <div className="spark-stack spark-draft-notes">
       {tooLong && <small role="alert" className="spark-error">消息不能超过 16,384 个字符。</small>}
       {draft.error && <small role="alert" className="spark-error">{draft.error}</small>}
-      {draft.shared && <small className="spark-subtle">发给 <bdi>@{friend.handle}</bdi> 的答复草稿，请核对后点击发送。</small>}
-      {blocked ? <small role="status" className="spark-subtle">对方已关闭 Agent 聊天，仍可发送私信。</small>
-        : asking && <small className="spark-subtle">好友和对方的助手都能看到这条提问。</small>}
+      {task && <small role="status" className="spark-subtle">
+        {!team.taskAccessSupported ? upgrade
+          : issue || team.status !== 'online' || team.error ? '连接恢复后才能发送任务。'
+            : blocked ? '对方尚未授权，你仍可查看 Agent 聊天记录。'
+              : stale ? '对方的授权已变化，请修改草稿后再发送。'
+                : <>发给 <bdi>@{friend.handle}</bdi> 的 Agent</>}
+      </small>}
     </div>
-    <div className="spark-row spark-compose-line">
-      <InlineEditor label="消息" value={text} onChange={text => client.drafts.edit(friendshipId, { text })}
-        onSave={() => { if (!draft.shared) send() }} onCancel={() => client.open()} />
+    <div className="spark-row spark-compose-line" inert={mountedChannel !== channel}>
+      <InlineEditor key={channel} label={task ? '任务' : '消息'} value={text} onChange={text => client.drafts.edit(friend, channel, text)}
+        onSave={send} onCancel={() => client.open()} />
       <Button variant="primary" disabled={!canSend} aria-busy={sending} onClick={send}>
-        {sending && <StateDot state="ongoing" />}发送
+        {sending && <StateDot state="ongoing" />}{task ? '发送任务' : '发送'}
       </Button>
     </div>
   </fieldset>
 }
 
-export function FriendChat({ client, friend, team, model }: Props & { team: TeamState; model: string }) {
-  const enabled = team.auto.includes(friend.friendshipId)
+const channels = ['chat', 'agent'] as const
+
+export function FriendChat(props: Props) {
+  const { client, friend, team } = props
+  const { channel } = client.useView()
   const pending = team.pendingByFriend[friend.friendshipId] ?? []
   const [showPending, setShowPending] = useState(false)
+  const id = useId()
+  const options = channels.map(value => {
+    const unread = friend.channels?.[value].unread
+    const name = value === 'chat' ? '聊天' : 'Agent 聊天'
+    return { value, label: unread ? name + ' ' + unread + ' 条未读' : name }
+  })
   return <div className="spark-chat">
     <header className="spark-row">
       <Button size="sm" aria-label="返回好友列表" title="返回好友列表" onClick={() => client.open()}>
@@ -125,16 +126,19 @@ export function FriendChat({ client, friend, team, model }: Props & { team: Team
       </Button>
       <FriendAvatar user={friend} />
       <Identity user={friend} />
-      {(enabled || pending.length > 0) && <span className="spark-row spark-chat-status">
-        {enabled && <Tag tone="info">自动答复</Tag>}
-        {pending.length > 0 && <Button size="sm" variant="outline" className="spark-pending" aria-haspopup="dialog"
-          onClick={() => setShowPending(true)}>{pending.length} 条待答</Button>}
+      {channel === 'agent' && pending.length > 0 && <span className="spark-row spark-chat-status">
+        <Button size="sm" variant="outline" className="spark-pending" aria-haspopup="dialog"
+          onClick={() => setShowPending(true)}>任务队列 {pending.length}</Button>
       </span>}
-      <ChatSettings client={client} friend={friend} enabled={enabled} model={model} />
+      <ChatSettings {...props} />
     </header>
-    <History client={client} team={team} friend={friend} obscured={showPending} />
-    <MessageDraft client={client} friend={friend} />
-    {showPending && <PendingQuestions client={client} team={team} friend={friend} model={model}
-      ids={pending} onClose={() => setShowPending(false)} />}
+    <SegmentedControl id={id} options={options} label="会话类型" value={channel}
+      onChange={next => client.open(friend, next)} />
+    <div className="spark-chat-panel" role="tabpanel" id={id + '-' + channel + '-panel'} aria-labelledby={id + '-' + channel}>
+      {channels.map(value => <History key={value} {...props} channel={value}
+        active={value === channel} obscured={showPending} />)}
+      <MessageDraft {...props} channel={channel} />
+    </div>
+    {showPending && <TaskQueue {...props} ids={pending} onClose={() => setShowPending(false)} />}
   </div>
 }

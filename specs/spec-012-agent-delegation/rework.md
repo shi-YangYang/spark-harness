@@ -51,3 +51,8 @@ C3-R1 已解决原输入的归队、冷恢复与文件名误匹配，保持这�
 ## C3-R3 · 路径标点不能构成点名
 accept_012_recipient 在同一双授权发送桩发现：请读取 /tmp/report(@card).txt 的内容。 → card 到达发送桩；请何知夏读取 /tmp/report(@card).txt 的内容。 → beta 被误拒。命令与输出见 c3r2-accept-file。
 - 只改 friend-conversations.ts 及现有点名回归。显式提及应明确独立，不能从路径、文件名、网址或邮件内部的标点重新开一个提及。不要针对单个括号加例外；用提及的正向边界定义，不能让正文里的标点改变目标。保留开头昵称、独立 @账号、紧邻中文的清晰点名、并列拒发、原好友追问。未点名时无发送桩调用，明确点名后只有 beta 收到。其余模块不变。
+
+## D1-R1 · 隔离编辑器原生撤销栈
+独立验收 accept_012_two_chats，d1-accept-draft-undo 原始 Chromium 命令、输出和退出码见证据目录。输入普通聊天标记，删除后在同频道 Cmd/Ctrl+Z 可恢复；再次全选删除，切至空白且已授权的 Agent 聊天，按 Cmd/Ctrl+Z 意外恢复私聊内容，「发送任务」启用。MessageDraft 的受控值已隔离，但切换时复用了实际 textarea。
+- 在 FriendChat.tsx 按频道隔离原生编辑器或撤销栈。保留现有草稿、发送状态、过期授权保护和原生 Shift+Enter / IME。不能通过禁用撤销或拦截键盘来掩盖问题。InlineEditor 有 autoFocus，不能抢走 SegmentedControl 键盘切换后的焦点，尤其防止暗中把 Enter 从频道导航变成发任务。
+- 补最小回归：同频道正常撤销，跨频道不能带入对方内容，能用方向键往返、仍能恢复各自草稿。仅重建 Web 与受影响定向检查。协调者复测原命令。

@@ -8,7 +8,7 @@ import { api, describe } from './team.ts'
 import { exportUsage } from './usageCsv.ts'
 
 const channels = [
-  { value: 'personal', label: '个人会话' }, { value: 'peer', label: '好友代答' },
+  { value: 'personal', label: '个人会话' }, { value: 'peer', label: '好友任务' },
 ] as const
 const windows = [[1, '今天'], [7, '近 7 天'], [30, '近 30 天'], [0, '全部']] as const
 const measures = [
@@ -171,7 +171,7 @@ export function Usage() {
         {report && <>
           {report.partial > 0 && <p role="alert">{report.partial} 个会话未能更新，统计可能不完整。</p>}
           {report.totals.requests ? <Summary report={report} />
-            : <p role="status">此期间暂无{channel === 'peer' ? '好友代答' : '个人会话'}用量</p>}
+            : <p role="status">此期间暂无{channel === 'peer' ? '好友任务' : '个人会话'}用量</p>}
         </>}
         <Breakdown channel={channel} days={days} report={report} />
       </div>

@@ -22,6 +22,8 @@ async function listen(server: Server) {
 type Pair = {
   alice: Page
   desktopHome: string
+  bobWorkspace: string
+  relayDatabase: string
   restartAlice: () => Promise<Page>
   openBob: () => Promise<Page>
   readAfterRestart: () => Promise<UsageReport>
@@ -48,7 +50,8 @@ export const test = base.extend<{ pair: Pair }>({
     const relayModule: { createRelay: typeof createRelay } = await product('relay')
     const studioModule: { startStudio: typeof startStudio } = await product('studio')
     const folder = mkdtempSync(join(tmpdir(), 'spark-ui-'))
-    const relayServer = relayModule.createRelay({ database: join(folder, 'relay.sqlite') })
+    const relayDatabase = join(folder, 'relay.sqlite')
+    const relayServer = relayModule.createRelay({ database: relayDatabase })
     const relay = await listen(relayServer)
     let asked = false
     const calls: ModelCall[] = []
@@ -60,8 +63,7 @@ export const test = base.extend<{ pair: Pair }>({
       gate = Promise.withResolvers<void>()
       return gate.resolve
     }
-    const model = await startProvider(async call => {
-      if (gate) await gate.promise
+    async function respond(call: ModelCall): Promise<Answer> {
       const input = JSON.stringify(call.messages.filter(m => m.role === 'user' || m.role === 'tool'))
       // The native session title is an auxiliary model call, not an incoming question.
       if (input.includes('Generate the session title from this JSON array of human messages:') &&
@@ -70,11 +72,10 @@ export const test = base.extend<{ pair: Pair }>({
         return input.includes('确认地点') ? '确认地点与安排' : '讨论会议日期'
       }
       calls.push(call)
+      if (gate) await gate.promise
       if (replies.length) return replies.shift()!
-      if (input.includes('来自 @')) {
-        if (input.includes('会议日期')) return '周五下午见。'
-        return '来自好友助手：已收到提问。'
-      }
+      const task = call.messages.findLast(m => m.role === 'user' && JSON.stringify(m.content).includes('来自好友 @'))
+      if (task) return JSON.stringify(task.content).includes('会议日期') ? '周五下午见。' : '已收到好友任务。'
       if (input.includes('确认地点') && !asked) {
         asked = true
         return {
@@ -84,7 +85,9 @@ export const test = base.extend<{ pair: Pair }>({
       }
       const answer = call.messages.find(m => m.role === 'tool')
       return JSON.stringify(answer ?? '').includes('书店') ? '地点定在书店。' : '请帮我确认会议日期。'
-    })
+    }
+    const model = await startProvider(respond)
+    const bobModel = await startProvider(respond)
     const studios: Awaited<ReturnType<typeof startStudio>>[] = []
     const pages: Page[] = []
     const errors: string[] = []
@@ -93,7 +96,7 @@ export const test = base.extend<{ pair: Pair }>({
         home: join(folder, name), relay, port: 0,
         env: {
           HOME: join(folder, name + '-desktop'),
-          SPARK_MODEL: 'spark-demo', SPARK_BASE_URL: model.baseUrl,
+          SPARK_MODEL: 'spark-demo', SPARK_BASE_URL: name === 'alice' ? model.baseUrl : bobModel.baseUrl,
           SPARK_PERSONA: name === 'alice' ? 'SPARK_TEST_PERSONAL' : '',
         },
       })
@@ -142,6 +145,7 @@ export const test = base.extend<{ pair: Pair }>({
       }
       await use({
         alice, desktopHome: join(folder, 'alice-desktop'), restartAlice, openBob: () => open('bob', 390),
+        bobWorkspace: join(folder, 'bob', 'workspace'), relayDatabase,
         calls, replies, titleCalls, errors, holdReply, readAfterRestart, modelBaseUrl: model.baseUrl,
       })
     } finally {
@@ -150,6 +154,7 @@ export const test = base.extend<{ pair: Pair }>({
       await Promise.all(studios.map(studio => studio.close()))
       await relayServer[Symbol.asyncDispose]()
       model.close()
+      bobModel.close()
       rmSync(folder, { recursive: true, force: true })
     }
   },

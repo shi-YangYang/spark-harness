@@ -85,3 +85,17 @@
 - Validation：S2，审阅 diff、d0-impl-*、浅深画布、侧栏、输入卡和登录截图。Web 构建、appearance 1/1 和 diff 检查通过。输入正文和登录按钮文字 ≥4.5:1，发送按钮与卡片 4.23 / 5.99:1。
 - Issues / Regression Risks：无阻断。原生深色发送箭头与背景仅 2.33:1，未额外改色，不宣称全面达标。
 - Required Rework：无。
+
+## D1 · FAIL（浏览器撤销记录跨频道）
+独立验收 accept_012_two_chats。
+- Spec Coverage：历史、已读、引用、权限、发送、停止、仅重发结果与分享有通过证据；草稿隔离未满足。
+- Validation：S3。审阅 diff 与 18 项定向浏览器、d1-legacy、d1-two-devices 和 d1-duo 证据。独立 d1-accept-draft-undo 退出 1，personDraftInAgentAfterUndo=true、agentSendEnabled=true、sent=0、modelCalls=0。
+- Issues / Regression Risks：同一 textarea 的浏览器撤销栈让普通聊天文字出现在 Agent 聊天，可能误发。
+- Required Rework：D1-R1 按频道隔离原生编辑器，保留键盘焦点与受控状态。
+
+## D1-R1 · PASS
+独立验收 accept_012_native_undo。
+- Spec Coverage：按频道重建原生编辑器，切换时保留频道导航焦点，不禁用撤销。好友、频道和授权版本独立。
+- Validation：S3。审阅实际 diff、原生控件、定向用例与原始记录。相同 Chromium 输入退出码 1 → 0，同频道可撤销，跨频道没有恢复私聊内容，发送任务仍禁用。浏览器 5/5，覆盖方向键、Enter、Shift+Enter、草稿恢复、重试及授权更替。构建、类型、局部 lint 和 diff 通过。
+- Issues / Regression Risks：无阻断，实际设备输入法未实测，原生组合输入保护未改。视觉部分另验。
+- Required Rework：无。

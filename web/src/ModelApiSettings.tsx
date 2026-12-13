@@ -138,7 +138,7 @@ export function ModelApiSettings() {
       </div>
       <div className="spark-api-default">默认模型：{current.model}</div>
       <div className="spark-subtle">{missing ? '需配置密钥' : fallback ? '启动模型已更改，请重新选择' : name}
-        {' · '}用于新会话和之后的好友代答。</div>
+        {' · '}用于新会话和之后的好友任务。</div>
     </div>
     <SegmentedControl id={id} label="API 类型" options={tabs} value={tab} disabled={busy}
       onChange={next => { setTab(next); edit() }} />

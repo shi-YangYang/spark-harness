@@ -6,7 +6,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend, User } from '../../src/shared/team.ts'
-import { MessageTime } from './MessageParts.tsx'
+import { agentLabel, MessageTime } from './MessageParts.tsx'
 import { api, describe, useAction, type Team } from './team.ts'
 
 export function Identity({ user }: { user: User }) {
@@ -129,7 +129,7 @@ function Account({ client, user, team, close }: Props & { close: () => void }) {
         <Tag tone={online ? 'success' : 'warning'}>{online ? '在线' : '离线'}</Tag>
       </div>
       {confirm ? <>
-        <span>将停止代答并撤销自动答复授权。个人会话和工作区不受影响。</span>
+        <span>将停止本机的好友任务，并撤销绑定到本次登录的授权。已发生的操作不会撤销。</span>
         <div className="spark-row spark-logout">
           <Button disabled={busy} onClick={() => setConfirm(false)}>取消</Button>
           <Button variant="primary" className="spark-danger" disabled={busy} aria-busy={busy}
@@ -153,13 +153,15 @@ function Contact({ friend, pending, open, restore }: {
     <FriendAvatar user={friend} />
     <span className="spark-grow spark-contact-copy">
       <Identity user={friend} />
-      {last && <span className="spark-subtle spark-preview" dir="auto">{last.text}</span>}
+      {last && <span className="spark-subtle spark-preview" dir="auto">
+        {last.kind !== 'text' && <span>{agentLabel(last, friend)}：</span>}{last.text}
+      </span>}
     </span>
     <span className="spark-contact-status spark-subtle" id={status}>
       {last && <MessageTime createdAt={last.createdAt} />}
       {(unread > 0 || pending > 0) && <span className="spark-row">
         {unread > 0 && <Tag tone="info">{unread} 条未读</Tag>}
-        {pending > 0 && <Tag tone="warning">{pending} 条待答</Tag>}
+        {pending > 0 && <Tag tone="warning">任务队列 {pending}</Tag>}
       </span>}
     </span>
   </Button>
@@ -205,7 +207,7 @@ export function Contacts({ client, team, user, position, onOpen }: Props & {
         : !snapshot.friends.length ? <div className="spark-stack spark-contacts-empty">
           <IconUsersOutlineRegular size={32} />
           <h2>暂无好友</h2>
-          <span className="spark-subtle">{count ? '打开好友申请，查看谁想添加你。' : '添加好友后，就可以和对方或对方的助手聊天。'}</span>
+          <span className="spark-subtle">{count ? '打开好友申请，查看谁想添加你。' : '添加好友后，就可以发送消息了。'}</span>
         </div> : <section aria-label="通讯录" className="spark-stack spark-directory">
           <div className="spark-contact-search">
             <Input ref={search} icon={<IconSearchOutlineRegular size={16} />} aria-label="搜索好友"

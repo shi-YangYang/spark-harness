@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from 'react'
 import type { StudioApi, StudioState } from '../../src/shared/studio.ts'
-import type { Friend } from '../../src/shared/team.ts'
+import type { Friend, TeamChannel } from '../../src/shared/team.ts'
 import { createDrafts } from './drafts.ts'
 
 const reopen = '请从本机登录链接重新打开工作台'
@@ -42,6 +42,7 @@ type View = {
   issue?: string
   retry?: () => void
   selected?: string
+  channel: TeamChannel
   alert?: string
 }
 
@@ -49,9 +50,9 @@ type View = {
 export function createTeam() {
   const listeners = new Set<() => void>()
   const drafts = createDrafts(input => api('send', input), error =>
-    error instanceof ApiError && error.code === 'agent_access_denied'
-      ? '对方未允许这次提问，草稿已保留。' : '发送未确认：' + describe(error))
-  let view: View = {}
+    error instanceof ApiError && ['agent_access_denied', 'agent_access_changed'].includes(error.code)
+      ? '对方的授权已变化，任务草稿已保留。' : '发送未确认：' + describe(error))
+  let view: View = { channel: 'chat' }
 
   function publish(change: Partial<View>) {
     view = { ...view, ...change }
@@ -64,7 +65,7 @@ export function createTeam() {
 
   function update(state: StudioState, issue?: string, retry?: () => void) {
     let selected = view.selected
-    if (view.state?.team.user?.handle !== state.team.user?.handle) {
+    if (view.state?.team.user?.handle !== state.team.user?.handle || view.state?.team.relay !== state.team.relay) {
       drafts.prune()
       selected = undefined
     } else if (state.team.snapshot) {
@@ -185,21 +186,21 @@ export function createTeam() {
     connect,
     useView() { return useSyncExternalStore(subscribe, () => view) },
     alert(message?: string) { publish({ alert: message }) },
-    open(friend?: Friend) { publish({ selected: friend?.friendshipId }) },
+    open(friend?: Friend, channel: TeamChannel = 'chat') { publish({ selected: friend?.friendshipId, channel }) },
     drafts,
   }
 }
 
 export type Team = ReturnType<typeof createTeam>
 
-export function useAction(team: Team) {
+export function useAction(team: Team, feedback = team.alert) {
   const [busy, setBusy] = useState(false)
   async function run(task: () => Promise<unknown>) {
     if (busy) return
     setBusy(true)
-    team.alert()
+    feedback()
     try { await task() }
-    catch (error) { team.alert(describe(error)) }
+    catch (error) { feedback(describe(error)) }
     finally { setBusy(false) }
   }
   return { busy, run }

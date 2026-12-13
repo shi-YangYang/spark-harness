@@ -1,66 +1,84 @@
 import { useSyncExternalStore } from 'react'
 import type { StudioApi } from '../../src/shared/studio.ts'
-import type { Friend } from '../../src/shared/team.ts'
+import type { Friend, TeamChannel } from '../../src/shared/team.ts'
 
 type Send = StudioApi['send'][0]
-type Content = Pick<Send, 'text' | 'kind'>
-type Draft = Content & { clientId: string; shared?: boolean; sending?: boolean; error?: string }
-const empty: Draft = { text: '', kind: 'text', clientId: '' }
+type Draft = Pick<Send, 'text' | 'clientId' | 'taskRevision'> & { sending?: boolean; error?: string }
+const empty: Draft = { text: '', clientId: '' }
 
-// Older relays allow questions but don't advertise per-friend permissions.
-export function canAsk(friend: Friend) {
-  return friend.agentAccess?.canAsk !== false
+// A legacy question permission is not a grant for the recipient's Agent.
+export function taskRevision(friend: Friend) {
+  return friend.agentAccess?.canAsk ? friend.agentAccess.canAskRevision : undefined
 }
 
-/** One in-memory draft per friendship, independent of the mounted chat. */
+/** Drafts and in-flight attempts outlive the panel, but never their account or friendship. */
 export function createDrafts(sendMessage: (input: Send) => Promise<unknown>, describe: (error: unknown) => string) {
-  const drafts = new Map<string, Draft>()
+  const drafts = new Map<string, Partial<Record<TeamChannel, Draft>>>()
   const listeners = new Set<() => void>()
   function subscribe(listener: () => void) {
     listeners.add(listener)
     return () => listeners.delete(listener)
   }
-  function write(id: string, draft?: Draft) {
-    if (draft) drafts.set(id, draft)
-    else drafts.delete(id)
+  function notify() {
     for (const listener of listeners) listener()
   }
-
-  function edit(id: string, change: Partial<Content>) {
-    const draft = drafts.get(id) ?? empty
-    const { text, kind } = { ...draft, ...change }
-    if (draft.sending || (text === draft.text && kind === draft.kind)) return
-    write(id, { text, kind, shared: draft.shared, clientId: crypto.randomUUID() })
+  function write(id: string, channel: TeamChannel, draft?: Draft) {
+    const pair = drafts.get(id) ?? {}
+    if (draft) pair[channel] = draft
+    else delete pair[channel]
+    if (pair.chat || pair.agent) drafts.set(id, pair)
+    else drafts.delete(id)
+    notify()
   }
 
-  function share(id: string, text: string, confirmed?: string) {
-    const current = drafts.get(id)
-    if (current?.text && current.clientId !== confirmed) return { id, clientId: current.clientId }
-    write(id, { text, kind: 'ask', shared: true, clientId: crypto.randomUUID() })
+  function edit(friend: Friend, channel: TeamChannel, text: string) {
+    const draft = drafts.get(friend.friendshipId)?.[channel] ?? empty
+    if (draft.sending || text === draft.text) return
+    // Only a real edit (not a tab change, snapshot or retry) can bind a replacement grant.
+    write(friend.friendshipId, channel, text ? {
+      text, clientId: crypto.randomUUID(), taskRevision: channel === 'agent' ? taskRevision(friend) : undefined,
+    } : undefined)
   }
 
-  async function send({ friendshipId, handle: peer }: Friend, draft: Draft) {
-    if (draft.sending || drafts.get(friendshipId) !== draft) return
-    const { text, kind, clientId } = draft
+  function share(friend: Friend, text: string, confirmed?: string) {
+    const id = friend.friendshipId
+    const current = drafts.get(id)?.agent
+    const revision = taskRevision(friend)
+    if (current && current.clientId !== confirmed) return { id, clientId: current.clientId, revision }
+    write(id, 'agent', { text, taskRevision: revision, clientId: crypto.randomUUID() })
+  }
+
+  async function send(friend: Friend, channel: TeamChannel, draft: Draft) {
+    const { friendshipId, handle: peer } = friend
+    if (draft.sending || drafts.get(friendshipId)?.[channel] !== draft) return
+    const { text, clientId } = draft
+    if (channel === 'agent' && (draft.taskRevision === undefined || draft.taskRevision !== taskRevision(friend))) return
     const pending = { ...draft, sending: true, error: undefined }
-    write(friendshipId, pending)
+    write(friendshipId, channel, pending)
     let failed: Draft | undefined
     try {
-      await sendMessage({ peer, friendshipId, text, kind, clientId })
+      await sendMessage({
+        peer, friendshipId, text, clientId,
+        ...(channel === 'agent' ? { kind: 'ask', taskRevision: draft.taskRevision } : { kind: 'text' }),
+      })
     } catch (error) {
-      // Retry an unchanged draft with the same id even if only the receipt was lost.
+      // A lost receipt must retry the identical operation, including the original grant.
       failed = { ...draft, error: describe(error) }
     }
-    // Sharing a replacement or changing accounts invalidates this specific attempt.
-    if (drafts.get(friendshipId) === pending) write(friendshipId, failed)
+    if (drafts.get(friendshipId)?.[channel] === pending) write(friendshipId, channel, failed)
   }
 
   return {
-    useDraft(id?: string) {
-      return useSyncExternalStore(subscribe, () => id ? drafts.get(id) ?? empty : empty)
+    useDraft(id: string | undefined, channel: TeamChannel) {
+      return useSyncExternalStore(subscribe, () => id ? drafts.get(id)?.[channel] ?? empty : empty)
     },
     prune(valid?: ReadonlySet<string>) {
-      for (const id of drafts.keys()) if (!valid?.has(id)) write(id)
+      let changed = false
+      for (const id of drafts.keys()) if (!valid?.has(id)) {
+        drafts.delete(id)
+        changed = true
+      }
+      if (changed) notify()
     },
     edit, share, send,
   }

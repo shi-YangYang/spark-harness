@@ -16,11 +16,11 @@ export function Unread({ client, wide }: { client: Team; wide: boolean }) {
 }
 
 // The list unmounts during chat. Keep its return position only in this signed-in panel.
-function FriendPages({ client, team, user, friend, model }: {
-  client: Team; team: TeamState; user: User; friend?: Friend; model: string
+function FriendPages({ client, team, user, friend }: {
+  client: Team; team: TeamState; user: User; friend?: Friend
 }) {
   const [position, setPosition] = useState<ContactPosition>()
-  if (friend) return <FriendChat key={friend.friendshipId} client={client} team={team} friend={friend} model={model} />
+  if (friend) return <FriendChat key={friend.friendshipId} client={client} team={team} friend={friend} />
   return <Contacts client={client} user={user} team={team} position={position} onOpen={(next, query) => {
     setPosition({ friendshipId: next.friendshipId, query })
     client.open(next)
@@ -40,6 +40,6 @@ export function Friends({ client }: { client: Team }) {
     {(!team || team.user) && connection}
     {!team ? !issue && <StateDot state="ongoing" />
       : !team.user ? <SignIn relay={team.relay} connection={connection} />
-        : <FriendPages key={team.user.handle} client={client} user={team.user} team={team} friend={friend} model={state.model} />}
+        : <FriendPages key={team.user.handle} client={client} user={team.user} team={team} friend={friend} />}
   </section>
 }

@@ -3,11 +3,11 @@ import { Button, IconShareOutlineRegular, Modal, StateDot, Tooltip } from '@deep
 import type { AssistantActionOwnerProps, ChatSnapshot, UseChat } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { Friend } from '../../src/shared/team.ts'
 import { FriendAvatar, Identity } from './Contacts.tsx'
-import { canAsk } from './drafts.ts'
+import { taskRevision } from './drafts.ts'
 import type { Team } from './team.ts'
 
 type Props = AssistantActionOwnerProps & { useChat: UseChat; client: Team; showFriends: () => void }
-const label = '发给好友助手'
+const label = '发给好友 Agent'
 
 // Only the selected, completed assistant message's prose. No DOM, request,
 // reasoning, tool result, attachment or neighboring turn enters a draft.
@@ -26,16 +26,16 @@ function Picker({ client, messageId, useChat, showFriends, close }: Props & { cl
   const { state, issue } = client.useView()
   const team = state?.team
   const friends = team?.snapshot?.friends
-  const [replace, setReplace] = useState<{ id: string; clientId: string }>()
-  const draft = client.drafts.useDraft(replace?.id)
+  const [replace, setReplace] = useState<ReturnType<typeof client.drafts.share>>()
+  const draft = client.drafts.useDraft(replace?.id, 'agent')
   const target = replace?.clientId === draft.clientId && friends?.find(friend => friend.friendshipId === replace.id)
 
   function choose(friend?: Friend) {
     if (friend) {
-      const conflict = client.drafts.share(friend.friendshipId, text, target ? replace?.clientId : undefined)
+      const conflict = client.drafts.share(friend, text, target ? replace?.clientId : undefined)
       if (conflict) return setReplace(conflict)
     }
-    client.open(friend)
+    client.open(friend, friend ? 'agent' : 'chat')
     close()
     showFriends()
   }
@@ -52,17 +52,22 @@ function Picker({ client, messageId, useChat, showFriends, close }: Props & { cl
       <span>暂无好友。添加好友后，再回来分享这条答复。</span>
       <Button variant="primary" onClick={() => choose()}>前往好友列表</Button>
     </>
-    if (target) return <>
-      {canAsk(target) ? <span>@{target.handle} 的聊天中已有草稿，要替换吗？</span>
-        : <span role="status">@{target.handle} 已关闭 Agent 聊天，原草稿已保留。</span>}
-      <div className="spark-row">
-        <Button onClick={() => setReplace(undefined)}>取消</Button>
-        <Button variant="primary" disabled={!canAsk(target)} onClick={() => choose(target)}>替换草稿</Button>
-      </div>
-    </>
+    if (team.error || team.status !== 'online') return <span role="alert">{team.error || '团队中转已离线，请稍后再试。'}</span>
+    if (!team.taskAccessSupported) return <span role="alert">请升级中转服务后再使用 Agent 聊天。</span>
+    if (target) {
+      const changed = taskRevision(target) !== replace?.revision
+      return <>
+        {changed ? <span role="status">@{target.handle} 的授权已变化，原草稿已保留。</span>
+          : <span>@{target.handle} 的 Agent 聊天已有草稿，要替换吗？{draft.sending && '替换不会撤回正在发送的任务。'}</span>}
+        <div className="spark-row">
+          <Button onClick={() => setReplace(undefined)}>取消</Button>
+          <Button variant="primary" disabled={changed} onClick={() => choose(target)}>替换草稿</Button>
+        </div>
+      </>
+    }
     return <div className="spark-stack spark-directory">
       {friends.map(friend => {
-        const reason = canAsk(friend) ? undefined : '对方已关闭 Agent 聊天'
+        const reason = taskRevision(friend) !== undefined ? undefined : '对方尚未授权'
         return <Button key={friend.friendshipId} className="spark-contact"
           aria-description={reason} aria-label={'选择 @' + friend.handle}
           disabled={!!reason} onClick={() => choose(friend)}>
@@ -79,7 +84,7 @@ function Picker({ client, messageId, useChat, showFriends, close }: Props & { cl
   return <Modal open title={label} closeLabel="关闭" onClose={close}
     className="spark-modal spark-people-dialog" contentClassName="spark-scroll"
     description={!issue && text.trim() && friends?.length && !target
-      ? '仅将这条答复放入草稿。核对后点击发送，好友和对方的助手才能看到。' : undefined}>
+      ? '将这条答复放入所选好友的 Agent 聊天草稿，不会自动发送。' : undefined}>
     <div className="spark-stack">{content()}</div>
   </Modal>
 }
