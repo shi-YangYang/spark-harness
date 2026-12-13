@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { EventEmitter, once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer, type Server } from 'node:http'
+import { createServer, request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,6 +29,38 @@ const denied = (status: number, code?: string) => (error: unknown) =>
   error instanceof TeamError && error.status === status && (!code || error.code === code)
 
 const alice = { handle: 'alice', displayName: '小艾', password: 'local-test-password' }
+
+test('relay shutdown: finish accepted work, bound stalled uploads and join concurrent closes', { timeout: 6500 }, async t => {
+  const database = storage(t)
+  const server = createRelay({ database })
+  const url = await start(t, server)
+  const options = { method: 'POST', headers: { 'content-type': 'application/json' } }
+  const first = once(server, 'request')
+  const slow = request(url + '/v1/register', options)
+  const interrupted = once(slow, 'error')
+  slow.write('{')
+  await first
+
+  const second = once(server, 'request')
+  const normal = request(url + '/v1/register', options)
+  const reply = once(normal, 'response')
+  normal.write('{')
+  await second
+  const draining = Promise.all([server[Symbol.asyncDispose](), server[Symbol.asyncDispose]()])
+  assert.equal(server.listening, false)
+  normal.end(JSON.stringify(alice).slice(1))
+  const [response] = await reply
+  response.resume()
+  assert.equal(response.statusCode, 201)
+  await Promise.all([draining, interrupted])
+
+  const reopened = new DatabaseSync(database, { readOnly: true })
+  try {
+    assert.equal(reopened.prepare('SELECT count(*) AS n FROM users').get()?.n, 1)
+  } finally {
+    reopened.close()
+  }
+})
 
 test('relay: invitation, scrypt login, token expiry and revocation survive restart', async t => {
   const database = storage(t)

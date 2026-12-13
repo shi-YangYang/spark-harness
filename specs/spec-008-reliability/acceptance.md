@@ -7,3 +7,8 @@
 - Validation：S3。污染重建 1/1，发布第二次重命名失败时原包和数据恢复；本机 Docker 构建、非 root 容器健康检查与注册/快照/退出通过。
 - Issues / Required Rework：无阻断项。
 - Regression Risks：备份不自动回收；两次重命名之间进程被强杀时须从备份人工恢复。
+
+## 02 · PASS — 有界停服
+- Spec Coverage：独立复核中转与工作台停机、SSE、重复信号和 SQLite 时序。
+- Validation：S3。中转测试 5/5 与定向类型检查通过。SIGTERM 探针 11.219 → 3.010 秒，均退出 0，数据库检查正常。
+- Issues / Required Rework：无。Regression Risks：3 秒是连接缓冲窗口，不是强杀事务或加密计算的期限。

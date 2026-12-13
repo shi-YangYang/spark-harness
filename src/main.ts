@@ -57,9 +57,9 @@ async function start() {
 let stopping: Promise<void> | undefined
 const stop = () => stopping ??= (async () => {
   interrupt.abort()
+  team?.close()
   try { await studio?.close() }
   catch { console.error('工作台关闭异常'); process.exitCode = 1 }
-  finally { team?.close() }
 })()
 
 // npm can forward a signal already delivered to the process group. Keep joining the same shutdown.

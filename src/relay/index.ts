@@ -93,9 +93,24 @@ export function createRelay({ database, invite }: RelayOptions): Server {
     }
   }
 
+  // A socket can close before its handler finishes (notably during asynchronous scrypt).
+  let handlers = 0
+  let closed = false
   const server = new RelayServer({ requestTimeout: 30000, headersTimeout: 15000 }, (req, res) => {
-    void route(req, res).catch(error => respondError(res, error))
+    // A keep-alive connection may still submit another request while the server drains.
+    if (!server.listening) {
+      res.shouldKeepAlive = false
+      return respondError(res, new TeamError(503, 'stopping', '中转服务正在关闭'))
+    }
+    handlers++
+    void route(req, res).catch(error => respondError(res, error)).finally(() => {
+      handlers--
+      if (closed && !handlers) db.close()
+    })
   })
-  server.once('close', () => db.close())
+  server.once('close', () => {
+    closed = true
+    if (!handlers) db.close()
+  })
   return server
 }

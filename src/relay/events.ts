@@ -7,6 +7,7 @@ type Stream = { session: Principal; response: ServerResponse }
 /** A stream carries invalidations only, never account data, text or authentication tokens. */
 export class RelayServer extends Server {
   readonly #streams = new Map<string, Set<Stream>>()
+  #drain?: NodeJS.Timeout
 
   subscribe(session: Principal, response: ServerResponse) {
     const streams = this.#streams.get(session.handle) ?? new Set<Stream>()
@@ -47,6 +48,18 @@ export class RelayServer extends Server {
   }
 
   override close(callback?: (error?: Error) => void) {
+    // Join a shutdown already in progress without extending its deadline.
+    if (this.#drain) {
+      if (callback) this.once('close', callback)
+      return this
+    }
+    if (!this.listening) return super.close(callback)
+    // Server.close() ends idle sockets, but not an incomplete upload or a stalled response.
+    this.#drain = setTimeout(() => this.closeAllConnections(), 3000).unref()
+    this.once('close', () => {
+      clearTimeout(this.#drain)
+      this.#drain = undefined
+    })
     for (const streams of this.#streams.values()) {
       for (const stream of streams) stream.response.end()
     }
