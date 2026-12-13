@@ -47,3 +47,8 @@ S3：c2r1-impl-native 2/2、c2r1-impl-tools 3/3，类型、定向 lint、构建�
 ## C3-R3 · 独立提及
 - 将显式 @账号 的可用位置限定在开头称呼、紧邻的并列收件人和空白后的独立提及，不再在连续路径或网址内从任意标点重新识别。仅影响 recipient 与定向用例。
 - S3：c3r3-impl-before 复现，c3r3-impl-social 点名与边界 2/2；最终 server、局部 lint、diff 通过。c3r3-previous-probe 重放 C3-R2 验收原命令，未点名不进入发送桩，明确点名何知夏时只到达 beta。发送桩主动抛错，检查调用方向而非真实送达。
+
+## D0 · 还原 DSH 主题
+- 原来的 theme.ts 与 overrideTokens 改写了工作台大部分语义色，brand.css 还染色了选区、导航、输入焦点。删除覆盖、唯一引用及 dsh.client.inject 中仅用于覆盖的重复项。宿主 ui-layout 继续加载原生主题。保留图标、标题、连接器规则和原生外观设置；无依赖和锁文件改动。
+- S2：d0-impl-before 旧发送按钮 rgb(191,72,8) 与原生不符。build:web 通过；首次新测试发现 Chromium 把 BlinkMacSystemFont 序列化为 system-ui，调整对应断言后 d0-impl-appearance-system-font 1/1、diff 通过。实际画布、侧栏、输入卡、系统切换、深色重载、登录焦点与明暗按钮已核对，screens/d0 含四张真实截图。
+- 正文、登录按钮对比度 ≥4.5；发送按钮与输入卡约 4.23/5.99。锁定版本原生深色白箭头与浅蓝按钮是 2.33:1，按原版保留，非宣称达到 3:1。

@@ -18,7 +18,6 @@ import { createPreferences } from './preferences.ts'
 import { createInspection, RuntimeInspection } from './RuntimeInspection.tsx'
 import { Usage } from './Usage.tsx'
 import { brandLocale } from './brandLocale.ts'
-import { emberTokens } from './theme.ts'
 import branding from './brand.css'
 import styles from './friends.css'
 import settingsStyles from './unregulated.css'
@@ -58,10 +57,9 @@ function brandTitle() {
   return () => observer.disconnect()
 }
 
-export const inject = ['slots', 'layout', 'locale', 'theme']
+export const inject = ['slots', 'layout', 'locale']
 
 export function apply(ctx: Context) {
-  ctx.effect(() => ctx.theme.overrideTokens(brand, emberTokens), 'spark-harness: ember palette')
   ctx.effect(brandTitle, 'spark-harness: document title')
   brandLocale(ctx, brand)
   ctx.slots.inject('sidebar.brand.mark', () =>

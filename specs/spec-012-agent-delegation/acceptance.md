@@ -78,3 +78,10 @@
 - Validation：S3，审阅实际 diff、C3 至 C3-R3 测试和原始证据。c3r3-previous-probe 同命令退出 0、stderr 为空；无点名未发送，点名何知夏仅 beta 到达发送桩。定向 2/2、服务端编译、局部 lint 及 diff 通过；上阶段社交、HTTP、原生浏览器与临时账号联通证据有效。
 - Issues / Regression Risks：无阻断。按明确称呼语法识别，不保证理解任意自然语言；发送桩的 unconfirmed 不代表实际送达。
 - Required Rework：无。
+
+## D0 · PASS
+独立验收 accept_012_native_theme。
+- Spec Coverage：恢复锁定的 DSH 主题和系统切换，移除暖色覆盖，保留 Spark 图标、标题、连接器行为。ui-layout 仍加载 ui-theme。
+- Validation：S2，审阅 diff、d0-impl-*、浅深画布、侧栏、输入卡和登录截图。Web 构建、appearance 1/1 和 diff 检查通过。输入正文和登录按钮文字 ≥4.5:1，发送按钮与卡片 4.23 / 5.99:1。
+- Issues / Regression Risks：无阻断。原生深色发送箭头与背景仅 2.33:1，未额外改色，不宣称全面达标。
+- Required Rework：无。
