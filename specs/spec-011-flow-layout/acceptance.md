@@ -56,3 +56,8 @@
 - Spec Coverage：失败后焦点留在弹窗内，错误与操作可读可达，提交、切换、关闭和凭据清空逻辑未变。
 - Validation：S1 只读审阅 SignIn.tsx、构建与 l-phone、l2-phone 对比，横屏按钮距底部 16px。
 - Issues / Regression Risks / Required Rework：无阻断，无需返工。
+
+## H1 · PASS
+- Spec Coverage：待配置时收起侧栏可从输入区直达设置；展开与配置完成后不重复展示，草稿保留。
+- Validation：S2 独立审阅变更、构建、h1-impl-ready 1/1、h1-sizes 与 h11-first。每个视口仅一个可点入口，取消回焦，模型零调用。
+- Issues / Regression Risks / Required Rework：修正试验定位、模型就绪条件后无阻断。

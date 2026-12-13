@@ -1,3 +1,4 @@
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -33,6 +34,13 @@ const apiSection = 'spark-api'
 
 function BrandMark({ size }: SidebarBrandMarkOwnerProps) {
   return <img src={size >= 32 ? '/spark.png' : '/spark.svg'} width={size} height={size} alt="" />
+}
+
+function ApiShortcut({ open }: { open: () => void }) {
+  return <Button className="spark-api-shortcut" aria-label="配置 API" aria-haspopup="dialog"
+    icon={<IconApiOutlineRegular size={16} />} onClick={open}>
+    配置 API <span className="spark-subtle">默认模型未配置</span>
+  </Button>
 }
 
 // The distributed DocumentTitle uses a build-time name, even after tapIndex.
@@ -74,14 +82,24 @@ export function apply(ctx: Context) {
     return () => style.remove()
   }, 'spark-harness: client styles')
   ctx.slots.inject('settings.notice', () => ctx.slots.register({ name: 'settings.notice' },
-    ({ openSettings }) => <div className="spark-settings-shortcuts">
-      {client.useView().state?.modelNeedsSetup && <Button aria-label="配置 API" aria-haspopup="dialog"
-        icon={<IconApiOutlineRegular size={16} />} onClick={() => openSettings(apiSection)}>
-        配置 API <span className="spark-subtle">默认模型未配置</span>
-      </Button>}
-      <Button aria-label="打开运行检查" aria-haspopup="dialog" icon={<IconGaugeOutlineRegular size={16} />}
-        onClick={() => openSettings(inspectionSection)}>运行检查</Button>
-    </div>))
+    function SettingsShortcuts({ openSettings }) {
+      const needsSetup = client.useView().state?.modelNeedsSetup
+      // The settings slot owns navigation even when the sidebar is collapsed. Keep
+      // the dock registered only while needed, without remounting it on each render.
+      const settings = useRef(openSettings)
+      useLayoutEffect(() => { settings.current = openSettings }, [openSettings])
+      useEffect(() => {
+        if (!needsSetup) return
+        return ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+          name: 'conversation.input.dock', id: 'spark-api-setup', order: 10,
+        }, () => <ApiShortcut open={() => settings.current(apiSection)} />))
+      }, [needsSetup])
+      return <div className="spark-settings-shortcuts">
+        {needsSetup && <ApiShortcut open={() => openSettings(apiSection)} />}
+        <Button aria-label="打开运行检查" aria-haspopup="dialog" icon={<IconGaugeOutlineRegular size={16} />}
+          onClick={() => openSettings(inspectionSection)}>运行检查</Button>
+      </div>
+    }))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: apiSection, order: 5, label: 'API',
   }, ModelApiSettings))

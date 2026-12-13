@@ -16,6 +16,22 @@ div:has(> [data-slot="settings.notice"] .spark-settings-shortcuts) { position: s
 }
 .spark-settings-shortcuts > button:hover { background: var(--dsw-alias-button-ghost-active-hover); }
 
+/* Exactly one setup action: the visible sidebar, or the composer's own dock. */
+[data-slot="conversation.input.dock"] .spark-api-shortcut { display: none; }
+[data-sidebar-collapsed] [data-slot="conversation.input.dock"] .spark-api-shortcut {
+  display: flex;
+  align-self: center;
+  width: calc(100% - 2 * var(--dsh-composer-side-clearance));
+  max-width: var(--dsh-composer-card-max-width);
+  min-height: 40px;
+  gap: 8px;
+  color: var(--dsw-alias-state-business-primary);
+  background: var(--dsw-alias-button-ghost-active-fill);
+}
+[data-sidebar-collapsed] [data-slot="conversation.input.dock"] .spark-api-shortcut:hover {
+  background: var(--dsw-alias-button-ghost-active-hover);
+}
+
 .spark-inspection, .spark-personal {
   width: 100%;
   gap: 16px;
@@ -87,7 +103,8 @@ div:has(> [data-slot="settings.notice"] .spark-settings-shortcuts) { position: s
 .spark-inspection-empty { padding-block: 16px; text-align: center; }
 .spark-inspection-log li { padding-block: 7px; gap: 16px; }
 .spark-inspection-log time { font-size: 12px; }
-.spark-inspection button:focus-visible, .spark-personal button:focus-visible, .spark-settings-shortcuts > button:focus-visible {
+.spark-inspection button:focus-visible, .spark-personal button:focus-visible, .spark-settings-shortcuts > button:focus-visible,
+.spark-api-shortcut:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary);
   outline-offset: 2px;
 }
