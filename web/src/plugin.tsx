@@ -11,7 +11,7 @@ import { createTeam } from './team.ts'
 import { Friends, Unread } from './Friends.tsx'
 import { Share } from './Share.tsx'
 import { PersonalPreferences } from './PersonalPreferences.tsx'
-import { createInspection, Unregulated } from './Unregulated.tsx'
+import { createInspection, RuntimeInspection } from './RuntimeInspection.tsx'
 import { Usage } from './Usage.tsx'
 import { brandLocale } from './brandLocale.ts'
 import { emberTokens } from './theme.ts'
@@ -23,7 +23,7 @@ import usageStyles from './usage.css'
 const brand = 'spark-harness'
 const panel = 'spark-friends' as MainPanelId
 const usagePanel = 'spark-token-usage' as MainPanelId
-const inspectionSection = 'spark-unregulated'
+const inspectionSection = 'spark-inspection'
 const personalSection = 'spark-personal'
 
 function BrandMark({ size }: SidebarBrandMarkOwnerProps) {
@@ -71,8 +71,8 @@ export function apply(ctx: Context) {
     ({ openSettings }) => <Button className="spark-inspection-open" aria-label="打开运行检查" aria-haspopup="dialog"
       icon={<IconGaugeOutlineRegular size={16} />} onClick={() => openSettings(inspectionSection)}>运行检查</Button>))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
-    name: 'settings.section', id: inspectionSection, order: 30, label: 'Unregulated',
-  }, () => <Unregulated inspection={inspection} />))
+    name: 'settings.section', id: inspectionSection, order: 32, label: '运行检查',
+  }, () => <RuntimeInspection inspection={inspection} />))
   ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
     name: 'settings.section.icon', id: inspectionSection,
   }, ({ size }) => <IconGaugeOutlineRegular size={size} />))

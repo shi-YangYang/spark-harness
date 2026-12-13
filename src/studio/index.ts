@@ -1,14 +1,13 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { modelGateway } from '../sdk/gateway.ts'
 import type { Preferences } from '../shared/studio.ts'
 import { TeamClient } from '../shared/team.ts'
 import { profile, seedProfile } from './profile.ts'
 import { studioSettings } from './settings.ts'
+import { kernelRequire } from '../kernel.ts'
 
-const require = createRequire(import.meta.url)
 
 function environment(home: string, token: string, settings: Preferences) {
   const env: NodeJS.ProcessEnv = {
@@ -62,7 +61,8 @@ export async function startStudio({ home, relay, port, env = process.env, signal
   const settings = studioSettings(home, env)
   const native = join(home, 'native')
   mkdirSync(native, { recursive: true, mode: 0o700 })
-  seedProfile(native)
+  const runtimeRequire = kernelRequire()
+  seedProfile(native, runtimeRequire.resolve)
   const temp = mkdtempSync(join(home, '.launch-'))
   const patch = join(temp, 'spark.patch.yml')
   let gateway: Awaited<ReturnType<typeof modelGateway>> | undefined
@@ -81,11 +81,11 @@ export async function startStudio({ home, relay, port, env = process.env, signal
     finally { clearTimeout(timer) }
   })()
   try {
-    gateway = await modelGateway(settings.baseUrl, env.SPARK_API_KEY ?? '', false)
-    writeFileSync(patch, JSON.stringify(profile(home, relay, settings, gateway.url)), { mode: 0o600 })
+    gateway = await modelGateway(settings.baseUrl, env.SPARK_API_KEY ?? '')
+    writeFileSync(patch, JSON.stringify(profile(home, relay, settings, gateway.url, runtimeRequire.resolve)), { mode: 0o600 })
     signal?.throwIfAborted()
     child = spawn(process.execPath, [
-      require.resolve('@deepseek-ai/dsh/lib/bin.js'), '--profile', 'web', '--patch', patch,
+      runtimeRequire.resolve('@deepseek-ai/dsh/lib/bin.js'), '--profile', 'web', '--patch', patch,
       '--host', '127.0.0.1', '--port', String(port), '--no-open',
     ], {
       cwd: settings.workspace, env: environment(native, gateway.token, settings),

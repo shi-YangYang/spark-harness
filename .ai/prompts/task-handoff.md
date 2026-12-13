@@ -1,3 +1,31 @@
+# Spec 007 当前任务
+## Status
+已完成并独立验收PASS。默认1.2.0内核与无管理页方案保留；消息直接进入接收方运行中的Harness，共用实时模型/预设/个性化/正常工具，没有好友SDK分叉。
+双向、助手转发、原生配置更新、取消、来源计量通过。三态同输入：收件方个性化/内核 false→true→false，工具0→33→0。
+本机DSH、源库、原依赖hash不变。dev未提交/推送；四角色归档继续沿用固定证据目录。
+用户最新纠正：只有同一个Spark SDK内核；好友本人或其Harness直接给我的Harness发消息，各人保留个性化。不再两套SDK。
+继续Spec006默认内核成果，新增统一消息执行；阅读Spec007/Decision007。Spec006完整性返工局部复核通过，但整体验收已因最新架构纠正暂停。
+证据与四角色仍在 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad，新增round007-*。不改本地DSH；dev未提交/推送。
+
+# Spec 006 当前任务
+用户要求核对本机更新后的dsh-unregulated并直接移植到Spark默认内核，删除Unregulated页面/启停。不修改本地DSH。
+EXISTING / dev；上轮未提交改动保留并在其上迭代。阅读Spec006和Decision006，不按旧Spec005再做可选插件。
+无commit/push/部署授权。证据沿用 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad，同四角色路径不变。
+
+# Spec 005 当前任务
+## Status
+个人 Web 集成已完成并独立验收 PASS。55 条适用补丁实测加载，启停恢复、三种预设及好友隔离通过。
+四角色交付在下列证据目录；同输入接口 BASELINE404 / MODIFIED200 / ROLLBACK404，源库和原依赖哈希不变。
+保持 dev 未提交、未推送；独立个人 SDK 和桌面发行未扩展。
+## Role / Goal
+EXISTING，dev，基线 498d1f7。用户要求完整内置本机 dsh-unregulated 1.1.4。阅读 Spec 005 / Plan / Decision 005。
+## Scope
+完整 vendor、受控 Web runtime、原动作/提示/工具/界面真实接入；不动源仓库、原依赖和外部桌面安装。
+用户已确认「不改本地dsh」。本轮未授权 commit/push/部署，历史按功能提交授权不延续。旧十小时长测不是本轮任务。
+## Evidence
+/Users/yang/.codex/artifacts/spark-unregulated-v87lzrad；BASELINE.tar 和 SOURCE_SHA256.json 已保存；
+POST /spark/unregulatedStatus {} 基线 404，原始命令输出在 VERIFICATION.txt。Node 24.24.0 见 Plan。
+
 # Spec 004 交接
 ## Role / Goal
 EXISTING，dev，基线 `0083f54`。用户要求对照本机「一键破甲」页面，分离旧的个人偏好，

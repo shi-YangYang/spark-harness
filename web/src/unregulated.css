@@ -15,7 +15,7 @@ button.spark-inspection-open {
 }
 button.spark-inspection-open:hover { background: var(--dsw-alias-button-ghost-active-hover); }
 
-.spark-unregulated, .spark-personal {
+.spark-inspection, .spark-personal {
   width: 100%;
   gap: 24px;
   padding: 8px 0;
@@ -23,7 +23,7 @@ button.spark-inspection-open:hover { background: var(--dsw-alias-button-ghost-ac
   font-size: 14px;
   line-height: 1.6;
 }
-.spark-unregulated h2, .spark-personal h2 { margin: 0; font-size: 18px; font-weight: 500; line-height: 28px; }
+.spark-inspection h2, .spark-personal h2 { margin: 0; font-size: 18px; font-weight: 500; line-height: 28px; }
 .spark-personal section, .spark-inspection-context, .spark-inspection-details {
   gap: 6px;
   padding: 14px 16px;
@@ -44,12 +44,12 @@ button.spark-inspection-open:hover { background: var(--dsw-alias-button-ghost-ac
   border-radius: var(--dsw-radius-md);
 }
 .spark-personal textarea:focus { outline: 1px solid var(--dsw-alias-state-business-primary); }
-.spark-unregulated [role="alert"], .spark-personal [role="alert"] { color: var(--dsw-alias-state-error-primary); }
+.spark-inspection [role="alert"], .spark-personal [role="alert"] { color: var(--dsw-alias-state-error-primary); }
 .spark-personal-actions { flex-wrap: wrap; justify-content: flex-end; }
 .spark-personal-actions > :first-child { margin-right: auto; }
 
-.spark-unregulated { gap: 20px; font-variant-numeric: tabular-nums; }
-.spark-unregulated h3 { margin: 0; font-size: 15px; font-weight: 500; }
+.spark-inspection { gap: 20px; font-variant-numeric: tabular-nums; }
+.spark-inspection h3 { margin: 0; font-size: 15px; font-weight: 500; }
 .spark-inspection-context {
   gap: 12px;
   background: color-mix(in srgb, var(--dsw-alias-chart-tools) 8%, var(--dsw-alias-settings-card-fill));
@@ -85,12 +85,12 @@ button.spark-inspection-open:hover { background: var(--dsw-alias-button-ghost-ac
 .spark-inspection-empty { padding-block: 16px; text-align: center; }
 .spark-inspection-log li { padding-block: 7px; gap: 16px; }
 .spark-inspection-log time { font-size: 12px; }
-.spark-unregulated button:focus-visible, button.spark-inspection-open:focus-visible {
+.spark-inspection button:focus-visible, button.spark-inspection-open:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary);
   outline-offset: 2px;
 }
 
 @media (pointer: coarse) {
   .spark-personal textarea { font-size: 16px; }
-  .spark-unregulated button, button.spark-inspection-open { min-height: 38px; }
+  .spark-inspection button, button.spark-inspection-open { min-height: 38px; }
 }

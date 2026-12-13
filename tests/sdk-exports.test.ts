@@ -7,5 +7,5 @@ import * as spark from '../src/sdk/index.ts'
 test('public SDK keeps every client and protocol export, including the original constructors', () => {
   for (const [key, value] of Object.entries(upstream)) assert.equal(Reflect.get(spark, key), value, key)
   for (const [key, value] of Object.entries(wire)) assert.equal(Reflect.get(spark.protocol, key), value, key)
-  assert.equal(spark.SparkHarness, upstream.DeepSeekHarness)
+  assert.equal(Object.getPrototypeOf(spark.SparkHarness), upstream.DeepSeekHarness)
 })

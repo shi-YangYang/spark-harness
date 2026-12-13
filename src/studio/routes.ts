@@ -28,12 +28,12 @@ type Methods = {
   [K in keyof StudioApi]: (input: unknown) => StudioApi[K][1] | Promise<StudioApi[K][1]>
 }
 /** Only explicitly enumerated methods are reachable; there is no generic SDK dispatch surface. */
-export function studioRoutes(social: Social, model: string, personal: Unregulated,
+export function studioRoutes(social: Social, model: () => string, personal: Unregulated,
   inspect: ReturnType<typeof createRuntimeInspector>, usage: (query: UsageQuery) => UsageReport | Promise<UsageReport>) {
   const methods: Methods = {
     state(input) {
       empty.parse(input)
-      return { model, team: social.state() }
+      return { model: model(), team: social.state() }
     },
     inspectRuntime(input) {
       empty.parse(input)

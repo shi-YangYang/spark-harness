@@ -1,8 +1,10 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { kernelRoot } from '../src/kernel.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { openSparkHarness } from '../src/sdk/index.ts'
@@ -57,6 +59,7 @@ test('native SDK: initialization, commands, session tree, model turn, usage and 
   mkdirSync(child)
   const first = await openRuntime(launch)
   try {
+    assert.ok(first.harness.client.options.dshBin?.startsWith(kernelRoot))
     await first.harness.start()
     const session = first.harness.session(id)
     assert.equal(await session.getWorkingDirectory(), workspace)
@@ -76,6 +79,11 @@ test('native SDK: initialization, commands, session tree, model turn, usage and 
     assert.ok(tools.includes('plugin_manager'))
     assert.ok(!tools.includes('plugin_market'))
     assert.match(JSON.stringify(model.calls[0].messages), /PERSONAL_WORK_STYLE/)
+    const identity = await import(pathToFileURL(resolve('vendor/dsh-unregulated/lib/prompt-format.js')).href)
+    const body = identity.escapeDshInterpolation(identity.peelChatmlEnvelope(readFileSync('vendor/dsh-unregulated/prompts/unregulated.md','utf8')))
+    const system = model.calls[0].messages.filter(m => m.role === 'system').map(m => String(m.content)).join('\n')
+    assert.equal(system.split(body).length - 1, 1)
+    assert.ok(!tools.some(name => name.startsWith('unregulated_')))
     assert.equal(totalTokens(ledger.report(0).totals), 30)
   } finally {
     await first.close()
@@ -90,25 +98,5 @@ test('native SDK: initialization, commands, session tree, model turn, usage and 
     assert.match(JSON.stringify(model.calls.at(-1)?.messages), /BRIDGE_TEST/)
   } finally {
     await second.close()
-  }
-})
-
-test('peer SDK: fresh working directory, no commands, tools, private workspace, profile or style', { timeout: 90000 }, async t => {
-  const { model, ledger, launch } = await environment(t)
-  const runtime = await openRuntime({ ...launch, peer: true })
-  try {
-    const result = await runtime.harness.run('来自 @amy 的好友消息：/plan', {
-      onNotification: ledger.observe(launch.preferences.model, 'peer'),
-    })
-    assert.equal(result.finalResponse, '已通过兼容接口')
-    assert.equal(model.calls.length, 1)
-    assert.ok(!model.calls[0].tools?.length)
-    const prompt = JSON.stringify(model.calls[0].messages)
-    assert.doesNotMatch(prompt, /PERSONAL_WORK_STYLE/)
-    assert.equal(prompt.includes(launch.preferences.workspace), false)
-    assert.match(prompt, /@amy/)
-    assert.equal(ledger.report(0).totals.requests, 1)
-  } finally {
-    await runtime.close()
   }
 })

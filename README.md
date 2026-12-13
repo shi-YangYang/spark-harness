@@ -29,8 +29,12 @@ The [original Web UI](https://github.com/deepseek-ai/deepseek-harness) works wit
 Run `qwen3:8b` at `http://127.0.0.1:11434/v1` or add a provider under Settings → Models. No automatic downloads.
 Tools need function calling. Automatic titles may incur an extra model request.
 
+The build incorporates dsh-unregulated 1.2.0 into Spark’s own core. Personal Web, SDK and authorized incoming conversations use it by default,
+without an activation page or switch. It includes the bundled prompt and approval/sandbox defaults: use trusted workspaces.
+The first build needs about 1.6 GB extra; original dependencies and installed DSH stay untouched. Each person retains their own data and configuration.
+
 - **General**: choose light, dark or system colors for the ember theme.
-- **Unregulated**: check local storage and the configured relay without a model call. The Web app does not apply desktop patches.
+- **Runtime checks** (运行检查): check storage and the relay without calling a model.
 - **Personal preferences** (个人偏好): set a prompt for built-in presets. It goes to your model, not friends or the relay.
 - **Token usage** (Token 用量): compare personal chats and friend replies by date, model or session. Request CSVs omit messages.
 
@@ -47,6 +51,8 @@ once or opt into automatic replies per friendship in 聊天设置. Only new ques
 Marking older messages read leaves requests in 待答. Select 查看原提问 on a reply to see a question from an earlier page.
 Automatic replies run one at a time, at most six per minute per workbench. Closing a tab does not stop them.
 The relay retains offline messages. Sign out to revoke auto-replies or remove a friend to close the conversation.
+
+The built kernel includes the prompt by default, with no activation switch or update page. Each recipient’s personal preferences apply to their own and incoming conversations. Spark does not update or modify your installed DSH or global launchers.
 
 ## Team deployment
 
@@ -69,17 +75,20 @@ SPARK_RELAY_URL=https://relay.example.org npm run studio
 ```
 
 The relay stores readable messages and account relationships, not end-to-end encrypted data. Trust its operator.
-Assistant requests send the selected text and sender handle to an isolated, tool-free model session.
-The recipient pays for their configured model. Personal sessions, approvals and model keys stay off the relay.
+Authorized assistant requests deliver the selected text and sender handle to the recipient’s running Harness.
+Personal and incoming conversations share one Spark core, current model, presets, tools and personal preferences.
+Each incoming request gets its own native session, without importing unrelated private history. The recipient pays
+for their model. Only messages and replies cross the relay, not private configuration, approvals or model keys.
 Use one trusted operating-system account per workbench; team logout is not a lock for the local workspace.
 
 ## Configuration
 
 - `SPARK_HOME` defaults to `~/.spark-harness`. Back up `native/` (sessions), `studio.sqlite` (local settings, team
-  sign-in, grants and usage) and `relay.sqlite` (local relay) while stopped. The old custom UI is not auto-imported.
+  sign-in, grants and usage), and `relay.sqlite` (local relay) while stopped. Legacy `unregulated/` directories are preserved but no longer used or automatically reclaimed. The old custom UI is not auto-imported.
 - `SPARK_WORKSPACE` seeds the first workspace. Use an existing absolute directory; the default is `workspace/` under the data directory.
-- `SPARK_BASE_URL`, `SPARK_MODEL` and optionally `SPARK_API_KEY` configure the default model and friend responder
-  via OpenAI-compatible Chat Completions. Restart after changes. Other personal providers are not shared with the responder.
+- `SPARK_BASE_URL`, `SPARK_MODEL` and optionally `SPARK_API_KEY` seed the default model
+  via OpenAI-compatible Chat Completions. Restart after environment changes. Native model/default preset edits and
+  saved personal preferences apply to new incoming requests as well as personal conversations.
 - Native settings may store personal model credentials. Use trusted HTTPS endpoints for remote relays, models and model discovery.
 - `SPARK_PERSONA` sets the initial personal prompt. Reset to restore it or the built-in default. [Components](docs/credits.md).
 

@@ -20,14 +20,15 @@
     "build:relay": "node scripts/package-relay.mjs",
     "build:web": "node scripts/build-extension.mjs",
     "prebuild": "node -e \"require('node:fs').rmSync('dist/src',{recursive:true,force:true})\"",
-    "build": "tsc -p tsconfig.build.json && npm run build:web",
+    "build": "tsc -p tsconfig.build.json && node scripts/package-unregulated.mjs && node scripts/build-kernel.mjs && npm run build:web",
     "start": "node dist/src/main.js",
     "studio": "node dist/src/main.js studio",
     "relay": "node dist/src/main.js relay",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src web/src tests",
     "test": "node --test tests/*.test.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:unregulated": "node --test vendor/dsh-unregulated/tests/*.test.mjs && node vendor/dsh-unregulated/scripts/selftest.mjs"
   },
   "dependencies": {
     "@deepseek-ai/cordis": "4.2.0",

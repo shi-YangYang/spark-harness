@@ -29,7 +29,7 @@ test('studio rejects insecure model URLs and invalid workspace paths before laun
   assert.equal(existsSync(join(home, 'workspace')), false)
 })
 
-test('native presets keep workspace tools; editable settings and peer input stay separate from private data', t => {
+test('native presets keep workspace tools; one host uses live native settings without a peer profile', t => {
   const home = directory(t)
   const native = join(home, 'native')
   seedProfile(native)
@@ -79,11 +79,7 @@ test('native presets keep workspace tools; editable settings and peer input stay
   const target = overlay.find(row => 'insert' in row && row.insert)
   assert.ok(target && 'insert' in target && target.insert)
   const team = target.insert.find(row => row.id === 'spark-harness')!
-  assert.ok(team.config && 'peer' in team.config)
-  assert.equal(team.config.peer.baseUrl, gateway)
-  assert.equal(team.config.peer.model, 'spark-stub')
-  assert.equal(team.config.peer.workspace, '')
-  assert.equal(team.config.peer.personaEnabled, false)
+  assert.deepEqual(team.config, { home, relay: 'http://127.0.0.1:4311' })
 })
 
 test('upgrade restores only exact old factory presets, preserving adjacent user edits and comments', t => {

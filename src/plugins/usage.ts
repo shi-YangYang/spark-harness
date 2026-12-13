@@ -15,6 +15,7 @@ export class UsageLedger {
   constructor(db: DatabaseSync) {
     this.#db = db
     db.exec(`
+      CREATE TABLE IF NOT EXISTS peer_usage_sessions (sessionId TEXT PRIMARY KEY) STRICT;
       CREATE TABLE IF NOT EXISTS usage_samples (
         sessionId TEXT NOT NULL, sample TEXT NOT NULL, session TEXT NOT NULL,
         model TEXT NOT NULL, time INTEGER NOT NULL, speed REAL, firstToken REAL,
@@ -57,6 +58,17 @@ export class UsageLedger {
           uncachedInputTokens, cacheReadTokens, cacheWriteTokens, outputTokens)
       })
     }
+  }
+
+  /** Source labels classify usage only; they never select an execution profile. */
+  markPeerSession(id: string) {
+    this.#db.prepare('INSERT OR IGNORE INTO peer_usage_sessions (sessionId) VALUES (?)').run(id)
+  }
+
+  isPeerSession(id: string) {
+    return Boolean(this.#db.prepare(`SELECT 1 FROM peer_usage_sessions WHERE sessionId=?
+      UNION ALL SELECT 1 FROM usage_samples WHERE sessionId=? AND session GLOB ? LIMIT 1`)
+      .get(id, id, prefix.peer + '*'))
   }
 
   report(days: number, channel?: UsageQuery['channel']): UsageReport {

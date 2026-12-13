@@ -24,6 +24,7 @@ type Pair = {
   openBob: () => Promise<Page>
   readAfterRestart: () => Promise<UsageReport>
   calls: ModelCall[]
+  modelBaseUrl: string
   titleCalls: ModelCall[]
   errors: string[]
   holdReply: () => () => void
@@ -65,7 +66,7 @@ export const test = base.extend<{ pair: Pair }>({
         return input.includes('确认地点') ? '确认地点与安排' : '讨论会议日期'
       }
       calls.push(call)
-      if (!call.tools?.length) {
+      if (input.includes('来自 @')) {
         if (input.includes('会议日期')) return '周五下午见。'
         return '来自好友助手：已收到提问。'
       }
@@ -128,7 +129,7 @@ export const test = base.extend<{ pair: Pair }>({
         expect(response.status).toBe(200)
         return response.json() as Promise<UsageReport>
       }
-      await use({ alice, openBob: () => open('bob', 390), calls, titleCalls, errors, holdReply, readAfterRestart })
+      await use({ alice, openBob: () => open('bob', 390), calls, titleCalls, errors, holdReply, readAfterRestart, modelBaseUrl: model.baseUrl })
     } finally {
       gate?.resolve()
       await Promise.all(pages.filter(page => !page.isClosed()).map(page => page.close()))

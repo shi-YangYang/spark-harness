@@ -1,10 +1,16 @@
+import { createHash } from 'node:crypto'
 import type { Page } from '@playwright/test'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { test, expect } from './team-fixture.ts'
+import { pathToFileURL } from 'node:url'
+const vendor = resolve('vendor/dsh-unregulated')
+const loadVendor = (file: string) => import(pathToFileURL(join(vendor, file)).href)
+const identity = await loadVendor('lib/prompt-format.js') as { peelChatmlEnvelope: (text: string) => string; escapeDshInterpolation: (text: string) => string }
+const bundledPrompt = identity.escapeDshInterpolation(identity.peelChatmlEnvelope(await readFile(join(vendor, 'prompts/unregulated.md'), 'utf8')))
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const field = (page: Page, label: string) => page.getByLabel(label, { exact: true })
@@ -146,7 +152,9 @@ test('complete native presets honor personal mode without changing tools or rest
       await expect(alice.getByText('请帮我确认会议日期。', { exact: true }).first()).toBeVisible()
       const request = calls[index]
       const system = request.messages.filter(m => m.role === 'system').map(m => m.content)
-      expect(system).toEqual([enabled ? prefix + '\nSPARK_TEST_PERSONAL' : prefix])
+      expect(system).toHaveLength(1)
+      const expected = bundledPrompt + '\n\n' + (enabled ? prefix + '\nSPARK_TEST_PERSONAL' : prefix)
+      expect(createHash('sha256').update(String(system[0])).digest('hex')).toBe(createHash('sha256').update(expected).digest('hex'))
       const tools = request.tools?.map(t => t.function.name).sort() ?? []
       expect(tools).toContain(tool)
       if (enabled) toolSets.set(name, tools)
@@ -189,8 +197,14 @@ test('two devices: official shell, friendship, private messages, manual and auto
   await button(bob, '让助手答复').click()
   await expect(chat(alice, '来自好友助手：已收到提问。')).toBeVisible()
   expect(calls).toHaveLength(1)
-  expect(calls[0].tools ?? []).toHaveLength(0)
-  expect(JSON.stringify(calls[0].messages)).not.toContain(privateStyle)
+  expect(calls[0].tools?.length).toBeGreaterThan(0)
+  expect(JSON.stringify(calls[0].messages)).toContain(privateStyle)
+  const updatedStyle = '更新后的个人习惯：先列日期，再写行动。'
+  await openPreferences(bob)
+  await field(bob, '个人提示词').fill(updatedStyle)
+  await savePreferences(bob)
+  await bob.keyboard.press('Escape')
+  await navigate(bob, '好友')
   await button(bob, '聊天设置').click()
   await field(bob, '自动答复').click()
   await button(bob, '确认开启').click()
@@ -210,9 +224,10 @@ test('two devices: official shell, friendship, private messages, manual and auto
   await expect(chat(bob, '周五下午见。')).toBeVisible()
   expect(calls).toHaveLength(3)
   expect(calls[1].tools?.length).toBeGreaterThan(0)
-  expect(calls[2].tools ?? []).toHaveLength(0)
+  expect(calls[2].tools?.length).toBeGreaterThan(0)
   expect(JSON.stringify(calls[2].messages)).not.toContain('帮我拟一个短问题')
   expect(JSON.stringify(calls[2].messages)).not.toContain('SPARK_TEST_PERSONAL')
+  expect(JSON.stringify(calls[2].messages)).toContain(updatedStyle)
   expect(JSON.stringify(calls[2].messages)).not.toContain(privateStyle)
   const editor = await field(bob, '消息').boundingBox()
   const submit = await button(bob, '发送').boundingBox()
@@ -220,12 +235,90 @@ test('two devices: official shell, friendship, private messages, manual and auto
   expect(submit!.x + submit!.width).toBeLessThanOrEqual(bob.viewportSize()!.width - 12)
   await capture(alice, 'friends')
   await capture(bob, 'mobile')
+  await button(bob, '问助手').click()
+  await send(bob, '反向问自己的好友 Harness。')
+  await button(alice, '让助手答复').click()
+  await expect(chat(bob, '来自好友助手：已收到提问。')).toBeVisible()
+  await expect.poll(() => calls.length).toBe(4)
+  await expect(bob.getByRole('log').getByText('来自好友助手：已收到提问。', { exact: true })).toHaveCount(2)
+  expect(JSON.stringify(calls[3].messages)).toContain('SPARK_TEST_PERSONAL')
+  expect(JSON.stringify(calls[3].messages)).not.toContain(updatedStyle)
+  for (const call of calls) {
+    expect(call.messages.filter(m => m.role === 'system').map(m => m.content).join('\n')).toContain(bundledPrompt)
+    expect(call.tools?.map(t => t.function.name)).toContain('plugin_manager')
+  }
+  expect(calls[0].tools).toEqual(calls[2].tools)
+  await expect(button(alice, '让助手答复')).toHaveCount(0)
+  await expect(button(bob, '让助手答复')).toHaveCount(0)
   await button(alice, '聊天设置').click()
   await button(alice, '删除好友').click()
   await button(alice, '确认删除').click()
   await expect(chat(bob, '周五下午见。')).toHaveCount(0)
   await openUsage(bob, 'peer')
   await capture(bob, 'usage-mobile')
+  expect(errors).toEqual([])
+})
+
+test('incoming messages use the recipient’s live native model and default preset', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  alice.setDefaultTimeout(15000)
+  const bob = await pair.openBob()
+  await navigate(alice, '设置')
+  await button(alice, 'Agent 预设').click()
+  await button(alice, '设为新任务默认: 聊天模式').click()
+  await expect(button(alice, '新任务默认: 聊天模式')).toBeDisabled()
+  await alice.getByText('模型', { exact: true }).first().click()
+  await button(alice, '添加模型提供商').click()
+  await alice.getByRole('tab', { name: '自定义模型 API' }).click()
+  const form = alice.getByRole('tabpanel', { name: '自定义模型 API' })
+  await form.getByLabel('Provider ID', { exact: true }).fill('current-provider')
+  await form.getByLabel('显示名称', { exact: true }).fill('当前模型服务')
+  await form.getByLabel('API 协议', { exact: true }).selectOption('openai-completions')
+  await form.getByLabel('API 地址', { exact: true }).fill(pair.modelBaseUrl)
+  await form.getByLabel('API 密钥', { exact: true }).fill('controlled-fixture-key')
+  await form.getByRole('button', { name: '添加模型', exact: true }).click()
+  await form.getByLabel('模型 ID 1', { exact: true }).fill('spark-current')
+  await form.getByRole('button', { name: '创建提供商', exact: true }).click()
+  await expect(alice.getByRole('button', { name: '编辑 当前模型服务 (current-provider)', exact: true })).toBeVisible()
+  await alice.keyboard.press('Escape')
+  await button(alice, '新建会话').last().click()
+  await expect(button(alice, '聊天模式')).toBeVisible()
+  await button(alice, '选择模型，当前 spark-demo').click()
+  await alice.getByRole('menuitem', { name: '模型 spark-demo', exact: true }).click()
+  await alice.getByRole('menuitemradio', { name: /spark-current/ }).click()
+  await personal(alice, 'LOCAL_PRIVATE_HISTORY_DO_NOT_FORWARD')
+  await expect(alice.getByText('请帮我确认会议日期。', { exact: true }).first()).toBeVisible()
+  expect(calls[0].model).toBe('spark-current')
+  await Promise.all([register(alice, 'alice', 'Alice'), register(bob, 'bob', 'Bob')])
+  await field(bob, '好友账号').fill('alice')
+  await button(bob, '发送申请').click()
+  await button(alice, '同意').click()
+  await button(bob, '与 @alice 聊天').click()
+  await button(alice, '与 @bob 聊天').click()
+  await button(bob, '问助手').click()
+  await send(bob, '请使用你自己的当前配置答复。')
+  await button(alice, '让助手答复').click()
+  await expect(chat(bob, '来自好友助手：已收到提问。')).toBeVisible()
+  expect(calls).toHaveLength(2)
+  expect(calls[1].model).toBe('spark-current')
+  expect(calls[1].tools).toEqual(calls[0].tools)
+  expect(calls[1].tools?.map(t => t.function.name)).toContain('web_fetch')
+  expect(calls[1].tools?.map(t => t.function.name)).not.toContain('bash')
+  const system = (index: number) => calls[index].messages.filter(m => m.role === 'system').map(m => m.content).join('\n')
+  expect(system(1)).toEqual(system(0))
+  expect(system(1)).toContain('SPARK_TEST_PERSONAL')
+  expect(system(1)).toContain(bundledPrompt)
+  expect(JSON.stringify(calls[1].messages)).not.toContain('LOCAL_PRIVATE_HISTORY_DO_NOT_FORWARD')
+  const counts = await alice.evaluate(async () => {
+    async function count(channel: string) {
+      const response = await fetch('/spark/usage', { method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-spark-client': '1' }, body: JSON.stringify({ channel, days: 0 }) })
+      return (await response.json()).totals.requests
+    }
+    return { personal: await count('personal'), peer: await count('peer') }
+  })
+  expect(counts).toEqual({ personal: 1, peer: 1 })
+  await capture(alice, 'native-live-defaults')
   expect(errors).toEqual([])
 })
 

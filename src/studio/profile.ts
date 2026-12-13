@@ -20,8 +20,8 @@ const disabled = [
 type Preset = { id: string; config: { plugins: { id: string; config?: Record<string, unknown> }[] } }
 
 /** Agent tools are scoped to presets, not the equivalent process-wide rows. Preserve the upstream tool graph. */
-function preset(id: string) {
-  const path = require.resolve('@deepseek-ai/dsh-web-app/presets/' + id + '.patch.yml')
+function preset(id: string, resolve = require.resolve) {
+  const path = resolve('@deepseek-ai/dsh-web-app/presets/' + id + '.patch.yml')
   const [{ insert: [row] }] = parseEntryYaml(readFileSync(path, 'utf8')) as [{ insert: [Preset] }]
   row.config.plugins = row.config.plugins.filter(p => p.id !== 'tool-plugin-market')
   for (const plugin of row.config.plugins) {
@@ -40,6 +40,12 @@ function upgradePresets(path: string, presets: Preset[]) {
   const source = readFileSync(path, 'utf8')
   const replacements = new Map<string, string>()
   for (const current of presets) {
+    const legacyInline = structuredClone(current)
+    const complete = legacyInline.config.plugins.find(p => p.id === 'persona' && p.config?.complete)
+    if (typeof complete?.config?.prefix === 'string') {
+      complete.config.prefix = '{{spark_builtin_prompt}}\n\n' + complete.config.prefix
+      replacements.set(stringifyEntryYaml([legacyInline]), stringifyEntryYaml([current]))
+    }
     const old = structuredClone(current)
     if (current.id === 'preset-chat') {
       const persona = old.config.plugins.find(p => p.id === 'persona')!
@@ -71,12 +77,34 @@ function upgradePresets(path: string, presets: Preset[]) {
   }
 }
 
+/** Migrate only byte-identical factory rows; custom YAML never becomes a rollback target. */
+function syncFactoryPresets(path: string, current: Preset[]) {
+  const stamp = path + '.spark-factory.json'
+  const previous = existsSync(stamp)
+    ? JSON.parse(readFileSync(stamp, 'utf8')) as string[]
+    : ['standard', 'chat', 'ptc', 'minimal', 'cordis'].map(id => stringifyEntryYaml([preset(id, require.resolve)]))
+  const nextRows = current.map(row => stringifyEntryYaml([row]))
+  const replacements = new Map(previous.map((row, index) => [row, nextRows[index]]))
+  const source = readFileSync(path, 'utf8')
+  const next = source.split(/^(?=- )/m).map(row => replacements.get(row) ?? row).join('')
+  if (next !== source) {
+    const temp = path + '.' + randomUUID() + '.tmp'
+    writeFileSync(temp, next, { flag: 'wx', mode: 0o600 })
+    if (readFileSync(path, 'utf8') === source) renameSync(temp, path)
+    else rmSync(temp, { force: true })
+  }
+  writeFileSync(stamp, JSON.stringify(nextRows) + '\n', { mode: 0o600 })
+}
+
 /** An overlay would lock the native settings editor. */
-export function seedProfile(native: string) {
+export function seedProfile(native: string, resolve = require.resolve) {
   const dir = join(native, 'profiles', 'web')
   const path = join(dir, 'cordis.patch.yml')
-  const presets = ['standard', 'chat', 'ptc', 'minimal', 'cordis'].map(preset)
-  if (existsSync(path)) return upgradePresets(path, presets)
+  const presets = ['standard', 'chat', 'ptc', 'minimal', 'cordis'].map(id => preset(id, resolve))
+  if (existsSync(path)) {
+    upgradePresets(path, presets)
+    return syncFactoryPresets(path, presets)
+  }
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const rows = [
     { id: 'agent-default-model', config: { provider: 'spark-model', model: parseEntryYaml('!!js process.env.DSH_SPARK_MODEL') } },
@@ -85,19 +113,19 @@ export function seedProfile(native: string) {
     ...presets,
   ]
   writeFileSync(path, stringifyEntryYaml(rows), { flag: 'wx', mode: 0o600 })
+  syncFactoryPresets(path, presets)
 }
 
 /** The temporary overlay contains no credential. The native provider dictionary stays independently editable. */
-export function profile(home: string, relay: string, settings: Preferences, url: string) {
-  const peer = { ...settings, baseUrl: url, workspace: '', persona: '', personaEnabled: false }
-  const config: HostOptions = { home, relay, peer }
+export function profile(home: string, relay: string, settings: Preferences, url: string, resolve = require.resolve) {
+  const config: HostOptions = { home, relay }
   const host = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './host.ts' : './host.js', import.meta.url))
   return [
     ...disabled.map(id => ({ id, disabled: true })),
     { id: 'system-prompt', config: { includeHarnessIdentity: false } },
     { insert: [
-      { id: 'spark-model', name: require.resolve('@deepseek-ai/dsh-llm-pi-ai/provider'),
-        config: { provider: 'spark-model', ...modelRoute(settings, url, false) } },
+      { id: 'spark-model', name: resolve('@deepseek-ai/dsh-llm-pi-ai/provider'),
+        config: { provider: 'spark-model', ...modelRoute(settings, url) } },
       { id: 'spark-harness', name: host, config },
     ] },
   ]

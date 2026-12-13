@@ -32,7 +32,7 @@ function* samples(entries: ReadonlyMap<string, { aggregate: SessionAggregate }>,
 }
 
 /** One ephemeral, lazy cache per workbench. The original native logs remain authoritative. */
-export function createSessionUsage<Offset extends number>(store: UsageStore, sessions: LiveSessions<Offset>) {
+export function createSessionUsage<Offset extends number>(store: UsageStore, sessions: LiveSessions<Offset>, exclude = (_id: string) => false) {
   type Entry = { revision?: string; end?: Offset; aggregate: SessionAggregate }
   type Scan = { entries: Map<string, Entry>; partial: number }
   let cache = new Map<string, Entry>()
@@ -46,6 +46,7 @@ export function createSessionUsage<Offset extends number>(store: UsageStore, ses
     // still contain the attempt that a later message replaces in the same step.
     for (const live of sessions.list()) {
       const { header, seq, inheritedEventCount } = live
+      if (exclude(header.id)) continue
       const previous = cache.get(header.id)
       try {
         const reusable = previous?.end !== undefined
@@ -65,7 +66,7 @@ export function createSessionUsage<Offset extends number>(store: UsageStore, ses
     }
     for (const { header, revision } of persisted) {
       const { id, createdAt } = header
-      if (entries.has(id)) continue
+      if (entries.has(id) || exclude(id)) continue
       const previous = cache.get(id)
       if (previous?.revision === revision && previous.aggregate.createdAt === createdAt) {
         entries.set(id, previous)

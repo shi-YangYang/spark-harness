@@ -68,7 +68,7 @@ export function PersonalPreferences() {
         <span className="spark-grow" />
         <Switch label="启用个人模式" checked={enabled} disabled={busy} onChange={enabled => edit({ enabled, prompt })} />
       </div>
-      <span className="spark-subtle">启用后，个人提示词会随个人会话发送给所选模型。不影响工具审批和好友代答。</span>
+      <span className="spark-subtle">启用后，本人会话和获授权的好友来信都使用这份偏好。提示词只发送给自己的模型，不发给好友或中转。</span>
     </section>
     <div className="spark-stack">
       <div className="spark-row">

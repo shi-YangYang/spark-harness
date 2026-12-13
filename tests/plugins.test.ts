@@ -13,6 +13,10 @@ test('work style text preserves SDK fields without interpreting arbitrary braces
 test('SDK usage replaces samples, counts retries and children and never exports message content', () => {
   const db = new DatabaseSync(':memory:')
   const ledger = new UsageLedger(db)
+  ledger.markPeerSession('native-incoming')
+  ledger.markPeerSession('native-incoming')
+  assert.equal(new UsageLedger(db).isPeerSession('native-incoming'), true)
+  assert.equal(ledger.isPeerSession('one'), false)
   const emit = ledger.observe('spark-test', 'personal')
   const time = Date.now()
   const message = (seq: number, outputTokens: number, sessionId = 'one', at = time) => emit({
@@ -45,6 +49,7 @@ test('SDK usage replaces samples, counts retries and children and never exports 
       seq, time, type: 'assistant/message', data: { turn: 0, step: seq, usage: { outputTokens: 1 } },
     } } })
   }
+  assert.equal(new UsageLedger(db).isPeerSession('private-peer-id'), true)
   const responder = new UsageLedger(db).report(0, 'peer')
   assert.equal(responder.totals.requests, 201)
   assert.equal(responder.recent.length, 201)

@@ -76,13 +76,13 @@ function Log({ entries }: { entries: Entry[] }) {
   </ol>
 }
 
-export function Unregulated({ inspection }: { inspection: ReturnType<typeof createInspection> }) {
+export function RuntimeInspection({ inspection }: { inspection: ReturnType<typeof createInspection> }) {
   const [confirm, setConfirm] = useState(false)
   const { phase, report, log } = inspection.useView()
   const busy = phase === 'checking'
-  return <div className="spark-unregulated spark-stack">
+  return <div className="spark-inspection spark-stack">
     <div className="spark-row">
-      <h2 className="spark-grow">Unregulated</h2>
+      <h2 className="spark-grow">运行检查</h2>
       <Button variant="primary" disabled={busy} onClick={() => void inspection.check()}
         icon={busy ? <StateDot state="ongoing" /> : phase === 'idle' ? <IconGaugeOutlineRegular /> : <IconRefreshOutlineRegular />}>
         {busy ? '检查中…' : phase === 'idle' ? '一键检查' : '重新检查'}
@@ -91,8 +91,8 @@ export function Unregulated({ inspection }: { inspection: ReturnType<typeof crea
     <section className="spark-row spark-inspection-context">
       <IconShieldOutlineRegular size={22} />
       <div>
-        <div className="spark-row">桌面破甲<Tag tone="warning">不适用</Tag></div>
-        <span className="spark-subtle">当前是 Web 工作台，未应用桌面补丁。</span>
+        <div className="spark-row">Web 工作台<Tag>本机</Tag></div>
+        <span className="spark-subtle">检查存储和中转连接，不调用模型。</span>
       </div>
     </section>
     <div className="spark-stack">

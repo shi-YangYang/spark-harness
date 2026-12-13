@@ -57,6 +57,11 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal((await post('state', {}, { 'x-spark-client': 'bad' })).status, 403)
     assert.equal((await post('state', {}, { 'content-type': 'text/plain' })).status, 415)
     assert.equal((await post('constructor', {})).status, 404)
+    for (const name of ['unregulatedStatus', 'activateUnregulated', 'restoreUnregulatedPatches', 'deactivateUnregulated', 'unregulatedLogs', 'unregulatedUpdate']) {
+      assert.equal((await post(name, {}, { cookie: '' })).status, 401)
+      assert.equal((await post(name, {}, { origin: 'https://external.invalid' })).status, 403)
+      assert.equal((await post(name, {})).status, 404)
+    }
     assert.equal((await post('send', { kind: 'reply', text: 'forged' })).status, 400)
     assert.equal((await post('friend', { action: 'request', handle: 'amy' })).status, 401)
     const question = { peer: 'amy', friendshipId: randomUUID(), id: 1 }

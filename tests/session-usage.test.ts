@@ -91,6 +91,9 @@ test('native usage combines pending live changes and persisted logs without repl
   assert.equal(refreshed.partial, 0)
   assert.equal(refreshed.totals.outputTokens, 19)
   assert.equal(closed, 4)
+  const personalOnly = createSessionUsage(store, { list: () => [] }, id => id === child.id)
+  assert.equal((await personalOnly(0)).totals.requests, 2)
+  assert.equal((await personalOnly(0)).sessions.length, 1)
 })
 
 test('usage CSV protects spreadsheet formulas and represents missing measurements as empty cells', () => {

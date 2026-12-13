@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "One-click unregulated",
+    "description": "The Unregulate pill floating in the bottom-right corner of the viewport: one click applies the whole unregulated setup, then DSH restarts. The gear opens a settings panel with the current state, an update check and the log tails. The engine ships with the package, so nothing else has to be installed. Disabling or removing this plugin takes away the pill and the prompt; patches already written are not reverted.",
+    "detail": "docs/DETAIL.md"
+  }
+}

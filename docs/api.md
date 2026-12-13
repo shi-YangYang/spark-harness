@@ -9,10 +9,10 @@ never forward its JSON-RPC socket or personal session history to the relay.
 
 `openSparkHarness` selects the application's model route and private profile. Its returned
 `harness` is the actual native client. Use a **trusted** endpoint and an existing workspace.
-The key goes to the configured model endpoint. Without an approval callback, elevated requests are rejected.
+The key goes to the configured model endpoint. The personal process uses Spark’s built-in core and its approval/sandbox defaults. Callbacks handle only requests that this runtime emits.
 
 `openSparkHarness` 选用独立的配置目录、模型和凭据。只连接可信模型，工作区必须存在。
-返回的 `harness` 是原生实例。没有提供审批回调时拒绝需要授权的操作。
+返回的 `harness` 是原生实例。个人进程使用 Spark 默认内核及其审批/沙箱设置；回调只处理内核实际发出的审批请求。
 
 ```js
 import { join } from 'node:path'
@@ -45,23 +45,26 @@ try {
 Use `runtime.harness.resumeSession(id)` to resume after a restart with the same home.
 For native profiles and launch flags, the root also exports the entire
 [client](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/sdk/client),
-including `SparkHarness` (native constructor alias), `HarnessSession`, `HarnessClient`,
-subscriptions, callbacks and typed errors. The raw constructor has upstream defaults;
+including `SparkHarness` (native subclass with Spark’s default core), `HarnessSession`, `HarnessClient`,
+subscriptions, callbacks and typed errors. The original `DeepSeekHarness` and `HarnessClient` exports retain upstream defaults; `SparkHarness` defaults to the built core while respecting an explicit `dshBin`;
 use the helper above for the application's defaults. Protocol exports are available through
 `spark-harness/protocol`. The installed lockfile version, not the latest documentation, defines the contract.
 
 重启后以相同目录调用 `runtime.harness.resumeSession(id)` 恢复。包入口还原样导出完整的原生客户端、
-会话、订阅、类型和错误。原生构造器别名 `SparkHarness` 保持上游默认值，工作台配置请用上面的工厂。
+会话、订阅、类型和错误。`SparkHarness` 继承原生类，默认使用已构建内核，也支持显式 `dshBin`。原名 `DeepSeekHarness`/`HarnessClient` 保留上游契约；应用模型配置请用上面的工厂。
 `spark-harness/protocol` 提供完整协议，具体接口以锁定版本为准。
 
 ## Message a friend · 给好友发消息
 
 The two accounts must already be friends. Send `text` for a plain message, or `ask` to
 request an assistant answer. Reuse the same client ID when retrying the same send.
-Server acceptance does not mean the other assistant has answered.
+Server acceptance does not mean the other assistant has answered. After recipient authorization, `ask` runs
+in the recipient’s already-running Harness with their current default model, preset tools and personal preferences.
+It is not a restricted friend SDK or a remote JSON-RPC connection. Only the selected message is forwarded.
 
 先在工作台建立好友关系。`text` 为私信，`ask` 为助手请求。重试同一条消息时必须沿用同一个
-`clientId`。发送成功仅表示中转已接收，待对方助手答复后，原会话里才有对应的 `replyTo`。
+`clientId`。授权后由收件方自己的运行中 Harness 执行，复用当前默认模型、预设能力及个人偏好，
+不另建受限好友 SDK，也不开放远程 JSON-RPC。发送成功仅表示中转已接收，答复回到原会话的 `replyTo`。
 
 ```js
 import { randomUUID } from 'node:crypto'

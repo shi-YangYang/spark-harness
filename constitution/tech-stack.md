@@ -9,3 +9,9 @@ docs 存放产品资料。
 标准命令：npm ci、npm run dev、npm run lint、npm run typecheck、npm run build、npm test、
 npm run test:e2e。使用 ESLint，沿用现有格式。npm start 同时运行中转和本机原生工作台，
 npm run relay 与 npm run studio 支持独立启动。远程中转必须使用 TLS 反代。
+
+
+dsh-unregulated 1.2.0 原源码在 vendor/dsh-unregulated，SOURCE.json 固定来源及哈希。
+scripts/build-kernel.mjs 在构建时复制锁定依赖并用限定权限的 patch-kernel.mjs 生成 dist/kernel；提示直接写入内核注册器。
+个人Web、openSparkHarness及SparkHarness默认加载同一内核；好友来信交给接收方正在运行的原生sessionController/agents，使用实时默认模型、预设工具及个人偏好，不另建好友SDK/profile。运行时无启停页面/动作/每用户副本。
+原依赖及本机DSH不变；旧版每用户数据保留但不再决定内核。构建执行语法与真实SDK握手预检后发布，输入不变且产物校验通过时复用。

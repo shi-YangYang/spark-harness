@@ -4,7 +4,7 @@ import { normalizeModelEndpoint } from '../shared/model-endpoint.ts'
 import type { Preferences } from '../shared/studio.ts'
 import { TeamError } from '../shared/team.ts'
 
-/** Native provider edits belong to the personal profile, not the friend responder. */
+/** Initial settings seed one native Harness; later native settings apply to all new conversations. */
 export function studioSettings(home: string, env: NodeJS.ProcessEnv): Preferences {
   const baseUrl = normalizeModelEndpoint(env.SPARK_BASE_URL || 'http://127.0.0.1:11434/v1')
   const model = (env.SPARK_MODEL || 'qwen3:8b').trim()

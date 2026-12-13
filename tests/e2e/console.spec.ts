@@ -13,7 +13,7 @@ async function inspect(page: Page, trigger: string) {
   const data = await result.json()
   expect(data).toMatchObject({ storage: 'readable', relay: 'healthy', team: 'signed-out', model: 'configured' })
   expect(JSON.stringify(data)).not.toMatch(/SPARK_TEST_PERSONAL|spark-demo|http:|token|prompt|account|password/i)
-  const panel = page.locator('.spark-unregulated')
+  const panel = page.locator('.spark-inspection')
   await expect(panel.getByText('可读取', { exact: true })).toBeVisible()
   await expect(panel.getByText('已配置 · 未调用', { exact: true })).toBeVisible()
   await expect(panel.getByText('未登录', { exact: true })).toBeVisible()
@@ -30,15 +30,15 @@ async function capture(page: Page, file: string) {
   }
 }
 
-test('Unregulated checks are explicit, recoverable and separate from private preferences', async ({ pair }) => {
+test('Runtime checks are explicit, recoverable and separate from private preferences', async ({ pair }) => {
   const { alice, calls, errors } = pair
   let probes = 0
   alice.on('request', request => { if (new URL(request.url()).pathname === '/spark/inspectRuntime') probes++ })
   await button(alice, '打开运行检查').click()
-  const panel = alice.locator('.spark-unregulated')
+  const panel = alice.locator('.spark-inspection')
   const rows = panel.locator('ol[aria-label="检查日志"] > li')
-  await expect(panel).toContainText('桌面破甲')
-  await expect(panel).toContainText('不适用')
+  await expect(panel).toContainText('Web 工作台')
+  await expect(panel).toContainText('不调用模型')
   await expect(panel).toContainText('暂无检查记录')
   await expect(alice.getByLabel('个人提示词', { exact: true })).toHaveCount(0)
   expect(probes).toBe(0)
@@ -56,7 +56,7 @@ test('Unregulated checks are explicit, recoverable and separate from private pre
   await capture(alice, 'unregulated')
   await button(alice, '个人偏好').click()
   await expect(alice.getByLabel('个人提示词', { exact: true })).toHaveValue('SPARK_TEST_PERSONAL')
-  await button(alice, 'Unregulated').click()
+  await button(alice, '运行检查').click()
   await expect(rows.first()).toBeVisible()
   await button(alice, '清空日志').click()
   await button(alice, '取消').click()
@@ -71,12 +71,12 @@ test('Unregulated checks are explicit, recoverable and separate from private pre
   expect(errors).toEqual([])
 })
 
-test('Unregulated status and action fit the native narrow settings sheet', async ({ pair }) => {
+test('Runtime status and action fit the native narrow settings sheet', async ({ pair }) => {
   const bob = await pair.openBob()
   await bob.emulateMedia({ colorScheme: 'dark' })
   await button(bob, '打开侧边栏').click()
   await button(bob, '设置').click()
-  await button(bob, 'Unregulated').click()
+  await button(bob, '运行检查').click()
   await inspect(bob, '一键检查')
   await capture(bob, 'unregulated-mobile')
   expect(pair.calls).toHaveLength(0)

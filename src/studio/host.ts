@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
+import type {} from '@deepseek-ai/dsh-agent-default-model'
+import type {} from '@deepseek-ai/dsh-settings'
 import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-llm-pi-ai'
 import type {} from '@deepseek-ai/dsh-system-prompt'
@@ -10,7 +12,6 @@ import { UsageLedger } from '../plugins/usage.ts'
 import { apply as localPluginCatalog } from '../sdk/plugin-catalog.ts'
 import { openDatabase } from '../shared/database.ts'
 import { normalizeModelEndpoint } from '../shared/model-endpoint.ts'
-import type { Preferences } from '../shared/studio.ts'
 import { StudioHttp } from './http.ts'
 import { createRuntimeInspector } from './inspection.ts'
 import { localSpeech } from './local-speech.ts'
@@ -21,12 +22,11 @@ import { Social } from './social.ts'
 import { personalStyleVariable, personalTemplate, Unregulated } from './unregulated.ts'
 
 export const name = 'spark-harness'
-export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'sessionPersistence', 'workspaceRegistry', 'llm']
+export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'sessionPersistence', 'workspaceRegistry', 'llm', 'sessionController', 'agents', 'agentDefaultModel']
 
 export type HostOptions = {
   home: string
   relay: string
-  peer: Preferences
 }
 
 // Native model discovery bypasses the inference header hook and may resolve a stored key.
@@ -101,7 +101,7 @@ export async function apply(ctx: Context, config: HostOptions) {
       const personal = new Unregulated(db, process.env.DSH_SPARK_PERSONA || '')
       const social = new Social({
         db, relay: config.relay, notify: () => http.notify(),
-        respond: peerResponder(config.home, config.peer, key, ledger),
+        respond: peerResponder(ctx, ledger),
       })
       return { social, personal, ledger }
     } catch (error) {
@@ -114,6 +114,14 @@ export async function apply(ctx: Context, config: HostOptions) {
     try { await social.close() }
     finally { db.close() }
   })
+  // Keep source accounting attached to native sessions, including later owner turns and children.
+  const observePeer = ledger.observe('', 'peer')
+  ctx.on('session/created', session => {
+    if (session.header.parentSession && ledger.isPeerSession(session.header.parentSession)) ledger.markPeerSession(session.id)
+  }, { global: true })
+  ctx.on('session/event', (session, event) => {
+    if (ledger.isPeerSession(session.id)) observePeer({ method: 'session.event', params: { sessionId: session.id, event } })
+  }, { global: true })
   // Complete personas suppress the ordinary section and reference the same variable themselves.
   ctx.systemPrompt.variable(personalStyleVariable, context => personal.personalStyle(context))
   ctx.systemPrompt.section({
@@ -121,9 +129,11 @@ export async function apply(ctx: Context, config: HostOptions) {
     order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX') + 1,
     text: personalTemplate(),
   })
-  const sessionUsage = createSessionUsage(ctx.get('sessionPersistence') as UsageStore, ctx.sessions)
-  const inspect = createRuntimeInspector(db, social, config.peer.model)
-  const handler = http.handler(studioRoutes(social, config.peer.model, personal, inspect, ({ channel, days }) =>
+  const sessionUsage = createSessionUsage(ctx.get('sessionPersistence') as UsageStore, ctx.sessions, id => ledger.isPeerSession(id))
+  const currentModel = () => ctx.agentDefaultModel.currentSelection().model
+  ctx.on('settings/document-updated', () => http.notify())
+  const inspect = createRuntimeInspector(db, social, currentModel())
+  const handler = http.handler(studioRoutes(social, currentModel, personal, inspect, ({ channel, days }) =>
     channel === 'peer' ? ledger.report(days, channel) : sessionUsage(days)))
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))
   // The native Web app publishes entries only after the loader settles. Collect after all contributors.

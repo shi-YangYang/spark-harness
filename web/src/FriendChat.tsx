@@ -44,7 +44,7 @@ function ChatSettings({ client, friend, enabled, model }: Props & { enabled: boo
         </div>
         <small className="spark-subtle">只答复这位好友新发来的「问助手」提问，不答复普通私信。</small>
         {step === 'consent' && <div role="alert">
-          本机在线时，@{handle} 的新提问将交给 {model}，答复直接发回好友，可能产生费用。助手不能读取个人会话、工作区或使用工具。
+          本机在线时，@{handle} 的新提问由我的 Harness 答复，使用当前模型（{model}）、个人偏好和预设工具。答复直接发回好友，可能产生费用；请只授权可信好友。
         </div>}
         {step === 'remove' && <div role="alert">删除 @{handle} 后将无法互发消息，同时撤销自动答复授权。</div>}
         {!confirm && <Button className="spark-error" disabled={busy} onClick={() => setStep('remove')}>删除好友</Button>}
