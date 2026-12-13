@@ -1,6 +1,7 @@
-# Spec 011 · 进行中
-用户新增：按成熟产品重新组织好友体验，登录使用原生风格的独立窗口，好友申请等不再挤在主页。先按 Decision 018 落地 L、N 再继续其他功能面。
-EXISTING / dev，基线 7a89c77。用户要求继续五小时检查全工作台流程和 UI 对齐、留白。详见 specs/spec-011-flow-layout/{spec,plan}.md；遵循 AGENTS、constitution、.ai/rules 和实施工作流。逐项阅读所分配阶段记录和相关 Decision，仅处理该阶段，实施与只读独立验收分开，不另派。协调者管理文档、分支与逐轮本地提交；未授权推送。复用原生 Web 插槽，不动本机 DSH、原依赖、真实账号、外部模型。证据保存在 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round011，工具与隔离 Chromium 复用 round008。
+# Spec 011 · 工作台流程与界面
+EXISTING / dev。基线 7a89c77，业务改动至 18ec64f，双语使用说明 7c36944。用户授权本任务逐轮本地提交，未授权 push、合并或部署。仅基于本地缓存：dev 包含 origin/main 89a1ab4，无 origin/dev 引用；远端和 PR 未核实。
+
+登录在独立窗口，好友首页以搜索和聊天为主，添加、申请收发、账号管理按需打开。遵循 Decision 018 和现有原生扩展边界；不动本机 DSH。测试使用临时账号、隔离工作台与受控模型。分轮验收见 specs/spec-011-flow-layout，证据和离线界面对照见 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round011。跨版本原长测有一次抽屉收起时点击超时，i-dark-recovery 和 i-dark-duration2 分别核对切换及停留；不把原脚本记为零失败。回退基准为 BASELINE-011.tar，交付归档在同一证据根目录。
 
 # Spec 010 · 好友模式
 EXISTING / dev，基线 88c9186 已提交，未推送。用户要求新增原生好友模式、逐好友权限、首次聊天带入本机 DSH 会话摘要，删赞踩等厂商专用功能。遵循 specs/spec-010-friend-mode、Decision 007/008/015/017 和实施工作流；只做分配阶段，不另派 Agent。实施和独立验收分开，协调者维护文档和 Git，逐轮本地提交。仅用临时账号、受控模型与合成会话。不得操作本机 DSH、真实账号、原依赖或外部模型。记录在 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round010，工具及隔离 Chromium 复用 round008。
