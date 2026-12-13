@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type Ref } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import {
   Button, IconCloseOutlineRegular, IconMailReadOutlineRegular, IconMailUnreadOutlineRegular,
   IconPlusOutlineRegular, IconSearchOutlineRegular, IconUserOutlineRegular, IconUsersOutlineRegular,
@@ -32,17 +32,26 @@ function Requests({ initial, team, close }: { initial: RequestPage; team: TeamSt
   const [page, setPage] = useState<RequestPage>(initial)
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState<{ text: string; error?: boolean }>()
+  const [notice, setNotice] = useState<{ text: string; error?: boolean; anchor?: string }>()
+  const account = useRef<HTMLInputElement>(null)
   const receipt = useRef<HTMLDivElement>(null)
+  const nearby = useRef<HTMLDivElement>(null)
   const id = useId()
   const handle = input.trim().replace(/^@/, '').toLowerCase()
   const adding = page === 'add'
   const incoming = page === 'incoming'
   const users = !adding && team.snapshot?.[page]
 
-  useEffect(() => { receipt.current?.scrollIntoView({ block: 'nearest' }) }, [notice])
+  useLayoutEffect(() => {
+    if (!notice) return
+    // Keep the next Tab near the handled request, without arming a button for Enter.
+    const target = adding ? account.current : nearby.current ?? receipt.current
+    target?.focus({ preventScroll: true })
+    const reveal = adding ? receipt.current : nearby.current
+    reveal?.scrollIntoView({ block: 'nearest' })
+  }, [notice, adding])
 
-  async function change(action: keyof typeof receipts, peer: string) {
+  async function change(action: keyof typeof receipts, peer: string, anchor?: string) {
     if (busy) return
     setBusy(true)
     setNotice(undefined)
@@ -52,21 +61,26 @@ function Requests({ initial, team, close }: { initial: RequestPage; team: TeamSt
         setInput('')
         setPage('outgoing')
       }
-      setNotice({ text: receipts[action] + ' · @' + peer })
+      setNotice({ text: receipts[action] + ' · @' + peer, anchor })
     } catch (error) {
-      setNotice({ text: describe(error), error: true })
+      setNotice({ text: describe(error), error: true, anchor: peer })
     } finally { setBusy(false) }
   }
 
-  const feedback = notice && <div ref={receipt} role={notice.error ? 'alert' : 'status'}
+  const feedback = notice && <div ref={receipt} tabIndex={0} role={notice.error ? 'alert' : 'status'}
     className={notice.error ? 'spark-error' : 'spark-subtle'}>{notice.text}</div>
-  return <Modal open title={adding ? '添加好友' : '好友申请'} closeLabel="关闭" onClose={() => { if (!busy) close() }}
-    className="spark-modal spark-people-dialog" contentClassName="spark-scroll">
-    {adding ? <form className="spark-stack" onSubmit={event => {
+  const title = adding ? '添加好友' : '好友申请'
+  return <Modal open headless title={title} onClose={() => { if (!busy) close() }}
+    className="spark-modal spark-people-dialog spark-requests">
+    <header className="spark-row">
+      <h2 className="spark-grow">{title}</h2>
+      <Button aria-label="关闭" disabled={busy} onClick={close}><IconCloseOutlineRegular size={16} /></Button>
+    </header>
+    {adding ? <form className="spark-stack spark-scroll" onSubmit={event => {
       event.preventDefault()
       if (handle) void change('request', handle)
     }}>
-      <label>好友账号<Input data-modal-autofocus value={input} placeholder="输入对方的账号或 @账号"
+      <label>好友账号<Input ref={account} data-modal-autofocus value={input} placeholder="输入对方的账号或 @账号"
         disabled={busy} required pattern="\s*@?[a-zA-Z0-9_\-]{3,32}\s*" title="3–32 位字母、数字、_ 或 -"
         autoCapitalize="none" autoCorrect="off" autoComplete="off"
         onChange={event => { setInput(event.target.value); setNotice(undefined) }} /></label>
@@ -74,26 +88,30 @@ function Requests({ initial, team, close }: { initial: RequestPage; team: TeamSt
       <Button type="submit" variant="primary" disabled={busy || !handle} aria-busy={busy}>
         {busy && <StateDot state="ongoing" />}发送申请
       </Button>
-    </form> : <div className="spark-stack">
+    </form> : <>
       <SegmentedControl id={id} options={directions} label="申请方向" value={page} disabled={busy}
         onChange={next => { setNotice(undefined); setPage(next) }} />
       {feedback}
-      <div className="spark-stack" role="tabpanel" id={id + '-' + page + '-panel'}
+      <div key={page} className="spark-stack spark-scroll" role="tabpanel" id={id + '-' + page + '-panel'}
         aria-labelledby={id + '-' + page} aria-busy={busy}>
         {!users ? <StateDot state="ongoing" /> : !users.length
           ? <span className="spark-subtle">{incoming ? '暂无收到的申请' : '暂无已发送的申请'}</span>
-          : users.map(user => <div key={user.handle} className="spark-row spark-request">
-            <Identity user={user} />
-            <div className="spark-row">
-              {incoming && <Button disabled={busy} onClick={() => void change('reject', user.handle)}>拒绝</Button>}
-              <Button variant={incoming ? 'primary' : 'outline'} disabled={busy}
-                onClick={() => void change(incoming ? 'accept' : 'cancel', user.handle)}>
-                {incoming ? '同意' : '撤回'}
-              </Button>
+          : users.map((user, index) => {
+            const next = (users[index + 1] ?? users[index - 1])?.handle
+            return <div key={user.handle} className="spark-row spark-request" role="group" aria-label={'@' + user.handle}
+              ref={user.handle === notice?.anchor ? nearby : undefined} tabIndex={-1}>
+              <Identity user={user} />
+              <div className="spark-row">
+                {incoming && <Button disabled={busy} onClick={() => void change('reject', user.handle, next)}>拒绝</Button>}
+                <Button variant={incoming ? 'primary' : 'outline'} disabled={busy}
+                  onClick={() => void change(incoming ? 'accept' : 'cancel', user.handle, next)}>
+                  {incoming ? '同意' : '撤回'}
+                </Button>
+              </div>
             </div>
-          </div>)}
+          })}
       </div>
-    </div>}
+    </>}
   </Modal>
 }
 

@@ -46,11 +46,17 @@ async function connect(sender: Page, recipient: Page, handle: string) {
   const sent = sender.getByRole('dialog', { name: '好友申请' })
   await expect(sent.getByRole('tab', { name: '已发送' })).toHaveAttribute('aria-selected', 'true')
   await expect(sent.getByRole('tabpanel')).toContainText('@' + handle)
+  await expect(sent.getByRole('status')).toBeFocused()
+  await sender.keyboard.press('Enter')
+  await expect(sent.getByRole('button', { name: '撤回' })).toBeVisible()
   await sent.getByRole('button', { name: '关闭' }).click()
   await button(recipient, '好友申请').click()
   const received = recipient.getByRole('dialog', { name: '好友申请' })
   await received.getByRole('button', { name: '同意' }).click()
   await expect(received.getByRole('status')).toContainText('已添加好友')
+  await expect(received.getByRole('status')).toBeFocused()
+  await received.getByRole('tab', { name: '已发送' }).click()
+  await expect(received.getByRole('status')).toHaveCount(0)
   await received.getByRole('button', { name: '关闭' }).click()
 }
 

@@ -61,3 +61,8 @@
 - Spec Coverage：待配置时收起侧栏可从输入区直达设置；展开与配置完成后不重复展示，草稿保留。
 - Validation：S2 独立审阅变更、构建、h1-impl-ready 1/1、h1-sizes 与 h11-first。每个视口仅一个可点入口，取消回焦，模型零调用。
 - Issues / Regression Risks / Required Rework：修正试验定位、模型就绪条件后无阻断。
+
+## N3 · PASS
+- Spec Coverage：申请独立滚动，处理后保留附近位置和非操作焦点，失败后可继续编辑；收发切换、关闭、撤回与未读符合预期。
+- Validation：S2 独立审查 diff、构建、双端用例 1/1、n3-observe 和 n3-flow；320×260 仍有 104px 列表区域。操作前后另一好友未读均为 1。
+- Issues / Regression Risks / Required Rework：无阻断，无需返工。
