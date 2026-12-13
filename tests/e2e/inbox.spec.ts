@@ -142,6 +142,49 @@ test('manual snapshot retry catches up without leaving the chat or sending its d
   expect(errors).toEqual([])
 })
 
+test('a stalled first event still loads friends and late recovery cancels the reconnect', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  let streams = 0
+  let reads = 0
+  const snapshot = Promise.withResolvers<void>()
+  const handshake = Promise.withResolvers<void>()
+  await alice.route('**/spark/events', async route => {
+    const attempt = ++streams
+    await handshake.promise
+    if (attempt === 1) return route.abort()
+    await route.continue()
+  })
+  await alice.route('**/spark/state', async route => {
+    reads++
+    await snapshot.promise
+    await route.continue()
+  })
+  const retry = button(alice, '立即重试')
+  try {
+    await alice.reload()
+    await button(alice, '好友').click()
+    await expect.poll(() => reads).toBe(1)
+    await alice.clock.install()
+    await alice.clock.pauseAt(new Date(Date.now() + 1000))
+    snapshot.resolve()
+    await expect(button(alice, '登录')).toBeVisible()
+    await expect(alice.getByRole('alert')).toContainText('实时更新中断')
+    await retry.click()
+    await expect.poll(() => streams).toBe(2)
+    await alice.clock.fastForward(600)
+    await expect(retry).toBeVisible()
+    expect(reads).toBe(2)
+  } finally {
+    snapshot.resolve()
+    handshake.resolve()
+  }
+  await expect(alice.getByRole('alert')).toHaveCount(0)
+  await alice.clock.fastForward(35000)
+  expect({ streams, reads }).toEqual({ streams: 2, reads: 3 })
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
 test('a closed stream still shows a valid snapshot and stops retrying on an auth failure', async ({ pair }) => {
   const { alice, calls, errors } = pair
   let streams = 0

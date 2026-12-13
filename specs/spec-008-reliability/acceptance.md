@@ -118,3 +118,8 @@
 - Spec Coverage：先认证、查询再校验当前页，客户端限 8 页私有副本。不可信的条件回取全量，旧版兼容。双语 API 说明符合真实语义。
 - Validation：S3。独立审查 diff、23/23、类型、lint、构建。72 页未变正文 12,781,656 → 0 字节，新增、异地答复、解除关系和新旧混用通过。
 - Issues / Required Rework：无。Regression Risks：仍有查询、序列化、认证成本，超出缓存上限的页仍传正文。
+
+## 17 · PASS — 首次通知连接（独立验收 review_initial_stream）
+- Spec Coverage：通知首帧挂起时可用，手动恢复只替换旧流；迟到通知不打断读取失败的退避，认证失效和关闭终止重试，未改变写入。
+- Validation：S2。独立审阅改动、宿主首帧及 17-* 记录。挂起从 11 秒无快照变为可登录可重试；恢复后两次连接、三次读取、并发峰值 1、零推理。Web 构建、Playwright 3/3、关闭清理通过。
+- Issues / Required Rework：无。Regression Risks：首帧慢于 350ms 可能短暂出现重连提示；仅受控回环。

@@ -76,13 +76,16 @@ export function createTeam() {
   function connect() {
     let events: EventSource
     const stop = new AbortController()
+    let online = false
+    let firstMessage: number | undefined
     let reading = false
     let dirty = false
-    let timer: number | undefined
+    let pending: { id: number; action: () => void } | undefined
     let delay = 1000
 
     function disconnect() {
-      window.clearTimeout(timer)
+      window.clearTimeout(firstMessage)
+      window.clearTimeout(pending?.id)
       events.close()
       stop.abort()
       document.removeEventListener('visibilitychange', wake)
@@ -93,17 +96,21 @@ export function createTeam() {
       publish({ issue: reopen, retry: undefined })
     }
 
+    function cancelRetry() {
+      window.clearTimeout(pending?.id)
+      pending = undefined
+      publish({ retry: undefined })
+    }
+
     // A manual retry replaces the scheduled attempt; a stale button can't run it twice.
     function schedule(action: () => void) {
       function retry() {
-        if (stop.signal.aborted || timer !== scheduled) return
-        window.clearTimeout(scheduled)
-        timer = undefined
-        publish({ retry: undefined })
+        if (stop.signal.aborted || pending?.id !== id) return
+        cancelRetry()
         action()
       }
-      const scheduled = window.setTimeout(retry, delay)
-      timer = scheduled
+      const id = window.setTimeout(retry, delay)
+      pending = { id, action }
       delay = Math.min(30000, delay * 2)
       return retry
     }
@@ -112,7 +119,8 @@ export function createTeam() {
     // state reads publish out of order across a login or a friendship change.
     async function refresh() {
       // During backoff the scheduled read already covers further invalidations.
-      if (stop.signal.aborted || timer !== undefined) return
+      if (stop.signal.aborted || pending) return
+      window.clearTimeout(firstMessage)
       dirty = true
       if (reading) return
       reading = true
@@ -122,13 +130,12 @@ export function createTeam() {
         try {
           const state = await api('state', {}, AbortSignal.any([stop.signal, timeout]))
           if (stop.signal.aborted) return
-          if (events.readyState === EventSource.CLOSED) {
+          if (!online) {
             update(state, disconnected, schedule(listen))
             break
           }
-          const online = events.readyState === EventSource.OPEN
-          if (online) delay = 1000
-          update(state, online ? undefined : disconnected)
+          delay = 1000
+          update(state)
         } catch (error) {
           if (stop.signal.aborted) return
           if (error instanceof LoginRequired) return expired()
@@ -140,15 +147,27 @@ export function createTeam() {
       reading = false
     }
     function listen() {
+      events?.close()
+      online = false
       const stream = new EventSource('/spark/events')
       events = stream
-      stream.onmessage = refresh
+      // The studio sends a refresh immediately. If the handshake stalls,
+      // load a snapshot anyway and give this stream until the next retry.
+      firstMessage = window.setTimeout(refresh, 350)
+      stream.onmessage = () => {
+        if (stop.signal.aborted || stream !== events) return
+        online = true
+        // A late first message supersedes a reconnect, not a failed read's backoff.
+        if (pending?.action === listen) cancelRetry()
+        void refresh()
+      }
       stream.onerror = () => {
-        if (stop.signal.aborted || stream !== events || timer !== undefined) return
+        if (stop.signal.aborted || stream !== events) return
+        online = false
+        if (pending) return
         publish({ issue: disconnected })
-        // CONNECTING streams recover natively. CLOSED can also mean HTTP 503;
-        // check the snapshot for authorization before opening a replacement.
-        if (stream.readyState === EventSource.CLOSED) void refresh()
+        // Check authorization before replacing a closed or reconnecting stream.
+        void refresh()
       }
     }
     const wake = () => { if (!document.hidden) void refresh() }
