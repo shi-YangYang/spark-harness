@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { createRelay } from '../src/relay/index.ts'
 import { personalRevisionInput, type StudioState, type UsageReport } from '../src/shared/studio.ts'
+import { TeamClient } from '../src/shared/team.ts'
 import { startStudio } from '../src/studio/index.ts'
 
 test('studio reserves its home before setup and releases it on failure, abort and shutdown', { timeout: 90_000 }, async t => {
@@ -93,15 +94,16 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal((await post('friend', { action: 'request', handle: 'amy' })).status, 401)
     assert.equal((await post('friend', { action: 'remove', handle: 'amy' })).status, 400)
     assert.equal((await post('friend', { action: 'remove', handle: 'amy', friendshipId: randomUUID() })).status, 401)
-    const access = { peer: 'amy', friendshipId: randomUUID(), allowed: false }
-    assert.equal((await post('agentAccess', access, { cookie: '' })).status, 401)
-    assert.equal((await post('agentAccess', access, { origin: 'https://external.invalid' })).status, 403)
-    assert.equal((await post('agentAccess', access)).status, 401)
+    const access = { peer: 'amy', friendshipId: randomUUID(), allowed: true, revision: 0 }
+    assert.equal((await post('taskAccess', access, { cookie: '' })).status, 401)
+    assert.equal((await post('taskAccess', access, { origin: 'https://external.invalid' })).status, 403)
+    assert.equal((await post('taskAccess', access)).status, 401)
     for (const invalid of [{ ...access, friendshipId: undefined }, { ...access, allowed: 'true' },
-      { ...access, recipient: 'bob' }, { ...access, revision: -1 }]) {
-      assert.equal((await post('agentAccess', invalid)).status, 400)
+      { ...access, recipient: 'bob' }, { ...access, revision: -1 }, { ...access, revision: undefined }]) {
+      assert.equal((await post('taskAccess', invalid)).status, 400)
     }
     const question = { peer: 'amy', friendshipId: randomUUID(), id: 1 }
+    assert.equal((await post('answer', question)).status, 400)
     assert.equal((await post('answer', { ...question, resendId: randomUUID() })).status, 401)
     assert.equal((await post('answer', { ...question, resendId: 'invalid' })).status, 400)
     assert.equal((await post('answer', { ...question, text: 'not a cached reply' })).status, 400)
@@ -177,9 +179,37 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     const state = await status.json() as StudioState
     assert.equal(state.model, 'local-test')
     assert.equal(state.team.user?.handle, 'sam')
-    assert.equal((await post('agentAccess', access)).status, 409)
+    assert.equal((await post('taskAccess', access)).status, 409)
     assert.equal((await post('pendingQuestion', question)).status, 409)
     assert.doesNotMatch(JSON.stringify(state), /private-test-key|private-local-prompt|private-env-prompt|token|password|workspace/i)
+    const guest = new TeamClient(state.team.relay)
+    const amy = new TeamClient(state.team.relay, (await guest.register({
+      handle: 'amy', password: randomUUID(), displayName: 'Amy',
+    })).token)
+    await amy.friend('request', 'sam')
+    assert.equal((await post('friend', { action: 'accept', handle: 'amy' })).status, 200)
+    const team = async () => (await (await post('state', {})).json() as StudioState).team
+    const friendshipId = (await team()).snapshot!.friends[0].friendshipId
+    const target = { peer: 'amy', friendshipId }
+    assert.equal((await post('agentAccess', { ...target, allowed: true })).status, 426)
+    assert.equal((await post('auto', { ...target, enabled: true })).status, 426)
+    assert.deepEqual((await team()).localTaskAccess, [])
+    assert.equal((await post('taskAccess', { ...access, friendshipId })).status, 200)
+    assert.deepEqual((await team()).localTaskAccess, [friendshipId])
+    const task = { ...target, kind: 'ask', text: '任务正文', clientId: randomUUID() }
+    assert.equal((await post('send', task)).status, 426)
+    assert.equal((await post('send', { ...task, askRevision: 1 })).status, 400)
+    assert.equal((await post('send', { ...task, taskRevision: 1, kind: 'text' })).status, 400)
+    assert.equal((await post('send', { ...task, taskRevision: 1 })).status, 403)
+    await amy.taskAccess('sam', friendshipId, true, 0)
+    await t.waitFor(async () => assert.equal((await team()).snapshot?.friends[0].agentAccess?.canAskRevision, 1))
+    assert.equal((await post('send', { ...task, taskRevision: 2 })).status, 409)
+    assert.equal((await post('send', { ...task, taskRevision: 1, workspace: '/tmp' })).status, 400)
+    assert.equal((await post('send', { ...task, taskRevision: 1 })).status, 200)
+    const pending = await amy.pending()
+    assert.deepEqual(pending.map(row => [row.text, row.taskRevision]), [[task.text, 1]])
+    assert.equal((await post('taskAccess', { ...target, allowed: false, revision: 1 })).status, 200)
+    assert.deepEqual((await team()).localTaskAccess, [])
     assert.equal((await post('logout', {})).status, 200)
     assert.equal((await (await post('state', {})).json() as StudioState).team.status, 'signed-out')
     assert.deepEqual(await (await post('resetUnregulated', {})).json(), environment)

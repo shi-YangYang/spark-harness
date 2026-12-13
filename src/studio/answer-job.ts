@@ -9,12 +9,12 @@ export type UnfinishedAnswer = Failure | { stopped: true; delivery?: never }
 type Options = {
   previous?: Delivery
   respond: (signal: AbortSignal) => Promise<string>
-  send: (text: string) => Promise<void>
+  send: (text: string, signal: AbortSignal) => Promise<void>
   finish: (failure?: Failure) => void
 }
 
 /** A run ID applies only until delivery starts. Resends never enter generation. */
-export function startAnswer(request: PendingMessage, automatic: boolean, options: Options) {
+export function startAnswer(request: PendingMessage, options: Options) {
   const controller = new AbortController()
   const { signal } = controller
   let delivery = options.previous
@@ -28,16 +28,16 @@ export function startAnswer(request: PendingMessage, automatic: boolean, options
         // A provider may finish after cancellation. Never hand a late answer to the relay.
         if (signal.aborted) return
         if (!messageText.safeParse(text).success || !text.isWellFormed()) {
-          throw new TeamError(422, 'invalid_answer', '答复内容无效或超过 16,384 个字符，未发送。请调整模型设置后重试。')
+          throw new TeamError(422, 'invalid_answer', '任务结果无效或超过 16,384 个字符，未发送。')
         }
         delivery = { resendId: randomUUID(), text }
         stage = { phase: 'sending' }
       }
-      await options.send(delivery.text)
+      await options.send(delivery.text, signal)
     } catch (error) {
       // A relay error might echo the submitted text. Do not expose it in team state.
-      if (delivery) return { message: '答复已生成，发送未确认。重新发送不会再次调用模型。', delivery }
-      return { message: error instanceof TeamError ? error.message : '助手答复失败，请检查模型设置后重试' }
+      if (delivery) return { message: '任务结果发送未确认。重新发送不会再次执行任务。', delivery }
+      return { message: error instanceof TeamError ? error.message : '任务执行失败，不会自动重试。' }
     }
   }
 
@@ -48,10 +48,10 @@ export function startAnswer(request: PendingMessage, automatic: boolean, options
   }
 
   return {
-    request, automatic,
+    request,
     get stage() { return stage },
     stopGeneration,
-    // Only a confirmed change of session, relationship or question invalidates a send's outcome.
+    // Loss of consent invalidates even an in-flight delivery.
     invalidate() {
       if (stage.phase === 'sending') controller.abort()
       else stopGeneration()

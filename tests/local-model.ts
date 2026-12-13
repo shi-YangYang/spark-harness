@@ -59,7 +59,9 @@ try {
   await b.rpc('friend', { action: 'accept', handle: 'alice' })
   await until(async () => (await a.rpc('state', {})).team.snapshot?.friends.length && (await b.rpc('state', {})).team.snapshot?.friends.length)
   const friendshipId = (await a.rpc('state', {})).team.snapshot!.friends[0].friendshipId
-  await b.rpc('auto', { peer: 'alice', friendshipId, enabled: true })
+  await b.rpc('taskAccess', { peer: 'alice', friendshipId, allowed: true, revision: 0 })
+  await until(async () => (await a.rpc('state', {})).team.snapshot?.friends[0].agentAccess?.canAsk)
+  const taskRevision = (await a.rpc('state', {})).team.snapshot!.friends[0].agentAccess!.canAskRevision!
   const direct = process.argv.includes('--direct')
   let question = '请回答地理问题：法国的首都是哪座城市？请只写城市名。'
   if (!direct) {
@@ -73,10 +75,12 @@ try {
     }
   }
   assert.ok(question.trim())
-  const ask = await a.rpc('send', { peer: 'bob', friendshipId, kind: 'ask', text: question, clientId: randomUUID() })
+  const ask = await a.rpc('send', {
+    peer: 'bob', friendshipId, kind: 'ask', taskRevision, text: question, clientId: randomUUID(),
+  })
   await until(async () => (await a.rpc('state', {})).team.snapshot?.friends[0].last?.replyTo === ask.id || (await b.rpc('state', {})).team.failures[ask.id])
   assert.equal((await b.rpc('state', {})).team.failures[ask.id], undefined)
-  const { messages } = await a.rpc('history', { peer: 'bob', friendshipId })
+  const { messages } = await a.rpc('history', { peer: 'bob', friendshipId, channel: 'agent' })
   assert.equal(messages.length, 2)
   const reply = messages[1]
   assert.equal(reply.kind, 'reply')

@@ -3,9 +3,9 @@ import { EventEmitter, once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { createRelay } from '../src/relay/index.ts'
-import { TeamClient, TeamError, type Message, type SendMessage } from '../src/shared/team.ts'
-import type { Exchange } from '../src/studio/agent-history.ts'
+import { TeamClient, TeamError, accessUnsupported, type Message, type SendMessage } from '../src/shared/team.ts'
 import { friendConversations } from '../src/studio/friend-conversations.ts'
 import type { Responder } from '../src/studio/responder.ts'
 import { Social } from '../src/studio/social.ts'
@@ -46,15 +46,25 @@ async function pair(t: TestContext, respond: Responder) {
   const toAlice = { peer: 'alice', friendshipId }
   let index = 0
   const send = (text: string, kind: 'ask' | 'text' = 'ask') =>
-    owner.send({ ...toBob, text, kind, clientId: 'id-' + ++index })
+    owner.send({ ...toBob, text, kind, clientId: 'id-' + ++index,
+      ...(kind === 'ask' && { taskRevision: owner.state().snapshot!.friends[0].agentAccess!.canAskRevision }) })
+  async function setAccess(recipient: Social, sender: Social, ref: typeof toAlice, allowed: boolean) {
+    const current = () => recipient.state().snapshot!.friends.find(f => f.friendshipId === friendshipId)!.agentAccess!
+    await recipient.taskAccess({ ...ref, allowed, revision: current().revision })
+    await until(() => sender.state().snapshot?.friends.find(f => f.friendshipId === friendshipId)
+      ?.agentAccess?.canAskRevision === current().revision)
+  }
+  const access = (allowed = true) => setAccess(peer, owner, toAlice, allowed)
+  const ownerAccess = (allowed = true) => setAccess(owner, peer, toBob, allowed)
   const replied = async (replyTo: number) =>
     until(() => owner.state().snapshot?.friends[0].last?.replyTo === replyTo)
-  return { owner, get peer() { return peer }, toAlice, toBob, until, send, replied,
+  return { owner, get peer() { return peer }, toAlice, toBob, until, send, replied, access, ownerAccess,
     restart() { peer = open() }, bobDb }
 }
 
 test('friend context: only a live owner can import, and cancellation or logout ends a pending choice', async t => {
   const p = await pair(t, async () => '不应触发')
+  await p.ownerAccess()
   const tools = friendConversations(p.bobDb, p.peer, id => id === 'peer')
   const controller = new AbortController()
   const scope = { sessionId: 'native', signal: controller.signal }
@@ -77,6 +87,7 @@ test('friend context: only a live owner can import, and cancellation or logout e
 
 test('friend tools: a send approval never crosses login, cancellation or an access revocation', async t => {
   const p = await pair(t, async () => '不应触发')
+  await p.ownerAccess()
   const tools = friendConversations(p.bobDb, p.peer, id => id === 'peer')
   const controller = new AbortController()
   const scope = { sessionId: 'native', signal: controller.signal }
@@ -89,10 +100,10 @@ test('friend tools: a send approval never crosses login, cancellation or an acce
     return true
   }), { code: 'session_changed' })
   await ready()
-  const denied = await tools.ask(scope, 'b', 'alice', '预览已失效', async () => {
-    await p.owner.agentAccess({ ...p.toBob, allowed: false })
-    await p.owner.agentAccess({ ...p.toBob, allowed: true })
-    await p.until(() => p.peer.state().snapshot?.friends[0].agentAccess?.canAskRevision === 2)
+  const denied = await tools.ask(scope, 'b', 'alice', '预览已失效', async preview => {
+    await p.ownerAccess(false)
+    assert.equal(preview.aborted, true)
+    await p.ownerAccess()
     return true
   })
   assert.equal(denied.status, 'denied')
@@ -105,6 +116,7 @@ test('friend tools: a send approval never crosses login, cancellation or an acce
 
 test('friend tools: recover an uncertain send after restart without relaying it twice or leaking across sessions', async t => {
   const p = await pair(t, async () => '不应触发')
+  await p.ownerAccess()
   const open = () => friendConversations(p.bobDb, p.peer, () => false)
   const scope = { sessionId: 'native', signal: new AbortController().signal }
   const dispatch = TeamClient.prototype.send
@@ -121,7 +133,6 @@ test('friend tools: recover an uncertain send after restart without relaying it 
   assert.equal(result.status, 'unconfirmed')
   const { id } = (await p.owner.history(p.toBob)).messages[0]
   await p.peer.close()
-  await p.owner.answer({ ...p.toBob, id })
   await p.until(() => p.owner.state().snapshot?.friends[0].last?.replyTo === id)
   p.restart()
   await p.until(() => p.peer.status === 'online' && !!p.peer.state().snapshot)
@@ -142,12 +153,13 @@ test('friend tools: recover an uncertain send after restart without relaying it 
 
 test('friend tools: signing out during delivery preserves the receipt lookup for the original owner', async t => {
   const p = await pair(t, async () => '不应触发')
+  await p.ownerAccess()
   const tools = friendConversations(p.bobDb, p.peer, () => false)
   const scope = { sessionId: 'native', signal: new AbortController().signal }
   const dispatch = TeamClient.prototype.send
   t.mock.method(TeamClient.prototype, 'send', async function (this: TeamClient, message: SendMessage) {
     const sent = await dispatch.call(this, message)
-    await p.peer.logout()
+    if (message.kind === 'ask') await p.peer.logout()
     return sent
   })
   await p.until(() => p.peer.status === 'online')
@@ -156,12 +168,14 @@ test('friend tools: signing out during delivery preserves the receipt lookup for
   await p.peer.login({ handle: bob.handle, password })
   await p.until(() => p.peer.status === 'online')
   const { id } = (await p.owner.history(p.toBob)).messages[0]
-  assert.deepEqual(await tools.reply(scope), { id, status: 'pending' })
+  await p.until(() => p.owner.state().snapshot?.friends[0].last?.replyTo === id)
+  assert.deepEqual(await tools.reply(scope), { id, status: 'answered', text: '本机助手' })
 })
 
 for (const change of ['logout', 'remove friend']) {
   test('friend tools: confirmed delivery stays sent after ' + change + ' before lookup', async t => {
     const p = await pair(t, async () => '不应触发')
+    await p.ownerAccess()
     const tools = friendConversations(p.bobDb, p.peer, () => false)
     const scope = { sessionId: 'native', signal: new AbortController().signal }
     const lookup = t.mock.method(p.peer, 'agentReply')
@@ -183,94 +197,65 @@ for (const change of ['logout', 'remove friend']) {
       assert.equal(lookup.mock.callCount(), 0)
       await p.peer.login({ handle: bob.handle, password })
       await p.until(() => p.peer.status === 'online')
-      assert.deepEqual(await tools.reply(scope), { id, status: 'pending' })
+      await p.until(() => p.owner.state().snapshot?.friends[0].last?.replyTo === id)
+      assert.deepEqual(await tools.reply(scope), { id, status: 'answered', text: '本机助手' })
     }
   })
 }
 
-test('studio social: explicit consent, manual answers, offline catch-up and fresh friendship identity', async t => {
-  const calls: number[] = []
-  const p = await pair(t, async message => { calls.push(message.id); return '答复：' + message.text })
-  const { owner, toAlice, toBob, until, send, replied } = p
+test('studio social: only a current versioned task triggers inference, never chat or a stale draft', async t => {
+  const calls: [number, number][] = []
+  const p = await pair(t, async request => {
+    calls.push([request.id, request.taskRevision])
+    return '任务结果'
+  })
+  const { owner, peer, toAlice, toBob, send, until } = p
   const token = p.bobDb.prepare('SELECT token FROM local_team').get()!.token
-  assert.ok(token && !JSON.stringify(p.peer.state()).includes(String(token)))
+  assert.ok(token && !JSON.stringify(peer.state()).includes(String(token)))
+  assert.equal(JSON.stringify(peer.state()).includes(process.cwd()), false)
   await assert.rejects(owner.login({ handle: 'bob', password }), { code: 'signed_in' })
-  await assert.rejects(p.peer.history({ ...toAlice, friendshipId: 'stale' }), { code: 'friendship_changed' })
-  const before = await send('授权之前')
-  await until(() => p.peer.state().pending.includes(before.id))
-  assert.deepEqual(p.peer.state().auto, [])
-  await p.peer.auto({ ...toAlice, enabled: true })
-  await send('只发私信', 'text')
-  const after = await send('授权之后')
-  await replied(after.id)
-  assert.deepEqual(calls, [after.id])
-  assert.equal((await owner.history(toBob)).messages.at(-1)?.text, '答复：授权之后')
-  await p.peer.read({ ...toAlice, through: after.id })
-  assert.equal(p.peer.state().snapshot?.friends[0].unread, 0)
-  await p.peer.answer({ ...toAlice, id: before.id })
-  await replied(before.id)
-  assert.deepEqual(calls, [after.id, before.id])
-  await assert.rejects(p.peer.answer({ ...toAlice, id: before.id }), { code: 'unknown_request' })
-
-  await p.peer.close()
-  // Upgrade a pre-permission database: an unchanged relationship retains its consent cursor.
-  p.bobDb.exec('ALTER TABLE local_grants DROP COLUMN revision')
-  const offline = await send('掉线期间')
-  p.restart()
-  await replied(offline.id)
-  assert.deepEqual(p.peer.state().auto, [toAlice.friendshipId])
-  assert.deepEqual(calls, [after.id, before.id, offline.id])
-
-  const remove = { action: 'remove', handle: bob.handle, friendshipId: toBob.friendshipId } as const
-  await owner.friend(remove)
-  await until(() => p.peer.state().snapshot?.friends.length === 0)
-  await owner.friend({ action: 'request', handle: bob.handle })
-  await until(() => p.peer.state().snapshot?.incoming.length === 1)
-  await p.peer.friend({ action: 'accept', handle: alice.handle })
-  await until(() => owner.state().snapshot?.friends.length === 1)
-  assert.deepEqual(p.peer.state().auto, [])
-  await assert.rejects(send('旧会话'), { code: 'friendship_changed' })
-  assert.throws(() => p.peer.pendingQuestion({ ...toAlice, id: before.id }), { code: 'friendship_changed' })
-  assert.notEqual(p.peer.state().snapshot?.friends[0].friendshipId, toAlice.friendshipId)
-  const current = owner.state().snapshot!.friends[0].friendshipId
-  await owner.auto({ peer: bob.handle, friendshipId: current, enabled: true })
-  await assert.rejects(owner.friend(remove), { code: 'friendship_changed' })
-  assert.deepEqual(owner.state().auto, [current])
+  await assert.rejects(peer.history({ ...toAlice, friendshipId: 'stale' }), { code: 'friendship_changed' })
+  const tools = friendConversations(p.bobDb, peer, () => false)
+  const scope = { sessionId: 'native', signal: new AbortController().signal }
+  assert.equal(tools.contextSignal(scope), undefined)
+  assert.equal((await tools.ask(scope, 'a', 'alice', '不允许', async () => assert.fail())).status, 'denied')
+  const draft = { ...toBob, kind: 'ask', clientId: 'preview', text: '预览正文' } as const
+  await assert.rejects(owner.send(draft), { code: 'task_upgrade_required' })
+  await assert.rejects(owner.send({ ...draft, taskRevision: 1 }), { code: 'agent_access_denied' })
+  const before = await send('授权前的聊天', 'text')
+  await p.access()
+  assert.deepEqual(peer.state().localTaskAccess, [toAlice.friendshipId])
+  assert.deepEqual(owner.state().localTaskAccess, [])
+  assert.equal(peer.state().snapshot!.friends[0].agentAccess?.through, before.id)
+  const chat = await send('请读便签', 'text')
+  await until(() => peer.state().snapshot?.friends[0].last?.id === chat.id)
+  assert.deepEqual(calls, [])
+  await assert.rejects(owner.send({ ...draft, kind: 'text', taskRevision: 1 }), { code: 'invalid_revision' })
+  const task = await send('请读便签')
+  await p.replied(task.id)
+  assert.deepEqual(calls, [[task.id, 1]])
+  assert.deepEqual((await owner.history({ ...toBob, channel: 'chat' })).messages, [before, chat])
+  assert.deepEqual((await owner.history({ ...toBob, channel: 'agent' })).messages.map(m => m.kind), ['ask', 'reply'])
+  await peer.read({ ...toAlice, through: chat.id, channel: 'chat' })
+  assert.equal(peer.state().snapshot!.friends[0].channels?.agent.unread, 1)
+  await p.access(false)
+  await p.access()
+  await assert.rejects(owner.send({ ...draft, taskRevision: 1 }), { code: 'agent_access_changed' })
+  await assert.rejects(peer.taskAccess({ ...toAlice, allowed: false, revision: 1 }), { code: 'agent_access_changed' })
+  const next = await send('重新授权')
+  await p.replied(next.id)
+  assert.deepEqual(calls, [[task.id, 1], [next.id, 3]])
 })
 
-test('studio social: only earlier completed turns from this direction and grant enter the next question', async t => {
-  const contexts: Exchange[][] = []
-  const p = await pair(t, async (request, _signal, prior) => {
-    contexts.push(await prior())
-    return '答复：' + request.text
-  })
-  const answer = async (message: Message) => {
-    await p.peer.answer({ ...p.toAlice, id: message.id })
-    await p.replied(message.id)
-    await p.until(() => !p.peer.state().answering.length)
-  }
-  const first = await p.send('上次约在几点？')
-  await answer(first)
-  await p.send('私信内容', 'text')
-  await p.send('未答提问')
-  const reverse = await p.peer.send({ ...p.toAlice, kind: 'ask', clientId: 'back', text: '反向提问' })
-  await p.owner.answer({ ...p.toBob, id: reverse.id })
-  await p.until(() => p.peer.state().snapshot?.friends[0].last?.replyTo === reverse.id)
-  const current = await p.send('接着上次讨论')
-  await answer(await p.send('较晚发出却先答的问题'))
-  await answer(current)
-  const prior = [{ question: first.text, answer: '答复：' + first.text }]
-  assert.deepEqual(contexts, [[], prior, prior])
-  const input = { ...p.toBob, clientId: current.clientId }
-  assert.deepEqual(await p.owner.agentReply(input), { id: current.id, status: 'answered', text: '答复：' + current.text })
-  await p.peer.agentAccess({ ...p.toAlice, allowed: false })
-  await p.peer.agentAccess({ ...p.toAlice, allowed: true })
-  await p.until(() => p.owner.state().snapshot?.friends[0].agentAccess?.canAsk === true)
-  await answer(await p.send('重新开始'))
-  assert.deepEqual(contexts[3], [])
+test('studio social: results stay queryable after a revoke but never cross an account change', async t => {
+  const p = await pair(t, async () => '交付结果')
+  await p.access()
+  const task = await p.send('查询任务')
+  await p.replied(task.id)
+  const input = { ...p.toBob, clientId: task.clientId }
+  await p.access(false)
+  assert.deepEqual(await p.owner.agentReply(input), { id: task.id, status: 'answered', text: '交付结果' })
   await assert.rejects(p.owner.agentReply({ ...input, friendshipId: 'stale' }), { code: 'friendship_changed' })
-
-  // A reply that has been fetched but not yet handed to the tool cannot survive account replacement.
   const fetched = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   const get = TeamClient.prototype.agentReply
@@ -288,182 +273,242 @@ test('studio social: only earlier completed turns from this direction and grant 
   await assert.rejects(p.owner.agentReply(input), { code: 'signed_out' })
 })
 
-test('studio social: close during manual generation, discard queued questions and reopen without automatic consent', async t => {
-  const started = Promise.withResolvers<AbortSignal>()
-  const late = Promise.withResolvers<string>()
+test('studio social: a matching legacy grant plus relay-only consent cannot authorize local execution', async t => {
   const calls: number[] = []
-  const p = await pair(t, async (request, signal) => {
-    calls.push(request.id)
-    started.resolve(signal)
-    return late.promise
-  })
-  const first = await p.send('手动答复中')
-  const second = await p.send('待答')
-  const question = { ...p.toAlice, id: first.id }
-  await p.peer.answer(question)
-  const signal = await started.promise
-  try {
-    await p.peer.agentAccess({ ...p.toAlice, allowed: false, revision: 0 })
-    assert.ok(signal.aborted)
+  const p = await pair(t, async request => { calls.push(request.id); return '任务结果' })
+  const { bobDb, toAlice, until } = p
+  const { relay } = p.peer
+  const token = String(bobDb.prepare('SELECT token FROM local_team').get()!.token)
+  await p.peer.close()
+  bobDb.exec('CREATE TABLE local_grants (relay TEXT, owner TEXT, friendshipId TEXT, through INTEGER, revision INTEGER)')
+  bobDb.prepare('INSERT INTO local_grants VALUES (?, ?, ?, 0, 1)').run(relay, 'bob', toAlice.friendshipId)
+  await new TeamClient(relay, token).taskAccess('alice', toAlice.friendshipId, true, 0)
+  await until(() => !!p.owner.state().snapshot?.friends[0].agentAccess?.canAsk)
+  const early = await p.send('仅有中转授权')
+  p.restart()
+  await until(() => p.peer.state().snapshot?.friends[0].last?.id === early.id)
+  assert.deepEqual(p.peer.state().localTaskAccess, [])
+  assert.deepEqual(p.peer.state().pending, [])
+  await assert.rejects(p.access(), { code: 'task_access_reset_required' })
+  assert.throws(() => p.peer.pendingQuestion({ ...toAlice, id: early.id }), { code: 'unknown_request' })
+  await p.access(false)
+  await p.access()
+  const next = await p.send('重新同意')
+  await p.replied(next.id)
+  assert.deepEqual(calls, [next.id])
+  await p.peer.logout()
+  assert.equal(bobDb.prepare('SELECT revision FROM local_grants').get()!.revision, 1)
+  assert.deepEqual(bobDb.prepare('SELECT * FROM local_task_grants').all(), [])
+})
+
+for (const change of ['different login', 'different workspace']) {
+  test('studio social: a ' + change + ' cannot resume an old grant', async t => {
+    const calls: number[] = []
+    const p = await pair(t, async request => { calls.push(request.id); return '任务结果' })
+    const { peer, friendshipId } = p.toAlice
+    const { relay } = p.peer
+    await p.access()
+    await p.peer.close()
+    if (change === 'different login') {
+      const other = new TeamClient(relay, (await new TeamClient(relay).login({ handle: bob.handle, password })).token)
+      await other.taskAccess(peer, friendshipId, false, 1)
+      await other.taskAccess(peer, friendshipId, true, 2)
+      await p.until(() => p.owner.state().snapshot?.friends[0].agentAccess?.canAskRevision === 3)
+    } else {
+      p.bobDb.prepare('UPDATE local_task_grants SET workspace = ?').run('/other/fixture')
+    }
+    const early = await p.send('不应接管')
+    p.restart()
+    await p.until(() => p.peer.state().snapshot?.friends[0].last?.id === early.id)
+    assert.deepEqual(p.peer.state().localTaskAccess, [])
     assert.deepEqual(p.peer.state().pending, [])
-    await p.until(() => p.owner.state().snapshot?.friends[0].agentAccess?.canAsk === false)
-    await assert.rejects(p.send('被拒'), { code: 'agent_access_denied' })
-    await assert.rejects(p.peer.auto({ ...p.toAlice, enabled: true }), { code: 'agent_access_denied' })
-    await assert.rejects(p.peer.agentAccess({ ...p.toAlice, allowed: true, revision: 0 }), { code: 'agent_access_changed' })
-    const dm = await p.send('私信', 'text')
-    assert.equal(dm.kind, 'text')
-    assert.deepEqual((await p.owner.history(p.toBob)).messages, [first, second, dm])
-    await p.peer.agentAccess({ ...p.toAlice, allowed: true, revision: 1 })
-    await p.until(() => p.owner.state().snapshot?.friends[0].agentAccess?.canAsk === true)
-    await assert.rejects(p.peer.answer(question), { code: 'unknown_request' })
-    await assert.rejects(p.peer.auto({ ...p.toAlice, enabled: true, revision: 0 }), { code: 'agent_access_changed' })
-  } finally { late.resolve('迟到的结果') }
-  await p.until(() => !p.peer.state().answering.length)
-  const next = await p.send('重新提问')
-  await p.until(() => p.peer.state().pending.includes(next.id))
-  assert.deepEqual(p.peer.state().pending, [next.id])
-  assert.deepEqual(p.peer.state().auto, [])
-  assert.deepEqual(p.peer.state().resendIds, {})
-  assert.deepEqual(calls, [first.id])
-  assert.equal((await p.owner.history(p.toBob)).messages.some(m => m.kind === 'reply'), false)
-})
+    await assert.rejects(p.access(), { code: 'task_access_reset_required' })
+    await p.access(false)
+    await p.access()
+    const next = await p.send('重新授权')
+    await p.replied(next.id)
+    assert.deepEqual(calls, [next.id])
+  })
+}
 
-test('studio social: missing an entire revoke/reopen interval while offline still retires the grant', async t => {
+test('studio social: local consent rejects wrong task revisions, senders and pre-grant IDs', async t => {
   const calls: number[] = []
-  const p = await pair(t, async request => { calls.push(request.id); return '答复' })
-  const guest = new TeamClient(p.peer.relay)
-  const other = new TeamClient(p.peer.relay, (await guest.login({ handle: bob.handle, password })).token)
-  const { peer, friendshipId } = p.toAlice
-  await p.peer.auto({ ...p.toAlice, enabled: true })
+  const p = await pair(t, async request => { calls.push(request.id); return '任务结果' })
+  const before = await p.send('切点', 'text')
+  await p.access()
   await p.peer.close()
-  // No messages at revocation: a comparison of message cursors alone could not detect this.
-  await other.agentAccess(peer, friendshipId, false)
-  await p.until(() => p.owner.state().snapshot?.friends[0].agentAccess?.canAsk === false)
-  await other.agentAccess(peer, friendshipId, true)
-  await p.until(() => p.owner.state().snapshot?.friends[0].agentAccess?.canAsk === true)
-  const next = await p.send('新请求')
+  const stale = await p.send('错误版本')
+  const wrong = await p.send('错误发件人')
+  const valid = await p.send('有效')
+  const pending = TeamClient.prototype.pending
+  t.mock.method(TeamClient.prototype, 'pending', async function (this: TeamClient, ...args: Parameters<typeof pending>) {
+    const rows = await pending.call(this, ...args)
+    if (rows[0]?.to !== 'bob') return rows
+    return [{ ...rows[0], id: before.id }, ...rows.map(m => m.id === stale.id ? { ...m, taskRevision: 3 }
+      : m.id === wrong.id ? { ...m, from: 'carol' } : m)]
+  })
   p.restart()
-  await p.until(() => p.peer.state().pending.includes(next.id))
-  assert.deepEqual(p.peer.state().auto, [])
-  assert.deepEqual(p.bobDb.prepare('SELECT * FROM local_grants').all(), [])
-  await p.peer.auto({ ...p.toAlice, enabled: true, revision: 2 })
-  await p.peer.close()
-  const later = await p.send('重新授权后')
-  p.restart()
-  await p.replied(later.id)
-  assert.deepEqual(calls, [later.id])
-  assert.deepEqual(p.peer.state().pending, [next.id])
+  await p.replied(valid.id)
+  assert.deepEqual(calls, [valid.id])
 })
 
-test('studio social: pending questions are scoped, independent of reads and answered only once', async t => {
+test('studio social: deletion and re-adding do not transfer a grant, even from an old window', async t => {
+  const calls: number[] = []
+  const p = await pair(t, async request => { calls.push(request.id); return '任务结果' })
+  const { owner, peer, toAlice, toBob, until } = p
+  await p.access()
+  const remove = { action: 'remove', handle: bob.handle, friendshipId: toBob.friendshipId } as const
+  await owner.friend(remove)
+  await until(() => peer.state().snapshot?.friends.length === 0)
+  await owner.friend({ action: 'request', handle: bob.handle })
+  await until(() => peer.state().snapshot?.incoming.length === 1)
+  await peer.friend({ action: 'accept', handle: alice.handle })
+  await until(() => owner.state().snapshot?.friends.length === 1)
+  assert.deepEqual(peer.state().localTaskAccess, [])
+  await assert.rejects(p.send('旧会话'), { code: 'friendship_changed' })
+  await assert.rejects(peer.taskAccess({ ...toAlice, allowed: true, revision: 0 }), { code: 'friendship_changed' })
+  const current = owner.state().snapshot!.friends[0].friendshipId
+  assert.notEqual(current, toAlice.friendshipId)
+  await peer.taskAccess({ peer: 'alice', friendshipId: current, allowed: true, revision: 0 })
+  await assert.rejects(owner.friend(remove), { code: 'friendship_changed' })
+  assert.deepEqual(peer.state().localTaskAccess, [current])
+  assert.deepEqual(calls, [])
+})
+
+test('studio social: an old relay still syncs chat and filters mixed history without a common read receipt', async t => {
+  const p = await pair(t, async () => '已完成')
+  await p.access()
+  const task = await p.send('原任务')
+  await p.replied(task.id)
+  await p.peer.close()
+  const snapshot = TeamClient.prototype.snapshot
+  t.mock.method(TeamClient.prototype, 'pending', async () => { throw accessUnsupported() })
+  t.mock.method(TeamClient.prototype, 'snapshot', async function (this: TeamClient, ...args: Parameters<typeof snapshot>) {
+    const current = await snapshot.call(this, ...args)
+    for (const f of current.friends) delete f.channels
+    return current
+  })
+  p.restart()
+  await p.until(() => !!p.peer.state().snapshot)
+  const chat = await p.send('普通消息', 'text')
+  await p.until(() => p.peer.state().snapshot?.friends[0].last?.id === chat.id)
+  const state = p.peer.state()
+  assert.equal(state.status, 'online')
+  assert.equal(state.error, null)
+  assert.equal(state.taskAccessSupported, false)
+  assert.deepEqual(state.localTaskAccess, [])
+  assert.deepEqual(state.pending, [])
+  assert.equal(state.snapshot!.friends[0].agentAccess?.canAsk, false)
+  const messages = async (channel: 'chat' | 'agent') => (await p.peer.history({ ...p.toAlice, channel })).messages
+  assert.deepEqual(await messages('chat'), [chat])
+  assert.deepEqual((await messages('agent')).map(row => row.kind), ['ask', 'reply'])
+  assert.equal((await p.peer.history(p.toAlice)).messages.length, 3)
+  await assert.rejects(p.peer.read({ ...p.toAlice, through: chat.id, channel: 'chat' }), { code: 'channel_unsupported' })
+  assert.equal(p.peer.state().snapshot?.friends[0].unread, 2)
+  await assert.rejects(p.access(), { code: 'agent_access_unsupported' })
+  await assert.rejects(p.send('任务'), { code: 'agent_access_unsupported' })
+  const tools = friendConversations(p.bobDb, p.peer, () => false)
+  const scope = { sessionId: 'native', signal: new AbortController().signal }
+  assert.equal(tools.contextSignal(scope), undefined)
+  assert.equal(tools.list(scope).status, 'denied')
+  assert.equal((await tools.ask(scope, 'a', 'alice', '不能发送', async () => assert.fail())).status, 'denied')
+})
+
+test('studio social: scoped queues are independent of reads and serial across friendships', async t => {
   const calls: number[] = []
   const gate = Promise.withResolvers<string>()
-  const { peer, send, until, toAlice, toBob } = await pair(t, async request => {
+  const p = await pair(t, async request => {
     calls.push(request.id)
     return gate.promise
   })
-  const { relay } = peer.state()
+  const { peer, send, until, toAlice } = p
+  await p.access()
+  const { relay } = peer
   const { token } = await new TeamClient(relay).register({ handle: 'carol', displayName: '卡萝', password })
   const carol = new TeamClient(relay, token)
   await carol.friend('request', bob.handle)
   await until(() => peer.state().snapshot?.incoming[0]?.handle === 'carol')
   await peer.friend({ action: 'accept', handle: 'carol' })
   const friendshipId = peer.state().snapshot!.friends.find(f => f.handle === 'carol')!.friendshipId
-  const first = await send('最早的提问')
-  const other = await carol.send({ to: bob.handle, friendshipId, text: '另一会话', kind: 'ask', clientId: 'other' })
-  const second = await send('第二条提问')
-  const latest = await send('后续私信', 'text')
-  await until(() => peer.state().snapshot?.friends[0].last?.id === latest.id && peer.state().pending.length === 3)
-  await peer.read({ ...toAlice, through: latest.id })
-
-  const state = peer.state()
-  assert.deepEqual(state.pending, [first.id, other.id, second.id])
-  assert.deepEqual(state.pendingByFriend, { [toAlice.friendshipId]: [first.id, second.id], [friendshipId]: [other.id] })
-  assert.doesNotMatch(JSON.stringify(state), /最早的提问|第二条提问/)
-  const input = { ...toAlice, id: first.id }
-  assert.deepEqual(peer.pendingQuestion(input), { id: first.id, text: first.text, createdAt: first.createdAt })
-  for (const id of [other.id, latest.id]) {
-    assert.throws(() => peer.pendingQuestion({ ...toAlice, id }), { code: 'unknown_request' })
-  }
-  assert.deepEqual(calls, [])
+  await peer.taskAccess({ peer: 'carol', friendshipId, allowed: true, revision: 0 })
+  const first = await send('最早的任务')
   try {
-    await Promise.all([peer.answer(input), peer.answer(input)])
-    assert.deepEqual(calls, [first.id])
-    assert.deepEqual(peer.state().answering, [first.id])
-  } finally {
-    gate.resolve('答复')
-  }
-  await until(() => !peer.state().pending.includes(first.id))
-  assert.throws(() => peer.pendingQuestion(input), { code: 'unknown_request' })
-  assert.deepEqual(peer.state().pendingByFriend, { [toAlice.friendshipId]: [second.id], [friendshipId]: [other.id] })
-  await peer.logout()
-  assert.deepEqual(peer.state().pendingByFriend, {})
-  assert.throws(() => peer.pendingQuestion({ ...toAlice, id: second.id }), { code: 'signed_out' })
-  await peer.login({ handle: alice.handle, password })
-  assert.throws(() => peer.pendingQuestion({ ...toBob, id: second.id }), { code: 'unknown_request' })
-})
-
-test('studio social: failed automatic calls are not replayed; revocation and logout abort jobs', async t => {
-  const attempts: string[] = []
-  const slow = Promise.withResolvers<AbortSignal>()
-  const logout = Promise.withResolvers<AbortSignal>()
-  const p = await pair(t, async (request, signal) => {
-    attempts.push(request.text)
-    if (attempts.length === 1) throw new Error('private provider details')
-    if (request.text === '撤销' || request.text === '退出') {
-      const gate = request.text === '撤销' ? slow : logout
-      gate.resolve(signal)
-      await once(signal, 'abort', { signal: AbortSignal.timeout(5000) })
+    const other = await carol.send({
+      to: bob.handle, friendshipId, text: '另一会话', kind: 'ask', clientId: 'other', taskRevision: 1,
+    })
+    const second = await send('第二条任务')
+    const latest = await send('后续聊天', 'text')
+    await until(() => peer.state().snapshot?.friends[0].last?.id === latest.id && peer.state().pending.length === 3)
+    await peer.read({ ...toAlice, through: latest.id, channel: 'chat' })
+    const state = peer.state()
+    assert.deepEqual(state.pending, [first.id, other.id, second.id])
+    assert.deepEqual(state.pendingByFriend, { [toAlice.friendshipId]: [first.id, second.id], [friendshipId]: [other.id] })
+    assert.doesNotMatch(JSON.stringify(state), /最早的任务/)
+    const input = { ...toAlice, id: first.id }
+    assert.deepEqual(peer.pendingQuestion(input), { id: first.id, text: first.text, createdAt: first.createdAt })
+    for (const id of [other.id, latest.id]) {
+      assert.throws(() => peer.pendingQuestion({ ...toAlice, id }), { code: 'unknown_request' })
     }
-    return '替代回复'
-  })
-  const { owner, toAlice, toBob, until, send, replied } = p
-  await p.peer.auto({ ...toAlice, enabled: true })
-  const failed = await send('首次失败')
-  await until(() => Boolean(p.peer.state().failures[failed.id]))
-  assert.doesNotMatch(p.peer.state().failures[failed.id], /private provider/)
-  await p.peer.close()
-  p.restart()
-  await until(() => p.peer.state().pending.includes(failed.id))
-  const next = await send('另一条')
-  await replied(next.id)
-  assert.deepEqual(attempts, ['首次失败', '另一条'])
-  await p.peer.answer({ ...toAlice, id: failed.id })
-  await replied(failed.id)
-  const revoked = await send('撤销')
-  const signal = await slow.promise
-  await p.peer.auto({ ...toAlice, enabled: false })
-  assert.equal(signal.aborted, true)
-  await until(() => !p.peer.state().answering.length)
-  await p.peer.auto({ ...toAlice, enabled: true })
-  const last = await send('退出')
-  const pending = await logout.promise
-  await p.peer.logout()
-  assert.equal(pending.aborted, true)
-  assert.equal(p.peer.state().status, 'signed-out')
-  assert.equal(p.bobDb.prepare('SELECT * FROM local_team').get(), undefined)
-  await p.peer.login({ handle: 'bob', password })
-  assert.deepEqual(p.peer.state().auto, [])
-  assert.deepEqual(p.peer.state().pending, [revoked.id, last.id])
-  assert.equal((await owner.history(toBob)).messages.at(-1)?.id, last.id)
+    await assert.rejects(peer.answer({ ...input, resendId: 'old' }), { code: 'delivery_expired' })
+    assert.deepEqual(calls, [first.id])
+    assert.deepEqual(state.answering, [first.id])
+    gate.resolve('结果')
+    await until(() => !peer.state().pending.length && !peer.state().answering.length)
+    assert.deepEqual(calls, [first.id, other.id, second.id])
+    assert.throws(() => peer.pendingQuestion(input), { code: 'unknown_request' })
+  } finally { gate.resolve('结果') }
 })
 
-test('studio social: stop just one automatic generation, discard its late result and drain the queue', async t => {
+test('studio social: failure and invalid results survive duplicate enable and restart without replay', async t => {
+  const calls: number[] = []
+  const p = await pair(t, async request => {
+    calls.push(request.id)
+    if (calls.length === 1) throw new Error('private provider details')
+    if (calls.length === 2) return 'x'.repeat(16385)
+    return '正常结果'
+  })
+  await p.access()
+  const failed = await p.send('首次失败')
+  const invalid = await p.send('过长结果')
+  await p.until(() => !!p.peer.state().failures[invalid.id])
+  const state = p.peer.state()
+  assert.doesNotMatch(state.failures[failed.id], /private provider/)
+  assert.match(state.failures[invalid.id], /16,384/)
+  assert.deepEqual(state.pending, [])
+  assert.deepEqual(state.resendIds, {})
+  await p.access()
+  const grant = p.bobDb.prepare('SELECT through, claimedThrough FROM local_task_grants').get()!
+  assert.equal(grant.through, 0)
+  assert.equal(grant.claimedThrough, invalid.id)
+  await p.peer.close()
+  const next = await p.send('重启后继续')
+  p.restart()
+  await p.replied(next.id)
+  await p.until(() => !p.peer.state().answering.length)
+  assert.deepEqual(calls, [failed.id, invalid.id, next.id])
+  assert.deepEqual(p.peer.state().pending, [])
+  assert.match(p.peer.state().failures[failed.id], /不再执行/)
+  assert.match(p.peer.state().failures[invalid.id], /不再执行/)
+  const { messages } = await p.owner.history(p.toBob)
+  assert.deepEqual(messages.filter(m => m.kind === 'reply').map(m => m.replyTo), [next.id])
+})
+
+test('studio social: stop only the bound run, ignore its late result and drain the queue', async t => {
   const started = Promise.withResolvers<AbortSignal>()
   const late = Promise.withResolvers<string>()
   const calls: number[] = []
   const p = await pair(t, async (request, signal) => {
     calls.push(request.id)
-    if (calls.length > 1) return '继续答复'
+    if (calls.length > 1) return '继续执行'
     started.resolve(signal)
     return late.promise
   })
-  await p.peer.auto({ ...p.toAlice, enabled: true })
+  await p.access()
   const first = await p.send('请停止这一条')
   const signal = await started.promise
   const next = await p.send('下一条')
-  await p.until(() => p.peer.state().pending.includes(next.id))
   try {
+    await p.until(() => p.peer.state().pending.includes(next.id))
     const stage = p.peer.state().answerStage
     assert.ok(stage?.phase === 'generating')
     const input = { ...p.toAlice, id: first.id, runId: stage.runId }
@@ -479,8 +524,8 @@ test('studio social: stop just one automatic generation, discard its late result
   } finally { late.resolve('迟到的结果') }
   await p.replied(next.id)
   await p.until(() => !p.peer.state().answering.length)
-  assert.deepEqual(p.peer.state().auto, [p.toAlice.friendshipId])
-  assert.deepEqual(p.peer.state().pending, [first.id])
+  assert.deepEqual(p.peer.state().localTaskAccess, [p.toAlice.friendshipId])
+  assert.deepEqual(p.peer.state().pending, [])
   assert.deepEqual(p.peer.state().stopped, [first.id])
   assert.deepEqual(p.peer.state().resendIds, {})
   await p.peer.close()
@@ -492,142 +537,285 @@ test('studio social: stop just one automatic generation, discard its late result
   assert.deepEqual(messages.filter(m => m.kind === 'reply').map(m => m.replyTo), [next.id, last.id])
 })
 
-test('studio social: a stale stop cannot cancel a manual retry, delivery or resend', async t => {
-  const started = Promise.withResolvers<void>()
-  const generated = Promise.withResolvers<string>()
-  const sending = Promise.withResolvers<void>()
-  const fail = Promise.withResolvers<void>()
-  const resend = Promise.withResolvers<void>()
-  let calls = 0
-  const p = await pair(t, async (_, signal) => {
-    if (++calls > 1) return generated.promise
-    started.resolve()
-    await once(signal, 'abort', { signal: AbortSignal.timeout(5000) })
-    signal.throwIfAborted()
-    return '不应送达'
+test('studio social: disabling aborts generation and discards queued tasks before relay acknowledgment', async t => {
+  const started = Promise.withResolvers<AbortSignal>()
+  const late = Promise.withResolvers<string>()
+  const hold = Promise.withResolvers<void>()
+  const calls: number[] = []
+  const p = await pair(t, async (request, signal) => {
+    calls.push(request.id)
+    if (calls.length > 1) return '新任务结果'
+    started.resolve(signal)
+    return late.promise
   })
-  const { id } = await p.send('手动答复')
-  const question = { ...p.toAlice, id }
-  await p.peer.answer(question)
-  await started.promise
-  const first = p.peer.state().answerStage
-  assert.ok(first?.phase === 'generating')
-  const old = { ...question, runId: first.runId }
-  p.peer.cancelAnswer(old)
-  await p.until(() => !p.peer.state().answering.length)
-  assert.deepEqual(p.peer.state().stopped, [id])
-  const send = TeamClient.prototype.send
-  let attempts = 0
-  t.mock.method(TeamClient.prototype, 'send', async function (this: TeamClient, body: SendMessage) {
-    if (++attempts === 1) {
-      sending.resolve()
-      await fail.promise
-      throw new Error('offline')
-    }
-    await resend.promise
-    return send.call(this, body)
-  })
+  await p.access()
+  const first = await p.send('执行中')
+  const signal = await started.promise
+  const pending = await p.send('待执行')
+  const access = TeamClient.prototype.taskAccess
+  t.mock.method(TeamClient.prototype, 'taskAccess', async function (this: TeamClient, ...args: Parameters<typeof access>) {
+    await hold.promise
+    return access.call(this, ...args)
+  }, { times: 1 })
+  const disabling = p.access(false)
   try {
-    await p.peer.answer(question)
-    const second = p.peer.state().answerStage
-    assert.ok(second?.phase === 'generating' && second.runId !== first.runId)
-    assert.throws(() => p.peer.cancelAnswer(old), { code: 'answer_changed' })
-    assert.deepEqual(p.peer.state().stopped, [])
-    const current = { ...question, runId: second.runId }
-    generated.resolve('只发一次')
-    await sending.promise
-    assert.deepEqual(p.peer.state().answerStage, { phase: 'sending' })
-    assert.throws(() => p.peer.cancelAnswer(current), { code: 'answer_changed' })
-    fail.resolve()
-    await p.until(() => !!p.peer.state().resendIds[id])
-    await p.peer.answer({ ...question, resendId: p.peer.state().resendIds[id] })
-    assert.deepEqual(p.peer.state().answerStage, { phase: 'sending' })
-    assert.throws(() => p.peer.cancelAnswer(current), { code: 'answer_changed' })
+    assert.ok(signal.aborted)
+    assert.deepEqual(p.peer.state().pending, [])
+    assert.deepEqual(p.peer.state().localTaskAccess, [])
+    assert.throws(() => p.peer.pendingQuestion({ ...p.toAlice, id: pending.id }), { code: 'agent_access_changed' })
+    await p.send('授权撤销中')
   } finally {
-    generated.resolve('只发一次')
-    fail.resolve()
-    resend.resolve()
+    late.resolve('不能送达的结果')
+    hold.resolve()
   }
-  await p.replied(id)
-  assert.equal(attempts, 2)
-  assert.equal(calls, 2)
+  await disabling
+  await p.until(() => !p.peer.state().answering.length)
+  await assert.rejects(p.send('被拒'), { code: 'agent_access_denied' })
+  assert.deepEqual(await p.owner.agentReply({ ...p.toBob, clientId: first.clientId }), { id: first.id, status: 'revoked' })
+  assert.deepEqual(p.peer.state().resendIds, {})
+  await p.access()
+  const next = await p.send('重新开启')
+  await p.replied(next.id)
+  assert.deepEqual(calls, [first.id, next.id])
 })
 
-for (const change of ['disable auto', 'failed removal', 'confirmed removal', 'deny agent access']) {
-  test('studio social: delivery fails during ' + change, async t => {
+for (const change of ['logout', 'remote revoke', 'remove friend', 'sync error', 'disconnect']) {
+  test('studio social: generation is cancelled on ' + change + ' and cannot deliver a late result', async t => {
+    let disconnect: (() => void) | undefined
+    if (change === 'disconnect') {
+      const subscribe = TeamClient.prototype.subscribe
+      t.mock.method(TeamClient.prototype, 'subscribe', function (this: TeamClient, ...args: Parameters<typeof subscribe>) {
+        const previous = disconnect
+        disconnect = () => { previous?.(); args[1]?.('offline') }
+        return subscribe.call(this, ...args)
+      })
+    }
+    const started = Promise.withResolvers<AbortSignal>()
+    const late = Promise.withResolvers<string>()
+    const calls: number[] = []
+    const p = await pair(t, async (request, signal) => {
+      calls.push(request.id)
+      started.resolve(signal)
+      return late.promise
+    })
+    await p.access()
+    const first = await p.send('正在执行')
+    const signal = await started.promise
+    const { peer, friendshipId } = p.toAlice
+    try {
+      if (change === 'logout') {
+        await p.peer.logout()
+        assert.equal(p.peer.status, 'signed-out')
+        assert.equal(p.bobDb.prepare('SELECT * FROM local_team').get(), undefined)
+        await p.peer.login({ handle: bob.handle, password })
+        assert.deepEqual(p.peer.state().localTaskAccess, [])
+      } else if (change === 'remote revoke') {
+        const other = await new TeamClient(p.peer.relay).login({ handle: bob.handle, password })
+        await new TeamClient(p.peer.relay, other.token).taskAccess(peer, friendshipId, false, 1)
+        await p.until(() => !p.peer.state().localTaskAccess.length)
+      } else if (change === 'remove friend') {
+        await p.peer.friend({ action: 'remove', handle: peer, friendshipId })
+      } else if (change === 'sync error') {
+        t.mock.method(TeamClient.prototype, 'pending', async () => { throw new TeamError(503, 'offline', 'offline') })
+        await p.send('触发同步', 'text')
+        await p.until(() => !!p.peer.state().error)
+      } else {
+        disconnect!()
+        assert.equal(p.peer.status, 'offline')
+      }
+      assert.equal(signal.aborted, true)
+    } finally { late.resolve('不应送达') }
+    await p.until(() => !p.peer.state().answering.length)
+    assert.deepEqual(calls, [first.id])
+    assert.deepEqual(p.peer.state().pending, [])
+    assert.deepEqual(p.peer.state().resendIds, {})
+    if (change === 'remove friend') return
+    assert.equal((await p.owner.history(p.toBob)).messages.some(m => m.kind === 'reply'), false)
+  })
+}
+
+// Drive the recipient's stream separately from its real relay requests, including the
+// interval between receiving SSE headers and reading the first notification.
+function restartWithManualStream(t: TestContext, p: Awaited<ReturnType<typeof pair>>) {
+  const subscribe = t.mock.method(TeamClient.prototype, 'subscribe', () => () => {}, { times: 1 })
+  p.restart()
+  const { this: client, arguments: [refresh, status] } = subscribe.mock.calls[0]
+  assert.ok(client instanceof TeamClient && refresh && status)
+  status('online')
+  return { client, refresh, status }
+}
+
+test('studio social: reconnect discards a delayed pre-disconnect snapshot before the first SSE refresh', async t => {
+  const calls: number[] = []
+  const p = await pair(t, async task => { calls.push(task.id); return '不应执行' })
+  await p.access()
+  await p.ownerAccess()
+  await p.peer.close()
+  const { client, refresh, status } = restartWithManualStream(t, p)
+  refresh()
+  await p.until(() => p.peer.state().localTaskAccess.length === 1)
+  const preview = p.peer.agentDirectory().accessSignal
+  const { id } = await p.send('断线后撤销')
+  const fetched = Promise.withResolvers<void>()
+  const old = Promise.withResolvers<void>()
+  const fresh = Promise.withResolvers<void>()
+  const snapshot = client.snapshot.bind(client)
+  t.mock.method(client, 'snapshot', async (...args: Parameters<typeof snapshot>) => {
+    const response = await snapshot(...args)
+    fetched.resolve()
+    await old.promise
+    return response
+  }, { times: 1 })
+  const send = t.mock.method(client, 'send')
+  refresh()
+  await fetched.promise
+  status('offline')
+  assert.equal(preview.aborted, true)
+  const other = await new TeamClient(p.peer.relay).login({ handle: bob.handle, password })
+  await new TeamClient(p.peer.relay, other.token).taskAccess('alice', p.toAlice.friendshipId, false, 1)
+  await p.owner.taskAccess({ ...p.toBob, allowed: false, revision: 1 })
+  const next = t.mock.method(client, 'snapshot', async (...args: Parameters<typeof snapshot>) => {
+    await fresh.promise
+    return snapshot(...args)
+  })
+  status('online')
+  old.resolve()
+  try {
+    await t.waitFor(() => assert.equal(next.mock.callCount(), 1))
+    assert.equal(p.bobDb.prepare('SELECT claimedThrough FROM local_task_grants').get()!.claimedThrough, 0)
+    assert.deepEqual(calls, [])
+    assert.deepEqual(p.peer.state().localTaskAccess, [])
+    assert.equal(p.peer.state().snapshot?.friends[0].agentAccess?.canAsk, false)
+    assert.throws(() => p.peer.agentDirectory(), { code: 'offline' })
+    assert.throws(() => p.peer.pendingQuestion({ ...p.toAlice, id }), { code: 'offline' })
+    await assert.rejects(p.peer.send({ ...p.toAlice, kind: 'ask', taskRevision: 1, text: '旧预览', clientId: 'old' }),
+      { code: 'offline' })
+  } finally { fresh.resolve() }
+  await p.until(() => p.peer.state().snapshot?.friends[0].agentAccess?.revision === 2)
+  assert.equal(p.peer.agentDirectory().friends[0].agentAccess?.canAsk, false)
+  assert.deepEqual(p.peer.state().pending, [])
+  assert.deepEqual(calls, [])
+  assert.equal(send.mock.callCount(), 0)
+})
+
+test('studio social: reconnect needs no SSE refresh to sync chat or run a valid task despite a late error', async t => {
+  const calls: number[] = []
+  const p = await pair(t, async task => { calls.push(task.id); return '正常结果' })
+  await p.access()
+  await p.peer.close()
+  const chat = await p.send('首帧未到', 'text')
+  const { client, refresh, status } = restartWithManualStream(t, p)
+  await p.until(() => p.peer.status === 'online' && p.peer.state().snapshot?.friends[0].last?.id === chat.id)
+  assert.deepEqual(calls, [])
+  const { id } = await p.send('仍然授权的任务')
+  const late = Promise.withResolvers<void>()
+  const previous = t.mock.method(client, 'pending', async () => {
+    await late.promise
+    throw new TeamError(401, 'expired', '旧连接的错误')
+  }, { times: 1 })
+  refresh()
+  assert.equal(previous.mock.callCount(), 1)
+  status('offline')
+  status('online')
+  try {
+    await p.replied(id)
+  } finally { late.resolve() }
+  await setImmediate()
+  assert.equal(p.peer.status, 'online')
+  assert.deepEqual(p.peer.state().localTaskAccess, [p.toAlice.friendshipId])
+  assert.deepEqual(calls, [id])
+})
+
+for (const change of ['failed removal', 'failed revocation', 'confirmed removal', 'confirmed revocation']) {
+  test('studio social: a delivery interrupted by ' + change + ' loses local authority immediately', async t => {
     let calls = 0
-    const p = await pair(t, async () => '答复 ' + ++calls)
-    const attempts: SendMessage[] = []
-    const sending = Promise.withResolvers<void>()
+    const p = await pair(t, async () => '结果 ' + ++calls)
+    const sending = Promise.withResolvers<AbortSignal>()
     const release = Promise.withResolvers<void>()
     const send = TeamClient.prototype.send
-    t.mock.method(TeamClient.prototype, 'send', async function (this: TeamClient, body: SendMessage) {
+    t.mock.method(TeamClient.prototype, 'send', async function (this: TeamClient, body: SendMessage, signal?: AbortSignal) {
       if (body.kind !== 'reply') return send.call(this, body)
-      attempts.push(body)
-      if (attempts.length === 1) {
-        sending.resolve()
-        await release.promise
-        throw new TeamError(503, 'unreachable', 'offline')
-      }
-      return send.call(this, body)
+      sending.resolve(signal!)
+      await release.promise
+      throw new TeamError(503, 'unreachable', 'offline')
     })
-    await p.peer.auto({ ...p.toAlice, enabled: true })
-    const { id } = await p.send('投递中撤权')
-    const remove = () => p.peer.friend({ action: 'remove', handle: p.toAlice.peer, friendshipId: p.toAlice.friendshipId })
+    await p.access()
+    await p.send('投递中撤权')
+    const removal = change.endsWith('removal')
+    const revoke = () => removal
+      ? p.peer.friend({ action: 'remove', handle: p.toAlice.peer, friendshipId: p.toAlice.friendshipId })
+      : p.access(false)
     try {
-      await sending.promise
-      if (change === 'disable auto') await p.peer.auto({ ...p.toAlice, enabled: false })
-      else if (change === 'deny agent access') await p.peer.agentAccess({ ...p.toAlice, allowed: false })
-      else if (change === 'failed removal') {
-        t.mock.method(TeamClient.prototype, 'friend', async () => { throw new TeamError(503, 'unreachable', 'offline') })
-        await assert.rejects(remove(), { code: 'unreachable' })
-      } else await remove()
-    } finally {
-      release.resolve()
-    }
+      const signal = await sending.promise
+      if (change.startsWith('failed')) {
+        const unavailable = async () => { throw new TeamError(503, 'unreachable', 'offline') }
+        if (removal) t.mock.method(TeamClient.prototype, 'friend', unavailable, { times: 1 })
+        else t.mock.method(TeamClient.prototype, 'taskAccess', unavailable, { times: 1 })
+        await assert.rejects(revoke(), { code: 'unreachable' })
+        await assert.rejects(p.access(), { code: 'task_access_reset_required' })
+      } else await revoke()
+      assert.equal(signal.aborted, true)
+    } finally { release.resolve() }
     await p.until(() => !p.peer.state().answering.length)
-    const { auto, pending, resendIds } = p.peer.state()
-    assert.deepEqual(auto, [])
-    assert.equal(attempts.length, 1)
-    if (change === 'confirmed removal' || change === 'deny agent access') {
-      assert.deepEqual(pending, [])
-      assert.deepEqual(resendIds, {})
-      return
-    }
-    assert.deepEqual(pending, [id])
-    assert.ok(resendIds[id])
-    await p.peer.answer({ ...p.toAlice, id, resendId: resendIds[id] })
-    await p.replied(id)
-    assert.equal(attempts.length, 2)
-    assert.deepEqual(attempts[1], attempts[0])
+    assert.deepEqual(p.peer.state().localTaskAccess, [])
+    assert.deepEqual(p.peer.state().pending, [])
+    assert.deepEqual(p.peer.state().resendIds, {})
     assert.equal(calls, 1)
   })
 }
 
-test('studio social: retry the original delivery without re-running inference or exposing unsent text', async t => {
+test('studio social: retry only the original result without rerunning, leaking it or enabling late cancellation', async t => {
   let calls = 0
-  const p = await pair(t, async () => 'private-answer-' + ++calls)
+  const generated = Promise.withResolvers<string>()
+  const p = await pair(t, async () => ++calls === 1 ? generated.promise : '第二条结果')
   const attempts: SendMessage[] = []
   const send = TeamClient.prototype.send
+  const sending = Promise.withResolvers<void>()
+  const fail = Promise.withResolvers<void>()
+  const resend = Promise.withResolvers<void>()
   t.mock.method(TeamClient.prototype, 'send', async function (this: TeamClient, body: SendMessage) {
     if (body.kind !== 'reply') return send.call(this, body)
     attempts.push(body)
-    if (attempts.length === 1) throw new TeamError(503, 'unreachable', body.text)
+    if (attempts.length === 1) {
+      sending.resolve()
+      await fail.promise
+      throw new TeamError(503, 'unreachable', body.text)
+    }
+    await resend.promise
     const delivered = await send.call(this, body)
     if (attempts.length === 3) throw new Error('lost acknowledgment')
     return delivered
   })
 
-  await p.peer.auto({ ...p.toAlice, enabled: true })
+  await p.access()
   const first = await p.send('第一次投递未到达')
-  await p.until(() => Boolean(p.peer.state().resendIds[first.id]))
-  const state = p.peer.state()
-  const resendId = state.resendIds[first.id]
-  assert.doesNotMatch(JSON.stringify(state), /private-answer/)
-  assert.ok(state.failures[first.id])
-  await p.send('其他消息不触发重发', 'text')
-  assert.equal(attempts.length, 1)
-  await p.peer.answer({ ...p.toAlice, id: first.id, resendId })
+  const input = { ...p.toAlice, id: first.id }
+  try {
+    await p.until(() => p.peer.state().answerStage?.phase === 'generating')
+    const stage = p.peer.state().answerStage
+    assert.ok(stage?.phase === 'generating')
+    const stop = { ...input, runId: stage.runId }
+    generated.resolve('private-answer')
+    await sending.promise
+    assert.deepEqual(p.peer.state().answerStage, { phase: 'sending' })
+    assert.throws(() => p.peer.cancelAnswer(stop), { code: 'answer_changed' })
+    fail.resolve()
+    await p.until(() => Boolean(p.peer.state().resendIds[first.id]))
+    const state = p.peer.state()
+    const resendId = state.resendIds[first.id]
+    assert.doesNotMatch(JSON.stringify(state), /private-answer/)
+    assert.ok(state.failures[first.id])
+    await p.send('其他消息不触发重发', 'text')
+    assert.equal(attempts.length, 1)
+    await assert.rejects(p.peer.answer({ ...input, resendId: 'stale' }), { code: 'delivery_expired' })
+    await p.peer.answer({ ...input, resendId })
+    assert.deepEqual(p.peer.state().answerStage, { phase: 'sending' })
+    assert.throws(() => p.peer.cancelAnswer(stop), { code: 'answer_changed' })
+  } finally {
+    generated.resolve('private-answer')
+    fail.resolve()
+    resend.resolve()
+  }
   await p.replied(first.id)
   await p.until(() => !p.peer.state().answering.length)
   assert.deepEqual(attempts[1], attempts[0])
@@ -637,125 +825,193 @@ test('studio social: retry the original delivery without re-running inference or
   const second = await p.send('中转已写入，但响应丢失')
   await p.replied(second.id)
   await p.until(() => !p.peer.state().pending.includes(second.id) && !p.peer.state().answering.length)
-  await assert.rejects(p.peer.answer({ ...p.toAlice, id: second.id }), { code: 'unknown_request' })
   assert.equal(calls, 2)
   assert.equal(attempts.length, 3)
   assert.deepEqual(p.peer.state().failures, {})
   assert.deepEqual(p.peer.state().resendIds, {})
 })
 
-test('studio social: invalid answers never enter delivery; a stale resend cannot generate after login', async t => {
-  let calls = 0
-  const p = await pair(t, async () => ++calls === 1 ? 'x'.repeat(16385) : '有效答复')
+test('studio social: uncertain delivery does not survive logout or regenerate on restart', async t => {
+  const calls: number[] = []
+  const p = await pair(t, async task => { calls.push(task.id); return '未发送正文' })
   const send = TeamClient.prototype.send
-  let deliveries = 0
   t.mock.method(TeamClient.prototype, 'send', async function (this: TeamClient, body: SendMessage) {
     if (body.kind !== 'reply') return send.call(this, body)
-    deliveries++
     throw new Error('offline')
   })
-  const { id } = await p.send('请答复')
-  const question = { ...p.toAlice, id }
-  await p.peer.answer(question)
-  await p.until(() => Boolean(p.peer.state().failures[id]))
-  assert.equal(deliveries, 0)
-  assert.deepEqual(p.peer.state().resendIds, {})
-  await p.peer.answer(question)
+  await p.access()
+  const { id } = await p.send('投递未确认')
   await p.until(() => Boolean(p.peer.state().resendIds[id]))
-  const resend = { ...question, resendId: p.peer.state().resendIds[id] }
-  await p.peer.logout()
-  await p.peer.login({ handle: bob.handle, password })
+  const resend = { ...p.toAlice, id, resendId: p.peer.state().resendIds[id] }
+  await p.peer.close()
+  p.restart()
+  await p.until(() => !!p.peer.state().failures[id])
+  assert.deepEqual(p.peer.state().pending, [])
   assert.deepEqual(p.peer.state().resendIds, {})
   await assert.rejects(p.peer.answer(resend), { code: 'delivery_expired' })
-  assert.equal(calls, 2)
-  assert.equal(deliveries, 1)
+  await p.peer.logout()
+  await p.peer.login({ handle: bob.handle, password })
+  await assert.rejects(p.peer.answer(resend), { code: 'delivery_expired' })
+  assert.deepEqual(calls, [id])
 })
 
-test('studio social: a burst is limited to six automatic calls; explicit manual replies are available', async t => {
+test('studio social: six executions per minute; stale clicks cannot bypass cooldown', async t => {
   let calls = 0
-  const p = await pair(t, async () => '答复 ' + ++calls)
-  await p.peer.auto({ ...p.toAlice, enabled: true })
+  const p = await pair(t, async () => '结果 ' + ++calls)
+  await p.access()
   const requests: Message[] = []
-  for (let i = 0; i < 7; i++) requests.push(await p.send('提问 ' + i))
+  for (let i = 0; i < 7; i++) requests.push(await p.send('任务 ' + i))
+  const id = requests[6].id
   await p.until(() => p.peer.state().pending.length === 1 &&
-    p.peer.state().pending[0] === requests[6].id && !p.peer.state().answering.length)
+    p.peer.state().pending[0] === id && !p.peer.state().answering.length)
   assert.equal(calls, 6)
-  await p.peer.answer({ ...p.toAlice, id: requests[6].id })
-  await p.replied(requests[6].id)
-  assert.equal(calls, 7)
+  await assert.rejects(p.peer.answer({ ...p.toAlice, id, resendId: 'stale' }), { code: 'delivery_expired' })
+  assert.equal(calls, 6)
+  await p.access(false)
+  assert.deepEqual(p.peer.state().pending, [])
 })
 
-test('studio social: a manual reply during cooldown survives restart without skipping older questions', async t => {
-  const calls: number[] = []
-  const p = await pair(t, async request => {
-    calls.push(request.id)
-    return '答复 ' + calls.length
+for (const result of ['confirmed', 'lost', 'storage failure']) {
+  test('studio social: no dispatch before durable local consent: grant receipt ' + result, async t => {
+    const calls: number[] = []
+    const p = await pair(t, async request => { calls.push(request.id); return '任务结果' })
+    const resume = Promise.withResolvers<void>()
+    if (result === 'storage failure') {
+      p.bobDb.exec(`CREATE TRIGGER fail_grant BEFORE INSERT ON local_task_grants
+        BEGIN SELECT RAISE(ABORT, 'fixture write error'); END`)
+    }
+    const access = TeamClient.prototype.taskAccess
+    t.mock.method(TeamClient.prototype, 'taskAccess', async function (this: TeamClient, ...args: Parameters<typeof access>) {
+      const grant = await access.call(this, ...args)
+      await resume.promise
+      if (result === 'lost') throw new TeamError(503, 'unreachable', 'offline')
+      return grant
+    }, { times: 1 })
+    const granting = p.access()
+    await p.until(() => p.owner.state().snapshot?.friends[0].agentAccess?.canAsk === true)
+    const first = await p.send('中转已开启，本机尚未收到响应')
+    try {
+      await p.until(() => p.peer.state().snapshot?.friends[0].last?.id === first.id)
+      assert.deepEqual(p.peer.state().pending, [])
+      assert.deepEqual(p.peer.state().localTaskAccess, [])
+      assert.deepEqual(calls, [])
+    } finally { resume.resolve() }
+    if (result !== 'confirmed') {
+      await assert.rejects(granting, { code: result === 'lost' ? 'unreachable' : 'local_consent_failed' })
+      if (result === 'storage failure') p.bobDb.exec('DROP TRIGGER fail_grant')
+      assert.deepEqual(p.peer.state().localTaskAccess, [])
+      await assert.rejects(p.access(), { code: 'task_access_reset_required' })
+      await p.access(false)
+      await p.access()
+    } else {
+      await granting
+      await p.replied(first.id)
+    }
+    await p.peer.close()
+    const next = await p.send('重启后接收')
+    p.restart()
+    await p.replied(next.id)
+    assert.deepEqual(calls, result === 'confirmed' ? [first.id, next.id] : [next.id])
   })
-  await p.peer.auto({ ...p.toAlice, enabled: true })
-  for (let i = 0; i < 6; i++) await p.replied((await p.send('提问 ' + i)).id)
-  const older = await p.send('先到，仍应自动答复')
-  const manual = await p.send('后到，手动答复')
-  const send = TeamClient.prototype.send
-  let offline = true
-  t.mock.method(TeamClient.prototype, 'send', async function (this: TeamClient, body: SendMessage) {
-    if (body.replyTo === manual.id && offline) throw new Error('offline')
-    return send.call(this, body)
-  })
-  const question = { ...p.toAlice, id: manual.id }
-  await p.peer.answer(question)
-  await p.until(() => Boolean(p.peer.state().resendIds[manual.id]))
-  assert.deepEqual(calls.slice(6), [manual.id])
-  await p.peer.close()
-  const claimed = () => p.bobDb.prepare('SELECT messageId FROM local_manual_claims').all().map(row => row.messageId)
-  assert.deepEqual(claimed(), [manual.id])
-  offline = false
-  const newer = await p.send('重启后继续自动答复')
-  p.restart()
-  await p.replied(newer.id)
-  assert.deepEqual(calls.slice(6), [manual.id, older.id, newer.id])
-  await p.until(() => !p.peer.state().answering.length)
-  assert.deepEqual(p.peer.state().pending, [manual.id])
-  assert.deepEqual(p.peer.state().resendIds, {})
-  await p.peer.answer(question)
-  await p.replied(manual.id)
-  await p.until(() => !claimed().length)
-  assert.deepEqual(calls.slice(6), [manual.id, older.id, newer.id, manual.id])
-})
+}
 
-test('studio social: a pending grant cannot race a manual start and replay it on restart', async t => {
+function failGrantDeletion(db: DatabaseSync) {
+  db.exec(`CREATE TRIGGER fail_revoke BEFORE DELETE ON local_task_grants
+    BEGIN SELECT RAISE(ABORT, 'private storage failure'); END`)
+}
+
+test('studio social: failed grant deletion cannot restore a delivery or accept a new task on refresh or restart', async t => {
   const calls: number[] = []
-  const p = await pair(t, async request => { calls.push(request.id); return '答复' })
-  // Hold only the consent snapshot. Subsequent inbox refreshes can see the new question.
-  const captured = Promise.withResolvers<void>()
-  const resume = Promise.withResolvers<void>()
-  const snapshot = TeamClient.prototype.snapshot
-  t.mock.method(TeamClient.prototype, 'snapshot', async function (this: TeamClient, ...options: Parameters<typeof snapshot>) {
-    const before = await snapshot.call(this, ...options)
-    captured.resolve()
-    await resume.promise
-    return before
-  }, { times: 1 })
-  const grant = p.peer.auto({ ...p.toAlice, enabled: true })
-  await captured.promise
-  const { id } = await p.send('授权请求已发出，响应尚未返回')
+  const p = await pair(t, async task => { calls.push(task.id); return '未送达' })
   const send = TeamClient.prototype.send
   t.mock.method(TeamClient.prototype, 'send', async function (this: TeamClient, body: SendMessage) {
-    if (body.replyTo === id) throw new Error('offline')
+    if (body.kind === 'reply') throw new Error('offline')
     return send.call(this, body)
   })
-  try {
-    await assert.rejects(p.peer.answer({ ...p.toAlice, id }), { status: 409, code: 'grant_pending' })
-    assert.deepEqual(calls, [])
-  } finally {
-    resume.resolve()
-    await grant
-  }
+  await p.access()
+  const { id } = await p.send('已有结果')
   await p.until(() => Boolean(p.peer.state().resendIds[id]))
+  const resend = { ...p.toAlice, id, resendId: p.peer.state().resendIds[id] }
+  failGrantDeletion(p.bobDb)
+  t.mock.method(TeamClient.prototype, 'taskAccess', async () => {
+    throw new TeamError(503, 'unreachable', 'offline')
+  }, { times: 1 })
+  await assert.rejects(p.access(false), { code: 'local_cleanup_failed', message: /中转.*未确认.*重启/ })
+  const next = await p.send('中转尚未撤销')
+  await p.until(() => p.peer.state().snapshot?.friends[0].last?.id === next.id)
+  assert.deepEqual(p.peer.state().localTaskAccess, [])
+  assert.deepEqual(p.peer.state().pending, [])
+  assert.deepEqual(p.peer.state().resendIds, {})
+  await assert.rejects(p.peer.answer(resend), { code: 'delivery_expired' })
+  await assert.rejects(p.access(false), { code: 'local_cleanup_failed', message: /中转已撤销授权/ })
+  await p.until(() => p.owner.state().snapshot?.friends[0].agentAccess?.canAsk === false)
   await p.peer.close()
-  const newer = await p.send('下一条')
   p.restart()
-  await p.replied(newer.id)
-  await p.until(() => !p.peer.state().answering.length)
-  assert.deepEqual(calls, [id, newer.id])
+  await p.until(() => !!p.peer.state().snapshot)
+  assert.deepEqual(p.peer.state().localTaskAccess, [])
+  assert.deepEqual(p.peer.state().pending, [])
+  assert.deepEqual(calls, [id])
+})
+
+for (const change of ['logout', 'expiry', 'remove', 'remote revoke']) {
+  test('studio social: failed grant deletion still stops a blocked task on ' + change, async t => {
+    const started = Promise.withResolvers<AbortSignal>()
+    const late = Promise.withResolvers<string>()
+    const p = await pair(t, async (_, signal) => { started.resolve(signal); return late.promise })
+    await p.access()
+    const token = String(p.bobDb.prepare('SELECT token FROM local_team').get()!.token)
+    const session = new TeamClient(p.peer.relay, token)
+    failGrantDeletion(p.bobDb)
+    await p.send('执行中')
+    const signal = await started.promise
+    const send = t.mock.method(TeamClient.prototype, 'send')
+    const { peer, friendshipId } = p.toAlice
+    try {
+      if (change === 'remove') {
+        await assert.rejects(p.peer.friend({ action: 'remove', handle: peer, friendshipId }),
+          { code: 'local_cleanup_failed', message: /中转已删除好友/ })
+        await p.until(() => p.owner.state().snapshot?.friends.length === 0)
+      } else if (change === 'remote revoke') {
+        await session.taskAccess(peer, friendshipId, false, 1)
+        await p.until(() => p.peer.state().snapshot?.friends[0].agentAccess?.allowed === false)
+      } else if (change === 'expiry') {
+        await session.logout()
+        await p.until(() => p.peer.status === 'expired')
+      } else {
+        await assert.rejects(p.peer.logout(), { code: 'local_cleanup_failed', message: /中转已撤销登录/ })
+        assert.equal(p.peer.status, 'signed-out')
+        await assert.rejects(session.snapshot(), { status: 401 })
+      }
+      assert.equal(signal.aborted, true)
+      assert.deepEqual(p.peer.state().pending, [])
+      assert.deepEqual(p.peer.state().localTaskAccess, [])
+      assert.match(p.peer.state().error!, /本机.*清理失败/)
+    } finally { late.resolve('不应送达') }
+    await p.until(() => !p.peer.state().answering.length)
+    assert.equal(send.mock.callCount(), 0)
+    if (change === 'logout' || change === 'expiry') {
+      p.bobDb.exec('DROP TRIGGER fail_revoke')
+      await p.peer.login({ handle: bob.handle, password })
+      assert.deepEqual(p.peer.state().localTaskAccess, [])
+    }
+  })
+}
+
+test('studio social: failed task claim is visible and cannot execute before the claim is durable', async t => {
+  const calls: number[] = []
+  const p = await pair(t, async task => { calls.push(task.id); return '任务结果' })
+  await p.access()
+  p.bobDb.exec(`CREATE TRIGGER fail_claim BEFORE UPDATE ON local_task_grants
+    BEGIN SELECT RAISE(ABORT, 'private storage failure'); END`)
+  const { id } = await p.send('等待认领')
+  await p.until(() => !!p.peer.state().error)
+  assert.match(p.peer.state().error!, /认领.*未执行/)
+  assert.deepEqual(calls, [])
   assert.deepEqual(p.peer.state().pending, [id])
+  assert.equal(p.bobDb.prepare('SELECT claimedThrough FROM local_task_grants').get()!.claimedThrough, 0)
+  p.bobDb.exec('DROP TRIGGER fail_claim')
+  await p.send('触发同步', 'text')
+  await p.replied(id)
+  assert.deepEqual(calls, [id])
+  assert.equal(p.bobDb.prepare('SELECT claimedThrough FROM local_task_grants').get()!.claimedThrough, id)
 })

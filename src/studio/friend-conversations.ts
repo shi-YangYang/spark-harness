@@ -46,8 +46,8 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
   }
 
   function list(scope: Scope) {
-    const { friends } = directory(scope)
-    if (friends.some(f => f.agentAccess?.canAskRevision === undefined)) return denied('请先升级中转服务。')
+    const { friends, taskAccessSupported } = directory(scope)
+    if (!taskAccessSupported) return denied('请先升级中转服务。')
     return { status: 'ok', friends: friends.map(({ handle, displayName, agentAccess }) => ({
       handle, displayName, canAsk: agentAccess?.canAsk,
     })) }
@@ -56,8 +56,8 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
   /** Bind the same owner as the tools and cancel consent or reading when that authority ends. */
   function contextSignal(scope: Scope) {
     try {
-      const { friends, thread, accessSignal } = directory(scope)
-      if (friends.some(f => (!thread?.peer || thread.friendshipId === f.friendshipId) &&
+      const { friends, thread, accessSignal, taskAccessSupported } = directory(scope)
+      if (taskAccessSupported && friends.some(f => (!thread?.peer || thread.friendshipId === f.friendshipId) &&
           f.agentAccess?.canAsk && f.agentAccess.canAskRevision !== undefined)) {
         return AbortSignal.any([scope.signal, accessSignal])
       }
@@ -81,43 +81,43 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
   async function reply(scope: Scope, id?: number) {
     const { thread } = directory(scope)
     if (!thread?.peer || !thread.friendshipId || (id !== undefined && !idSchema.safeParse(id).success)) {
-      return denied('本会话中没有对应的提问。')
+      return denied('本会话中没有对应的任务。')
     }
     const ask = db.prepare(`
       SELECT clientId, questionId FROM local_friend_asks
       WHERE sessionId = ? AND (? IS NULL OR questionId = ?) ORDER BY seq DESC LIMIT 1
     `).get(scope.sessionId, id ?? null, id ?? null) as Ask | undefined
-    if (!ask) return denied('本会话中没有对应的提问。')
+    if (!ask) return denied('本会话中没有对应的任务。')
     return lookup({ peer: thread.peer, friendshipId: thread.friendshipId }, ask, scope.signal)
   }
 
-  async function ask(scope: Scope, callId: string, handle: string, text: string, confirm: () => Promise<boolean>) {
+  async function ask(scope: Scope, callId: string, handle: string, text: string, confirm: (signal: AbortSignal) => Promise<boolean>) {
     if (!handleSchema.safeParse(handle).success || !messageText.safeParse(text).success ||
         !text.isWellFormed() || /[\p{Cc}\p{Bidi_Control}]/u.test(text.replace(/[\n\r\t]/g, ''))) {
-      return denied('请核对好友账号和提问正文。')
+      return denied('请核对好友账号和任务正文。')
     }
     const { sessionId, signal } = scope
-    const { friends, thread, check } = directory(scope)
+    const { friends, thread, check, accessSignal, taskAccessSupported } = directory(scope)
     if (thread?.peer && thread.peer !== handle) return denied('一个会话只联系一位好友。请新建好友模式会话。')
     const friend = friends.find(f => f.handle === handle)
     if (!friend) return denied('请先在「好友」中添加这个账号。')
     const { friendshipId, agentAccess } = friend
     const ref = { peer: handle, friendshipId }
-    if (agentAccess?.canAskRevision === undefined) return denied('请先升级中转服务。')
-    if (!agentAccess.canAsk) return denied('对方已关闭 Agent 聊天。')
-    const askRevision = agentAccess.canAskRevision
     const clientId = createHash('sha256').update(JSON.stringify([sessionId, callId, friendshipId, text])).digest('hex')
     const existing = db.prepare('SELECT clientId, questionId FROM local_friend_asks WHERE clientId = ?').get(clientId)
     if (existing) return lookup(ref, existing as Ask, signal)
+    if (!taskAccessSupported || agentAccess?.canAskRevision === undefined) return denied('请先升级中转服务。')
+    if (!agentAccess.canAsk) return denied('对方未授权访问 Agent。')
+    const taskRevision = agentAccess.canAskRevision
 
-    if (!await confirm()) return { status: 'cancelled', message: '已取消，未发送。' }
+    if (!await confirm(AbortSignal.any([signal, accessSignal]))) return { status: 'cancelled', message: '已取消，未发送。' }
     signal.throwIfAborted()
     check()
     const latest = directory(scope)
     const current = latest.friends.find(f => f.handle === handle && f.friendshipId === friendshipId)
-    if ((latest.thread?.peer && latest.thread.peer !== handle) ||
-        !current?.agentAccess?.canAsk || current.agentAccess.canAskRevision !== askRevision) {
-      return denied('好友关系或聊天权限已变化，未发送。')
+    if (accessSignal.aborted || (latest.thread?.peer && latest.thread.peer !== handle) ||
+        !current?.agentAccess?.canAsk || current.agentAccess.canAskRevision !== taskRevision) {
+      return denied('好友关系或 Agent 授权已变化，未发送。')
     }
 
     // Journal before dispatch. Cancellation or a lost receipt must still allow a query, never a blind retry.
@@ -128,21 +128,21 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
     })
     let id: number
     try {
-      const sent = await social.send({ ...ref, text, kind: 'ask', clientId }, { askRevision, signal })
+      const sent = await social.send({ ...ref, text, kind: 'ask', clientId, taskRevision }, signal)
       id = sent.id
       remember.run(id, clientId)
     } catch (error) {
       signal.throwIfAborted()
       // A local account switch detected after send does not prove the relay didn't receive it.
       if (error instanceof TeamError && error.code !== 'session_changed' && error.code !== 'friendship_changed'
-          && [400, 401, 403, 409, 429].includes(error.status)) {
+          && [400, 401, 403, 409, 426, 429, 501].includes(error.status)) {
         db.prepare('DELETE FROM local_friend_asks WHERE clientId = ?').run(clientId)
         throw error
       }
       return unknown
     }
 
-    // Short, bounded grace period for an automatic answer. Manual questions remain queryable later.
+    // A receipt confirms submission only. Longer tasks remain queryable through the same thread.
     await delay(2200, undefined, { signal })
     try {
       check()
@@ -150,7 +150,7 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
     } catch {
       signal.throwIfAborted()
       // Losing permission to read a reply cannot undo the relay's confirmed delivery.
-      return { status: 'sent', id, message: '已发送，暂时无法查收。请稍后查收。' }
+      return { status: 'sent', id, message: '任务已提交，执行结果尚未确认。请稍后查收。' }
     }
   }
 

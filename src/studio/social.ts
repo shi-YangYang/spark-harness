@@ -2,12 +2,13 @@ import type { DatabaseSync } from 'node:sqlite'
 import { transaction } from '../shared/database.ts'
 import type { StudioApi, TeamState } from '../shared/studio.ts'
 import {
-  TeamClient, TeamError, accessChanged, accessUnsupported, askDenied, type ConnectionState, type Credentials, type PendingMessage,
-  type Registration, type Session, type Snapshot, type User
+  TeamClient, TeamError, accessChanged, accessUnsupported, askDenied, taskVersion,
+  type Credentials, type Message, type PendingMessage, type Registration, type Session,
+  type Snapshot, type User,
 } from '../shared/team.ts'
-import { completedExchanges } from './agent-history.ts'
 import { startAnswer, type UnfinishedAnswer } from './answer-job.ts'
 import type { Responder } from './responder.ts'
+import { TaskGrants } from './task-grants.ts'
 
 type Options = {
   db: DatabaseSync
@@ -17,21 +18,24 @@ type Options = {
 }
 
 type Peer = Pick<StudioApi['history'][0], 'peer' | 'friendshipId'>
+type Connection = {
+  status: 'offline' | 'syncing' | 'online'
+  refresh?: Promise<void>
+  dirty: boolean
+}
 type Account = {
   user: User
   client: TeamClient
-  status: ConnectionState
+  connection: Connection
   snapshot: Snapshot | null
   stop: () => void
   error: string | null
   pending: Map<number, PendingMessage>
-  grants: Map<string, { through: number; revision: number }>
+  grants: TaskGrants
+  taskAccessSupported: boolean
   unfinished: Map<number, UnfinishedAnswer>
-  enabling: Map<string, symbol>
-  changingAccess: Set<string>
+  changingAccess: Map<string, symbol>
   chatAccess: AbortController
-  refresh?: Promise<void>
-  dirty: boolean
   retry?: NodeJS.Timeout
   retryDelay: number
   job?: ReturnType<typeof startAnswer>
@@ -42,6 +46,17 @@ type Account = {
 const ok = { ok: true } as const
 const stale = () => new TeamError(409, 'session_changed', '团队登录状态已变化')
 const changed = () => new TeamError(409, 'friendship_changed', '好友关系已变化，请重新打开会话')
+
+function cleanupFailure(action: string, confirmed: boolean) {
+  const result = confirmed ? `中转已${action}。` : `中转${action}未确认，重启后授权可能恢复。`
+  return new TeamError(500, 'local_cleanup_failed', `本次会话已停止相关任务，但本机记录清理失败。${result}请检查本机存储。`)
+}
+
+function sameTask(current: PendingMessage | undefined, previous: PendingMessage | undefined) {
+  return current && previous && current.id === previous.id && current.taskRevision === previous.taskRevision &&
+    current.friendshipId === previous.friendshipId && current.from === previous.from && current.to === previous.to &&
+    current.clientId === previous.clientId && current.text === previous.text
+}
 
 /** Remote tokens live only in this local store; the browser sees TeamState, not Account. */
 export class Social {
@@ -54,6 +69,7 @@ export class Social {
   #closed = false
   #signingIn = false
   #expired = false
+  #loginCleanupFailed = false
 
   constructor({ db, relay, notify, respond }: Options) {
     this.#db = db
@@ -65,21 +81,7 @@ export class Social {
       CREATE TABLE IF NOT EXISTS local_team (
         relay TEXT PRIMARY KEY, handle TEXT NOT NULL, displayName TEXT NOT NULL, token TEXT NOT NULL
       ) STRICT;
-      CREATE TABLE IF NOT EXISTS local_grants (
-        relay TEXT NOT NULL, owner TEXT NOT NULL, friendshipId TEXT NOT NULL, through INTEGER NOT NULL,
-        revision INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (relay, owner, friendshipId)
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS local_manual_claims (
-        relay TEXT NOT NULL, owner TEXT NOT NULL, friendshipId TEXT NOT NULL, messageId INTEGER NOT NULL,
-        PRIMARY KEY (relay, owner, friendshipId, messageId),
-        FOREIGN KEY (relay, owner, friendshipId) REFERENCES local_grants ON DELETE CASCADE
-      ) STRICT;
     `)
-    // Existing grants are valid only for a friendship that has never had its access revoked.
-    if (!db.prepare("SELECT 1 FROM pragma_table_info('local_grants') WHERE name = 'revision'").get()) {
-      db.exec('ALTER TABLE local_grants ADD COLUMN revision INTEGER NOT NULL DEFAULT 0')
-    }
     const saved = db.prepare('SELECT handle, displayName, token FROM local_team WHERE relay = ?')
       .get(this.#relay) as (User & { token: string }) | undefined
     if (saved) {
@@ -91,18 +93,25 @@ export class Social {
   get relay() { return this.#relay }
 
   get status(): TeamState['status'] {
-    return this.#account?.status ?? (this.#expired ? 'expired' : 'signed-out')
+    if (!this.#account) return this.#expired ? 'expired' : 'signed-out'
+    return this.#account.connection.status === 'online' ? 'online' : 'offline'
   }
 
   state(): TeamState {
     const s = this.#account
     const pendingByFriend: TeamState['pendingByFriend'] = {}
+    const pending: number[] = []
     const stopped: number[] = []
     const failures: TeamState['failures'] = {}
     const resendIds: TeamState['resendIds'] = {}
-    if (s) {
+    let snapshot = s?.snapshot ?? null
+    const ready = s?.connection.status === 'online'
+    if (ready) {
       for (const { id, friendshipId } of s.pending.values()) {
+        const attempt = s.unfinished.get(id)
+        if (attempt && !attempt.delivery) continue
         (pendingByFriend[friendshipId] ??= []).push(id)
+        pending.push(id)
       }
       for (const [id, attempt] of s.unfinished) {
         if ('stopped' in attempt) stopped.push(id)
@@ -111,12 +120,18 @@ export class Social {
           if (attempt.delivery) resendIds[id] = attempt.delivery.resendId
         }
       }
+    } else if (snapshot) {
+      // Keep chat history available without presenting a cached permission as a live preview.
+      snapshot = { ...snapshot, friends: snapshot.friends.map(f => f.agentAccess?.canAsk
+        ? { ...f, agentAccess: { ...f.agentAccess, canAsk: false } } : f) }
     }
     return {
-      relay: this.relay, user: s?.user ?? null, snapshot: s?.snapshot ?? null, status: this.status,
-      error: s?.error ?? (this.#expired ? '团队登录已过期，请重新登录' : null),
-      auto: s?.snapshot?.friends.filter(f => s.grants.has(f.friendshipId)).map(f => f.friendshipId) ?? [],
-      pending: s ? [...s.pending.keys()] : [], pendingByFriend,
+      relay: this.relay, user: s?.user ?? null, snapshot, status: this.status,
+      error: s?.error ?? (this.#loginCleanupFailed || s?.grants.cleanupFailed
+        ? '本机记录清理失败，请检查本机存储。' : this.#expired ? '团队登录已过期，请重新登录' : null),
+      taskAccessSupported: s?.taskAccessSupported ?? false,
+      localTaskAccess: ready ? snapshot!.friends.filter(f => s.grants.has(f)).map(f => f.friendshipId) : [],
+      auto: [], pending, pendingByFriend,
       answering: s?.job ? [s.job.request.id] : [],
       answerStage: s?.job?.stage ?? null, stopped, failures, resendIds,
     }
@@ -133,6 +148,9 @@ export class Social {
   async #signIn(authenticate: () => Promise<Session>) {
     if (this.#closed) throw stale()
     if (this.#account || this.#signingIn) throw new TeamError(409, 'signed_in', '请先退出当前团队账号')
+    if (this.#loginCleanupFailed && !this.#clearLogin()) {
+      throw new TeamError(500, 'local_cleanup_failed', '本机登录记录清理失败，请检查本机存储后重新登录。')
+    }
     this.#signingIn = true
     try {
       const session = await authenticate()
@@ -143,7 +161,7 @@ export class Social {
       this.#db.prepare('INSERT INTO local_team (relay, handle, displayName, token) VALUES (?, ?, ?, ?)')
         .run(this.#relay, session.user.handle, session.user.displayName, session.token)
       const s = this.#attach(session)
-      await this.#refresh(s)
+      await s.connection.refresh
       this.#check(s)
       return ok
     } finally {
@@ -152,12 +170,10 @@ export class Social {
   }
 
   #attach({ user, token }: Session) {
-    const rules = this.#db.prepare('SELECT friendshipId, through, revision FROM local_grants WHERE relay = ? AND owner = ?')
-      .all(this.#relay, user.handle)
     const s: Account = {
-      user, client: new TeamClient(this.#relay, token), status: 'offline', snapshot: null,
-      grants: new Map(rules.map(row => [String(row.friendshipId), { through: Number(row.through), revision: Number(row.revision) }])),
-      pending: new Map(), unfinished: new Map(), enabling: new Map(), changingAccess: new Set(), dirty: false,
+      user, client: new TeamClient(this.#relay, token), connection: { status: 'offline', dirty: false }, snapshot: null,
+      grants: new TaskGrants(this.#db, this.#relay, user.handle), taskAccessSupported: false,
+      pending: new Map(), unfinished: new Map(), changingAccess: new Map(),
       chatAccess: new AbortController(), attempts: [], retryDelay: 1000, error: null, stop: () => {}
     }
     this.#account = s
@@ -165,10 +181,18 @@ export class Social {
     s.stop = s.client.subscribe(() => void this.#refresh(s), status => {
       if (s !== this.#account) return
       if (status === 'expired') return this.#forget(s, true)
-      s.status = status
-      if (status !== 'online') this.#invalidateAccess(s)
+      // SSE headers establish a new stream, not authority. Never join a previous stream's reads.
+      if (status === 'online') {
+        s.connection = { status: 'syncing', dirty: false }
+        void this.#refresh(s)
+      } else if (s.connection.status !== 'offline') {
+        s.connection = { status: 'offline', dirty: false }
+        this.#interrupt(s)
+      }
       this.#notify()
     })
+    // Plain chat can load over HTTP even if the event stream has not opened yet.
+    if (!s.connection.refresh) void this.#refresh(s)
     return s
   }
 
@@ -179,7 +203,9 @@ export class Social {
     clearTimeout(s.retry)
     clearTimeout(s.cooldown)
     s.job?.invalidate()
+    s.pending.clear()
     s.unfinished.clear()
+    s.changingAccess.clear()
   }
 
   #invalidateAccess(s: Account) {
@@ -187,26 +213,49 @@ export class Social {
     s.chatAccess = new AbortController()
   }
 
+  #interrupt(s: Account) {
+    if (s.connection.status === 'online') s.connection.status = 'syncing'
+    this.#invalidateAccess(s)
+    s.changingAccess.clear()
+    if (s.job?.stage.phase === 'generating') {
+      s.job.stopGeneration()
+      s.unfinished.set(s.job.request.id, { message: '团队连接中断，任务已停止，不会自动重试。' })
+    }
+  }
+
+  #clearLogin() {
+    try {
+      transaction(this.#db, () => {
+        this.#db.prepare('DELETE FROM local_task_grants WHERE relay = ?').run(this.#relay)
+        this.#db.prepare('DELETE FROM local_team WHERE relay = ?').run(this.#relay)
+      })
+      this.#loginCleanupFailed = false
+    } catch {
+      this.#loginCleanupFailed = true
+    }
+    return !this.#loginCleanupFailed
+  }
+
   #forget(s: Account, expired: boolean) {
-    transaction(this.#db, () => {
-      this.#db.prepare('DELETE FROM local_team WHERE relay = ?').run(this.#relay)
-      this.#db.prepare('DELETE FROM local_grants WHERE relay = ? AND owner = ?').run(this.#relay, s.user.handle)
-    })
     this.#expired = expired
     this.#detach(s)
+    this.#clearLogin()
     this.#notify()
   }
 
   async logout() {
     const s = this.#active()
     this.#forget(s, false)
+    const cleared = !this.#loginCleanupFailed
     try {
       await s.client.logout()
     } catch (error) {
       if (!(error instanceof TeamError && error.status === 401)) {
+        if (!cleared) throw cleanupFailure('撤销登录', false)
         throw new TeamError(503, 'local_logout', '本机已退出，未能确认中转会话已撤销')
       }
     }
+    if (!cleared) throw cleanupFailure('撤销登录', true)
     return ok
   }
 
@@ -236,12 +285,15 @@ export class Social {
     return friend
   }
 
-  async #inbox(s: Account) {
+  async #inbox(s: Account, current: () => boolean) {
     let after = 0
     const pending = new Map<number, PendingMessage>()
     for (;;) {
-      const page = await s.client.pending(after)
-      this.#check(s)
+      const page = await s.client.pending(after).catch(error => {
+        if (error instanceof TeamError && error.code === 'agent_access_unsupported') return null
+        throw error
+      })
+      if (!page || !current()) return null
       for (const request of page) {
         if (request.id <= after || request.to !== s.user.handle) {
           throw new TeamError(502, 'protocol', '中转请求列表有误')
@@ -256,62 +308,69 @@ export class Social {
   // Coalesce invalidations, but never miss a change that landed during the previous read.
   async #refresh(s: Account): Promise<void> {
     if (this.#account !== s) return
-    s.dirty = true
-    if (s.refresh) return s.refresh
+    const connection = s.connection
+    connection.dirty = true
+    if (connection.refresh) return connection.refresh
     clearTimeout(s.retry)
-    s.refresh = this.#pull(s).finally(() => {
-      s.refresh = undefined
+    connection.refresh = this.#pull(s, connection).finally(() => {
       if (this.#account !== s) return
-      if (s.dirty) return this.#refresh(s)
+      if (connection !== s.connection) return s.connection.refresh
+      connection.refresh = undefined
+      if (connection.dirty) return this.#refresh(s)
       this.#pump(s)
     })
-    return s.refresh
+    return connection.refresh
   }
 
-  async #pull(s: Account) {
+  async #pull(s: Account, connection: Connection) {
+    const current = () => this.#account === s && s.connection === connection
     try {
       do {
-        s.dirty = false
-        // Read consent last: a post-reopen question must never meet a pre-revocation grant.
-        const pending = await this.#inbox(s)
+        connection.dirty = false
+        // Check permission after the inbox: a post-reopen task must never meet a pre-revocation grant.
+        const inbox = await this.#inbox(s, current)
+        if (!current()) return
         const snapshot = await s.client.snapshot({ agentAccess: true })
-        if (this.#account !== s) return
+        if (!current()) return
         if (snapshot.me.handle !== s.user.handle) return this.#forget(s, true)
-        if (s.dirty && s.changingAccess.size) continue
+        if (connection.dirty && (connection.status === 'syncing' || s.changingAccess.size)) continue
+        s.taskAccessSupported = !!inbox && snapshot.friends.every(f =>
+          f.agentAccess?.onThisDevice !== undefined && f.agentAccess.canAskRevision !== undefined)
+        if (!s.taskAccessSupported) {
+          // A legacy relay can still serve chat and history, never executable tasks or previews.
+          for (const f of snapshot.friends) f.agentAccess = { allowed: false, canAsk: false, revision: 0, through: 0 }
+        }
         const friends = new Map(snapshot.friends.map(f => [f.friendshipId, f]))
-        // A first-turn preview has no chosen recipient yet. Retire it if a candidate
-        // disappeared or revoked access, including a revoke/reopen missed while offline.
         if (s.snapshot?.friends.some(f => f.agentAccess?.canAsk &&
             f.agentAccess.canAskRevision !== friends.get(f.friendshipId)?.agentAccess?.canAskRevision)) {
           this.#invalidateAccess(s)
         }
+        for (const id of s.grants.stale(friends)) this.#revoke(s, id)
+        const pending = inbox ?? new Map<number, PendingMessage>()
         for (const [id, request] of pending) {
-          const friend = friends.get(request.friendshipId)
-          const access = friend?.agentAccess
-          if (friend?.handle !== request.from || (access && (!access.allowed || id <= access.through))) pending.delete(id)
+          if (!s.grants.authorized(request)) pending.delete(id)
         }
-        for (const [id, grant] of s.grants) {
-          const friend = friends.get(id)
-          if (!friend || friend.agentAccess?.allowed === false || (friend.agentAccess?.revision ?? 0) !== grant.revision) {
-            this.#revoke(s, id)
+        for (const id of s.unfinished.keys()) {
+          if (!sameTask(pending.get(id), s.pending.get(id))) s.unfinished.delete(id)
+        }
+        if (s.job && !sameTask(pending.get(s.job.request.id), s.job.request)) s.job.invalidate()
+        for (const request of pending.values()) {
+          if (s.grants.claimed(request) && s.job?.request.id !== request.id && !s.unfinished.has(request.id)) {
+            s.unfinished.set(request.id, { message: '本机已认领此任务，未确认结果。为避免重复操作，不再执行。' })
           }
         }
-        this.#pruneClaims(s, pending)
-        for (const id of s.unfinished.keys()) {
-          if (pending.get(id)?.friendshipId !== s.pending.get(id)?.friendshipId) s.unfinished.delete(id)
-        }
-        if (s.job && pending.get(s.job.request.id)?.friendshipId !== s.job.request.friendshipId) s.job.invalidate()
         s.snapshot = snapshot
         s.pending = pending
+        if (connection.status === 'syncing') connection.status = 'online'
         s.error = null
         s.retryDelay = 1000
         this.#notify()
-      } while (s.dirty && this.#account === s)
+      } while (connection.dirty && current())
     } catch (error) {
-      if (this.#account !== s) return
+      if (!current()) return
       if (error instanceof TeamError && error.status === 401) return this.#forget(s, true)
       s.error = '暂时无法同步团队消息，正在重连'
-      this.#invalidateAccess(s)
+      this.#interrupt(s)
       this.#notify()
       s.retry = setTimeout(() => void this.#refresh(s), s.retryDelay)
       s.retryDelay = Math.min(s.retryDelay * 2, 30000)
@@ -321,13 +380,10 @@ export class Social {
   async friend({ handle, action, friendshipId }: StudioApi['friend'][0]) {
     const s = this.#active(action === 'remove' ? { peer: handle, friendshipId } : undefined)
     if (action === 'remove') {
-      this.#revoke(s, friendshipId)
-      if (s.job?.request.friendshipId === friendshipId) s.job.stopGeneration()
-      this.#notify()
+      return this.#withdraw(s, friendshipId, '删除好友', () => s.client.friend(action, handle, friendshipId))
     }
     await s.client.friend(action, handle, friendshipId)
     this.#check(s)
-    if (action === 'remove') this.#discard(s, friendshipId)
     await this.#refresh(s)
     this.#check(s)
     return ok
@@ -335,7 +391,22 @@ export class Social {
 
   async history(input: StudioApi['history'][0]) {
     const s = this.#active(input)
-    const page = await s.client.history(input.peer, input.before, undefined, input.friendshipId, undefined, input.channel)
+    const { peer, friendshipId, channel } = input
+    if (channel && !this.#friend(s, input).channels) {
+      // Legacy relays paginate a single mixed stream. Do not label old questions as chat.
+      const messages: Message[] = []
+      let before = input.before
+      for (;;) {
+        const page = await s.client.history(peer, before, 100, friendshipId)
+        this.#check(s, input)
+        messages.unshift(...page.messages.filter(m => (m.kind === 'text') === (channel === 'chat')))
+        if (messages.length > 50 || !page.hasMore) return { messages: messages.slice(-50), hasMore: messages.length > 50 }
+        const next = page.messages[0]?.id
+        if (!next || (before && next >= before)) throw new TeamError(502, 'protocol', '中转历史记录有误')
+        before = next
+      }
+    }
+    const page = await s.client.history(peer, input.before, undefined, friendshipId, undefined, channel)
     this.#check(s, input)
     return page
   }
@@ -349,122 +420,127 @@ export class Social {
 
   async read(input: StudioApi['read'][0]) {
     const s = this.#active(input)
+    if (input.channel && !this.#friend(s, input).channels) {
+      throw new TeamError(501, 'channel_unsupported', '请先升级中转服务，再分别标记聊天和 Agent 聊天已读')
+    }
     await s.client.read(input.peer, input.through, input.friendshipId, input.channel)
     if (s.snapshot?.friends.some(f => f.friendshipId === input.friendshipId && f.unread)) await this.#refresh(s)
     this.#check(s, input)
     return ok
   }
 
+  #online(s: Account) {
+    if (s.connection.status !== 'online' || !s.snapshot || s.error) {
+      throw new TeamError(503, 'offline', '团队连接暂不可用')
+    }
+    return s.snapshot
+  }
+
   // A preview belongs to one login instance, even after logging back in as the same account.
   agentDirectory() {
     const s = this.#active()
-    if (s.status !== 'online' || !s.snapshot || s.error) {
-      throw new TeamError(503, 'offline', '团队连接暂不可用')
-    }
     return {
-      owner: s.user.handle, friends: s.snapshot.friends, check: () => this.#check(s), accessSignal: s.chatAccess.signal,
+      owner: s.user.handle, friends: this.#online(s).friends, taskAccessSupported: s.taskAccessSupported,
+      check: () => this.#check(s), accessSignal: s.chatAccess.signal,
     }
   }
 
-  async send(input: StudioApi['send'][0], preview?: { askRevision: number; signal: AbortSignal }) {
+  async send(input: StudioApi['send'][0], signal?: AbortSignal) {
     const s = this.#active()
     const friend = this.#friend(s, input)
-    const { peer: to, friendshipId, text, kind, clientId } = input
-    if (kind === 'ask' && friend.agentAccess?.canAsk === false) throw askDenied()
-    const result = await s.client.send({
-      to, friendshipId, text, kind, clientId, ...(preview && { askRevision: preview.askRevision }),
-    }, preview?.signal)
+    const { peer: to, ...body } = input
+    // Older relays have no preview version at all. Identify the missing relay capability first.
+    if (input.kind === 'ask' && !s.taskAccessSupported) throw accessUnsupported()
+    const version = taskVersion({ to, ...body })
+    if (version !== null) {
+      this.#online(s)
+      if (!friend.agentAccess?.canAsk) throw askDenied()
+      if (version !== friend.agentAccess.canAskRevision) throw accessChanged()
+    }
+    const result = await s.client.send({ to, ...body }, signal)
     this.#check(s, input)
     await this.#refresh(s)
     this.#check(s, input)
     return result
   }
 
+  // Revocation is local first. A failed network request cannot restore execution or a cached delivery.
   #revoke(s: Account, friendshipId: string) {
-    s.enabling.delete(friendshipId)
-    this.#db.prepare('DELETE FROM local_grants WHERE relay = ? AND owner = ? AND friendshipId = ?')
-      .run(this.#relay, s.user.handle, friendshipId)
-    s.grants.delete(friendshipId)
-  }
-
-  // A confirmed revocation invalidates cached deliveries even if the following refresh fails.
-  #discard(s: Account, friendshipId: string) {
     if (s.job?.request.friendshipId === friendshipId) s.job.invalidate()
     for (const [id, message] of s.pending) {
       if (message.friendshipId !== friendshipId) continue
       s.pending.delete(id)
       s.unfinished.delete(id)
     }
+    return s.grants.revoke(friendshipId)
   }
 
-  async agentAccess(input: StudioApi['agentAccess'][0]) {
-    const s = this.#active()
-    const access = this.#friend(s, input).agentAccess
-    if (!access) throw accessUnsupported()
-    const { peer, friendshipId, allowed, revision = access.revision } = input
-    if (s.changingAccess.has(friendshipId) || revision !== access.revision) throw accessChanged()
-    s.changingAccess.add(friendshipId)
+  async #withdraw(s: Account, friendshipId: string, action: string, remote: () => Promise<unknown>) {
+    const change = Symbol()
+    s.changingAccess.set(friendshipId, change)
+    const cleared = this.#revoke(s, friendshipId)
+    this.#notify()
     try {
-      if (!allowed) {
-        this.#revoke(s, friendshipId)
-        if (s.job?.request.friendshipId === friendshipId) s.job.stopGeneration()
-        this.#notify()
+      try {
+        await remote()
+      } catch (error) {
+        if (!cleared) throw cleanupFailure(action, false)
+        if (!(error instanceof TeamError)) throw error
+        throw new TeamError(error.status, error.code, `本机授权已关闭，中转${action}未确认。${error.message}`)
       }
-      await s.client.agentAccess(peer, friendshipId, allowed, revision)
+      await this.#refresh(s)
+      if (!cleared) throw cleanupFailure(action, true)
+      this.#check(s)
+      return ok
+    } finally {
+      if (s.changingAccess.get(friendshipId) === change) s.changingAccess.delete(friendshipId)
+    }
+  }
+
+  async taskAccess(input: StudioApi['taskAccess'][0]) {
+    const s = this.#active()
+    const friend = this.#friend(s, input)
+    const access = friend.agentAccess
+    if (!s.taskAccessSupported || !access) throw accessUnsupported()
+    const { peer, friendshipId, allowed, revision } = input
+    if (revision !== access.revision) throw accessChanged()
+    if (!allowed) {
+      return this.#withdraw(s, friendshipId, '撤销授权', () => s.client.taskAccess(peer, friendshipId, false, revision))
+    }
+    this.#online(s)
+    if (s.changingAccess.has(friendshipId)) throw accessChanged()
+    if (access.allowed) {
+      if (s.grants.has(friend)) return ok
+      // Relay-only, another device, changed workspace, or a lost enable receipt: never adopt queued tasks.
+      throw new TeamError(409, 'task_access_reset_required', '此授权不属于当前工作台，请先关闭再在本机开启')
+    }
+    const change = Symbol()
+    s.changingAccess.set(friendshipId, change)
+    try {
+      const grant = await s.client.taskAccess(peer, friendshipId, allowed, revision)
       this.#check(s, input)
-      if (!allowed) this.#discard(s, friendshipId)
       await this.#refresh(s)
       this.#check(s, input)
-      return ok
-    } finally {
-      s.changingAccess.delete(friendshipId)
-    }
-  }
-
-  async auto(input: StudioApi['auto'][0]) {
-    const s = this.#active()
-    const access = this.#friend(s, input).agentAccess
-    const { friendshipId, enabled } = input
-    if (!enabled) {
-      this.#revoke(s, friendshipId)
-      const job = s.job
-      if (job?.automatic && job.request.friendshipId === friendshipId) job.stopGeneration()
+      this.#online(s)
+      if (s.changingAccess.get(friendshipId) !== change || grant.revision !== revision + 1) throw accessChanged()
+      s.grants.enable(this.#friend(s, input), grant)
       this.#notify()
-      return ok
-    }
-    if (s.changingAccess.has(friendshipId) || (input.revision !== undefined && input.revision !== access?.revision)) {
-      throw accessChanged()
-    }
-    if (access?.allowed === false) throw new TeamError(403, 'agent_access_denied', '请先允许该好友与我的 Agent 聊天')
-    if (s.grants.has(friendshipId)) return ok
-    const change = Symbol()
-    s.enabling.set(friendshipId, change)
-    try {
-      // A fresh server cursor is the boundary of consent, not the possibly stale local preview.
-      const snapshot = await s.client.snapshot({ agentAccess: true })
-      this.#check(s)
-      const friend = snapshot.friends.find(f => f.handle === input.peer && f.friendshipId === friendshipId)
-      if (!friend || s.enabling.get(friendshipId) !== change || snapshot.me.handle !== s.user.handle) throw changed()
-      if (friend.agentAccess?.allowed === false || access?.revision !== friend.agentAccess?.revision ||
-          access?.revision !== this.#friend(s, input).agentAccess?.revision) throw accessChanged()
-      const through = friend.last?.id ?? 0
-      const revision = access?.revision ?? 0
-      this.#db.prepare('INSERT INTO local_grants (relay, owner, friendshipId, through, revision) VALUES (?, ?, ?, ?, ?)')
-        .run(this.#relay, s.user.handle, friendshipId, through, revision)
-      s.grants.set(friendshipId, { through, revision })
-      this.#notify()
-      this.#pump(s)
-      return ok
     } finally {
-      if (s.enabling.get(friendshipId) === change) s.enabling.delete(friendshipId)
+      if (s.changingAccess.get(friendshipId) === change) s.changingAccess.delete(friendshipId)
     }
+    // Tasks may have arrived between the relay's boundary and the durable local consent.
+    await this.#refresh(s)
+    this.#check(s, input)
+    return ok
   }
 
   #question(s: Account, input: StudioApi['pendingQuestion'][0]) {
+    this.#online(s)
     if (s.changingAccess.has(input.friendshipId)) throw accessChanged()
     const message = s.pending.get(input.id)
-    if (!message || message.from !== input.peer || message.friendshipId !== input.friendshipId) {
-      throw new TeamError(404, 'unknown_request', '未找到待答复的助手请求')
+    if (!message || message.from !== input.peer || message.friendshipId !== input.friendshipId ||
+        !s.grants.authorized(message)) {
+      throw new TeamError(404, 'unknown_request', '未找到当前授权下的 Agent 任务')
     }
     return message
   }
@@ -474,43 +550,20 @@ export class Social {
     return { id, text, createdAt }
   }
 
-  // A successful inbox sync also covers lost acknowledgments and answers sent on another device.
-  #pruneClaims(s: Account, pending: Account['pending']) {
-    if (!s.grants.size) return
-    const claims = this.#db.prepare('SELECT friendshipId, messageId FROM local_manual_claims WHERE relay=? AND owner=?')
-      .all(this.#relay, s.user.handle)
-    for (const { friendshipId, messageId } of claims) {
-      if (pending.get(Number(messageId))?.friendshipId === friendshipId) continue
-      this.#db.prepare('DELETE FROM local_manual_claims WHERE relay=? AND owner=? AND friendshipId=? AND messageId=?')
-        .run(this.#relay, s.user.handle, friendshipId, messageId)
-    }
-  }
-
+  // No manual generation or retry. Only resend an existing result from this login's memory.
   async answer(input: StudioApi['answer'][0]) {
     const s = this.#active(input)
+    const delivery = s.unfinished.get(input.id)?.delivery
+    if (!delivery || delivery.resendId !== input.resendId) {
+      throw new TeamError(409, 'delivery_expired', '没有可重新发送的任务结果')
+    }
     await this.#refresh(s)
     this.#check(s, input)
-    if (s.error) throw new TeamError(503, 'sync', s.error)
-    const message = this.#question(s, input)
-    const delivery = s.unfinished.get(input.id)?.delivery
-    // An old tab's resend action must never initiate another model or tool call.
-    if (input.resendId !== undefined && delivery?.resendId !== input.resendId) {
-      throw new TeamError(409, 'delivery_expired', '待发送的答复已失效，请重新查看提问')
-    }
+    const request = this.#question(s, input)
+    if (delivery !== s.unfinished.get(input.id)?.delivery) throw accessChanged()
     if (s.job?.request.id === input.id) return ok
-    if (s.job) throw new TeamError(409, 'busy', '助手正在答复其他请求')
-    // Until the consent cursor is stored, no grant exists to record a manual claim against.
-    if (!delivery && s.enabling.has(message.friendshipId)) {
-      throw new TeamError(409, 'grant_pending', '正在开启该好友的自动答复，请稍后再试')
-    }
-    // Manual choices can jump a queue during cooldown. Reserve just this ID before inference.
-    this.#db.prepare(`
-      INSERT INTO local_manual_claims (relay, owner, friendshipId, messageId)
-      SELECT relay, owner, friendshipId, ? FROM local_grants
-      WHERE relay = ? AND owner = ? AND friendshipId = ? AND through < ?
-      ON CONFLICT DO NOTHING
-    `).run(message.id, this.#relay, s.user.handle, message.friendshipId, message.id)
-    this.#start(s, message, false)
+    if (s.job) throw new TeamError(409, 'busy', 'Agent 正在处理其他任务')
+    this.#start(s, request, delivery)
     return ok
   }
 
@@ -520,9 +573,8 @@ export class Social {
     if (!job || job.request.id !== input.id || job.request.from !== input.peer ||
         job.request.friendshipId !== input.friendshipId || job.stage.phase !== 'generating' ||
         job.stage.runId !== input.runId) {
-      throw new TeamError(409, 'answer_changed', '这次答复已无法停止，请查看最新状态')
+      throw new TeamError(409, 'answer_changed', '这次任务已无法停止，请查看最新状态')
     }
-    // Stop just this attempt, not the grant. Its claim still prevents automatic replay.
     job.stopGeneration()
     s.unfinished.set(input.id, { stopped: true })
     this.#notify()
@@ -530,11 +582,10 @@ export class Social {
   }
 
   #pump(s: Account) {
-    if (this.#account !== s || s.job || s.refresh || s.error || s.status !== 'online' || s.cooldown) return
+    if (this.#account !== s || s.job || s.connection.refresh || s.error || s.connection.status !== 'online' ||
+        s.cooldown || !s.taskAccessSupported) return
     for (const request of s.pending.values()) {
-      const { id, friendshipId } = request
-      const grant = s.grants.get(friendshipId)
-      if (!grant || id <= grant.through || s.unfinished.has(id)) continue
+      if (s.unfinished.has(request.id) || s.changingAccess.has(request.friendshipId)) continue
       const now = Date.now()
       s.attempts = s.attempts.filter(at => at + 60000 > now)
       if (s.attempts.length >= 6) {
@@ -544,56 +595,41 @@ export class Social {
         }, s.attempts[0] + 60000 - now)
         return
       }
-      // Claim before inference: a crash, failed run or lost delivery must not cause automatic rebilling.
-      const claim = this.#db.prepare(`
-        UPDATE local_grants SET through = ?
-        WHERE relay = ? AND owner = ? AND friendshipId = ? AND through < ?
-          AND NOT EXISTS (
-            SELECT 1 FROM local_manual_claims c WHERE c.relay = local_grants.relay AND c.owner = local_grants.owner
-              AND c.friendshipId = local_grants.friendshipId AND c.messageId = ?
-          )
-      `).run(id, this.#relay, s.user.handle, friendshipId, id, id)
-      if (!claim.changes) continue
-      grant.through = id
+      try {
+        if (!s.grants.claim(request)) continue
+      } catch {
+        // Do not advance past an unconfirmed claim. The next sync can retry the durable write.
+        s.error = '本机未能保存任务认领，任务未执行。请检查本机存储。'
+        this.#notify()
+        return
+      }
       s.attempts.push(now)
-      this.#start(s, request, true)
+      this.#start(s, request)
       return
     }
   }
 
-  async #prior(s: Account, request: PendingMessage, signal: AbortSignal) {
-    signal.throwIfAborted()
-    const { from: peer, friendshipId, id } = request
-    const ref = { peer, friendshipId, id }
-    this.#check(s)
-    const access = this.#friend(s, ref).agentAccess
-    if (!access) return [] // A legacy relay has no revocation boundary.
-    const page = await s.client.history(peer, id, 50, friendshipId, signal).catch(() => {
-      signal.throwIfAborted()
-      throw new TeamError(503, 'history_unavailable', '无法读取此前的助手对话，请稍后重试')
-    })
-    this.#check(s)
-    this.#question(s, ref)
-    if (access.revision !== this.#friend(s, ref).agentAccess?.revision) throw accessChanged()
-    return completedExchanges(request, access.through, page.messages)
-  }
-
-  #start(s: Account, request: PendingMessage, automatic: boolean) {
+  #start(s: Account, request: PendingMessage, previous?: UnfinishedAnswer['delivery']) {
     const { id, from: to, friendshipId } = request
-    const previous = s.unfinished.get(id)?.delivery
-    if (!previous) s.unfinished.delete(id)
-    s.job = startAnswer(request, automatic, {
+    s.job = startAnswer(request, {
       previous,
-      respond: signal => this.#respond(request, signal, () => this.#prior(s, request, signal)),
-      send: async text => {
-        if (this.#account !== s || !s.pending.has(id)) return
-        this.#check(s, { peer: to, friendshipId })
-        if (!previous) this.#notify()
+      respond: signal => this.#respond(request, signal),
+      send: async (text, signal) => {
+        // Revalidate after generation (resends already refreshed). Relay also checks inside its write transaction.
+        if (!previous) {
+          this.#notify()
+          await this.#refresh(s)
+        }
+        signal.throwIfAborted()
+        this.#check(s)
+        if (!sameTask(request, this.#question(s, { peer: to, friendshipId, id }))) throw accessChanged()
         try {
-          await s.client.send({ to, friendshipId, text, kind: 'reply', replyTo: id, clientId: 'reply:' + id })
+          await s.client.send({ to, friendshipId, text, kind: 'reply', replyTo: id, clientId: 'reply:' + id }, signal)
         } catch (error) {
-          // A definitive rejection isn't an ambiguous delivery and must never offer a resend.
-          if (!(error instanceof TeamError && error.code === 'agent_request_revoked')) throw error
+          if (!(error instanceof TeamError)) throw error
+          if (error.status === 401 && this.#account === s) return this.#forget(s, true)
+          // A definitive revocation is not an ambiguous delivery.
+          if (!['agent_request_revoked', 'not_friends', 'friendship_changed', 'answered'].includes(error.code)) throw error
         }
         s.unfinished.delete(id)
         s.pending.delete(id)
@@ -601,7 +637,7 @@ export class Social {
       finish: failure => {
         s.job = undefined
         if (this.#account !== s) return
-        if (failure) s.unfinished.set(id, failure)
+        if (failure && sameTask(request, s.pending.get(id))) s.unfinished.set(id, failure)
         this.#notify()
         void this.#refresh(s)
       },

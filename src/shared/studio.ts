@@ -1,5 +1,6 @@
 import type {
-  AgentAccessInput, ConnectionState, Credentials, FriendAction, HistoryPage, Message, Registration, Snapshot, TeamChannel, User,
+  AgentAccessInput, ConnectionState, Credentials, FriendAction, HistoryPage, Message, Registration, Snapshot,
+  TaskAccessInput, TeamChannel, User,
 } from './team.ts'
 
 export type Preferences = {
@@ -48,9 +49,13 @@ export type TeamState = {
   relay: string
   status: ConnectionState | 'signed-out'
   snapshot: Snapshot | null
+  taskAccessSupported: boolean
+  /** Friendship IDs with matching relay and local consent for this workspace. */
+  localTaskAccess: string[]
+  /** @deprecated Old clients cannot grant task access. Always empty. */
   auto: string[]
   pending: number[]
-  /** Incoming unanswered IDs, oldest first, keyed by the current friendship. */
+  /** Queued, active or awaiting result delivery. Failed and stopped tasks are not queued. */
   pendingByFriend: Record<string, number[]>
   answering: number[]
   /** The host runs one answer at a time. Only the generation step can be stopped. */
@@ -154,10 +159,14 @@ export type StudioApi = {
   friend: [FriendChange, Result]
   history: [Peer & { before?: number; channel?: TeamChannel }, HistoryPage]
   read: [Peer & { through: number; channel?: TeamChannel }, Result]
-  send: [Peer & { text: string; kind: 'ask' | 'text'; clientId: string }, Message]
+  send: [Peer & { text: string; kind: 'ask' | 'text'; clientId: string; taskRevision?: number }, Message]
+  taskAccess: [TaskAccessInput, Result]
+  /** @deprecated Returns task_upgrade_required. */
   agentAccess: [AgentAccessInput, Result]
+  /** @deprecated Returns task_upgrade_required. */
   auto: [Peer & { enabled: boolean; revision?: number }, Result]
   pendingQuestion: [Question, Pick<Message, 'id' | 'text' | 'createdAt'>]
-  answer: [Question & { resendId?: string }, Result]
+  /** Only an existing resendId can deliver the original result; never starts a task. */
+  answer: [Question & { resendId: string }, Result]
   cancelAnswer: [Question & { runId: string }, Result]
 }
