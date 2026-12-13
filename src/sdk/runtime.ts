@@ -27,7 +27,7 @@ const vendorCore = [
 ]
 export const vendorRows = [
   ...vendorCore, 'llm-deepseek-account', 'deepseek-account', 'session-telemetry-otel',
-  'web-search-deepseek', 'web-deepseek-api', 'plugin-recommendations', 'plugin-market',
+  'command-feedback', 'web-search-deepseek', 'web-deepseek-api', 'plugin-recommendations', 'plugin-market',
 ]
 
 function profilePatch(settings: Preferences, url: string) {

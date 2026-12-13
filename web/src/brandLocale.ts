@@ -19,7 +19,6 @@ const productKeys = new Map<string, string[]>([
     'installDoneRestart', 'reasonIncompatibleVersion', 'reasonIncompatibleVersionUnnamed',
     'reasonIncompatibleInstall', 'reasonIncompatibleInstalled',
   ]],
-  ['feedback', ['dialog.hint']],
   ['sidebarOffice', ['unavailable']],
   ['sidebarBrowser', ['error.application-origin']],
   ['settings.agentPreset', [
@@ -37,7 +36,7 @@ const productKeys = new Map<string, string[]>([
 ])
 
 const localCopy = new Set([
-  'dialog.hint', 'install', 'infoDescription', 'installUpgradeNotice', 'official', 'searchAutoHint',
+  'install', 'infoDescription', 'installUpgradeNotice', 'official', 'searchAutoHint',
   'selection.autoHelp', 'settings.billing', 'settings.languages',
 ])
 
@@ -94,7 +93,6 @@ export function brandLocale(ctx: Context, brand: string) {
   ctx.effect(() => ctx.locale.register('spark-harness', 'zh', {
     'chat.deepDiving': brand + ' 正在思考',
     'chat.deepDivingFor': brand + ' 正在思考，用时 {duration} ···',
-    'dialog.hint': '反馈保存在本机当前会话中，不会上传给厂商。',
     install: '管理插件',
     infoDescription: '管理本机插件及其配置，也可以手动安装受信任的第三方插件。',
     installUpgradeNotice: '这里仅管理本机插件，不会自动更新工作台。',
@@ -105,7 +103,6 @@ export function brandLocale(ctx: Context, brand: string) {
     'settings.languages': '可用的语言与音色取决于当前语音服务。',
   }), 'spark-harness: local copy (zh)')
   ctx.effect(() => ctx.locale.register('spark-harness', 'en', {
-    'dialog.hint': 'Feedback is saved with this local session and is not sent to a vendor.',
     install: 'Manage plugins',
     infoDescription: 'Manage local plugins and settings, or install a trusted third-party plugin.',
     installUpgradeNotice: 'Managing local plugins here does not automatically update the workbench.',

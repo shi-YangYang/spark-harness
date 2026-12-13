@@ -1,4 +1,7 @@
-# Spec 008 / 009 · 当前交接
+# Spec 010 · 好友模式
+EXISTING / dev，基线 88c9186 已提交，未推送。用户要求新增原生好友模式、逐好友权限、首次聊天带入本机 DSH 会话摘要，删赞踩等厂商专用功能。遵循 specs/spec-010-friend-mode、Decision 007/008/015/017 和实施工作流；只做分配阶段，不另派 Agent。实施和独立验收分开，协调者维护文档和 Git，逐轮本地提交。仅用临时账号、受控模型与合成会话。不得操作本机 DSH、真实账号、原依赖或外部模型。记录在 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round010，工具及隔离 Chromium 复用 round008。
+
+# Spec 008 / 009 · 历史交接
 
 EXISTING / dev。已从 f917534 开始按轮本地提交，业务改动至 6c96c4c。详见各 Spec 验收记录。未推送、合并、开 PR 或部署；本地缓存 origin/main 为 89a1ab4，未核实远端 dev 和 PR。
 工作台默认只读使用桌面 OpenCode Go；「设置 → API」可选两项订阅或自定义地址。本人和好友代答共用 Spark 内核和模型选择，不要另建好友 SDK。用户要求不修改本机 DSH，不持久化桌面密钥。

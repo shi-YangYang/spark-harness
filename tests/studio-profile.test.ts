@@ -84,11 +84,12 @@ test('native presets keep workspace tools; one host uses live native settings wi
   const gateway = 'http://127.0.0.1:23456/v1'
   const overlay = profile(home, 'http://127.0.0.1:4311', settings, gateway)
   const disabled = new Set(overlay.filter(row => 'disabled' in row && row.disabled).map(row => row.id))
-  for (const id of ['session-title-llm', 'message-feedback', 'ui-message-feedback', 'command-feedback',
+  for (const id of ['session-title-llm', 'session-log-download', 'ui-commands',
     'plugin-manager', 'ui-plugin-manager', 'mcp-manager', 'ui-connector-account', 'mcp-account',
     'entry-customization', 'action-cards', 'client-ui-action-cards', 'creation-recommendations',
     'client-ui-creation-recommendations']) assert.equal(disabled.has(id), false, id)
   for (const id of ['llm-deepseek', 'deepseek-auth', 'ui-settings-account', 'deepseek-account',
+    'message-feedback', 'ui-message-feedback', 'command-feedback', 'ui-settings-session-log',
     'plugin-market', 'ui-plugin-market', 'plugin-recommendations', 'session-telemetry-otel',
     'session-log-deepseek', 'plugin-package-inventory-deepseek',
     'speech-to-text-deepseek', 'text-to-speech-deepseek']) assert.equal(disabled.has(id), true, id)

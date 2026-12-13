@@ -17,6 +17,7 @@ const disabled = [
   ...vendorRows, 'deepseek-chat-import', 'ui-settings-account', 'ui-account-notifications',
   'ui-brand-official', 'harness-dev-context', 'client-ui-plugin-recommendations',
   'desktop-product-telemetry', 'product-analytics', 'ui-plugin-market',
+  'message-feedback', 'ui-message-feedback', 'ui-settings-session-log',
   'speech-to-text-deepseek', 'text-to-speech-deepseek',
 ]
 
