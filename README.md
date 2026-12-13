@@ -40,10 +40,24 @@ The build incorporates dsh-unregulated 1.2.0 into Spark’s own core. Personal W
 without an activation page or switch. It includes the bundled prompt and approval/sandbox defaults: use trusted workspaces.
 The first build needs about 1.6 GB extra; original dependencies and installed DSH stay untouched. Each person retains their own data and configuration.
 
+### Choose a model
+
+Open **Settings → API** (设置 → API).
+
+- **Subscription → OpenCode Go**: if the source is DSH Desktop (本机 DSH), no key entry is needed. You can also use a separate Go key in Spark.
+- **Subscription → DeepSeek official API**: enter your [DeepSeek API](https://api-docs.deepseek.com/) key and select `deepseek-flash` or `deepseek-v4-pro`. A Go key is not a DeepSeek key.
+- **Custom API**: enter a trusted OpenAI-compatible base URL, e.g. `https://example.com/v1`, a model ID and a key. Each address has its own credential.
+
+The selected default applies to new conversations and future answers to friends. Existing conversations keep their model. Advanced options remain under Settings → Models.
+
+### Workbench
+
 - **General**: choose light, dark or system colors for the ember theme.
 - **Runtime checks** (运行检查): check storage, relay connectivity, team sign-in and default model configuration. This does not call the model or test its availability.
 - **Personal preferences** (个人偏好): set a prompt for built-in presets. It goes to your model, not friends or the relay. Drafts survive switching settings sections. Save to apply changes before reloading or closing the page.
 - **Token usage** (Token 用量): compare personal chats and friend replies by date, model or session. Request CSVs omit messages.
+
+### Friends
 
 Run only one workbench per data directory. You can open more tabs in your signed-in browser.
 For two users on one computer, choose a separate directory and port in a second terminal, then open its link in a separate browser profile:

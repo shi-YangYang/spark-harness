@@ -1,0 +1,46 @@
+.spark-api {
+  width: 100%;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 1.6;
+  gap: 16px;
+}
+.spark-api h2, .spark-api h3 { margin: 0; font-weight: 500; }
+.spark-api h2 { font-size: 18px; line-height: 28px; }
+.spark-api h3 { font-size: 15px; }
+.spark-api-default { margin-top: 10px; }
+.spark-api .spark-row { flex-wrap: wrap; }
+.spark-api section {
+  padding: 14px 16px;
+  border-radius: var(--dsw-radius-xl);
+  border: .5px solid var(--dsw-alias-settings-card-stroke);
+  background: var(--dsw-alias-settings-card-fill);
+  gap: 6px;
+}
+.spark-api section .spark-row > button:last-child:not([type="submit"]) { margin-inline-start: auto; }
+.spark-api-editor { padding-top: 8px; }
+.spark-api-editor label { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }
+.spark-api-editor select {
+  min-width: 0;
+  height: 36px;
+  border: 1px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  padding-inline: 8px;
+  font: inherit;
+  color: inherit;
+  background: var(--dsw-alias-bg-layer-1);
+}
+.spark-api-actions { justify-content: flex-end; }
+.spark-api-actions button.spark-api-clear {
+  color: var(--dsw-alias-state-error-primary);
+  margin-inline-end: auto;
+}
+.spark-api [role="alert"] { color: var(--dsw-alias-state-error-primary); }
+.spark-api :is(button, select):focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .spark-api-editor input, .spark-api-editor select { font-size: 16px; }
+  .spark-api button { min-height: 38px; }
+}

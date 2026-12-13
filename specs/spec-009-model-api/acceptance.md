@@ -17,3 +17,8 @@ A 无阻断问题。
 - Spec Coverage：本机所有者可选启动配置、两项订阅和自定义 API，凭据隔离，原生默认选择统一生效。
 - Validation：S3。审查代码、用例及 22b1-* 记录：故障恢复 2/2、模型发现 1/1，回归 14/15 后失败项修复并复测通过。类型、构建、lint、离线安装通过。4 次来信按 A → B → B → A 成功路由，8 次鉴权正确。
 - Issues / Required Rework：无。Regression Risks：受控服务不代表 DeepSeek 官方账号可用。B2 独立验收浏览器。
+
+## B2 · PASS — API 设置界面（独立验收 accept_api_settings_ui）
+- Spec Coverage：原生设置增加 API 并保留模型入口。两种订阅、当前来源、使用 DSH、自定义接口、密钥清除确认和冲突恢复均覆盖。
+- Validation：S3。审阅代码、说明、截图和现有记录。定向 lint、类型、Web 构建通过，修正 select 定位器后桌面和窄屏各 1/1。受控 Go 模型服务覆盖两次个人消息、一次好友代答，工具一致、历史独立。
+- Issues / Required Rework：B2 无。Regression Risks：重启跟随来源的服务端问题由 C 处理。

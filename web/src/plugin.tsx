@@ -5,12 +5,14 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SidebarBrandMarkOwnerProps } from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import {
-  Button, IconDataOutlineRegular, IconGaugeOutlineRegular, IconPersonalizationOutlineRegular, IconUsersOutlineRegular,
+  Button, IconApiOutlineRegular, IconDataOutlineRegular, IconGaugeOutlineRegular, IconPersonalizationOutlineRegular,
+  IconUsersOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createTeam } from './team.ts'
 import { Friends, Unread } from './Friends.tsx'
 import { Share } from './Share.tsx'
 import { PersonalPreferences } from './PersonalPreferences.tsx'
+import { ModelApiSettings } from './ModelApiSettings.tsx'
 import { createPreferences } from './preferences.ts'
 import { createInspection, RuntimeInspection } from './RuntimeInspection.tsx'
 import { Usage } from './Usage.tsx'
@@ -19,6 +21,7 @@ import { emberTokens } from './theme.ts'
 import branding from './brand.css'
 import styles from './friends.css'
 import settingsStyles from './unregulated.css'
+import apiStyles from './model-api.css'
 import usageStyles from './usage.css'
 
 const brand = 'spark-harness'
@@ -26,6 +29,7 @@ const panel = 'spark-friends' as MainPanelId
 const usagePanel = 'spark-token-usage' as MainPanelId
 const inspectionSection = 'spark-inspection'
 const personalSection = 'spark-personal'
+const apiSection = 'spark-api'
 
 function BrandMark({ size }: SidebarBrandMarkOwnerProps) {
   return <img src={size >= 32 ? '/spark.png' : '/spark.svg'} width={size} height={size} alt="" />
@@ -65,13 +69,19 @@ export function apply(ctx: Context) {
   ctx.effect(client.connect, 'spark-harness: team events')
   ctx.effect(() => {
     const style = document.createElement('style')
-    style.textContent = [branding, styles, settingsStyles, usageStyles].join('\n')
+    style.textContent = [branding, styles, settingsStyles, apiStyles, usageStyles].join('\n')
     document.head.append(style)
     return () => style.remove()
   }, 'spark-harness: client styles')
   ctx.slots.inject('settings.notice', () => ctx.slots.register({ name: 'settings.notice' },
     ({ openSettings }) => <Button className="spark-inspection-open" aria-label="打开运行检查" aria-haspopup="dialog"
       icon={<IconGaugeOutlineRegular size={16} />} onClick={() => openSettings(inspectionSection)}>运行检查</Button>))
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section', id: apiSection, order: 5, label: 'API',
+  }, ModelApiSettings))
+  ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+    name: 'settings.section.icon', id: apiSection,
+  }, ({ size }) => <IconApiOutlineRegular size={size} />))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: inspectionSection, order: 32, label: '运行检查',
   }, () => <RuntimeInspection inspection={inspection} />))
