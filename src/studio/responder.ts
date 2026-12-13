@@ -1,49 +1,41 @@
+import type { DatabaseSync } from 'node:sqlite'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-api-session-controller'
-import type {} from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UsageLedger } from '../plugins/usage.ts'
 import { TeamError, type PendingMessage } from '../shared/team.ts'
-import { friendPresetId } from './friend-conversations.ts'
+import { taskResult, taskSessions } from './task-sessions.ts'
+import { taskTools } from './task-tools.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
-  interface MessageSourceMap {
-    'spark-friend': { kind: 'spark-friend'; form: 'relay' }
-  }
-}
+export type Responder = (message: PendingMessage, signal: AbortSignal, relay: string) => Promise<string>
 
-export type Responder = (message: PendingMessage, signal: AbortSignal) => Promise<string>
-
-/** Deliver authorized messages to this recipient's running Harness, not another SDK/profile. */
-export function peerResponder(ctx: Context, usage: UsageLedger): Responder {
-  return async ({ from, text }, signal) => {
+/** Deliver authorized text to the receiver's live Spark. Only the current completed turn can produce a reply. */
+export function peerResponder(ctx: Context, usage: UsageLedger, db: DatabaseSync, home: string): Responder {
+  const open = taskSessions(ctx, usage, db)
+  const begin = taskTools(ctx, usage, home)
+  return async (request, signal, relay) => {
     signal.throwIfAborted()
-    // Keep the recipient's native model and preferences, never their private conversation or tools.
-    const { sessionId } = await ctx.sessionController.create({ agentPreset: friendPresetId })
-    const agent = ctx.agents.get(sessionId)!
-    usage.markPeerSession(sessionId)
-    agent.ctx.tools.restrict({ allow: [] })
-    const stop = () => agent.cancel({ kind: 'user' })
-    signal.addEventListener('abort', stop, { once: true })
+    const session = await open(relay, request, signal)
+    signal.throwIfAborted()
+    const { agent } = session
+    const message = createUserMessage({
+      content: [{ type: 'text', text: '来自好友 @' + request.from + ' 的任务：\n' + request.text }],
+      // Native references are expanded only for direct owner input, never for relay text.
+      source: { kind: 'spark-friend', form: 'relay', from: request.from, taskId: request.id },
+    })
+    const start = session.start()
+    const run = begin(agent, message.id, signal)
     try {
-      signal.throwIfAborted()
-      agent.followup(createUserMessage({
-        content: [{ type: 'text', text: '来自好友 @' + from + ' 的任务：\n' + text }],
-        // Native session references are resolved only for direct owner input, never for relay text.
-        source: { kind: 'spark-friend', form: 'relay' },
-      }))
-      await agent.whenIdle()
-      signal.throwIfAborted()
-      const history = await agent.session.readEvents()
-      const ending = history.findLast(event => event.type === 'turn/end')
-      const message = history.findLast(event => event.type === 'assistant/message')
-      const answer = message?.data.message.content.filter(part => part.type === 'text').map(part => part.text).join('')
-      if (ending?.data.reason.kind !== 'completed' || !answer?.trim()) {
-        throw new TeamError(502, 'no_answer', 'Agent 未能返回完整的任务结果，请检查模型设置')
-      }
+      agent.followup(message)
+      await run.settle()
+      run.signal.throwIfAborted()
+      const answer = taskResult(await agent.session.readEvents(start), message.id)
+      if (!answer) throw new TeamError(502, 'no_answer', 'Agent 未能返回完整的任务结果，请检查本机会话。')
+      await ctx.sessions.flush(agent.session)
+      run.signal.throwIfAborted()
+      session.save(start, message.id)
       return answer
     } finally {
-      signal.removeEventListener('abort', stop)
+      run.close()
     }
   }
 }

@@ -613,7 +613,7 @@ export class Social {
     const { id, from: to, friendshipId } = request
     s.job = startAnswer(request, {
       previous,
-      respond: signal => this.#respond(request, signal),
+      respond: signal => this.#respond(request, signal, this.#relay),
       send: async (text, signal) => {
         // Revalidate after generation (resends already refreshed). Relay also checks inside its write transaction.
         if (!previous) {

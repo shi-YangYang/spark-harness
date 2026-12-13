@@ -36,3 +36,17 @@
 - Validation：S3，独立审阅实际 diff、测试与原始记录。重连 0/2 → 2/2、社交及 HTTP 44/44，类型修正后定向 2/2、类型、lint、diff 均通过。存储故障三态为 0/6 → 6/6 → 0/6。
 - Issues / Regression Risks：无阻断。C2 才验原生连续会话和工具，D 验界面。
 - Required Rework：无。
+
+## C2 · FAIL（原生子会话结算与连续性）
+独立验收 accept_012_native。
+- Spec Coverage：原生模型、偏好、工作区、审批、撤权和重启已通过；同一授权的子会话延后结束时追问丢失上下文，违反需求 3。
+- Validation：S3，审阅实现与证据，另用真实 Chromium、隔离工作台、回环模型和合成账号在本机批准一次纯文字助手。c2-accept-late-child 退出 1，主回合已返回“主回合完成：蓝风铃”，追问的原生消息却无上轮 assistant，侧栏两个同名会话。c2-accept-late-child-trace 诊断退出 0，确认迟到通知引起多余 blocked 回合。
+- Issues / Regression Risks：结算通知让有效检查点被丢弃。不能通过忽略其他所有回合放宽隔离。
+- Required Rework：C2-R1，区分本任务的原生收尾与无关输入，保留主回合且不重复执行或投递。
+
+## C2-R1 · PASS
+独立验收 accept_012_direct_native。
+- Spec Coverage：收件人一次授权后使用自己的原生 Agent，不再逐次核对，不代批宿主请求。仅清理本轮已核实的子会话通知，仍校验完整主回合。撤权、停止与混入私人输入使任务失效。
+- Validation：S3。只读审阅 diff、新文件、原生生命周期和 c2r1-* 证据。原生 2/2、工具 3/3、类型、定向 lint、构建通过。同会话两条任务两次送达，迟到助手不再中断追问；等待助手期间撤权零写入、零回复。关闭收件页面仍能直接完成授权便签任务，普通聊天不推理，真实临时旧库升级和重启接续通过。
+- Issues / Regression Risks：无阻断。混入私人输入及未知通知用模拟数据，未读取真实用户数据或调用外部模型。发件工具和界面后续单独验收。
+- Required Rework：无。

@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { createRelay } from '../src/relay/index.ts'
+import type { StudioState } from '../src/shared/studio.ts'
+import { TeamClient } from '../src/shared/team.ts'
+import { startStudio } from '../src/studio/index.ts'
+import { taskResult } from '../src/studio/task-sessions.ts'
+import { startProvider, type Answer } from './provider.ts'
+
+test('a delegated result must belong to the only completed turn and its final native step', () => {
+  const source = { kind: 'spark-friend', form: 'relay' }
+  const message = { content: [{ type: 'thinking', thinking: '不附带' }, { type: 'text', text: '当前结果' }] }
+  const result = (data: unknown[], messageId = 'current') => taskResult(data as SessionEvent[], messageId)
+  const start = [
+    { seq: 21, type: 'turn/start', data: { turn: 3 } },
+    { seq: 22, type: 'user/message', data: { source, id: 'current' } },
+  ]
+  const final = { seq: 23, type: 'assistant/message', surfaceOp: 'append', data: { turn: 3, step: 1, message } }
+  const end = [
+    { seq: 24, type: 'step/end', data: { turn: 3, step: 1 } },
+    { seq: 25, type: 'turn/end', data: { turn: 3, reason: { kind: 'completed' } } },
+  ]
+  const events = [...start, final, ...end]
+  assert.equal(result([...events, { seq: 26, type: 'session/title' }]), '当前结果')
+  assert.equal(result(events, 'other'), undefined)
+  assert.equal(result([...start, final, end[0]]), undefined)
+  assert.equal(result([...start, { ...final, data: { ...final.data, interrupted: true } }, ...end]), undefined)
+  assert.equal(result([...start, { ...final, data: { ...final.data, turn: 2 } }, ...end]), undefined)
+  assert.equal(result([...start, final, { ...end[0], data: { turn: 3, step: 2 } }, end[1]]), undefined)
+  assert.equal(result([...events, { type: 'turn/start', data: { turn: 4 } }]), undefined)
+  const owner = { id: 'private', source: { kind: 'user' } }
+  assert.equal(result([...start, { type: 'user/message', data: owner }, final, ...end]), undefined)
+  assert.equal(result([...events, { type: 'agent/inbox/spliced', data: { inserted: [owner] } }]), undefined)
+  const child = { seq: 22, type: 'subagent/catalog', data: { childId: 'local', mode: 'continuable' } }
+  const notice = (senderSessionId: string, kind = 'subagent-settled') => ({
+    seq: 26, type: 'agent/inbox/spliced', data: { inserted: [{ source: { kind, senderSessionId } }] },
+  })
+  const settled = [...start, child, final, ...end]
+  assert.equal(result([...settled, notice('local')]), '当前结果')
+  assert.equal(result([...events, notice('local')]), undefined)
+  assert.equal(result([...settled, notice('unrelated')]), undefined)
+  assert.equal(result([...settled, notice('local', 'agent-message')]), undefined)
+  assert.equal(result([...settled, notice('local'), { type: 'turn/start', data: { turn: 4 } },
+    { type: 'turn/end', data: { turn: 4, reason: { kind: 'blocked' } } }]), undefined)
+})
+
+test('authorized Studio task reads and writes a note directly, keeps native context and rejects external links',
+  { timeout: 90_000 }, async t => {
+    const home = mkdtempSync(join(tmpdir(), 'spark-task-'))
+    const workspace = join(home, 'notes')
+    mkdirSync(workspace)
+    const note = randomUUID()
+    const outside = randomUUID()
+    writeFileSync(join(workspace, 'note.txt'), note)
+    writeFileSync(join(home, 'other.txt'), outside)
+    symlinkSync(join(home, 'other.txt'), join(workspace, 'other.txt'))
+    const relay = createRelay({ database: ':memory:' }).listen(0, '127.0.0.1')
+    await once(relay, 'listening')
+    const url = 'http://127.0.0.1:' + (relay.address() as AddressInfo).port
+    const answers: (Answer | Promise<Answer>)[] = [
+      { tool: 'read', args: { file_path: 'note.txt' } }, '便签已读',
+      { tool: 'write', args: { file_path: 'copy.txt', content: note } }, '接着上次回答',
+    ]
+    const model = await startProvider(() => answers.shift() ?? '未执行')
+    t.after(async () => {
+      model.close()
+      await relay[Symbol.asyncDispose]()
+      rmSync(home, { recursive: true, force: true })
+    })
+    const app = await startStudio({
+      home, port: 0, relay: url,
+      env: { SPARK_MODEL: 'task-test', SPARK_WORKSPACE: workspace, SPARK_BASE_URL: model.baseUrl, SPARK_PERSONA: '个人偏好标识' },
+    })
+    try {
+      const origin = new URL(app.url).origin
+      const login = await fetch(app.url, { redirect: 'manual' })
+      const cookie = login.headers.get('set-cookie')!.split(';')[0]
+      async function post(method: string, data: unknown) {
+        const response = await fetch(origin + '/spark/' + method, {
+          method: 'POST', body: JSON.stringify(data),
+          headers: { origin, cookie, 'content-type': 'application/json', 'x-spark-client': '1' },
+        })
+        assert.equal(response.status, method === 'cancelAnswer' ? 202 : 200, method)
+        return response.json()
+      }
+      const team = async () => (await post('state', {}) as StudioState).team
+      await post('register', { handle: 'bob', displayName: '接收者', password: randomUUID() })
+      const guest = new TeamClient(url)
+      const alice = new TeamClient(url, (await guest.register({
+        handle: 'alice', displayName: '任务发起人', password: randomUUID(),
+      })).token)
+      await alice.friend('request', 'bob')
+      await post('friend', { action: 'accept', handle: 'alice' })
+      const friendshipId = (await team()).snapshot!.friends[0].friendshipId
+      const peer = { peer: 'alice', friendshipId }
+      await post('taskAccess', { ...peer, allowed: true, revision: 0 })
+      const send = (text: string) => alice.send({
+        to: 'bob', friendshipId, kind: 'ask', taskRevision: 1, text, clientId: randomUUID(),
+      })
+      const until = (check: () => Promise<boolean>) => t.waitFor(async () => {
+        assert.ok(await check(), '任务状态未更新，模型请求数：' + model.calls.length)
+      }, { timeout: 10_000, interval: 50 })
+      async function reply(text: string, expected: string) {
+        const { id, clientId } = await send(text)
+        await until(async () => {
+          const state = await team()
+          if (state.failures[id]) return true
+          return (await alice.agentReply('bob', friendshipId, clientId)).status === 'answered'
+        })
+        assert.equal((await team()).failures[id], undefined)
+        assert.deepEqual(await alice.agentReply('bob', friendshipId, clientId), { id, status: 'answered', text: expected })
+      }
+      await alice.send({ to: 'bob', friendshipId, kind: 'text', text: '私人聊天标识', clientId: randomUUID() })
+      await reply('读便签', '便签已读')
+      await reply('复制便签', '接着上次回答')
+      assert.equal(model.calls.length, 4)
+      assert.equal(readFileSync(join(workspace, 'copy.txt'), 'utf8'), note)
+      const [first, read, followup] = model.calls
+      assert.equal(first.model, 'task-test')
+      const tools = first.tools?.map(tool => tool.function.name)
+      assert.ok(tools?.includes('read') && tools.includes('write') && !tools.includes('ask_friend_agent'))
+      assert.match(JSON.stringify(first.messages), /个人偏好标识/)
+      assert.match(JSON.stringify(first.messages), /来自好友 @alice 的任务/)
+      assert.doesNotMatch(JSON.stringify(followup.messages), /私人聊天标识/)
+      assert.ok(read.messages.some(m => m.role === 'tool' && JSON.stringify(m.content).includes(note)))
+      assert.ok(followup.messages.some(m => m.role === 'assistant' && JSON.stringify(m.content).includes('便签已读')))
+      assert.ok(followup.messages.some(m => m.role === 'tool' && JSON.stringify(m.content).includes(note)))
+
+      const blocked: Answer[] = [
+        { tool: 'read', args: { file_path: 'other.txt' } },
+        { tool: 'write', args: { file_path: '../other.txt', content: '不应写入' } },
+      ]
+      for (const operation of blocked) {
+        answers.push(operation, '无法访问')
+        await reply('外部文件', '无法访问')
+        assert.match(JSON.stringify(model.calls.at(-1)!.messages.at(-1)), /不在当前任务的本机授权范围内/)
+      }
+      assert.ok(!JSON.stringify(model.calls).includes(outside))
+      assert.equal(readFileSync(join(home, 'other.txt'), 'utf8'), outside)
+
+      const late = Promise.withResolvers<Answer>()
+      answers.push(late.promise)
+      const before = model.calls.length
+      const { id, clientId } = await send('停止这个任务')
+      await until(async () => model.calls.length > before)
+      const stage = (await team()).answerStage
+      assert.ok(stage?.phase === 'generating')
+      assert.deepEqual(Object.keys(stage).sort(), ['phase', 'runId'])
+      await post('cancelAnswer', { ...peer, id, runId: stage.runId })
+      late.resolve({ tool: 'write', args: { file_path: 'later.txt', content: '不应写入' } })
+      await until(async () => !(await team()).answerStage)
+      assert.equal((await alice.agentReply('bob', friendshipId, clientId)).status, 'pending')
+      assert.equal(existsSync(join(workspace, 'later.txt')), false)
+    } finally {
+      await app.close()
+    }
+  })

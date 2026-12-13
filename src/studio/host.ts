@@ -27,7 +27,8 @@ import { personalStyleVariable, personalTemplate, Unregulated } from './unregula
 
 export const name = 'spark-harness'
 export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'sessionPersistence', 'workspaceRegistry',
-  'llm', 'sessionController', 'agents', 'agentDefaultModel', 'piAiProviders', 'credentials', 'agentPresets', 'userQuestions']
+  'llm', 'sessionController', 'agents', 'subagents', 'tools', 'workingDirectory', 'fs', 'agentDefaultModel',
+  'piAiProviders', 'credentials', 'agentPresets', 'userQuestions']
 
 export type HostOptions = ModelHeaderOptions & {
   home: string
@@ -113,7 +114,7 @@ export async function apply(ctx: Context, config: HostOptions) {
       const personal = new Unregulated(db, process.env.DSH_SPARK_PERSONA || '')
       const social = new Social({
         db, relay: config.relay, notify: () => http.notify(),
-        respond: peerResponder(ctx, ledger),
+        respond: peerResponder(ctx, ledger, db, config.home),
       })
       return { social, personal, ledger }
     } catch (error) {
@@ -129,11 +130,6 @@ export async function apply(ctx: Context, config: HostOptions) {
   const friends = friendConversations(db, social, id => ledger.isPeerSession(id))
   ctx.provide('sparkFriends', friends)
   if (desktopHome) installFriendContext(ctx, desktopHome, friends.contextSignal)
-  // The receiver is marked immediately after initial creation; also keep reopened sessions text-only.
-  ctx.on('agent/created', ({ agent }) => {
-    if (ledger.isPeerSession(agent.id)) agent.ctx.tools.restrict({ allow: [] })
-    return undefined
-  }, { global: true })
   // Keep source accounting attached to native sessions, including later owner turns and children.
   const observePeer = ledger.observe('', 'peer')
   ctx.on('session/created', session => {
