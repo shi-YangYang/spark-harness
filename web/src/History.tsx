@@ -66,9 +66,8 @@ export function History(props: Props & { obscured: boolean }) {
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const previous = useRef<{ savedHeight: number; first: number; reveal?: number } | null>(null)
-  // Last pinned offset, or null while reading older messages. Scroll events and
-  // ResizeObserver callbacks can both run before React commits the button state.
-  const pinnedTop = useRef<number | null>(0)
+  // Track both edges of the last pinned viewport, or null while reading history.
+  const pinned = useRef<{ top: number; bottom: number } | null>({ top: 0, bottom: 0 })
   const readThrough = useRef<number | undefined>(undefined)
   const [away, setAway] = useState(false)
 
@@ -97,7 +96,7 @@ export function History(props: Props & { obscured: boolean }) {
 
   function rememberPosition(node: HTMLElement) {
     const reading = awayFromTail(node)
-    pinnedTop.current = reading ? null : node.scrollTop
+    pinned.current = reading ? null : { top: node.scrollTop, bottom: node.scrollHeight }
     setAway(reading)
   }
 
@@ -105,6 +104,16 @@ export function History(props: Props & { obscured: boolean }) {
     if (!node.clientHeight) return
     node.scrollTop = node.scrollHeight
     rememberPosition(node)
+  }
+
+  function followTail(node: HTMLElement) {
+    const pin = pinned.current
+    if (!pin) return
+    // A growing viewport clamps scrollTop to keep the old end visible. New rows
+    // can arrive before the browser reports that resize or the resulting scroll.
+    const clamped = Math.abs(node.scrollTop + node.clientHeight - pin.bottom) <= 1
+    if (node.scrollTop < pin.top && !clamped) rememberPosition(node)
+    else toLatest(node)
   }
 
   useLayoutEffect(() => {
@@ -116,20 +125,13 @@ export function History(props: Props & { obscured: boolean }) {
         ? target.getBoundingClientRect().top - node.getBoundingClientRect().top
         : node.scrollHeight - saved.savedHeight
       rememberPosition(node)
-    } else if (pinnedTop.current !== null) {
-      // A scroll up can precede its scroll event when a new page is committed.
-      if (node.scrollTop < pinnedTop.current && awayFromTail(node)) rememberPosition(node)
-      else toLatest(node)
-    }
+    } else followTail(node)
     previous.current = null
   }, [first, last, obscured])
 
   useLayoutEffect(() => {
     const node = scroller.current!
-    const observer = new ResizeObserver(() => {
-      // Resizing itself can clamp scrollTop. Honor the last observed scroll intent.
-      if (pinnedTop.current !== null) toLatest(node)
-    })
+    const observer = new ResizeObserver(() => followTail(node))
     observer.observe(node) // viewport, including composer height changes
     observer.observe(content.current!) // wrapping and inline controls
     return () => observer.disconnect()
@@ -155,7 +157,7 @@ export function History(props: Props & { obscured: boolean }) {
         return
       }
       // A prepend can move the viewport before React commits the new scroll state.
-      if (!node.clientHeight || pinnedTop.current === null || awayFromTail(node)) return
+      if (!node.clientHeight || !pinned.current || awayFromTail(node)) return
       readThrough.current = through
       void api('read', { peer, friendshipId, through }).catch(error => {
         if (readThrough.current === through) readThrough.current = undefined
@@ -174,7 +176,8 @@ export function History(props: Props & { obscured: boolean }) {
   return <>
     <div className="spark-log" role="log" aria-label="对话内容" ref={scroller}
       onScroll={({ currentTarget: node }) => {
-        if (node.scrollTop !== pinnedTop.current) rememberPosition(node)
+        if (!pinned.current) rememberPosition(node)
+        else if (node.scrollTop !== pinned.current.top) followTail(node)
       }}>
       <div className="spark-log-content" ref={content}>
         {error ? <div className="spark-row spark-error" role="alert">{error}

@@ -59,9 +59,16 @@ async function inbox(page: Page) {
 test('manual snapshot retry catches up without leaving the chat or sending its draft', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const { beta } = await inbox(alice)
+  await alice.setViewportSize({ width: 390, height: 844 })
+  const initial = 18
+  for (let i = 1; i <= initial; i++) await beta.receive('已确认的活动 ' + i)
+  await expect(alice.getByText(initial + ' 条未读', { exact: true })).toBeVisible()
   await button(alice, '与 @beta 聊天').click()
+  const log = alice.getByRole('log')
+  await expect.poll(beta.unread).toBe(0)
   const editor = alice.getByLabel('消息', { exact: true })
   await editor.fill('稍后再发')
+  const height = await log.evaluate(node => node.clientHeight)
   // Freeze the backoff timer so only the button can recover this snapshot.
   await alice.clock.install()
   await alice.clock.pauseAt(new Date(Date.now() + 1000))
@@ -71,14 +78,17 @@ test('manual snapshot retry catches up without leaving the chat or sending its d
   const message = await beta.receive('下次活动安排在周六。')
   const retry = button(alice, '立即重试')
   await expect(retry).toBeVisible()
+  // Removing the banner can clamp the pinned offset before the new row arrives.
+  expect(await log.evaluate(node => node.clientHeight)).toBeLessThan(height)
   await expect(editor).toHaveValue('稍后再发')
   expect(await beta.unread()).toBe(1)
   await retry.click()
-  await expect(alice.getByRole('log').getByText(message.text)).toBeVisible()
+  await expect(log.getByText(message.text)).toBeInViewport()
   await expect(retry).toHaveCount(0)
+  await expect(button(alice, '回到最新消息')).toHaveCount(0)
   await expect.poll(beta.unread).toBe(0)
   await expect(editor).toHaveValue('稍后再发')
-  expect((await beta.history()).messages).toHaveLength(1)
+  expect((await beta.history()).messages).toHaveLength(initial + 1)
   expect(calls).toHaveLength(0)
   expect(errors).toEqual([])
 })

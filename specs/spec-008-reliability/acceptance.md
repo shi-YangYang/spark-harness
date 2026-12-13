@@ -72,3 +72,8 @@
 - Spec Coverage：工厂返回真实 SparkHarness，显式目录、内核启动选项与上游导出兼容，无效工作区没有创建配置。
 - Validation：S3。独立核对四种子进程目录、SDK 5 例、构建与类型、入口及工作区对照通过。
 - Issues / Required Rework：无。Regression Risks：以前依赖父进程 DSH_HOME 的 Spark 调用方需显式设置 dshHome。
+
+## 11A · PASS — 贴底几何
+- Spec Coverage：布局调整与人工上滚区分，已读条件不放宽。
+- Validation：S2。独立复核几何和游标、Web 构建与定向类型、Chrome 3/3、短对照 12/12。
+- Issues / Required Rework：无。Regression Risks：更长的多次断线场景纳入持续观察。
