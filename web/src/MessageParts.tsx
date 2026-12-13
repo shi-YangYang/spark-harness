@@ -8,18 +8,31 @@ export function Answer({ client, team, friend, id }: {
   client: Team; team: TeamState; friend: Friend; id: number
 }) {
   const { busy, run } = useAction(client)
+  const question = { peer: friend.handle, friendshipId: friend.friendshipId, id }
   const resendId = team.resendIds[id]
-  if (team.answering.includes(id)) return <small className="spark-row">
-    <StateDot state="ongoing" />{resendId ? '正在重新发送' : '助手正在答复'}
-  </small>
+  const stage = team.answerStage
+  if (stage && team.answering.includes(id)) {
+    const label = stage.phase === 'generating' ? '助手正在答复' : stage.phase === 'stopping' ? '正在停止答复'
+      : resendId ? '正在重新发送' : '正在发送答复'
+    return <div className="spark-row">
+      <small className="spark-row" role="status"><StateDot state="ongoing" />{label}</small>
+      {stage.phase === 'generating' && <Button variant="outline" size="sm" disabled={busy}
+        title="只停止这次答复，已发起的调用仍可能计费"
+        onClick={() => void run(() => api('cancelAnswer', { ...question, runId: stage.runId }))}>
+        停止答复
+      </Button>}
+    </div>
+  }
   if (!team.pending.includes(id)) return null
   const failure = team.failures[id]
+  const stopped = team.stopped.includes(id)
   return <>
+    {stopped && <small role="status" className="spark-subtle">答复已停止，已发起的调用仍可能计费。</small>}
     {failure && <small role="alert" className="spark-error">{failure}</small>}
     <Button variant="outline" size="sm" disabled={busy || team.answering.length > 0}
       title={resendId ? '只发送已生成的答复，不再调用模型' : '只将这条提问交给模型，答复直接发回好友，可能产生费用'}
-      onClick={() => void run(() => api('answer', { peer: friend.handle, friendshipId: friend.friendshipId, id, resendId }))}>
-      {resendId ? '重新发送' : failure ? '重试答复' : '让助手答复'}
+      onClick={() => void run(() => api('answer', { ...question, resendId }))}>
+      {resendId ? '重新发送' : failure || stopped ? '重试答复' : '让助手答复'}
     </Button>
   </>
 }

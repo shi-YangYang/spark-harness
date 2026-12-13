@@ -51,6 +51,8 @@ Send a private message (私信) or ask the friend's assistant (问助手). To sh
 发给好友助手 underneath it, pick the recipient, review the draft and send. Recipients can answer via their assistant
 once or opt into automatic replies per friendship in 聊天设置. Only new questions qualify, not text or replies.
 Marking older messages read leaves requests in 待答. Select 查看原提问 on a reply to see a question from an earlier page.
+停止答复 stops this generation and leaves the question pending without disabling future automatic replies.
+The model call may still incur charges. You cannot recall a reply once sending starts.
 重新发送 resends the existing reply without calling the model. This retry buffer lasts until sign-out or restart.
 重试答复 asks the model again and may incur another charge.
 Automatic replies run one at a time, at most six per minute per workbench. Closing a tab does not stop them.

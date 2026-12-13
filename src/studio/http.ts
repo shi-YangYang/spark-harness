@@ -89,7 +89,7 @@ export class StudioHttp {
         const body = await readBody(req)
         if (peer!.signal.aborted) throw new TeamError(401, 'expired', '本机登录已过期')
         const result = await dispatch(name, body)
-        json(res, name === 'answer' ? 202 : 200, result)
+        json(res, name === 'answer' || name === 'cancelAnswer' ? 202 : 200, result)
       } catch (error) {
         if (res.destroyed || res.headersSent) return
         if (error instanceof TeamError) json(res, error.status, { code: error.code, message: error.message })

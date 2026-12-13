@@ -1,22 +1,20 @@
-import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { transaction } from '../shared/database.ts'
 import type { StudioApi, TeamState } from '../shared/studio.ts'
 import {
-  TeamClient, TeamError, messageText, type ConnectionState, type Credentials, type PendingMessage,
+  TeamClient, TeamError, type ConnectionState, type Credentials, type PendingMessage,
   type Registration, type Session, type Snapshot, type User
 } from '../shared/team.ts'
+import { startAnswer, type Responder, type UnfinishedAnswer } from './answer-job.ts'
 
 type Options = {
   db: DatabaseSync
   relay: string
   notify: () => void
-  respond: (message: PendingMessage, signal: AbortSignal) => Promise<string>
+  respond: Responder
 }
 
 type Peer = Pick<StudioApi['history'][0], 'peer' | 'friendshipId'>
-type Job = { request: PendingMessage; automatic: boolean; abort: AbortController; done: Promise<void> }
-type Failure = { message: string; delivery?: { resendId: string; text: string } }
 type Account = {
   user: User
   client: TeamClient
@@ -26,13 +24,13 @@ type Account = {
   error: string | null
   pending: Map<number, PendingMessage>
   grants: Map<string, number>
-  failures: Map<number, Failure>
+  unfinished: Map<number, UnfinishedAnswer>
   enabling: Map<string, symbol>
   refresh?: Promise<void>
   dirty: boolean
   retry?: NodeJS.Timeout
   retryDelay: number
-  job?: Job
+  job?: ReturnType<typeof startAnswer>
   attempts: number[]
   cooldown?: NodeJS.Timeout
 }
@@ -84,15 +82,19 @@ export class Social {
   state(): TeamState {
     const s = this.#account
     const pendingByFriend: TeamState['pendingByFriend'] = {}
+    const stopped: number[] = []
     const failures: TeamState['failures'] = {}
     const resendIds: TeamState['resendIds'] = {}
     if (s) {
       for (const { id, friendshipId } of s.pending.values()) {
         (pendingByFriend[friendshipId] ??= []).push(id)
       }
-      for (const [id, failure] of s.failures) {
-        failures[id] = failure.message
-        if (failure.delivery) resendIds[id] = failure.delivery.resendId
+      for (const [id, attempt] of s.unfinished) {
+        if ('stopped' in attempt) stopped.push(id)
+        else {
+          failures[id] = attempt.message
+          if (attempt.delivery) resendIds[id] = attempt.delivery.resendId
+        }
       }
     }
     return {
@@ -102,7 +104,7 @@ export class Social {
       auto: s?.snapshot?.friends.filter(f => s.grants.has(f.friendshipId)).map(f => f.friendshipId) ?? [],
       pending: s ? [...s.pending.keys()] : [], pendingByFriend,
       answering: s?.job ? [s.job.request.id] : [],
-      failures, resendIds,
+      answerStage: s?.job?.stage ?? null, stopped, failures, resendIds,
     }
   }
 
@@ -141,7 +143,7 @@ export class Social {
     const s: Account = {
       user, client: new TeamClient(this.#relay, token), status: 'offline', snapshot: null,
       grants: new Map(rules.map(row => [String(row.friendshipId), Number(row.through)])),
-      pending: new Map(), failures: new Map(), enabling: new Map(), dirty: false,
+      pending: new Map(), unfinished: new Map(), enabling: new Map(), dirty: false,
       attempts: [], retryDelay: 1000, error: null, stop: () => {}
     }
     this.#account = s
@@ -160,8 +162,8 @@ export class Social {
     s.stop()
     clearTimeout(s.retry)
     clearTimeout(s.cooldown)
-    s.job?.abort.abort()
-    s.failures.clear()
+    s.job?.invalidate()
+    s.unfinished.clear()
   }
 
   #forget(s: Account, expired: boolean) {
@@ -254,10 +256,10 @@ export class Social {
         }
         for (const id of s.grants.keys()) if (!friends.has(id)) this.#revoke(s, id)
         this.#pruneClaims(s, pending)
-        for (const id of s.failures.keys()) {
-          if (pending.get(id)?.friendshipId !== s.pending.get(id)?.friendshipId) s.failures.delete(id)
+        for (const id of s.unfinished.keys()) {
+          if (pending.get(id)?.friendshipId !== s.pending.get(id)?.friendshipId) s.unfinished.delete(id)
         }
-        if (s.job && pending.get(s.job.request.id)?.friendshipId !== s.job.request.friendshipId) s.job.abort.abort()
+        if (s.job && pending.get(s.job.request.id)?.friendshipId !== s.job.request.friendshipId) s.job.invalidate()
         s.snapshot = snapshot
         s.pending = pending
         s.error = null
@@ -278,11 +280,20 @@ export class Social {
     const s = this.#active(action === 'remove' ? { peer: handle, friendshipId } : undefined)
     if (action === 'remove') {
       this.#revoke(s, friendshipId)
-      if (s.job?.request.friendshipId === friendshipId) s.job.abort.abort()
+      if (s.job?.request.friendshipId === friendshipId) s.job.stopGeneration()
       this.#notify()
     }
     await s.client.friend(action, handle, friendshipId)
     this.#check(s)
+    if (action === 'remove') {
+      // The relay confirmed removal. Discard this relationship's replies even if the next sync fails.
+      if (s.job?.request.friendshipId === friendshipId) s.job.invalidate()
+      for (const [id, message] of s.pending) {
+        if (message.friendshipId !== friendshipId) continue
+        s.pending.delete(id)
+        s.unfinished.delete(id)
+      }
+    }
     await this.#refresh(s)
     this.#check(s)
     return ok
@@ -318,7 +329,6 @@ export class Social {
     this.#db.prepare('DELETE FROM local_grants WHERE relay = ? AND owner = ? AND friendshipId = ?')
       .run(this.#relay, s.user.handle, friendshipId)
     s.grants.delete(friendshipId)
-    if (s.job?.automatic && s.job.request.friendshipId === friendshipId) s.job.abort.abort()
   }
 
   async auto(input: StudioApi['auto'][0]) {
@@ -326,6 +336,8 @@ export class Social {
     const { friendshipId, enabled } = input
     if (!enabled) {
       this.#revoke(s, friendshipId)
+      const job = s.job
+      if (job?.automatic && job.request.friendshipId === friendshipId) job.stopGeneration()
       this.#notify()
       return ok
     }
@@ -381,7 +393,7 @@ export class Social {
     this.#check(s, input)
     if (s.error) throw new TeamError(503, 'sync', s.error)
     const message = this.#question(s, input)
-    const delivery = s.failures.get(input.id)?.delivery
+    const delivery = s.unfinished.get(input.id)?.delivery
     // An old tab's resend action must never initiate another model or tool call.
     if (input.resendId !== undefined && delivery?.resendId !== input.resendId) {
       throw new TeamError(409, 'delivery_expired', '待发送的答复已失效，请重新查看提问')
@@ -403,12 +415,27 @@ export class Social {
     return ok
   }
 
+  cancelAnswer(input: StudioApi['cancelAnswer'][0]) {
+    const s = this.#active(input)
+    const job = s.job
+    if (!job || job.request.id !== input.id || job.request.from !== input.peer ||
+        job.request.friendshipId !== input.friendshipId || job.stage.phase !== 'generating' ||
+        job.stage.runId !== input.runId) {
+      throw new TeamError(409, 'answer_changed', '这次答复已无法停止，请查看最新状态')
+    }
+    // Stop just this attempt, not the grant. Its claim still prevents automatic replay.
+    job.stopGeneration()
+    s.unfinished.set(input.id, { stopped: true })
+    this.#notify()
+    return ok
+  }
+
   #pump(s: Account) {
     if (this.#account !== s || s.job || s.refresh || s.error || s.status !== 'online' || s.cooldown) return
     for (const request of s.pending.values()) {
       const { id, friendshipId } = request
       const through = s.grants.get(friendshipId)
-      if (through === undefined || id <= through || s.failures.has(id)) continue
+      if (through === undefined || id <= through || s.unfinished.has(id)) continue
       const now = Date.now()
       s.attempts = s.attempts.filter(at => at + 60000 > now)
       if (s.attempts.length >= 6) {
@@ -436,37 +463,27 @@ export class Social {
   }
 
   #start(s: Account, request: PendingMessage, automatic: boolean) {
-    const abort = new AbortController()
     const { id, from: to, friendshipId } = request
-    let delivery = s.failures.get(id)?.delivery
-    if (!delivery) s.failures.delete(id)
-    const done = Promise.resolve().then(async () => {
-      if (abort.signal.aborted) return
-      if (!delivery) {
-        const text = await this.#respond(request, abort.signal)
-        if (!messageText.safeParse(text).success || !text.isWellFormed()) {
-          throw new TeamError(422, 'invalid_answer', '答复内容无效或超过 16,384 个字符，未发送。请调整模型设置后重试。')
-        }
-        delivery = { resendId: randomUUID(), text }
-      }
-      if (abort.signal.aborted || this.#account !== s || !s.pending.has(id)) return
-      this.#check(s, { peer: to, friendshipId })
-      await s.client.send({ to, friendshipId, text: delivery.text, kind: 'reply', replyTo: id, clientId: 'reply:' + id })
-      s.failures.delete(id)
-      s.pending.delete(id)
-    }).catch(error => {
-      if (this.#account === s && !abort.signal.aborted) {
-        // A relay error might echo the submitted text. Do not expose it in team state.
-        if (delivery) s.failures.set(id, { message: '答复已生成，发送未确认。重新发送不会再次调用模型。', delivery })
-        else s.failures.set(id, { message: error instanceof TeamError ? error.message : '助手答复失败，请检查模型设置后重试' })
-      }
-    }).finally(() => {
-      s.job = undefined
-      if (this.#account !== s) return
-      this.#notify()
-      void this.#refresh(s)
+    const previous = s.unfinished.get(id)?.delivery
+    if (!previous) s.unfinished.delete(id)
+    s.job = startAnswer(request, automatic, {
+      previous, respond: this.#respond,
+      send: async text => {
+        if (this.#account !== s || !s.pending.has(id)) return
+        this.#check(s, { peer: to, friendshipId })
+        if (!previous) this.#notify()
+        await s.client.send({ to, friendshipId, text, kind: 'reply', replyTo: id, clientId: 'reply:' + id })
+        s.unfinished.delete(id)
+        s.pending.delete(id)
+      },
+      finish: failure => {
+        s.job = undefined
+        if (this.#account !== s) return
+        if (failure) s.unfinished.set(id, failure)
+        this.#notify()
+        void this.#refresh(s)
+      },
     })
-    s.job = { request, automatic, abort, done }
     this.#notify()
   }
 }

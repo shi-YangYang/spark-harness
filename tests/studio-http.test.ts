@@ -70,6 +70,12 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal((await post('answer', { ...question, resendId: randomUUID() })).status, 401)
     assert.equal((await post('answer', { ...question, resendId: 'invalid' })).status, 400)
     assert.equal((await post('answer', { ...question, text: 'not a cached reply' })).status, 400)
+    const cancel = { ...question, runId: randomUUID() }
+    assert.equal((await post('cancelAnswer', cancel, { cookie: '' })).status, 401)
+    assert.equal((await post('cancelAnswer', cancel, { origin: 'https://external.invalid' })).status, 403)
+    assert.equal((await post('cancelAnswer', question)).status, 400)
+    assert.equal((await post('cancelAnswer', { ...cancel, runId: 'invalid' })).status, 400)
+    assert.equal((await post('cancelAnswer', cancel)).status, 401)
     assert.equal((await post('pendingQuestion', question, { cookie: '' })).status, 401)
     assert.equal((await post('pendingQuestion', question, { origin: 'https://external.invalid' })).status, 403)
     assert.equal((await post('pendingQuestion', question)).status, 401)

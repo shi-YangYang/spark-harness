@@ -35,3 +35,16 @@
 - Spec Coverage：聊天设置、原生抽屉与多层模态均保留未读；全部关闭后推进到当前关系最新可见游标，另一好友不受影响。
 - Validation：S2。复核宿主挂载与卸载、滚动和缺口约束，Web 构建、Chrome 5 例与两组对照通过。
 - Issues / Required Rework：无。Regression Risks：宿主升级时关注 inert 与 body 直属弹层约定。
+
+## 06 · FAIL — 投递中关闭授权
+- Validation：S3。独立回环投递暂停后关闭自动授权，再触发 503，待答没有重发 ID；手动操作后推理 2 次，收到 generated-2。
+- Issues / Required Rework：撤权在 sending 阶段丢失了未确认的答复。见 rework.md，证据 06-accept-revoke-sending。
+
+## 06 · FAIL — 第一次复验
+- Validation：S3。仅关闭授权场景已通过。若在投递中申请删除好友，删除和投递同时返回 503，即使仍是原关系也无重发标识，重复推理 2 次。
+- Issues / Required Rework：请求移除不是已确认的关系失效，见 rework.md、06-accept2-failed-remove。
+
+## 06 · PASS — 单次答复与两次返工
+- Spec Coverage：仅本人可停止指定运行；已投递不撤回、不自动补发；仅撤权及删除失败保留重发，确认删除或退出则失效。
+- Validation：S3。独立复核同源、ID、队列、UI 和清理，Social 13/13、HTTP、Chrome 及两条撤权失败对照通过，均只生成一次。
+- Issues / Required Rework：无。Regression Risks：停止需要原生响应器收尾，不能撤销已有操作和费用。

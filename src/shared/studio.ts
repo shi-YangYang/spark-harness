@@ -14,6 +14,10 @@ export type Preferences = {
   vision: boolean
 }
 
+export type AnswerStage =
+  | { phase: 'generating'; runId: string }
+  | { phase: 'stopping' | 'sending' }
+
 export type TeamState = {
   user: User | null
   relay: string
@@ -24,6 +28,9 @@ export type TeamState = {
   /** Incoming unanswered IDs, oldest first, keyed by the current friendship. */
   pendingByFriend: Record<string, number[]>
   answering: number[]
+  /** The host runs one answer at a time. Only the generation step can be stopped. */
+  answerStage: AnswerStage | null
+  stopped: number[]
   failures: Record<number, string>
   /** Opaque handles for unconfirmed deliveries. Their text stays in this login's host memory. */
   resendIds: Record<number, string>
@@ -115,4 +122,5 @@ export type StudioApi = {
   auto: [Peer & { enabled: boolean }, Result]
   pendingQuestion: [Question, Pick<Message, 'id' | 'text' | 'createdAt'>]
   answer: [Question & { resendId?: string }, Result]
+  cancelAnswer: [Question & { runId: string }, Result]
 }
