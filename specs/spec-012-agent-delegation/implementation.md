@@ -29,3 +29,21 @@ S3：c2-impl-* 首轮修正等待条件、原生 skill-catalog 上下文来源�
 ## C2-R1 · 已授权任务直接执行与子会话收尾
 实施者 rework_012_direct_native。按用户最新要求和 Decision 020，取消额外本机核对、操作等待和 approvalSessionId；没有修改宿主自身工具策略，需另行授权的动作不可代批。仍校验有效本机任务、工作区和子会话来源。原生 runMaintenance 和 waitForTreeWork 等待助手工作并只清理本次已知子会话的结算通知，不放宽唯一完整主回合约束。旧测试版中的审批截图和用例不代表当前行为。
 S3：c2r1-impl-native 2/2、c2r1-impl-tools 3/3，类型、定向 lint、构建、diff 通过。协调者用隔离工作台验证：c2r1-late-direct 延后助手追问可见前次结果，原生会话从两个变一个，两条任务两条结果，无额外唤醒；c2r1-child-workspace 先等助手写完才投递，另一任务等待期间撤权，零写入零回复；c2r1-direct-write 同一句话普通聊天零推理、零写入，给 Agent 后收件人浏览器已关闭也能直接创建临时便签；c2r1-upgrade 保持升级、重启接续、重新授权、新旧版本和用量的预期结果。以上四项均退出 0，均为回环模型与合成账号。
+
+## C3 · 好友模式的直接交办
+- 移除发件核对、首条摘要弹窗和 friend-approval。friend-context、friend-conversations、friend-tools 在主人原生输入时绑定登录、收件人和授权版本，不再到工具调用时才取最新权限。首次点名账号或唯一昵称，绑定后可自然追问。查收或交办后本回合不接力、不盲重发。
+- 本机摘要由个人偏好独立选择。host、profile、social、routes、共享状态及对应 Web 入口使用本次登录的内存偏好与随机版本；默认关闭，关闭、断线或授权失效时中断。新好友模式会话首回合按需读取，旧会话不回填，重启不继承开关。仅改 Spark。
+- S3：c3-impl-social-http 45/45、c3-impl-e2e 3/3（启动、重启、权限更替和防转发），c3-impl-types、lint、build、diff 通过。c3-handoff 联通两个独立原生工作台：查好友并直接交办，指定好友实际读取其工作区并返回，查收 answered，追问沿用收件人的上一轮；撤权后无新增任务、收件方模型调用或普通消息。无确认窗口，默认未读取合成桌面摘要。仅临时身份和本地回环 provider。
+
+## C3-R1 · 原生归队与明确点名
+- friend-context 在原生 agent/created 时标明已有排队 ID，首次进入队列时才绑定有效主人、预设和授权。归还、重复插入、原 ID 编辑转向与冷恢复不重新取权，空闲后只保留未结算队列的 ID。friend-conversations 限定点名位置和独立账号，文件、路径、邮箱和网址不作收件人。歧义不发，同一好友可继续追问。
+- S3：两项新回归 0/2 → 连同原点名 3/3，社交定向 9/9。首次预设校验放得过早，浏览器 1/3、三账号错误地全部阻断。改为创建时只登记队列，输入及调用时检查预设。最终 c3r1-impl-owner-preset 1/1、c3r1-impl-e2e-preset 3/3；修复测试桩 TS2532 后类型、定向 lint、服务端编译和 diff 检查通过。
+- 三个真实临时账号，两个收件人都授权。c3r1-routing-before：模型将邮箱片段当账号，card 收到 1 条错误任务，beta 无任务。c3r1-routing-after 与 trace：首次调整后全部被拒。c3r1-routing-after-preset：同一输入模型误选的 card 收到 0 条，按昵称交办和自然追问均到达 beta（2 条），人际聊天 0 条。归队取消与恢复采用合成生命周期，不涉及真实账号。
+
+## C3-R2 · 分清称呼和正文
+- friend-conversations.recipient 只把开头称呼与紧邻的并列项作为裸名位置。独立 @账号 可紧邻中文，路径、邮箱不作为点名。查找对象需要独立分句；名单不明、多人及账号昵称冲突不猜。保留原生队列、摘要、授权和收件端行为。
+- S3：c3r2-impl-before 复现误发，修正后 c3r2-impl-social 3/3，c3r2-impl-e2e 定向 1/1。c3r2-previous-probe 重放验收原命令，三项错误提议均拒绝，后两个解析为 beta，发送桩为空。随后针对中文路径左边界 c3r2-impl-path-before 0/1 → c3r2-impl-path 2/2；最终服务端构建、局部 lint 与 diff 通过。不将有限的输入规则称为任意自然语言意图理解。
+
+## C3-R3 · 独立提及
+- 将显式 @账号 的可用位置限定在开头称呼、紧邻的并列收件人和空白后的独立提及，不再在连续路径或网址内从任意标点重新识别。仅影响 recipient 与定向用例。
+- S3：c3r3-impl-before 复现，c3r3-impl-social 点名与边界 2/2；最终 server、局部 lint、diff 通过。c3r3-previous-probe 重放 C3-R2 验收原命令，未点名不进入发送桩，明确点名何知夏时只到达 beta。发送桩主动抛错，检查调用方向而非真实送达。

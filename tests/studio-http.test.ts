@@ -95,6 +95,13 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal((await post('friend', { action: 'remove', handle: 'amy' })).status, 400)
     assert.equal((await post('friend', { action: 'remove', handle: 'amy', friendshipId: randomUUID() })).status, 401)
     const access = { peer: 'amy', friendshipId: randomUUID(), allowed: true, revision: 0 }
+    const summaries = { ifMatch: randomUUID(), enabled: true }
+    assert.equal((await post('setFriendSummaries', summaries, { cookie: '' })).status, 401)
+    assert.equal((await post('setFriendSummaries', summaries, { origin: 'https://external.invalid' })).status, 403)
+    assert.equal((await post('setFriendSummaries', summaries)).status, 401)
+    for (const invalid of [{ enabled: true }, { ...summaries, enabled: 'yes' }, { ...summaries, home: '/tmp' }]) {
+      assert.equal((await post('setFriendSummaries', invalid)).status, 400)
+    }
     assert.equal((await post('taskAccess', access, { cookie: '' })).status, 401)
     assert.equal((await post('taskAccess', access, { origin: 'https://external.invalid' })).status, 403)
     assert.equal((await post('taskAccess', access)).status, 401)
@@ -189,6 +196,13 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     await amy.friend('request', 'sam')
     assert.equal((await post('friend', { action: 'accept', handle: 'amy' })).status, 200)
     const team = async () => (await (await post('state', {})).json() as StudioState).team
+    const initial = (await team()).friendSummaries!
+    assert.equal(initial.enabled, false)
+    const change = { ...summaries, ifMatch: initial.revision }
+    assert.equal((await post('setFriendSummaries', change)).status, 200)
+    assert.equal((await post('setFriendSummaries', { ...change, enabled: false })).status, 409)
+    assert.deepEqual(await (await post('unregulated', {})).json(), { ...preferences, source: 'local' })
+    assert.equal((await team()).friendSummaries?.enabled, true)
     const friendshipId = (await team()).snapshot!.friends[0].friendshipId
     const target = { peer: 'amy', friendshipId }
     assert.equal((await post('agentAccess', { ...target, allowed: true })).status, 426)
@@ -211,6 +225,7 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal((await post('taskAccess', { ...target, allowed: false, revision: 1 })).status, 200)
     assert.deepEqual((await team()).localTaskAccess, [])
     assert.equal((await post('logout', {})).status, 200)
+    assert.equal((await team()).friendSummaries, null)
     assert.equal((await (await post('state', {})).json() as StudioState).team.status, 'signed-out')
     assert.deepEqual(await (await post('resetUnregulated', {})).json(), environment)
   } finally {

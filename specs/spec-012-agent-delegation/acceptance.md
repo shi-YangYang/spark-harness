@@ -50,3 +50,31 @@
 - Validation：S3。只读审阅 diff、新文件、原生生命周期和 c2r1-* 证据。原生 2/2、工具 3/3、类型、定向 lint、构建通过。同会话两条任务两次送达，迟到助手不再中断追问；等待助手期间撤权零写入、零回复。关闭收件页面仍能直接完成授权便签任务，普通聊天不推理，真实临时旧库升级和重启接续通过。
 - Issues / Regression Risks：无阻断。混入私人输入及未知通知用模拟数据，未读取真实用户数据或调用外部模型。发件工具和界面后续单独验收。
 - Required Rework：无。
+
+## C3 · FAIL（取消归队与误识别收件人）
+独立验收 accept_012_sender。
+- Spec Coverage：直接交办、查收、不接力及摘要偏好主要流程通过。原生中断归队可借用新授权；文件名或邮箱可能使另一个任务目标得以发送。
+- Validation：S3。审阅 f9490ac 以上 diff、原生队列、c3-impl-* 及 c3-handoff。用 Node 24、内存 SQLite 和合成事件/发送桩复现，原始观察见 C3-R1。该诊断仅保留 stdout，未保留退出码；不是虚构的通过项。
+- Issues / Regression Risks：同一消息归队得到 [1,3]，可按版本 3 送出。@beta 昵称何知夏，@card 昵称小李时正文内 card.txt、test@card.example 抢先命中 @card，@beta 被拒，@card 能到达发送桩。
+- Required Rework：C3-R1，绑定初次主人输入，不能让取消归队或重启恢复重新获权；正文不是收件人，保留直接点名与追问。
+
+## C3-R1 · FAIL（正文中的复合词）
+独立验收 accept_012_sender_requeue。
+- Spec Coverage：取消归队、冷恢复、文件、路径与邮箱的原案例已解决。查收、授权、直接交办及本人摘要证据有效。正文动词仍可造成误发。
+- Validation：S3。Node 24、内存 SQLite 与发送桩，c3r1-accept-body 退出 1，三条不应发给 card 的输入均进入发送桩。
+- Issues / Regression Risks：把「访问」「查找」的单个字视为新收件人前缀，同时漏掉紧邻中文的明确 @beta 或昵称。未授权者不会因此取得权限，但多个好友都已授权时会发错。
+- Required Rework：C3-R2。将收件人识别和正文分开，不能用整段任务搜索动词。
+
+## C3-R2 · FAIL（路径内括号）
+独立验收 accept_012_recipient。
+- Spec Coverage：已解决归队、原有路径、邮箱、正文复合词与同名误判。新增路径含括号时，括号内的账号被当作独立提及。
+- Validation：S3，原始命令与结果见 c3r2-accept-file，内存 SQLite，退出 1，stderr 为空。未通过网络发送。
+- Issues / Regression Risks：未点名时 /tmp/report(@card).txt 中的 card 到达发送桩。已点名何知夏时，正确的 beta 被拒。
+- Required Rework：C3-R3，只收紧显式提及的识别边界。
+
+## C3-R3 · PASS
+独立验收 accept_012_mention。
+- Spec Coverage：发件工具与本机个人摘要选择符合要求。取消归队和冷恢复不能重借授权；开头称呼、明确账号与追问可用，同名及多目标拒发，连续路径中的标点不能让正文决定任务去向。
+- Validation：S3，审阅实际 diff、C3 至 C3-R3 测试和原始证据。c3r3-previous-probe 同命令退出 0、stderr 为空；无点名未发送，点名何知夏仅 beta 到达发送桩。定向 2/2、服务端编译、局部 lint 及 diff 通过；上阶段社交、HTTP、原生浏览器与临时账号联通证据有效。
+- Issues / Regression Risks：无阻断。按明确称呼语法识别，不保证理解任意自然语言；发送桩的 unconfirmed 不代表实际送达。
+- Required Rework：无。

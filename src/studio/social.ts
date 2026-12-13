@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { transaction } from '../shared/database.ts'
 import type { StudioApi, TeamState } from '../shared/studio.ts'
@@ -36,6 +37,7 @@ type Account = {
   unfinished: Map<number, UnfinishedAnswer>
   changingAccess: Map<string, symbol>
   chatAccess: AbortController
+  summaries: { revision: string; consent?: AbortController }
   retry?: NodeJS.Timeout
   retryDelay: number
   job?: ReturnType<typeof startAnswer>
@@ -130,6 +132,7 @@ export class Social {
       error: s?.error ?? (this.#loginCleanupFailed || s?.grants.cleanupFailed
         ? '本机记录清理失败，请检查本机存储。' : this.#expired ? '团队登录已过期，请重新登录' : null),
       taskAccessSupported: s?.taskAccessSupported ?? false,
+      friendSummaries: s ? { enabled: !!s.summaries.consent, revision: s.summaries.revision } : null,
       localTaskAccess: ready ? snapshot!.friends.filter(f => s.grants.has(f)).map(f => f.friendshipId) : [],
       auto: [], pending, pendingByFriend,
       answering: s?.job ? [s.job.request.id] : [],
@@ -174,7 +177,8 @@ export class Social {
       user, client: new TeamClient(this.#relay, token), connection: { status: 'offline', dirty: false }, snapshot: null,
       grants: new TaskGrants(this.#db, this.#relay, user.handle), taskAccessSupported: false,
       pending: new Map(), unfinished: new Map(), changingAccess: new Map(),
-      chatAccess: new AbortController(), attempts: [], retryDelay: 1000, error: null, stop: () => {}
+      chatAccess: new AbortController(), summaries: { revision: randomUUID() },
+      attempts: [], retryDelay: 1000, error: null, stop: () => {}
     }
     this.#account = s
     this.#expired = false
@@ -199,6 +203,7 @@ export class Social {
   #detach(s: Account) {
     this.#account = undefined
     s.chatAccess.abort()
+    s.summaries.consent?.abort()
     s.stop()
     clearTimeout(s.retry)
     clearTimeout(s.cooldown)
@@ -341,8 +346,10 @@ export class Social {
           for (const f of snapshot.friends) f.agentAccess = { allowed: false, canAsk: false, revision: 0, through: 0 }
         }
         const friends = new Map(snapshot.friends.map(f => [f.friendshipId, f]))
-        if (s.snapshot?.friends.some(f => f.agentAccess?.canAsk &&
-            f.agentAccess.canAskRevision !== friends.get(f.friendshipId)?.agentAccess?.canAskRevision)) {
+        if (s.snapshot?.friends.some(f => {
+          const next = friends.get(f.friendshipId)?.agentAccess
+          return f.agentAccess?.canAsk && (!next?.canAsk || f.agentAccess.canAskRevision !== next.canAskRevision)
+        })) {
           this.#invalidateAccess(s)
         }
         for (const id of s.grants.stale(friends)) this.#revoke(s, id)
@@ -436,12 +443,26 @@ export class Social {
     return s.snapshot
   }
 
-  // A preview belongs to one login instance, even after logging back in as the same account.
+  setFriendSummaries({ enabled, ifMatch }: StudioApi['setFriendSummaries'][0]) {
+    const s = this.#active()
+    if (s.summaries.revision !== ifMatch) {
+      throw new TeamError(409, 'preferences_changed', '登录或摘要偏好已变化，请查看最新设置。')
+    }
+    if (enabled) this.#online(s)
+    if (!!s.summaries.consent !== enabled) {
+      s.summaries.consent?.abort()
+      s.summaries = { revision: randomUUID(), consent: enabled ? new AbortController() : undefined }
+      this.#notify()
+    }
+    return ok
+  }
+
+  // Capture the authority of the initiating owner, never a later login or permission.
   agentDirectory() {
     const s = this.#active()
     return {
       owner: s.user.handle, friends: this.#online(s).friends, taskAccessSupported: s.taskAccessSupported,
-      check: () => this.#check(s), accessSignal: s.chatAccess.signal,
+      check: () => this.#check(s), accessSignal: s.chatAccess.signal, summarySignal: s.summaries.consent?.signal,
     }
   }
 

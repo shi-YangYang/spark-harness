@@ -16,5 +16,5 @@ dsh-unregulated 1.2.0 原源码在 vendor/dsh-unregulated，SOURCE.json 固定�
 scripts/build-kernel.mjs 在构建时复制锁定依赖并用限定权限的 patch-kernel.mjs 生成 dist/kernel；提示直接写入内核注册器。
 个人 Web、openSparkHarness 及 SparkHarness 默认加载同一内核。工作台通过原生 spark-friends 预设注册发件工具，不另建好友 SDK/profile。运行时无内核启停页或每用户内核副本。
 接收端用 sessionController / agents 维护按好友授权隔离的标准会话。只注入有明确来源的任务文本，不展开本机引用，不接受对方指定的工具或会话。沿用本机默认模型、个人偏好和工具策略，已授权任务不增加逐条审批；只有当次已完成回合的最终文字可以回传。
-本机好友模式的首次摘要使用原生 agent/pre-step 与独立消息来源 spark-dsh-summaries。桌面日志由 src/studio/desktop-summaries.ts 和 desktop-summary-log.ts 仅在本人同意后流式只读解析，支持 JSONL 及 Node Zstd 多帧，不通过中转同步。
+好友模式在原生主人输入时绑定身份及好友授权版本，调用 ask_friend_agent 直接交办。本人可在「个人偏好」选择让新好友模式会话带入本机摘要；开关只存于本次登录的内存中，默认关闭。启用后的首次摘要使用原生 agent/pre-step 与独立消息来源 spark-dsh-summaries。桌面日志由 src/studio/desktop-summaries.ts 和 desktop-summary-log.ts 流式只读解析，支持 JSONL 及 Node Zstd 多帧，不通过中转同步。
 原依赖及本机DSH不变；旧版每用户数据保留但不再决定内核。构建执行语法与真实SDK握手预检后发布，输入不变且产物校验通过时复用。

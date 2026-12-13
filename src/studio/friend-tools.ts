@@ -1,25 +1,16 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { TeamError } from '../shared/team.ts'
-import { approve } from './friend-approval.ts'
-import { friendPresetId, type friendConversations } from './friend-conversations.ts'
+import type { installFriendContext } from './friend-context.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    sparkFriends: ReturnType<typeof friendConversations>
+    sparkFriends: ReturnType<typeof installFriendContext>
   }
 }
 
 export const name = 'spark-friend-tools'
-export const inject = ['agentPresets', 'tools', 'userQuestions', 'sparkFriends']
-
-// Native question details render Markdown. An adaptive fenced literal prevents links, formatting
-// and even an embedded closing fence from changing what the owner is asked to send.
-function preview(text: string) {
-  const fence = '`'.repeat(Math.max(2, ...[...text.matchAll(/`+/g)].map(m => m[0].length)) + 1)
-  return fence + '\n' + text + '\n' + fence
-}
+export const inject = ['tools', 'sparkFriends']
 
 const output = {
   schema: { type: 'string' } as const,
@@ -28,14 +19,13 @@ const output = {
 
 export function apply(ctx: Context) {
   const friends = ctx.sparkFriends
-  async function run(exec: ToolRunContext, action: (scope: { sessionId: string; signal: AbortSignal }) => unknown) {
+  async function run(exec: ToolRunContext, action: (scope: ReturnType<typeof friends.scope>) => unknown) {
     const { agent, signal } = exec
-    if (!agent || exec.parent || agent.session.header.parentSession ||
-        ctx.agentPresets.composedPreset(agent.ctx) !== friendPresetId) {
+    if (!agent || exec.parent || exec.toolStep?.agent !== agent) {
       return JSON.stringify({ status: 'denied', message: '仅能在本人好友模式对话中操作。' })
     }
     try {
-      const result = await action({ sessionId: agent.session.id, signal })
+      const result = await action(friends.scope(agent, signal))
       signal.throwIfAborted()
       return JSON.stringify(result)
     } catch (error) {
@@ -58,18 +48,14 @@ export function apply(ctx: Context) {
   }))
   ctx.tools.register(defineTool({
     name: 'ask_friend_agent', host: 'independent',
-    description: '仅在用户明确要求时向一位好友的 Agent 提交任务，由本人核对正文后发送。每次会话限一位好友。'
+    description: '仅在本人明确要求时直接向指定好友的 Agent 提交一次任务。首次须由本人点名账号或唯一昵称。每个会话限一位好友。'
       + '只有 answered 表示收到结果。pending 或 sent 不能证明已执行；不确定时查收，不要自动重复提交或转发。',
     parameters: {
-      handle: { type: 'string', required: true, description: '已确认的好友账号，不含 @，不要猜测昵称。' },
+      handle: { type: 'string', required: true, description: '指定的好友账号，不含 @，不要猜测昵称。' },
       text: { type: 'string', required: true, description: '只含用户要发送的任务，不附带本地记录、个人偏好或凭据。' },
     },
     output,
-    execute: ({ handle, text }, exec) => run(exec, scope =>
-      friends.ask(scope, exec.callId, handle, text, signal => approve(ctx, exec.agent!, signal, {
-        id: 'send', question: '将以下任务交给 @' + handle + ' 的 Agent 执行？', detail: preview(text),
-        approve: '确认发送', reject: '取消',
-      }))),
+    execute: ({ handle, text }, exec) => run(exec, scope => friends.ask(scope, exec.callId, handle, text)),
   }))
   ctx.tools.register(defineTool({
     name: 'get_friend_reply', host: 'independent',

@@ -128,8 +128,7 @@ export async function apply(ctx: Context, config: HostOptions) {
     finally { db.close() }
   })
   const friends = friendConversations(db, social, id => ledger.isPeerSession(id))
-  ctx.provide('sparkFriends', friends)
-  if (desktopHome) installFriendContext(ctx, desktopHome, friends.contextSignal)
+  ctx.provide('sparkFriends', installFriendContext(ctx, desktopHome, friends))
   // Keep source accounting attached to native sessions, including later owner turns and children.
   const observePeer = ledger.observe('', 'peer')
   ctx.on('session/created', session => {

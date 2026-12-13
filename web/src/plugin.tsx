@@ -114,7 +114,7 @@ export function apply(ctx: Context) {
   }, ({ size }) => <IconGaugeOutlineRegular size={size} />))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: personalSection, order: 31, label: '个人偏好',
-  }, () => <PersonalPreferences preferences={preferences} />))
+  }, () => <PersonalPreferences preferences={preferences} client={client} />))
   ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
     name: 'settings.section.icon', id: personalSection,
   }, ({ size }) => <IconPersonalizationOutlineRegular size={size} />))

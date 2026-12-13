@@ -2,18 +2,75 @@ import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { transaction } from '../shared/database.ts'
-import { handleSchema, idSchema, messageText, TeamError } from '../shared/team.ts'
+import { accessChanged, handleSchema, idSchema, messageText, TeamError, type Friend } from '../shared/team.ts'
 import type { Social } from './social.ts'
 
 export const friendPresetId = 'spark-friends'
 type Thread = { relay: string; owner: string; peer: string | null; friendshipId: string | null }
-type Scope = { sessionId: string; signal: AbortSignal }
+type Turn = {
+  sessionId: string
+  origin: ReturnType<Social['agentDirectory']>
+  /** Undefined continues the bound thread; null means more than one possible recipient. */
+  recipient?: string | null
+  used: boolean
+}
+type Scope = { turn: Turn; signal: AbortSignal }
 type Address = { peer: string; friendshipId: string }
 type Ask = { clientId: string; questionId: number | null }
 
 const denied = (message: string) => ({ status: 'denied', message })
 const unknown = { status: 'unconfirmed', message: '发送未确认。请稍后查收，不要自动重新发送。' }
 const invalidThread = '此会话的账号或好友关系已变化，请新建好友模式会话。'
+
+// Only the opening can introduce a bare name. A lookup needs a separate task clause.
+const addressStart = /^(?:(?:请|麻烦)\s*)?(?:(查找)|让|询问|问问?|叫|交给|给|找|联系|通知|委托|交由|告诉|转告)?\s*(?:一下\s*)?(?:好友\s*)?/u
+const addressEnd = /^(?:$|[\s\p{Script=Han}，。！？；：、()（）,:;!]|[.?](?:\s|$))/u
+const mention = /^@([\w-]+)(?=$|[\s\p{Script=Han}、]|[,，]@|[，。！？；：]\p{Script=Han}|[，。！？；：,.:;!?](?:$|\s))/u
+
+/** Resolve the recipient from the owner's words, not a tool result or imported background. */
+function recipient(text: string, friends: Friend[]) {
+  const input = text.trimStart().toLowerCase()
+  const named = new Set<string>()
+  function readName(slot: string, end = addressEnd) {
+    if (slot.startsWith('@')) {
+      const match = mention.exec(slot)
+      if (!match) return 0
+      named.add(match[1])
+      return match[0].length
+    }
+    let length = 0
+    for (const { handle, displayName } of friends) {
+      for (const name of [handle, displayName.toLowerCase()]) {
+        if (slot.startsWith(name) && end.test(slot.slice(name.length))) {
+          named.add(handle)
+          length = Math.max(length, name.length)
+        }
+      }
+    }
+    return length
+  }
+  // Only a conjunction immediately following the addressee can extend the address.
+  function address(slot: string, end?: RegExp) {
+    let length = readName(slot, end)
+    while (length && named.size === 1) {
+      const tail = slot.slice(length)
+      const link = /^\s*(?:[与和或及、]|[,，](?=@))\s*/u.exec(tail)
+      if (!link) return
+      slot = tail.slice(link[0].length)
+      length = readName(slot)
+    }
+  }
+
+  const start = addressStart.exec(input)!
+  const slot = input.slice(start[0].length)
+  address(slot, start[1] ? /^\s*[,，:：]/u : addressEnd)
+  // Outside the opening address or its list, only whitespace can start a new mention.
+  for (const gap of slot.matchAll(/\s(?=@)/gu)) {
+    address(slot.slice(gap.index + 1))
+    if (named.size > 1) return null
+  }
+  return named.size > 1 ? null : named.values().next().value
+}
 
 /** Bind the native owner session, not a model-supplied user or request identifier. */
 export function friendConversations(db: DatabaseSync, social: Social, isPeer: (id: string) => boolean) {
@@ -30,19 +87,24 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
   const select = db.prepare('SELECT * FROM local_friend_threads WHERE sessionId = ?')
   const remember = db.prepare('UPDATE local_friend_asks SET questionId = ? WHERE clientId = ?')
 
-  function directory({ sessionId, signal }: Scope) {
-    signal.throwIfAborted()
+  function begin(sessionId: string, text: string): Turn {
     if (isPeer(sessionId)) throw new TeamError(403, 'not_owner', '来信不能使用好友工具')
-    const current = social.agentDirectory()
-    const thread = select.get(sessionId) as Thread | undefined
-    if (!thread) {
-      db.prepare('INSERT INTO local_friend_threads (sessionId, relay, owner) VALUES (?, ?, ?)')
-        .run(sessionId, social.relay, current.owner)
-    } else if (thread.owner !== current.owner || thread.relay !== social.relay ||
-        (thread.peer && !current.friends.some(f => f.handle === thread.peer && f.friendshipId === thread.friendshipId))) {
+    const origin = social.agentDirectory()
+    db.prepare('INSERT INTO local_friend_threads (sessionId, relay, owner) VALUES (?, ?, ?) ON CONFLICT DO NOTHING')
+      .run(sessionId, social.relay, origin.owner)
+    return { sessionId, origin, recipient: recipient(text, origin.friends), used: false }
+  }
+
+  function directory({ turn: { sessionId, origin }, signal }: Scope) {
+    signal.throwIfAborted()
+    origin.check()
+    if (origin.accessSignal.aborted) throw accessChanged()
+    const thread = select.get(sessionId) as Thread
+    if (thread.owner !== origin.owner || thread.relay !== social.relay ||
+        (thread.peer && !origin.friends.some(f => f.handle === thread.peer && f.friendshipId === thread.friendshipId))) {
       throw new TeamError(409, 'friendship_changed', invalidThread)
     }
-    return { ...current, thread }
+    return { ...origin, thread }
   }
 
   function list(scope: Scope) {
@@ -53,13 +115,16 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
     })) }
   }
 
-  /** Bind the same owner as the tools and cancel consent or reading when that authority ends. */
+  /** Both the opt-in and the authority to start a friend task must be live. */
   function contextSignal(scope: Scope) {
+    const consent = scope.turn.origin.summarySignal
+    if (!consent || consent.aborted) return
     try {
       const { friends, thread, accessSignal, taskAccessSupported } = directory(scope)
-      if (taskAccessSupported && friends.some(f => (!thread?.peer || thread.friendshipId === f.friendshipId) &&
+      const peer = thread.peer ?? scope.turn.recipient
+      if (taskAccessSupported && friends.some(f => (peer === undefined || peer === f.handle) &&
           f.agentAccess?.canAsk && f.agentAccess.canAskRevision !== undefined)) {
-        return AbortSignal.any([scope.signal, accessSignal])
+        return AbortSignal.any([scope.signal, accessSignal, consent])
       }
     } catch (error) {
       if (!(error instanceof TeamError)) throw error
@@ -79,46 +144,45 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
   }
 
   async function reply(scope: Scope, id?: number) {
-    const { thread } = directory(scope)
-    if (!thread?.peer || !thread.friendshipId || (id !== undefined && !idSchema.safeParse(id).success)) {
+    // Looking up a reply can put remote text in the next model step. It cannot initiate a new task.
+    scope.turn.used = true
+    const { thread, accessSignal } = directory(scope)
+    if (!thread.peer || !thread.friendshipId || (id !== undefined && !idSchema.safeParse(id).success)) {
       return denied('本会话中没有对应的任务。')
     }
     const ask = db.prepare(`
       SELECT clientId, questionId FROM local_friend_asks
       WHERE sessionId = ? AND (? IS NULL OR questionId = ?) ORDER BY seq DESC LIMIT 1
-    `).get(scope.sessionId, id ?? null, id ?? null) as Ask | undefined
+    `).get(scope.turn.sessionId, id ?? null, id ?? null) as Ask | undefined
     if (!ask) return denied('本会话中没有对应的任务。')
-    return lookup({ peer: thread.peer, friendshipId: thread.friendshipId }, ask, scope.signal)
+    return lookup({ peer: thread.peer, friendshipId: thread.friendshipId }, ask, AbortSignal.any([scope.signal, accessSignal]))
   }
 
-  async function ask(scope: Scope, callId: string, handle: string, text: string, confirm: (signal: AbortSignal) => Promise<boolean>) {
+  async function ask(scope: Scope, callId: string, handle: string, text: string) {
+    const { turn, signal } = scope
+    const { sessionId, used } = turn
+    turn.used = true
     if (!handleSchema.safeParse(handle).success || !messageText.safeParse(text).success ||
         !text.isWellFormed() || /[\p{Cc}\p{Bidi_Control}]/u.test(text.replace(/[\n\r\t]/g, ''))) {
-      return denied('请核对好友账号和任务正文。')
+      return denied('好友账号或任务正文无效。')
     }
-    const { sessionId, signal } = scope
     const { friends, thread, check, accessSignal, taskAccessSupported } = directory(scope)
-    if (thread?.peer && thread.peer !== handle) return denied('一个会话只联系一位好友。请新建好友模式会话。')
+    if (thread.peer && thread.peer !== handle) return denied('一个会话只联系一位好友。请新建好友模式会话。')
+    if ((turn.recipient === undefined ? thread.peer : turn.recipient) !== handle) {
+      return denied('请在消息中指定好友账号或唯一昵称。')
+    }
     const friend = friends.find(f => f.handle === handle)
     if (!friend) return denied('请先在「好友」中添加这个账号。')
     const { friendshipId, agentAccess } = friend
     const ref = { peer: handle, friendshipId }
     const clientId = createHash('sha256').update(JSON.stringify([sessionId, callId, friendshipId, text])).digest('hex')
     const existing = db.prepare('SELECT clientId, questionId FROM local_friend_asks WHERE clientId = ?').get(clientId)
-    if (existing) return lookup(ref, existing as Ask, signal)
+    const live = AbortSignal.any([signal, accessSignal])
+    if (existing) return lookup(ref, existing as Ask, live)
+    if (used) return denied('本轮已提交或查收过任务，不再转发或重试。')
     if (!taskAccessSupported || agentAccess?.canAskRevision === undefined) return denied('请先升级中转服务。')
     if (!agentAccess.canAsk) return denied('对方未授权访问 Agent。')
     const taskRevision = agentAccess.canAskRevision
-
-    if (!await confirm(AbortSignal.any([signal, accessSignal]))) return { status: 'cancelled', message: '已取消，未发送。' }
-    signal.throwIfAborted()
-    check()
-    const latest = directory(scope)
-    const current = latest.friends.find(f => f.handle === handle && f.friendshipId === friendshipId)
-    if (accessSignal.aborted || (latest.thread?.peer && latest.thread.peer !== handle) ||
-        !current?.agentAccess?.canAsk || current.agentAccess.canAskRevision !== taskRevision) {
-      return denied('好友关系或 Agent 授权已变化，未发送。')
-    }
 
     // Journal before dispatch. Cancellation or a lost receipt must still allow a query, never a blind retry.
     transaction(db, () => {
@@ -128,7 +192,7 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
     })
     let id: number
     try {
-      const sent = await social.send({ ...ref, text, kind: 'ask', clientId, taskRevision }, signal)
+      const sent = await social.send({ ...ref, text, kind: 'ask', clientId, taskRevision }, live)
       id = sent.id
       remember.run(id, clientId)
     } catch (error) {
@@ -143,10 +207,10 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
     }
 
     // A receipt confirms submission only. Longer tasks remain queryable through the same thread.
-    await delay(2200, undefined, { signal })
     try {
+      await delay(2200, undefined, { signal: live })
       check()
-      return await lookup(ref, { clientId, questionId: id }, AbortSignal.any([signal, AbortSignal.timeout(1000)]))
+      return await lookup(ref, { clientId, questionId: id }, AbortSignal.any([live, AbortSignal.timeout(1000)]))
     } catch {
       signal.throwIfAborted()
       // Losing permission to read a reply cannot undo the relay's confirmed delivery.
@@ -154,5 +218,5 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
     }
   }
 
-  return { list, ask, reply, contextSignal }
+  return { begin, list, ask, reply, contextSignal }
 }

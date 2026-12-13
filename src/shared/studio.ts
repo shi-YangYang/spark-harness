@@ -50,6 +50,8 @@ export type TeamState = {
   status: ConnectionState | 'signed-out'
   snapshot: Snapshot | null
   taskAccessSupported: boolean
+  /** Ephemeral owner preference. A new login never accepts the previous window's revision. */
+  friendSummaries: { enabled: boolean; revision: string } | null
   /** Friendship IDs with matching relay and local consent for this workspace. */
   localTaskAccess: string[]
   /** @deprecated Old clients cannot grant task access. Always empty. */
@@ -153,6 +155,7 @@ export type StudioApi = {
   unregulated: [Empty, UnregulatedState]
   saveUnregulated: [Pick<UnregulatedState, 'enabled' | 'prompt'> & PreferenceChange, UnregulatedState]
   resetUnregulated: [PreferenceChange, UnregulatedState]
+  setFriendSummaries: [{ enabled: boolean; ifMatch: string }, Result]
   login: [Credentials, Result]
   register: [Registration, Result]
   logout: [Empty, Result]

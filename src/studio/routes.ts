@@ -23,6 +23,7 @@ const saveModelApi = z.discriminatedUnion('kind', [
 const clearModelKey = modelChange.extend({ provider: z.string().max(96) })
 const usageQuery = z.strictObject({ channel: z.enum(['personal', 'peer']), days: z.literal([0, 1, 7, 30]) })
 const preferenceChange = z.strictObject({ ifMatch: z.string().regex(/^[a-f0-9]{64}$/).optional() })
+const friendSummaries = z.strictObject({ enabled: z.boolean(), ifMatch: z.uuid() })
 const personalMode = preferenceChange.extend({
   enabled: z.boolean(),
   prompt: z.string().max(personalPromptLimit).refine(text => !text.includes('\0') && text.isWellFormed()),
@@ -67,6 +68,7 @@ export function studioRoutes(social: Social, model: () => string, personal: Unre
     },
     saveUnregulated: input => personal.save(personalMode.parse(input)),
     resetUnregulated: input => personal.reset(preferenceChange.parse(input)),
+    setFriendSummaries: input => social.setFriendSummaries(friendSummaries.parse(input)),
     login: input => social.login(credentials.parse(input)),
     register: input => social.register(registration.parse(input)),
     logout(input) {

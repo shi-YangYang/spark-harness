@@ -4,9 +4,12 @@ import type { AddressInfo } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
+import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createRelay } from '../src/relay/index.ts'
 import { TeamClient, TeamError, accessUnsupported, type Message, type SendMessage } from '../src/shared/team.ts'
-import { friendConversations } from '../src/studio/friend-conversations.ts'
+import { installFriendContext } from '../src/studio/friend-context.ts'
+import { friendConversations, friendPresetId } from '../src/studio/friend-conversations.ts'
 import type { Responder } from '../src/studio/responder.ts'
 import { Social } from '../src/studio/social.ts'
 
@@ -62,63 +65,209 @@ async function pair(t: TestContext, respond: Responder) {
     restart() { peer = open() }, bobDb }
 }
 
-test('friend context: only a live owner can import, and cancellation or logout ends a pending choice', async t => {
+function ownerTurn(tools: ReturnType<typeof friendConversations>, text = '请 @alice 整理便签', sessionId = 'native') {
+  return { turn: tools.begin(sessionId, text), signal: new AbortController().signal }
+}
+
+test('friend context: explicit opt-in belongs to this login and cancels on disable, cancellation, revoke or logout', async t => {
   const p = await pair(t, async () => '不应触发')
-  await p.ownerAccess()
   const tools = friendConversations(p.bobDb, p.peer, id => id === 'peer')
-  const controller = new AbortController()
-  const scope = { sessionId: 'native', signal: controller.signal }
   await p.until(() => p.peer.status === 'online')
-  assert.equal(tools.contextSignal({ ...scope, sessionId: 'peer' }), undefined)
-  const cancelled = tools.contextSignal(scope)!
+  const choice = () => p.peer.state().friendSummaries!
+  const toggle = (enabled: boolean, ifMatch = choice().revision) => p.peer.setFriendSummaries({ enabled, ifMatch })
+  assert.throws(() => tools.begin('peer', '@alice'), { code: 'not_owner' })
+  assert.equal(choice().enabled, false)
+  toggle(true)
+  assert.equal(tools.contextSignal(ownerTurn(tools)), undefined)
+  await p.ownerAccess()
+  const controller = new AbortController()
+  const cancelled = tools.contextSignal({ ...ownerTurn(tools), signal: controller.signal })!
   assert.equal(cancelled.aborted, false)
   controller.abort()
   assert.equal(cancelled.aborted, true)
-  const current = { sessionId: 'native', signal: new AbortController().signal }
-  const previous = tools.contextSignal(current)!
+  const enabled = ownerTurn(tools)
+  const reading = tools.contextSignal(enabled)!
+  const old = choice().revision
+  toggle(false)
+  assert.equal(reading.aborted, true)
+  assert.throws(() => toggle(true, old), { code: 'preferences_changed' })
+  const disabled = ownerTurn(tools)
+  toggle(true)
+  assert.equal(tools.contextSignal(disabled), undefined)
+  assert.equal(tools.contextSignal(enabled), undefined)
+  const revoked = tools.contextSignal(ownerTurn(tools))!
+  await p.ownerAccess(false)
+  assert.equal(revoked.aborted, true)
+  await p.ownerAccess()
+  const previous = tools.contextSignal(ownerTurn(tools))!
+  const priorLogin = choice().revision
   await p.peer.logout()
   assert.equal(previous.aborted, true)
-  assert.equal(tools.contextSignal(current), undefined)
+  assert.equal(p.peer.state().friendSummaries, null)
   await p.peer.login({ handle: bob.handle, password })
   await p.until(() => p.peer.status === 'online')
-  assert.equal(tools.contextSignal(current)?.aborted, false)
+  assert.equal(choice().enabled, false)
+  assert.throws(() => toggle(true, priorLogin), { code: 'preferences_changed' })
+  assert.equal(tools.contextSignal(ownerTurn(tools)), undefined)
   assert.equal(previous.aborted, true)
 })
 
-test('friend tools: a send approval never crosses login, cancellation or an access revocation', async t => {
+test('friend tools: a generating turn never borrows a later login, regrant or new permission', async t => {
   const p = await pair(t, async () => '不应触发')
-  await p.ownerAccess()
   const tools = friendConversations(p.bobDb, p.peer, id => id === 'peer')
   const controller = new AbortController()
-  const scope = { sessionId: 'native', signal: controller.signal }
   const ready = () => p.until(() => p.peer.status === 'online' && !!p.peer.state().snapshot)
   await ready()
-  assert.throws(() => tools.list({ ...scope, sessionId: 'peer' }), { code: 'not_owner' })
-  await assert.rejects(tools.ask(scope, 'a', 'alice', '登录过期', async () => {
-    await p.peer.logout()
-    await p.peer.login({ handle: bob.handle, password })
-    return true
-  }), { code: 'session_changed' })
+  const before = ownerTurn(tools)
+  await p.ownerAccess()
+  assert.equal((await tools.ask(before, '0', 'alice', '旧消息')).status, 'denied')
+  const stale = ownerTurn(tools)
+  await p.peer.logout()
+  await p.peer.login({ handle: bob.handle, password })
   await ready()
-  const denied = await tools.ask(scope, 'b', 'alice', '预览已失效', async preview => {
-    await p.ownerAccess(false)
-    assert.equal(preview.aborted, true)
-    await p.ownerAccess()
-    return true
-  })
-  assert.equal(denied.status, 'denied')
-  await assert.rejects(tools.ask(scope, 'c', 'alice', '已停止', async () => {
-    controller.abort()
-    return true
-  }), { name: 'AbortError' })
+  await assert.rejects(tools.ask(stale, 'a', 'alice', '登录过期'), { code: 'session_changed' })
+  await assert.rejects(tools.reply(stale), { code: 'session_changed' })
+  const current = ownerTurn(tools)
+  assert.equal(tools.list(current).status, 'ok')
+  await p.ownerAccess(false)
+  assert.equal(current.turn.origin.accessSignal.aborted, true)
+  await p.ownerAccess()
+  await assert.rejects(tools.ask(current, 'b', 'alice', '授权已失效'), { code: 'agent_access_changed' })
+  const stopped = { ...ownerTurn(tools), signal: controller.signal }
+  controller.abort()
+  await assert.rejects(tools.ask(stopped, 'c', 'alice', '已停止'), { name: 'AbortError' })
   assert.deepEqual((await p.owner.history(p.toBob)).messages, [])
+})
+
+test('friend context: returned and cold inbox claims cannot acquire a new grant or summary opt-in', async t => {
+  const p = await pair(t, async () => '不应触发')
+  await p.ownerAccess()
+  const tools = friendConversations(p.bobDb, p.peer, () => false)
+  const begin = t.mock.method(tools, 'begin')
+  const message = {
+    id: 'first', source: { kind: 'user', rpcId: 'rpc-1' }, content: [{ type: 'text', text: '请 @alice 整理便签' }],
+  }
+  function attach(nextTurn: typeof message[]) {
+    let preset = nextTurn.length ? friendPresetId : 'standard'
+    const agent = { id: 'native', session: { id: 'native', header: {} }, status: 'running',
+      inbox: { nextTurn, nextStep: [] } } as unknown as Agent
+    const events = Object.assign(new EventEmitter(), {
+      agents: { get: () => agent }, agentPresets: { composedPreset: () => preset },
+    })
+    const sender = installFriendContext(events as unknown as Context, undefined, tools)
+    events.emit('agent/created', { agent })
+    preset = friendPresetId
+    const insert = (item = message) => {
+      nextTurn.push(item)
+      events.emit('agent/inbox/inserted', { agent, message: item })
+    }
+    const claim = () => {
+      const item = nextTurn.shift()!
+      events.emit('agent/inbox/claimed', { agent, message: item, turn: 1 })
+      return item
+    }
+    const step = async (beforeEnter?: (stop: AbortController) => Promise<void>) => {
+      const stop = new AbortController()
+      const messages = [claim()]
+      await events.listeners('agent/pre-step')[0]({ agent, messages, turn: 1, step: 1, signal: stop.signal }, async () => {
+        await beforeEnter?.(stop)
+        return { kind: 'enter', messages }
+      })
+    }
+    return { insert, claim, step, idle: () => events.emit('agent/status', { agent, status: 'idle' }),
+      scope: () => sender.scope(agent, new AbortController().signal) }
+  }
+  const live = attach([])
+  live.insert()
+  await live.step(async stop => {
+    await p.ownerAccess(false)
+    await p.ownerAccess()
+    p.peer.setFriendSummaries({ enabled: true, ifMatch: p.peer.state().friendSummaries!.revision })
+    stop.abort()
+  })
+  live.insert(structuredClone(message))
+  live.idle()
+  await live.step()
+  assert.throws(live.scope, { code: 'not_owner' })
+  // A resumed claim can fail during assembly, before the first pre-step callback.
+  const cold = attach([message])
+  cold.insert(structuredClone(cold.claim()))
+  cold.idle()
+  await cold.step()
+  assert.throws(cold.scope, { code: 'not_owner' })
+  cold.insert({ ...message, id: 'fresh', source: { kind: 'user', rpcId: 'rpc-2' } })
+  await cold.step()
+  assert.equal(tools.contextSignal(cold.scope())?.aborted, false)
+  assert.deepEqual(begin.mock.calls.map(c => c.result?.origin.friends[0].agentAccess?.canAskRevision), [1, 3])
+})
+
+test('friend tools: only an owner-named recipient may receive a first task; do not guess namesakes or partial handles', async t => {
+  const p = await pair(t, async () => '不应触发')
+  await p.ownerAccess()
+  const tools = friendConversations(p.bobDb, p.peer, () => false)
+  assert.equal(ownerTurn(tools, '联系阿莉').turn.recipient, 'alice')
+  assert.equal(ownerTurn(tools, '请 alice 整理清单').turn.recipient, 'alice')
+  const { token } = await new TeamClient(p.peer.relay).register({ ...alice, handle: 'alice_plus' })
+  await new TeamClient(p.peer.relay, token).friend('request', 'bob')
+  await p.peer.friend({ action: 'accept', handle: 'alice_plus' })
+  for (const prompt of ['列出好友', '通知阿莉', '询问 @alice_plus', '询问 alice_plus', '交给 @alice 和 @alice_plus']) {
+    const scope = ownerTurn(tools, prompt)
+    assert.equal(tools.list(scope).status, 'ok')
+    assert.equal((await tools.ask(scope, 'call', 'alice', '不应送达')).status, 'denied')
+  }
+  assert.equal(ownerTurn(tools, '请 @alice 整理清单').turn.recipient, 'alice')
+  assert.deepEqual((await p.owner.history(p.toBob)).messages, [])
+})
+
+test('friend tools: a filename, path, email, URL or body word cannot select the task recipient', async t => {
+  const p = await pair(t, async () => '不应触发')
+  await p.ownerAccess()
+  const directory = p.peer.agentDirectory()
+  const friends = [
+    { ...directory.friends[0], handle: 'beta', displayName: '何知夏' },
+    { ...directory.friends[0], handle: 'card', displayName: '小李', friendshipId: crypto.randomUUID() },
+  ]
+  t.mock.method(p.peer, 'agentDirectory', () => ({ ...directory, friends }))
+  const send = t.mock.method(p.peer, 'send', async (_input: Parameters<Social['send']>[0]) => {
+    throw new TeamError(503, 'unreachable', 'receipt lost')
+  })
+  const tools = friendConversations(p.bobDb, p.peer, () => false)
+  const proposed = (prompt: string, handle: string, sessionId?: string) =>
+    tools.ask(ownerTurn(tools, prompt, sessionId), prompt, handle, '任务')
+  const addressed = [
+    '麻烦@beta 检查访问 card 服务时遇到的问题。', '麻烦何知夏查找 card 这个单词的词义。',
+    '请何知夏读取 /tmp/report(@card).txt 的内容。',
+  ]
+  // Use fresh threads: a previous binding must not be the reason the wrong proposal is rejected.
+  for (const prompt of ['请说明访问 card 服务的步骤。', '查找 card 这个单词的词义。',
+    '请读取 /tmp/report(@card).txt 的内容。', ...addressed]) {
+    assert.equal((await proposed(prompt, 'card', prompt)).status, 'denied', prompt)
+  }
+  for (const prompt of addressed) await proposed(prompt, 'beta', prompt)
+  assert.equal((await proposed('请何知夏核对 test@card.example 的资料', 'card')).status, 'denied')
+  await proposed('请何知夏读取 card.txt', 'beta')
+  await proposed('还有 card.txt 所在目录里的另一张色卡呢？', 'beta')
+  assert.deepEqual(send.mock.calls.map(c => c.arguments[0].peer), ['beta', 'beta', 'beta', 'beta', 'beta'])
+  for (const body of ['card.txt', '/tmp/card/data', '/tmp/文件@card', 'C:\\card\\data', 'test@card.example',
+    'https://example.test/@card', 'https://example.test/a,@card', '报告@card', '@card(1).txt', '@card.资料', '单词 card 的含义']) {
+    assert.equal(ownerTurn(tools, '读取 ' + body).turn.recipient, undefined)
+    assert.equal(ownerTurn(tools, '请何知夏读取 ' + body).turn.recipient, 'beta')
+    assert.equal(ownerTurn(tools, '请 @beta 读取 ' + body).turn.recipient, 'beta')
+  }
+  for (const prompt of ['请何知夏和小李整理清单', '请何知夏和 @card 整理清单', '交给 @beta 和 card',
+    '麻烦@beta和@card整理清单', '请何知夏、@card整理清单', '请 @beta，@card 整理清单', '@beta、@beta、@card']) {
+    assert.equal(ownerTurn(tools, prompt).turn.recipient, null)
+  }
+  assert.equal(ownerTurn(tools, '先 list 再让 @beta 解释访问和 card 这个单词').turn.recipient, 'beta')
+  friends[1].displayName = 'beta'
+  assert.equal(ownerTurn(tools, '请 beta 整理清单').turn.recipient, null)
+  assert.equal(ownerTurn(tools, '麻烦@beta整理清单').turn.recipient, 'beta')
 })
 
 test('friend tools: recover an uncertain send after restart without relaying it twice or leaking across sessions', async t => {
   const p = await pair(t, async () => '不应触发')
   await p.ownerAccess()
   const open = () => friendConversations(p.bobDb, p.peer, () => false)
-  const scope = { sessionId: 'native', signal: new AbortController().signal }
   const dispatch = TeamClient.prototype.send
   let attempts = 0
   t.mock.method(TeamClient.prototype, 'send', async function (this: TeamClient, message: SendMessage) {
@@ -129,33 +278,38 @@ test('friend tools: recover an uncertain send after restart without relaying it 
   })
   await p.until(() => p.peer.status === 'online')
   const text = '复用发送标识'
-  const result = await open().ask(scope, 'call-1', 'alice', text, async () => true)
+  const first = open()
+  const original = ownerTurn(first)
+  const result = await first.ask(original, 'call-1', 'alice', text)
   assert.equal(result.status, 'unconfirmed')
+  assert.equal((await first.ask(original, 'new-id', 'alice', text)).status, 'denied')
   const { id } = (await p.owner.history(p.toBob)).messages[0]
   await p.peer.close()
   await p.until(() => p.owner.state().snapshot?.friends[0].last?.replyTo === id)
   p.restart()
   await p.until(() => p.peer.status === 'online' && !!p.peer.state().snapshot)
   const tools = open()
+  const scope = ownerTurn(tools, '查收结果')
   const answered = { id, status: 'answered', text: '本机助手' }
   assert.deepEqual(await tools.reply(scope), answered)
   assert.deepEqual(await tools.reply(scope, id), answered)
-  assert.deepEqual(await tools.ask(scope, 'call-1', 'alice', text, async () => assert.fail()), answered)
+  assert.deepEqual(await tools.ask(scope, 'call-1', 'alice', text), answered)
+  assert.equal((await tools.ask(scope, 'call-2', 'alice', '工具回包试图转发')).status, 'denied')
   assert.equal(attempts, 1)
-  assert.equal((await tools.reply({ ...scope, sessionId: 'unrelated' }, id)).status, 'denied')
-  assert.equal((await tools.ask(scope, 'call-2', 'other', text, async () => assert.fail())).status, 'denied')
+  assert.equal((await tools.reply(ownerTurn(tools, '查收结果', 'unrelated'), id)).status, 'denied')
+  assert.equal((await tools.ask(ownerTurn(tools, '交给 @other'), 'call-2', 'other', text)).status, 'denied')
   assert.doesNotMatch(JSON.stringify(p.bobDb.prepare('SELECT * FROM local_friend_asks').all()), /复用发送标识|本机助手/)
   await p.peer.logout()
   await p.peer.login({ handle: alice.handle, password })
   await p.until(() => p.peer.status === 'online')
-  await assert.rejects(tools.reply(scope, id), { code: 'friendship_changed' })
+  await assert.rejects(tools.reply(scope, id), { code: 'session_changed' })
+  await assert.rejects(tools.reply(ownerTurn(tools), id), { code: 'friendship_changed' })
 })
 
 test('friend tools: signing out during delivery preserves the receipt lookup for the original owner', async t => {
   const p = await pair(t, async () => '不应触发')
   await p.ownerAccess()
   const tools = friendConversations(p.bobDb, p.peer, () => false)
-  const scope = { sessionId: 'native', signal: new AbortController().signal }
   const dispatch = TeamClient.prototype.send
   t.mock.method(TeamClient.prototype, 'send', async function (this: TeamClient, message: SendMessage) {
     const sent = await dispatch.call(this, message)
@@ -163,13 +317,15 @@ test('friend tools: signing out during delivery preserves the receipt lookup for
     return sent
   })
   await p.until(() => p.peer.status === 'online')
-  assert.equal((await tools.ask(scope, 'a', 'alice', '已投递', async () => true)).status, 'unconfirmed')
-  await assert.rejects(tools.reply(scope), { code: 'signed_out' })
+  const scope = ownerTurn(tools)
+  assert.equal((await tools.ask(scope, 'a', 'alice', '已投递')).status, 'unconfirmed')
+  assert.throws(() => ownerTurn(tools), { code: 'signed_out' })
+  await assert.rejects(tools.reply(scope), { code: 'session_changed' })
   await p.peer.login({ handle: bob.handle, password })
   await p.until(() => p.peer.status === 'online')
   const { id } = (await p.owner.history(p.toBob)).messages[0]
   await p.until(() => p.owner.state().snapshot?.friends[0].last?.replyTo === id)
-  assert.deepEqual(await tools.reply(scope), { id, status: 'answered', text: '本机助手' })
+  assert.deepEqual(await tools.reply(ownerTurn(tools)), { id, status: 'answered', text: '本机助手' })
 })
 
 for (const change of ['logout', 'remove friend']) {
@@ -177,11 +333,10 @@ for (const change of ['logout', 'remove friend']) {
     const p = await pair(t, async () => '不应触发')
     await p.ownerAccess()
     const tools = friendConversations(p.bobDb, p.peer, () => false)
-    const scope = { sessionId: 'native', signal: new AbortController().signal }
     const lookup = t.mock.method(p.peer, 'agentReply')
     const receipt = p.bobDb.prepare('SELECT questionId FROM local_friend_asks')
     await p.until(() => p.peer.status === 'online')
-    const sending = tools.ask(scope, 'a', 'alice', '已收到回执', async () => true)
+    const sending = tools.ask(ownerTurn(tools), 'a', 'alice', '已收到回执')
     const id = await t.waitFor(() => {
       const value = receipt.get()?.questionId
       assert.ok(typeof value === 'number')
@@ -198,7 +353,17 @@ for (const change of ['logout', 'remove friend']) {
       await p.peer.login({ handle: bob.handle, password })
       await p.until(() => p.peer.status === 'online')
       await p.until(() => p.owner.state().snapshot?.friends[0].last?.replyTo === id)
-      assert.deepEqual(await tools.reply(scope), { id, status: 'answered', text: '本机助手' })
+      assert.deepEqual(await tools.reply(ownerTurn(tools)), { id, status: 'answered', text: '本机助手' })
+    } else {
+      await p.owner.friend({ action: 'request', handle: 'bob' })
+      await p.peer.friend({ action: 'accept', handle: 'alice' })
+      const friendshipId = p.peer.state().snapshot!.friends[0].friendshipId
+      await p.until(() => p.owner.state().snapshot?.friends[0]?.friendshipId === friendshipId)
+      await p.owner.taskAccess({ peer: 'bob', friendshipId, allowed: true, revision: 0 })
+      await p.until(() => !!p.peer.state().snapshot?.friends[0]?.agentAccess?.canAsk)
+      await assert.rejects(tools.reply(ownerTurn(tools), id), { code: 'friendship_changed' })
+      await assert.rejects(tools.ask(ownerTurn(tools), 'b', 'alice', '不应投递'), { code: 'friendship_changed' })
+      assert.deepEqual((await p.owner.history({ peer: 'bob', friendshipId })).messages, [])
     }
   })
 }
@@ -216,9 +381,9 @@ test('studio social: only a current versioned task triggers inference, never cha
   await assert.rejects(owner.login({ handle: 'bob', password }), { code: 'signed_in' })
   await assert.rejects(peer.history({ ...toAlice, friendshipId: 'stale' }), { code: 'friendship_changed' })
   const tools = friendConversations(p.bobDb, peer, () => false)
-  const scope = { sessionId: 'native', signal: new AbortController().signal }
+  const scope = ownerTurn(tools)
   assert.equal(tools.contextSignal(scope), undefined)
-  assert.equal((await tools.ask(scope, 'a', 'alice', '不允许', async () => assert.fail())).status, 'denied')
+  assert.equal((await tools.ask(scope, 'a', 'alice', '不允许')).status, 'denied')
   const draft = { ...toBob, kind: 'ask', clientId: 'preview', text: '预览正文' } as const
   await assert.rejects(owner.send(draft), { code: 'task_upgrade_required' })
   await assert.rejects(owner.send({ ...draft, taskRevision: 1 }), { code: 'agent_access_denied' })
@@ -408,10 +573,10 @@ test('studio social: an old relay still syncs chat and filters mixed history wit
   await assert.rejects(p.access(), { code: 'agent_access_unsupported' })
   await assert.rejects(p.send('任务'), { code: 'agent_access_unsupported' })
   const tools = friendConversations(p.bobDb, p.peer, () => false)
-  const scope = { sessionId: 'native', signal: new AbortController().signal }
+  const scope = ownerTurn(tools)
   assert.equal(tools.contextSignal(scope), undefined)
   assert.equal(tools.list(scope).status, 'denied')
-  assert.equal((await tools.ask(scope, 'a', 'alice', '不能发送', async () => assert.fail())).status, 'denied')
+  assert.equal((await tools.ask(scope, 'a', 'alice', '不能发送')).status, 'denied')
 })
 
 test('studio social: scoped queues are independent of reads and serial across friendships', async t => {

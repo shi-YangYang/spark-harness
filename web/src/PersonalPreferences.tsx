@@ -3,8 +3,44 @@ import { Button, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives/clien
 import { personalPromptLimit } from '../../src/shared/studio.ts'
 import type { createPreferences } from './preferences.ts'
 import { ConfirmSettingsChange, SettingsSection } from './SettingsSection.tsx'
+import { api, describe, type Team } from './team.ts'
 
-export function PersonalPreferences({ preferences }: { preferences: ReturnType<typeof createPreferences> }) {
+function FriendSummaries({ client }: { client: Team }) {
+  const { state, issue } = client.useView()
+  const team = state?.team
+  const choice = team?.friendSummaries
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function change(enabled: boolean) {
+    if (!choice || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await api('setFriendSummaries', { enabled, ifMatch: choice.revision }, AbortSignal.timeout(10_000))
+    } catch (error) {
+      setError(describe(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <section className="spark-stack">
+    <div className="spark-row">
+      <span className="spark-grow">好友模式带入本机 DSH 摘要</span>
+      <Switch label="好友模式带入本机 DSH 摘要" checked={!!choice?.enabled}
+        disabled={!choice || busy || (!choice.enabled && (!!issue || team?.status !== 'online'))}
+        onChange={enabled => void change(enabled)} />
+    </div>
+    <span className="spark-subtle">仅你发起新好友模式会话时，读取一次已有摘要。摘要可能含私人信息，会保存在会话里并交给你的模型，不自动发给好友。好友来信不能开启。</span>
+    <span className="spark-subtle">{team?.user
+      ? '仅本机 @' + team.user.handle + ' 本次登录有效，退出或重启工作台后关闭。'
+      : '登录团队账号后可开启。'}</span>
+    {(error || issue) && <span role="alert">{error || issue}</span>}
+  </section>
+}
+
+export function PersonalPreferences({ preferences, client }: {
+  preferences: ReturnType<typeof createPreferences>; client: Team
+}) {
   const promptId = useId()
   const { current, draft, pending, conflict, issue, notice } = preferences.useView()
   const [confirm, setConfirm] = useState(false)
@@ -15,6 +51,7 @@ export function PersonalPreferences({ preferences }: { preferences: ReturnType<t
       <span className="spark-grow">{issue}</span>
       <Button onClick={preferences.open}>重试</Button>
     </div> : <span role="status">正在读取个人模式…</span>}
+    <FriendSummaries client={client} />
   </SettingsSection>
 
   const { enabled, prompt } = draft ?? current
@@ -33,7 +70,7 @@ export function PersonalPreferences({ preferences }: { preferences: ReturnType<t
         <Switch label="启用个人模式" checked={enabled} disabled={busy}
           onChange={enabled => preferences.edit({ enabled, prompt })} />
       </div>
-      <span className="spark-subtle">启用后，个人会话和授权的好友代答共用此偏好。提示词只发给自己的模型，不发给好友或中转。</span>
+      <span className="spark-subtle">启用后，个人会话和获授权的好友任务共用此偏好。提示词只发给自己的模型，不发给好友或中转。</span>
     </section>
     <div className="spark-stack">
       <div className="spark-row">
@@ -54,6 +91,7 @@ export function PersonalPreferences({ preferences }: { preferences: ReturnType<t
           onClick={() => void preferences.submit(false)}>{conflict ? '覆盖保存' : '保存'}</Button>
       </div>
     </div>
+    <FriendSummaries client={client} />
     {confirm && <ConfirmSettingsChange title="恢复默认偏好？" label="确认恢复"
       description="将清除本机修改。若已设置 SPARK_PERSONA，将重新启用其中的提示词；否则将关闭个人模式。"
       close={() => setConfirm(false)} confirm={() => void preferences.submit(true)} />}
