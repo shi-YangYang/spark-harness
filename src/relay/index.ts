@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { openDatabase } from '../shared/database.ts'
 import {
   TeamError, agentAccessInput, displayNameSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
-  passwordSchema,
+  channelSchema, passwordSchema,
 } from '../shared/team.ts'
 import { Accounts } from './accounts.ts'
 import { Contacts } from './contacts.ts'
@@ -18,10 +18,10 @@ const authHelp = '账号需为 3 至 32 位小写字母、数字、下划线或�
 const relationship = z.discriminatedUnion('action', [friendRequest, friendRemoval.partial({ friendshipId: true })])
 const conversation = z.strictObject({ peer: handleSchema, friendshipId: z.uuid().optional() })
 const agentReply = conversation.required().extend({ clientId: messageInput.shape.clientId })
-const cursor = conversation.extend({ through: idSchema })
+const cursor = conversation.extend({ through: idSchema, channel: channelSchema.optional() })
 const limit = z.coerce.number().int().min(1).max(100)
 const history = conversation.extend({
-  before: z.coerce.number().int().positive().optional(), limit: limit.default(50)
+  before: z.coerce.number().int().positive().optional(), limit: limit.default(50), channel: channelSchema.optional(),
 })
 const pending = z.strictObject({ after: z.coerce.number().int().nonnegative().default(0), limit: limit.default(100) })
 
@@ -66,6 +66,7 @@ export function createRelay({ database, invite }: RelayOptions): Server {
       case 'GET /v1/snapshot':
         return json(res, contacts.snapshot(me, {
           agentAccess: url.searchParams.get('agentAccess') === '1', askRevision: url.searchParams.get('askRevision') === '1',
+          channels: url.searchParams.get('channels') === '1',
         }))
       case 'POST /v1/agent-access': {
         limits.take('contacts:' + me, 60)
@@ -82,7 +83,7 @@ export function createRelay({ database, invite }: RelayOptions): Server {
       }
       case 'GET /v1/history': {
         const query = parse(history, Object.fromEntries(url.searchParams))
-        return json(res, messages.history(me, query.peer, query.limit, query.before, query.friendshipId))
+        return json(res, messages.history(me, query.peer, query.limit, query.before, query.friendshipId, query.channel))
       }
       case 'GET /v1/agent-reply': {
         const { peer, friendshipId, clientId } = parse(agentReply, Object.fromEntries(url.searchParams))
@@ -102,8 +103,8 @@ export function createRelay({ database, invite }: RelayOptions): Server {
         return json(res, message, created ? 201 : 200)
       }
       case 'POST /v1/read': {
-        const { peer, through, friendshipId } = parse(cursor, body)
-        if (messages.read(me, peer, through, friendshipId)) server.refresh(me)
+        const { peer, through, friendshipId, channel } = parse(cursor, body)
+        if (messages.read(me, peer, through, friendshipId, channel)) server.refresh(me)
         return json(res, { ok: true })
       }
       default:

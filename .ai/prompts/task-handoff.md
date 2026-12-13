@@ -1,3 +1,6 @@
+# Spec 012 · 聊天和 Agent 聊天
+EXISTING / dev，基线 2d68f53，未推送。执行 specs/spec-012-agent-delegation 与 Decision 019，参考 007/008/009/010/014/015/016/018。用户明确纠正旧“代答”含义：聊天是服务器保存的人对人消息；Agent 聊天是在对方逐好友同意后交给其自己的 Agent，使用接收端上下文和原生工具完成任务。两种会话的历史、草稿、未读与发送不能混用。先升级中转再升级工作台，旧聊天授权不能升级。阶段 A–E 串行，协调者维护文档、Git、交付归档，实施及独立验收分开。只按分工处理，不另派 Agent。用户已授权本轮逐次本地提交，未授权推送或部署。临时工作台、回环模型、合成数据，禁止修改本机 DSH、原依赖、真实权限或调用外部模型。证据与工具环境 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round012，复用 round008 Node 24.24.0 和隔离 Chromium。
+
 # Spec 011 · 工作台流程与界面
 EXISTING / dev。基线 7a89c77，业务改动至 18ec64f，双语使用说明 7c36944。用户授权本任务逐轮本地提交，未授权 push、合并或部署。仅基于本地缓存：dev 包含 origin/main 89a1ab4，无 origin/dev 引用；远端和 PR 未核实。
 

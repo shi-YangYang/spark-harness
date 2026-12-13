@@ -4,6 +4,7 @@ export const handleSchema = z.string().regex(/^[a-z0-9_-]{3,32}$/)
 export const displayNameSchema = z.string().trim().min(1).max(48).regex(/^[^\p{Cc}]+$/u)
 export const passwordSchema = z.string().min(8).max(256)
 export const idSchema = z.int().positive()
+export const channelSchema = z.enum(['chat', 'agent'])
 export const messageText = z.string().max(16384).refine(s => s.trim().length > 0 && !s.includes('\0'))
 export const friendAction = z.enum(['request', 'accept', 'reject', 'cancel', 'remove'])
 export const friendRequest = z.strictObject({ handle: handleSchema, action: friendAction.exclude(['remove']) })
@@ -34,8 +35,10 @@ const agentAccess = z.strictObject({
   allowed: z.boolean(), canAsk: z.boolean(), revision: z.int().nonnegative(), through: z.int().nonnegative(),
   canAskRevision: z.int().nonnegative().optional(),
 })
+const summary = z.strictObject({ unread: z.int().nonnegative(), last: message.nullable() })
 const friend = user.extend({
-  friendshipId: z.uuid(), unread: z.int().nonnegative(), last: message.nullable(), agentAccess: agentAccess.optional()
+  friendshipId: z.uuid(), ...summary.shape, agentAccess: agentAccess.optional(),
+  channels: z.strictObject({ chat: summary, agent: summary }).optional(),
 })
 const snapshot = z.strictObject({
   me: user, friends: z.array(friend), incoming: z.array(user), outgoing: z.array(user)
@@ -46,6 +49,7 @@ const failure = z.object({ code: z.string(), message: z.string() })
 
 export type User = z.infer<typeof user>
 export type Friend = z.infer<typeof friend>
+export type TeamChannel = z.infer<typeof channelSchema>
 export type FriendAction = z.infer<typeof friendAction>
 export type AgentAccessInput = z.infer<typeof agentAccessInput>
 export type AgentReply = z.infer<typeof agentReply>
@@ -157,9 +161,9 @@ export class TeamClient {
     this.#pendingPages.clear()
   }
 
-  /** Opt in to permission metadata; unupgraded relays return friends without agentAccess. */
+  /** Opt in to permission and channel metadata; older relays may omit either. */
   snapshot(options?: { agentAccess: boolean }) {
-    return this.#request(options?.agentAccess ? '/snapshot?agentAccess=1&askRevision=1' : '/snapshot', snapshot)
+    return this.#request(options?.agentAccess ? '/snapshot?agentAccess=1&askRevision=1&channels=1' : '/snapshot', snapshot)
   }
 
   async agentAccess(peer: string, friendshipId: string, allowed: boolean, revision?: number) {
@@ -190,15 +194,16 @@ export class TeamClient {
   }
 
   /** Ascending messages; omit before for the newest page, pass its first id to go back. */
-  history(peer: string, before?: number, limit = 50, friendshipId?: string, signal?: AbortSignal) {
+  history(peer: string, before?: number, limit = 50, friendshipId?: string, signal?: AbortSignal, channel?: TeamChannel) {
     const query = new URLSearchParams({ peer, limit: String(limit) })
     if (before !== undefined) query.set('before', String(before))
     if (friendshipId !== undefined) query.set('friendshipId', friendshipId)
+    if (channel !== undefined) query.set('channel', channel)
     return this.#request('/history?' + query, page, undefined, signal)
   }
 
-  async read(peer: string, through: number, friendshipId?: string) {
-    await this.#request('/read', ok, { peer, through, friendshipId })
+  async read(peer: string, through: number, friendshipId?: string, channel?: TeamChannel) {
+    await this.#request('/read', ok, { peer, through, friendshipId, channel })
   }
 
   send(body: SendMessage, signal?: AbortSignal) {

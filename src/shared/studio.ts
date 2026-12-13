@@ -1,5 +1,5 @@
 import type {
-  AgentAccessInput, ConnectionState, Credentials, FriendAction, HistoryPage, Message, Registration, Snapshot, User,
+  AgentAccessInput, ConnectionState, Credentials, FriendAction, HistoryPage, Message, Registration, Snapshot, TeamChannel, User,
 } from './team.ts'
 
 export type Preferences = {
@@ -152,8 +152,8 @@ export type StudioApi = {
   register: [Registration, Result]
   logout: [Empty, Result]
   friend: [FriendChange, Result]
-  history: [Peer & { before?: number }, HistoryPage]
-  read: [Peer & { through: number }, Result]
+  history: [Peer & { before?: number; channel?: TeamChannel }, HistoryPage]
+  read: [Peer & { through: number; channel?: TeamChannel }, Result]
   send: [Peer & { text: string; kind: 'ask' | 'text'; clientId: string }, Message]
   agentAccess: [AgentAccessInput, Result]
   auto: [Peer & { enabled: boolean; revision?: number }, Result]

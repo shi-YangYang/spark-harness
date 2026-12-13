@@ -335,7 +335,7 @@ export class Social {
 
   async history(input: StudioApi['history'][0]) {
     const s = this.#active(input)
-    const page = await s.client.history(input.peer, input.before, undefined, input.friendshipId)
+    const page = await s.client.history(input.peer, input.before, undefined, input.friendshipId, undefined, input.channel)
     this.#check(s, input)
     return page
   }
@@ -349,7 +349,7 @@ export class Social {
 
   async read(input: StudioApi['read'][0]) {
     const s = this.#active(input)
-    await s.client.read(input.peer, input.through, input.friendshipId)
+    await s.client.read(input.peer, input.through, input.friendshipId, input.channel)
     if (s.snapshot?.friends.some(f => f.friendshipId === input.friendshipId && f.unread)) await this.#refresh(s)
     this.#check(s, input)
     return ok

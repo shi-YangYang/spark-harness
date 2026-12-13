@@ -1,9 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { transaction } from '../shared/database.ts'
-import { TeamError, type AgentReply, type HistoryPage, type Message, type PendingMessage, type SendMessage } from '../shared/team.ts'
+import {
+  TeamError, type AgentReply, type HistoryPage, type Message, type PendingMessage, type SendMessage, type TeamChannel,
+} from '../shared/team.ts'
 import type { Contacts } from './contacts.ts'
 
 const fields = 'id, sender AS "from", recipient AS "to", kind, text, createdAt, clientId, replyTo'
+const channelExpression = "CASE kind WHEN 'text' THEN 'chat' ELSE 'agent' END"
 
 export class Messages {
   readonly #db: DatabaseSync
@@ -24,6 +27,14 @@ export class Messages {
       CREATE INDEX IF NOT EXISTS conversation ON messages(friendshipId, id);
       CREATE INDEX IF NOT EXISTS unread ON messages(friendshipId, recipient, id);
       CREATE INDEX IF NOT EXISTS asks ON messages(recipient, id) WHERE kind = 'ask';
+      CREATE VIEW IF NOT EXISTS channel_messages AS SELECT *, ${channelExpression} AS channel FROM messages;
+      CREATE INDEX IF NOT EXISTS channel_history ON messages(friendshipId, ${channelExpression}, id);
+      CREATE INDEX IF NOT EXISTS channel_unread ON messages(friendshipId, recipient, ${channelExpression}, id);
+      CREATE TABLE IF NOT EXISTS channel_reads (
+        friendshipId TEXT NOT NULL REFERENCES friendships, recipient TEXT NOT NULL REFERENCES users,
+        channel TEXT NOT NULL CHECK(channel IN ('chat', 'agent')), through INTEGER NOT NULL,
+        PRIMARY KEY (friendshipId, recipient, channel)
+      ) STRICT;
     `)
   }
 
@@ -70,11 +81,13 @@ export class Messages {
     })
   }
 
-  history(me: string, peer: string, limit: number, before?: number, expectedId?: string): HistoryPage {
+  history(me: string, peer: string, limit: number, before?: number, expectedId?: string, channel?: TeamChannel): HistoryPage {
     const friendshipId = this.#contacts.requireFriend(me, peer, expectedId)
     const rows = this.#db.prepare(`
-      SELECT ${fields} FROM messages WHERE friendshipId = ? AND id < ? ORDER BY id DESC LIMIT ?
-    `).all(friendshipId, before ?? Number.MAX_SAFE_INTEGER, limit + 1) as Message[]
+      SELECT ${fields} FROM channel_messages WHERE friendshipId = ? AND id < ?
+        ${channel ? 'AND channel = ?' : ''}
+      ORDER BY id DESC LIMIT ?
+    `).all(friendshipId, before ?? Number.MAX_SAFE_INTEGER, ...(channel ? [channel] : []), limit + 1) as Message[]
     return { messages: rows.slice(0, limit).reverse(), hasMore: rows.length > limit }
   }
 
@@ -108,15 +121,27 @@ export class Messages {
     `).all(me, after, Number(supportsAccess), limit) as PendingMessage[]
   }
 
-  read(me: string, peer: string, through: number, expectedId?: string) {
-    const id = this.#contacts.requireFriend(me, peer, expectedId)
-    if (!this.#db.prepare('SELECT 1 FROM messages WHERE id = ? AND friendshipId = ?').get(through, id)) {
-      throw new TeamError(404, 'unknown_message', '会话中没有这条消息')
-    }
-    const column = me < peer ? 'readLo' : 'readHi'
-    const result = this.#db.prepare(`
-      UPDATE friendships SET ${column} = ? WHERE id = ? AND state = 'accepted' AND ${column} < ?
-    `).run(through, id, through)
-    return result.changes > 0
+  read(me: string, peer: string, through: number, expectedId?: string, channel?: TeamChannel) {
+    const db = this.#db
+    return transaction(db, () => {
+      const id = this.#contacts.requireFriend(me, peer, expectedId)
+      const message = db.prepare('SELECT channel FROM channel_messages WHERE id = ? AND friendshipId = ?').get(through, id)
+      if (!message || (channel && message.channel !== channel)) {
+        throw new TeamError(404, 'unknown_message', '会话中没有这条消息')
+      }
+      const column = me < peer ? 'readLo' : 'readHi'
+      // Legacy clients advance the common floor. A channel read can only move beyond it.
+      if (channel) {
+        return db.prepare(`
+          INSERT INTO channel_reads (friendshipId, recipient, channel, through)
+          SELECT id, ?, ?, ? FROM friendships WHERE id = ? AND ${column} < ?
+          ON CONFLICT (friendshipId, recipient, channel) DO UPDATE SET through = excluded.through
+            WHERE channel_reads.through < excluded.through
+        `).run(me, channel, through, id, through).changes > 0
+      }
+      return db.prepare(`
+        UPDATE friendships SET ${column} = ? WHERE id = ? AND ${column} < ?
+      `).run(through, id, through).changes > 0
+    })
   }
 }

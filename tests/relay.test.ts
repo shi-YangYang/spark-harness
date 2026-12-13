@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { createRelay } from '../src/relay/index.ts'
-import { TeamClient, TeamError } from '../src/shared/team.ts'
+import { TeamClient, TeamError, type TeamChannel } from '../src/shared/team.ts'
 
 function storage(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'spark-relay-'))
@@ -178,6 +178,53 @@ test('team pending: revalidate every cursor, isolate caller edits and notice an 
   assert.deepEqual((await reader.pending(0, 2)).map(row => row.id), [second.id, last.id])
   await sender.friend('remove', 'bob')
   assert.deepEqual(await reader.pending(0, 2), [])
+})
+
+test('relay channels: filter before pagination and preserve independent read cursors above the legacy floor', async t => {
+  const database = storage(t)
+  const server = createRelay({ database })
+  const url = await start(t, server)
+  const guest = new TeamClient(url)
+  const owner = new TeamClient(url, (await guest.register(alice)).token)
+  const { token } = await guest.register({ ...alice, handle: 'bob' })
+  const peer = new TeamClient(url, token)
+  await owner.friend('request', 'bob')
+  await peer.friend('accept', 'alice')
+  const inbox = async (reader = peer) => (await reader.snapshot({ agentAccess: true })).friends[0]
+  const { friendshipId, channels } = await inbox()
+  assert.deepEqual(channels, { chat: { unread: 0, last: null }, agent: { unread: 0, last: null } })
+  const send = (kind: 'text' | 'ask', clientId: string) => owner.send({ to: 'bob', friendshipId, kind, clientId, text: clientId })
+  const first = await send('text', 'first')
+  const ask = await send('ask', 'ask')
+  await peer.read('alice', ask.id, friendshipId)
+  const middle = await send('text', 'middle')
+  const reply = await peer.send({ to: 'alice', kind: 'reply', clientId: 'reply', text: '回答', replyTo: ask.id })
+  const next = await send('ask', 'next')
+  const last = await send('text', 'last')
+  const latest = await send('ask', 'latest')
+  const page = (channel: TeamChannel, before?: number) => peer.history('alice', before, 2, friendshipId, undefined, channel)
+  assert.deepEqual(await page('chat'), { messages: [middle, last], hasMore: true })
+  assert.deepEqual(await page('chat', middle.id), { messages: [first], hasMore: false })
+  assert.deepEqual(await page('agent'), { messages: [next, latest], hasMore: true })
+  assert.deepEqual(await page('agent', next.id), { messages: [ask, reply], hasMore: false })
+  assert.deepEqual((await inbox()).channels, { chat: { unread: 2, last }, agent: { unread: 2, last: latest } })
+  const old = await fetch(url + '/v1/snapshot?agentAccess=1&askRevision=1', { headers: { Authorization: 'Bearer ' + token } })
+  const legacy = (await old.json() as { friends: { unread: number; last: unknown }[] }).friends[0]
+  assert.equal('channels' in legacy, false)
+  assert.equal(legacy.unread, 4)
+  assert.deepEqual(legacy.last, latest)
+  await assert.rejects(peer.read('alice', latest.id, friendshipId, 'chat'), denied(404, 'unknown_message'))
+  await assert.rejects(peer.read('alice', last.id, friendshipId, 'agent'), denied(404, 'unknown_message'))
+  await peer.read('alice', latest.id, friendshipId, 'agent')
+  await peer.read('alice', next.id, friendshipId, 'agent')
+  assert.equal((await peer.snapshot()).friends[0].unread, 2)
+  await peer.read('alice', middle.id, friendshipId)
+  assert.equal((await owner.snapshot({ agentAccess: true })).friends[0].channels?.agent.unread, 1)
+  await server[Symbol.asyncDispose]()
+  const reopened = new TeamClient(await start(t, createRelay({ database })), token)
+  assert.deepEqual((await inbox(reopened)).channels, { chat: { unread: 1, last }, agent: { unread: 0, last: latest } })
+  await reopened.read('alice', last.id, friendshipId, 'chat')
+  assert.equal((await inbox(reopened)).unread, 0)
 })
 
 test('agent access: only the recipient controls one direction; a revoked question never becomes eligible again', async t => {
@@ -427,6 +474,9 @@ test('relay social: consent, private conversations, assistant replies and reconn
   const fresh = await owner.send({ ...send, clientId: 'fresh', friendshipId: current })
   await assert.rejects(peer.history('alice', undefined, 1, friendshipId), denied(409, 'friendship_changed'))
   await assert.rejects(peer.read('alice', fresh.id, friendshipId), denied(409, 'friendship_changed'))
+  await assert.rejects(peer.history('alice', undefined, 1, friendshipId, undefined, 'chat'), denied(409, 'friendship_changed'))
+  await assert.rejects(peer.read('alice', fresh.id, friendshipId, 'chat'), denied(409, 'friendship_changed'))
+  await assert.rejects(peer.read('alice', first.id, current, 'chat'), denied(404, 'unknown_message'))
   await assert.rejects(peer.friend('remove', 'alice', friendshipId), denied(409, 'friendship_changed'))
   assert.equal((await peer.snapshot()).friends[0].unread, 1)
   assert.deepEqual((await peer.history('alice', undefined, 1, current)).messages, [fresh])

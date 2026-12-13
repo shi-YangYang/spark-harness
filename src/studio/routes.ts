@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import {
   TeamError, agentAccessInput, displayNameSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
-  messageText, passwordSchema,
+  channelSchema, messageText, passwordSchema,
 } from '../shared/team.ts'
 import { personalPromptLimit, type StudioApi, type UsageQuery, type UsageReport } from '../shared/studio.ts'
 import type { createRuntimeInspector } from './inspection.ts'
@@ -31,8 +31,8 @@ const credentials = z.strictObject({ handle: handleSchema, password: passwordSch
 const registration = credentials.extend({ displayName: displayNameSchema, invite: z.string().max(256).optional() })
 const friend = z.discriminatedUnion('action', [friendRequest, friendRemoval])
 const peer = z.strictObject({ peer: handleSchema, friendshipId: z.uuid() })
-const history = peer.extend({ before: idSchema.optional() })
-const read = peer.extend({ through: idSchema })
+const history = peer.extend({ before: idSchema.optional(), channel: channelSchema.optional() })
+const read = peer.extend({ through: idSchema, channel: channelSchema.optional() })
 const auto = peer.extend({ enabled: z.boolean(), revision: agentAccessInput.shape.revision })
 const question = peer.extend({ id: idSchema })
 const answer = question.extend({ resendId: z.uuid().optional() })
