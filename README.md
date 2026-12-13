@@ -70,7 +70,8 @@ Open Friends (好友) in the sidebar. Register two accounts, request friendship 
 Send a private message (私信) or ask the friend's assistant (问助手). To share a personal answer, choose
 发给好友助手 underneath it, pick the recipient, review the draft and send. Recipients can answer via their assistant
 once or opt into automatic replies per friendship in 聊天设置. Only new questions qualify, not text or replies.
-Marking older messages read leaves requests in 待答. Select 查看原提问 on a reply to read the full original question.
+If read status fails to sync, choose 重试已读. It won't send a message or answer a pending question.
+Select 查看原提问 on a reply to read the full original question.
 停止答复 stops this generation and leaves the question pending without disabling future automatic replies.
 The model call may still incur charges. You cannot recall a reply once sending starts.
 重新发送 resends the existing reply without calling the model. This retry buffer lasts until sign-out or restart.

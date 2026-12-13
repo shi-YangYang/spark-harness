@@ -83,6 +83,12 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   .spark-editor textarea { field-sizing: content; height: auto !important; }
 }
 
+@media (max-height: 480px) {
+  .spark-chat { gap: 6px; padding-block: 4px max(4px, env(safe-area-inset-bottom)); }
+  .spark-log { padding-block: 4px; }
+  .spark-editor textarea { max-height: 18dvh; overflow-y: auto; }
+}
+
 @media (max-width: 600px) {
   .spark-chat { padding-top: 4px; }
   .spark-unread .spark-subtle { width: 100%; text-align: center; }

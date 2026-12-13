@@ -128,3 +128,13 @@
 - Spec Coverage：刷新保留维度及有效页码，切换查询条件或维度从第一页开始。费用说明区分估算和实际订阅。
 - Validation：S1。独立审阅改动和 18-usage-{before,after}。390px 下请求明细依次为 2/3、2/2、1/2、1/2，加载时旧行隐藏、不可导出，模型调用 0。
 - Issues / Required Rework：无。Regression Risks：低；小时与按天、失败处理按代码核对。
+
+## 20 + 21 · FAIL — 初验（review_receipt_flow）
+- Spec Coverage / Validation：S2。正文可见性和自动回执重试符合预期，Web 构建、定向类型、Playwright 6/6 通过。
+- Issues / Required Rework：21-explicit-first 仍只有一次请求、未读 1。重试只重置标记，丢失显式确认意图。区分显式和自动路径，保留原关系、游标，扩展长消息用例。
+- Regression Risks：自动确认不得绕过可见性，不得跨关系、游标重放。
+
+## 20 + 21 · PASS — 独立复验 review_explicit_retry
+- Spec Coverage：显式重试只确认原关系和游标；自动重试仍检查正文可见、遮挡、前后台、缺页、贴底，切换后迟到失败不污染新状态。
+- Validation：S2。独立审阅代码、用例与已有证据，返工构建及 Playwright 2/2 通过。21-explicit-reworked 一次重试 [1] → [1,1]、未读 1 → 0，模型调用 0；横屏正文可见高度 0 → 22.39px。
+- Issues / Required Rework：无。Regression Risks：本机回环、模拟视口，未覆盖真机软键盘。

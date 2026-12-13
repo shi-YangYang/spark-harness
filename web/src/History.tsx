@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import {
   Button, IconChevronDownOutlineRegular, isBehindModal, Modal, QuotePreview, StateDot, Tag, UserMessageBubble,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -21,6 +21,7 @@ function awayFromTail(node: HTMLElement) {
 }
 
 type Props = { client: Team; team: TeamState; friend: Friend }
+type Pin = { top: number; bottom: number } | null
 
 function Entry({ message, quote, onLookup, ...props }: Props & {
   message: Message; quote?: Message; onLookup: (lookup: QuestionLookup) => void
@@ -45,6 +46,84 @@ function Entry({ message, quote, onLookup, ...props }: Props & {
   </article>
 }
 
+// Keyed by the latest incoming message inside the current friendship. A late
+// failure can't replace a newer cursor's state or surface in a different chat.
+function ReadReceipt({ friend, through, ready, scroller, content, pinned }: {
+  friend: Friend; through: number; ready: boolean
+  scroller: RefObject<HTMLDivElement | null>; content: RefObject<HTMLDivElement | null>; pinned: RefObject<Pin>
+}) {
+  const { handle: peer, friendshipId } = friend
+  type Intent = 'automatic' | 'explicit'
+  const [failed, setFailed] = useState<Intent>()
+  const [clipped, setClipped] = useState(false)
+  const sent = useRef(false)
+
+  function confirm(intent: Intent) {
+    if (sent.current) return
+    sent.current = true
+    setClipped(false)
+    void api('read', { peer, friendshipId, through }, AbortSignal.timeout(10000)).catch(() => {
+      setFailed(intent)
+    })
+  }
+
+  useEffect(() => {
+    if (!ready || failed || sent.current) return
+    const node = scroller.current!
+    const body = node.querySelector(`[data-message-id="${through}"] .spark-message`)!
+    const read = () => {
+      blocker.disconnect()
+      if (document.hidden || !body.isConnected || sent.current) return
+      // The drawer makes the main column inert; other host dialogs are body portals.
+      const inert = node.closest('[inert]')
+      if (inert) {
+        blocker.observe(inert, { attributeFilter: ['inert'] })
+        return
+      }
+      if (isBehindModal(node)) {
+        blocker.observe(document.body, { childList: true })
+        return
+      }
+      if (!pinned.current || awayFromTail(node)) return
+      // At the bottom, an answer button or our own messages may be the only
+      // visible content. Wait for at least one line of the incoming text.
+      const log = node.getBoundingClientRect()
+      const text = body.getBoundingClientRect()
+      const visible = Math.min(text.bottom, log.bottom, innerHeight) - Math.max(text.top, log.top, 0)
+      if (!text.width || !text.height || visible + 1 < Math.min(text.height, parseFloat(getComputedStyle(body).lineHeight))) {
+        setClipped(true)
+        return
+      }
+      confirm('automatic')
+    }
+    const blocker = new MutationObserver(read)
+    const resize = new ResizeObserver(read)
+    resize.observe(node)
+    resize.observe(content.current!)
+    document.addEventListener('visibilitychange', read)
+    return () => {
+      blocker.disconnect()
+      resize.disconnect()
+      document.removeEventListener('visibilitychange', read)
+    }
+  }, [ready, failed, friendshipId, peer, through, scroller, content, pinned])
+
+  if (!ready) return null
+  if (failed) return <div className="spark-row spark-unread" role="alert">
+    <span className="spark-error">已读状态未同步</span>
+    <Button size="sm" onClick={() => {
+      sent.current = false
+      setFailed(undefined)
+      // Only "mark all" can retry without seeing the incoming text again.
+      if (failed === 'explicit') confirm(failed)
+    }}>重试已读</Button>
+  </div>
+  if (clipped && through !== friend.last?.id) return <div className="spark-row spark-unread">
+    <Button size="sm" onClick={() => confirm('explicit')}>全部标为已读</Button>
+  </div>
+  return null
+}
+
 export function History(props: Props & { obscured: boolean }) {
   const { client, friend, team } = props
   const [lookup, setLookup] = useState<QuestionLookup>()
@@ -63,13 +142,14 @@ export function History(props: Props & { obscured: boolean }) {
   const through = !error && !issue && !team.error && team.status === 'online' && last === newest ? last : undefined
   // The relay counts incoming messages only. Its read cursor covers the entire prefix.
   const incoming = (message: Message) => message.from === peer
-  const missing = Math.max(0, unread - messages.filter(incoming).length)
+  const received = messages.filter(incoming)
+  const missing = Math.max(0, unread - received.length)
+  const receipt = unread && !missing ? received.at(-1)?.id : undefined
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const previous = useRef<{ savedHeight: number; first: number; reveal?: number } | null>(null)
   // Track both edges of the last pinned viewport, or null while reading history.
-  const pinned = useRef<{ top: number; bottom: number } | null>({ top: 0, bottom: 0 })
-  const readThrough = useRef<number | undefined>(undefined)
+  const pinned = useRef<Pin>({ top: 0, bottom: 0 })
   const [away, setAway] = useState(false)
 
   useEffect(() => {
@@ -138,42 +218,6 @@ export function History(props: Props & { obscured: boolean }) {
     return () => observer.disconnect()
   }, [])
 
-  // Only acknowledge a visible, up-to-date tail. Scrolling through older pages
-  // or receiving updates in a background tab must not clear the unread count.
-  useEffect(() => {
-    if (obscured || away || !unread || missing || !through) return
-    const read = () => {
-      observer.disconnect()
-      const node = scroller.current
-      if (document.hidden || !node || through === readThrough.current) return
-      // The drawer toggles inert on the main column. Other host dialogs are
-      // body portals. Watch only the active blocker, then recheck the whole stack.
-      const inert = node.closest('[inert]')
-      if (inert) {
-        observer.observe(inert, { attributeFilter: ['inert'] })
-        return
-      }
-      if (isBehindModal(node)) {
-        observer.observe(document.body, { childList: true })
-        return
-      }
-      // A prepend can move the viewport before React commits the new scroll state.
-      if (!node.clientHeight || !pinned.current || awayFromTail(node)) return
-      readThrough.current = through
-      void api('read', { peer, friendshipId, through }).catch(error => {
-        if (readThrough.current === through) readThrough.current = undefined
-        client.alert(describe(error))
-      })
-    }
-    const observer = new MutationObserver(read)
-    read()
-    document.addEventListener('visibilitychange', read)
-    return () => {
-      observer.disconnect()
-      document.removeEventListener('visibilitychange', read)
-    }
-  }, [obscured, away, unread, missing, through, peer, friendshipId, client])
-
   return <>
     <div className="spark-log" role="log" aria-label="对话内容" ref={scroller}
       onScroll={({ currentTarget: node }) => {
@@ -190,6 +234,8 @@ export function History(props: Props & { obscured: boolean }) {
           quote={message.replyTo ? index.get(message.replyTo) : undefined} />)}
       </div>
     </div>
+    {receipt && <ReadReceipt key={receipt} friend={friend} through={receipt}
+      ready={!!through && !obscured && !away} scroller={scroller} content={content} pinned={pinned} />}
     {through && missing > 0 && <div className="spark-row spark-unread">
       <span className="spark-subtle" role="status">还有 {missing} 条更早的未读消息</span>
       {page?.hasMore && <Button size="sm" variant="outline" disabled={busy}

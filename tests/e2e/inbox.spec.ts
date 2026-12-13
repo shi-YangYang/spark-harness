@@ -259,6 +259,108 @@ test('narrow chat counts only incoming rows and goes to the first older unread b
   expect(pair.errors).toEqual([])
 })
 
+test('a clipped question waits for visible text and a long outgoing tail has an explicit read action', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { beta } = await inbox(alice)
+  const reads: number[] = []
+  alice.on('request', request => {
+    if (new URL(request.url()).pathname === '/spark/read') reads.push(request.postDataJSON().through)
+  })
+  await button(alice, '与 @beta 聊天').click()
+  await button(alice, '问助手').click()
+  const draft = '会议笔记\n'.repeat(20)
+  const editor = alice.getByLabel('消息', { exact: true })
+  await editor.fill(draft)
+  await alice.setViewportSize({ width: 740, height: 190 })
+  const question = await beta.receive('午饭几点？', 'ask')
+  const log = alice.getByRole('log', { includeHidden: true })
+  const text = log.getByText(question.text, { exact: true })
+  await expect(text).toBeAttached()
+  await expect(text).not.toBeInViewport()
+  expect(await beta.unread()).toBe(1)
+  expect(reads).toEqual([])
+  await alice.setViewportSize({ width: 740, height: 410 })
+  await expect(text).toBeInViewport()
+  await expect.poll(beta.unread).toBe(0)
+  expect(reads).toEqual([question.id])
+  await expect(editor).toHaveValue(draft)
+  expect(await editor.evaluate(e => e.scrollHeight > e.clientHeight)).toBe(true)
+
+  await button(alice, '聊天设置').click()
+  const earlier = await beta.receive('我还有一条消息。')
+  await beta.send('从其他窗口发来一段记录。\n'.repeat(30))
+  await expect(log).toContainText('从其他窗口')
+  await alice.keyboard.press('Escape')
+  await expect(button(alice, '全部标为已读')).toBeVisible()
+  expect(await beta.unread()).toBe(1)
+  expect(reads).toEqual([question.id])
+  await alice.route('**/spark/read', route => route.fulfill({
+    status: 503, json: { message: '已读写入失败' },
+  }), { times: 1 })
+  await button(alice, '全部标为已读').click()
+  const retry = button(alice, '重试已读')
+  await expect(retry).toBeVisible()
+  expect(await beta.unread()).toBe(1)
+  expect(reads).toEqual([question.id, earlier.id])
+  await retry.click()
+  await expect.poll(beta.unread).toBe(0)
+  expect(reads).toEqual([question.id, earlier.id, earlier.id])
+  await expect(editor).toHaveValue(draft)
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
+test('failed read receipts stay retryable only for the current visible conversation', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { beta, coco } = await inbox(alice)
+  const reads: number[] = []
+  const release = Promise.withResolvers<void>()
+  let mode = 'fail'
+  await alice.route('**/spark/read', async route => {
+    reads.push(route.request().postDataJSON().through)
+    if (mode === 'ok') return route.continue()
+    if (mode === 'late') await release.promise
+    await route.fulfill({ status: 503, json: { message: '已读写入失败' } })
+  })
+  await button(alice, '与 @beta 聊天').click()
+  const retry = button(alice, '重试已读')
+  const first = await beta.receive('第一条来信')
+  await expect(retry).toBeVisible()
+  await retry.click()
+  await expect.poll(() => reads.length).toBe(2)
+  await expect(retry).toBeVisible()
+  await button(alice, '返回好友列表').click()
+  await button(alice, '与 @coco 聊天').click()
+  await expect(retry).toHaveCount(0)
+  expect(await beta.unread()).toBe(1)
+  expect(await coco.unread()).toBe(0)
+  expect(reads).toEqual([first.id, first.id])
+
+  try {
+    mode = 'late'
+    await button(alice, '返回好友列表').click()
+    await button(alice, '与 @beta 聊天').click()
+    await expect.poll(() => reads.length).toBe(3)
+    mode = 'ok'
+    await button(alice, '聊天设置').click()
+    const next = await beta.receive('下一条来信')
+    await expect(alice.getByRole('log', { includeHidden: true })).toContainText(next.text)
+    expect(await beta.unread()).toBe(2)
+    await alice.keyboard.press('Escape')
+    await expect.poll(beta.unread).toBe(0)
+    expect(reads).toEqual([first.id, first.id, first.id, next.id])
+    const late = alice.waitForResponse(r => r.url().endsWith('/spark/read') && r.status() === 503)
+    release.resolve()
+    await late
+  } finally {
+    release.resolve()
+  }
+  await expect(retry).toHaveCount(0)
+  expect((await beta.history()).messages).toHaveLength(2)
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
 test('covered chat reads only the latest visible tail after dialogs and the drawer close', async ({ pair }) => {
   const bob = await pair.openBob()
   const { beta, coco } = await inbox(bob)
