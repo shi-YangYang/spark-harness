@@ -1,15 +1,10 @@
-# Spec 008 后续迭代
-EXISTING / dev。新要求 Spec 009 在 dev 上实施并独立验收；继续同一轮五小时工作台与中转迭代，依据已复现的问题处理，保留订阅、自定义 API 及同一 Spark 内核。实施者按本次明确编号工作，子 Agent 不另派；协调者维护文档和 Git，逐轮本地 commit，不推送或部署。测试仅用隔离临时数据、受控回环，不访问本机 DSH、真实模型或真实账号。长测及证据在 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round008。
+# Spec 008 / 009 · 当前交接
 
-# Spec 009 当前任务
-EXISTING / dev，d189636 后优先处理用户指定的真实 OpenCode Go 与设置 → API。按 specs/spec-009-model-api、Decision 007/011/015、现有实现流程执行单轮分配任务；Spec 008 的长测继续。仅协调者只读核对真实 DSH、进行一次真实 Go 验证并在验收后逐轮本地提交。其他角色只用受控临时数据，不接触真实账号、不改本机 DSH、依赖原件或内核，不另派 Agent。无推送、同步或部署授权。
+EXISTING / dev。已从 f917534 开始按轮本地提交，业务改动至 6c96c4c。详见各 Spec 验收记录。未推送、合并、开 PR 或部署；本地缓存 origin/main 为 89a1ab4，未核实远端 dev 和 PR。
+工作台默认只读使用桌面 OpenCode Go；「设置 → API」可选两项订阅或自定义地址。本人和好友代答共用 Spark 内核和模型选择，不要另建好友 SDK。用户要求不修改本机 DSH，不持久化桌面密钥。
+仅协调者已做过一次真实 Go 求和请求，其余验证使用隔离数据和受控上游。未经新授权不重发收费请求。证据与四个交付文件位于 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad；长测及命令位于 round008。旧轮次状态和授权仅供回溯。
 
-# Spec 008 当前任务
-EXISTING / dev。Spec 005–007 已随 f917534 提交。按用户要求从该提交后迭代至少五小时；每轮验收后由协调者本地 commit，不 push、部署或同步。
-阅读 specs/spec-008-reliability、Decision 007、.ai/workflows/implementation.md；仅实施分配轮次，禁止另派 Agent 或改动本机 DSH、依赖原件和外部账号。
-证据 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round008；Node 24.24.0 在其 tool/node_modules/node/bin。旧轮次授权和待办不作为新任务。
-
-# Spec 007 当前任务
+# Spec 007 历史交接
 ## Status
 已完成并独立验收PASS。默认1.2.0内核与无管理页方案保留；消息直接进入接收方运行中的Harness，共用实时模型/预设/个性化/正常工具，没有好友SDK分叉。
 双向、助手转发、原生配置更新、取消、来源计量通过。三态同输入：收件方个性化/内核 false→true→false，工具0→33→0。

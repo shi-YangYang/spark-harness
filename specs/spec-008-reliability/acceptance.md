@@ -1,6 +1,6 @@
 # Acceptance
 ## Result
-按已完成的轮次记录；长时运行结果单列。
+PASS。按轮保留初验与复验记录；持续运行结果与交付边界见文末。
 
 ## 01 · PASS — 独立中转包
 - Spec Coverage：独立验收核对发布清单、导入链、Docker 输入与双语说明。输出为 12 个必要文件，依赖仅 zod。
@@ -138,3 +138,9 @@
 - Spec Coverage：显式重试只确认原关系和游标；自动重试仍检查正文可见、遮挡、前后台、缺页、贴底，切换后迟到失败不污染新状态。
 - Validation：S2。独立审阅代码、用例与已有证据，返工构建及 Playwright 2/2 通过。21-explicit-reworked 一次重试 [1] → [1,1]、未读 1 → 0，模型调用 0；横屏正文可见高度 0 → 22.39px。
 - Issues / Required Rework：无。Regression Risks：本机回环、模拟视口，未覆盖真机软键盘。
+
+## 持续运行 · PASS — 独立验收 accept_soak_record
+- Spec Coverage：从 f917534 到 6c96c4c 跨 5 小时 10 分 56 秒，基线后按轮提交 26 次。稳定性、交互、同一 SDK 与打包均有独立验收，前述各轮返工后通过。
+- Validation：S0 汇总，核对已有记录未复跑。中转 300/300、16 次重启、8 次切版，数据库检查正常；双端 61/61；窄屏 90 分钟 121/121、零误发。长测使用受控响应。真实 Go 仅 Spec 009 的单次请求，HTTP 200，结果 10，55 tokens。
+- Issues / Required Rework：无。Regression Risks：跨版本本地长测，不是最终版本连续运行五小时，不代表生产或真机。
+- 交付边界：最终提交后，以外部 VERIFICATION.txt 的 ROUND008 段与 TRANSACTION_RESULTS.json 为源码归档、回滚副本、重施补丁的实际结果，不计入此独立验收。
