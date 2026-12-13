@@ -14,25 +14,38 @@ const userAgent = 'spark-harness/' + createRequire(import.meta.url)('spark-harne
  */
 export async function modelGateway(baseUrl: string, key: string) {
   const token = randomBytes(32).toString('base64url')
-  const base = baseUrl.replace(/\/+$/, '')
-  const go = base === GO_BASE_URL
+  const target = { baseUrl: baseUrl.replace(/\/+$/, ''), key }
+  const gateway = await serveModelRoutes(token, async id => id === '' ? target : undefined)
+  return { token, url: gateway.origin + '/v1', close: gateway.close }
+}
+
+type ModelTarget = { baseUrl: string; key: string | undefined }
+
+/** Only an existing route id may be supplied on the wire, never an upstream address or credential. */
+export async function serveModelRoutes(token: string, resolve: (id: string) => Promise<ModelTarget | undefined>) {
   const auxiliarySession = randomUUID()
-  const endpoint = base + '/chat/completions'
   const server = createServer(async (req, res) => {
-    if (req.url !== '/v1/chat/completions' || req.method !== 'POST' ||
-        req.headers.authorization !== 'Bearer ' + token) {
+    const match = /^(?:\/([a-z][a-z0-9-]*))?\/v1\/chat\/completions$/.exec(req.url ?? '')
+    if (!match || req.method !== 'POST' || req.headers.authorization !== 'Bearer ' + token) {
       res.writeHead(403).end()
-      return
-    }
-    if (go && !key) {
-      res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({
-        error: { message: '未配置 OpenCode Go 密钥，请检查本机 DSH 或设置 OPENCODE_GO_API_KEY。自定义 API 需指定 SPARK_BASE_URL 和 SPARK_MODEL。' },
-      }))
       return
     }
     const controller = new AbortController()
     res.on('close', () => controller.abort())
     try {
+      const target = await resolve(match[1] ?? '')
+      if (!target) {
+        res.writeHead(403).end()
+        return
+      }
+      const { baseUrl, key } = target
+      const go = baseUrl === GO_BASE_URL
+      if (key === undefined || go && !key) {
+        const message = key === undefined ? '未配置密钥，请前往设置 → API'
+          : '未配置 OpenCode Go 密钥，请检查本机 DSH 或设置 OPENCODE_GO_API_KEY。自定义 API 需指定 SPARK_BASE_URL 和 SPARK_MODEL。'
+        res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message } }))
+        return
+      }
       const body = Readable.toWeb(req)
       const session = req.headers['x-opencode-session']
       const init = {
@@ -46,7 +59,7 @@ export async function modelGateway(baseUrl: string, key: string) {
           }),
         },
       } as RequestInit
-      const response = await fetch(endpoint, init)
+      const response = await fetch(baseUrl + '/chat/completions', init)
       if (!response.ok || !response.body) {
         await response.body?.cancel()
         const message = go && [401, 403].includes(response.status)
@@ -67,8 +80,7 @@ export async function modelGateway(baseUrl: string, key: string) {
     server.once('error', reject).listen(0, '127.0.0.1', resolve)
   })
   return {
-    token,
-    url: 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/v1',
+    origin: 'http://127.0.0.1:' + (server.address() as AddressInfo).port,
     close() { server.close(); server.closeAllConnections() },
   }
 }

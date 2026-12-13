@@ -5,9 +5,10 @@ import { fileURLToPath } from 'node:url'
 import { SparkHarness, type SparkHarnessOptions } from './spark.ts'
 import type { ApprovalRequestParams, ApprovalRequestResult } from './protocol.ts'
 import { formatPersona } from '../plugins/vendor/personal/format.ts'
-import { GO_BASE_URL, GO_DEFAULT_MODEL, normalizeModelEndpoint } from '../shared/model-endpoint.ts'
+import { GO_BASE_URL, normalizeModelEndpoint } from '../shared/model-endpoint.ts'
 import type { Preferences } from '../shared/studio.ts'
 import { modelGateway } from './gateway.ts'
+import { modelRoute } from './model-route.ts'
 import { TeamError } from '../shared/team.ts'
 
 export type Launch = {
@@ -28,26 +29,6 @@ export const vendorRows = [
   ...vendorCore, 'llm-deepseek-account', 'deepseek-account', 'session-telemetry-otel',
   'web-search-deepseek', 'web-deepseek-api', 'plugin-recommendations', 'plugin-market',
 ]
-
-export function modelRoute(settings: Preferences, url: string) {
-  const { model, baseUrl, maxTokens, contextWindow, vision, effort } = settings
-  const go = baseUrl === GO_BASE_URL
-  const flash = go && model === GO_DEFAULT_MODEL
-  return {
-    displayName: go ? 'OpenCode Go' : 'spark-harness',
-    api: 'openai-completions', baseURL: url, apiKeyEnv: 'SPARK_ROUTE_TOKEN',
-    retryPolicy: { mode: 'normal', maxRetries: 0 },
-    ...(flash && effort && { reasoning: effort }),
-    compat: { supportsDeveloperRole: false, supportsStore: false, supportsUsageInStreaming: true,
-      supportsReasoningEffort: flash || Boolean(effort), maxTokensField: 'max_tokens',
-      ...(flash && { thinkingFormat: 'deepseek', requiresReasoningContentOnAssistantMessages: true }) },
-    models: [{
-      id: model, contextWindow, maxTokens, input: vision ? ['text', 'image'] : ['text'],
-      reasoningEfforts: flash ? { low: 'low', high: 'high', max: 'max' }
-        : effort ? { low: 'low', medium: 'medium', high: 'high', ...(effort === 'max' && { max: 'max' }) } : false,
-    }],
-  }
-}
 
 function profilePatch(settings: Preferences, url: string) {
   const { model, personaEnabled, persona } = settings

@@ -4,10 +4,22 @@ import {
 } from '../shared/team.ts'
 import { personalPromptLimit, type StudioApi, type UsageQuery, type UsageReport } from '../shared/studio.ts'
 import type { createRuntimeInspector } from './inspection.ts'
+import type { ModelApi } from './model-api.ts'
 import type { Social } from './social.ts'
 import type { Unregulated } from './unregulated.ts'
 
 const empty = z.strictObject({})
+const modelChange = z.strictObject({ ifMatch: z.string().regex(/^[a-f0-9]{64}$/) })
+const modelKey = modelChange.extend({
+  model: z.string().trim().min(1).max(256).refine(id => id.isWellFormed() && !/\p{Cc}/u.test(id)),
+  key: z.string().trim().max(8192).regex(/^[!-~]+$/).optional(),
+})
+const saveModelApi = z.discriminatedUnion('kind', [
+  modelChange.extend({ kind: z.literal('launch') }),
+  modelKey.extend({ kind: z.enum(['go', 'deepseek']) }),
+  modelKey.extend({ kind: z.literal('custom'), baseUrl: z.string().trim().min(1).max(2048) }),
+])
+const clearModelKey = modelChange.extend({ provider: z.string().max(96) })
 const usageQuery = z.strictObject({ channel: z.enum(['personal', 'peer']), days: z.literal([0, 1, 7, 30]) })
 const preferenceChange = z.strictObject({ ifMatch: z.string().regex(/^[a-f0-9]{64}$/).optional() })
 const personalMode = preferenceChange.extend({
@@ -31,7 +43,7 @@ type Methods = {
   [K in keyof StudioApi]: (input: unknown) => StudioApi[K][1] | Promise<StudioApi[K][1]>
 }
 /** Only explicitly enumerated methods are reachable; there is no generic SDK dispatch surface. */
-export function studioRoutes(social: Social, model: () => string, personal: Unregulated,
+export function studioRoutes(social: Social, model: () => string, personal: Unregulated, api: ModelApi,
   inspect: ReturnType<typeof createRuntimeInspector>, usage: (query: UsageQuery) => UsageReport | Promise<UsageReport>) {
   const methods: Methods = {
     state(input) {
@@ -42,6 +54,12 @@ export function studioRoutes(social: Social, model: () => string, personal: Unre
       empty.parse(input)
       return inspect()
     },
+    modelApi(input) {
+      empty.parse(input)
+      return api.state()
+    },
+    saveModelApi: input => api.save(saveModelApi.parse(input)),
+    clearModelKey: input => api.clear(clearModelKey.parse(input)),
     usage: input => usage(usageQuery.parse(input)),
     unregulated(input) {
       empty.parse(input)

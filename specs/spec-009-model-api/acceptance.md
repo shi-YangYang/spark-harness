@@ -12,3 +12,8 @@ A 无阻断问题。
 真实推理仅覆盖网关；Web 切换留给 B，未调用其他付费服务。
 ## Required Rework
 无。
+
+## B1 · PASS — 工作台 API（独立验收 accept_subscription_api）
+- Spec Coverage：本机所有者可选启动配置、两项订阅和自定义 API，凭据隔离，原生默认选择统一生效。
+- Validation：S3。审查代码、用例及 22b1-* 记录：故障恢复 2/2、模型发现 1/1，回归 14/15 后失败项修复并复测通过。类型、构建、lint、离线安装通过。4 次来信按 A → B → B → A 成功路由，8 次鉴权正确。
+- Issues / Required Rework：无。Regression Risks：受控服务不代表 DeepSeek 官方账号可用。B2 独立验收浏览器。

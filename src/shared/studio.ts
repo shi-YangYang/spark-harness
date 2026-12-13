@@ -16,6 +16,29 @@ export type Preferences = {
 
 export type ModelKeySource = 'dsh' | 'environment' | 'missing'
 
+export type ModelEndpoint = {
+  kind: 'go' | 'deepseek' | 'custom'
+  provider: string
+  baseUrl: string
+  models: string[]
+  /** A key entered in Spark only. The launch credential is separate. */
+  configured: boolean
+}
+
+export type ModelApiState = {
+  current: { provider: string; model: string }
+  launch: { provider: 'spark-model'; model: string; go: boolean; source: ModelKeySource }
+  subscriptions: ModelEndpoint[]
+  custom: ModelEndpoint[]
+  revision: string
+}
+
+export type ModelApiChange = { ifMatch: string } & (
+  | { kind: 'launch' }
+  | { kind: 'go' | 'deepseek'; model: string; key?: string }
+  | { kind: 'custom'; model: string; baseUrl: string; key?: string }
+)
+
 export type AnswerStage =
   | { phase: 'generating'; runId: string }
   | { phase: 'stopping' | 'sending' }
@@ -113,10 +136,13 @@ type FriendChange =
 type Question = Peer & { id: number }
 type Empty = Record<string, never>
 
-/** Same-origin RPC surface. Team tokens, provider credentials and SDK handles never cross it. */
+/** Local owner RPC. Manually entered model keys are write-only; responses never carry credentials. */
 export type StudioApi = {
   state: [Empty, StudioState]
   inspectRuntime: [Empty, RuntimeReport]
+  modelApi: [Empty, ModelApiState]
+  saveModelApi: [ModelApiChange, ModelApiState]
+  clearModelKey: [{ provider: string; ifMatch: string }, ModelApiState]
   usage: [UsageQuery, UsageReport]
   unregulated: [Empty, UnregulatedState]
   saveUnregulated: [Pick<UnregulatedState, 'enabled' | 'prompt'> & PreferenceChange, UnregulatedState]

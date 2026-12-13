@@ -4,7 +4,8 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseEntryYaml, stringifyEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
-import { modelRoute, vendorRows } from '../sdk/runtime.ts'
+import { modelRoute } from '../sdk/model-route.ts'
+import { vendorRows } from '../sdk/runtime.ts'
 import { GO_BASE_URL } from '../shared/model-endpoint.ts'
 import type { ModelKeySource, Preferences } from '../shared/studio.ts'
 import type { HostOptions } from './host.ts'
@@ -130,7 +131,7 @@ export function seedProfile(native: string, resolve = require.resolve, migrateLo
 export function profile(home: string, relay: string, settings: Preferences, url: string, resolve = require.resolve,
   source?: ModelKeySource) {
   const config: HostOptions = {
-    home, relay, ...(settings.baseUrl === GO_BASE_URL && { goGateway: url, goSource: source }),
+    home, relay, ...(source && { launchSource: source }), ...(settings.baseUrl === GO_BASE_URL && { goGateway: url }),
   }
   const host = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './host.ts' : './host.js', import.meta.url))
   return [

@@ -95,7 +95,9 @@ SPARK_RELAY_URL=https://relay.example.org npm run studio
 - `SPARK_WORKSPACE` 指定首次打开的工作区，须为已有目录的绝对路径；默认使用数据目录下的 `workspace/`。
 - 自定义 OpenAI 兼容接口请同时设置 `SPARK_BASE_URL` 与 `SPARK_MODEL`，需要认证时另设 `SPARK_API_KEY`。
   填服务根地址，不带 `/chat/completions`。自定义地址不会继承 DSH 的 Go 密钥。修改环境变量后重启工作台。
-- 原生设置可能保存个人模型凭据。远程中转、模型推理及探测模型列表都应使用可信 HTTPS 地址。
+- Spark 手填的模型密钥保存在本机 `native/` 的凭据库。备份含敏感数据，不要上传或共享。自定义 API 地址与模型列表保存在 `studio.sqlite`。
+  同一系统用户下的不同工作台默认读取同一份桌面 Go 配置；需要分开时，为每个进程单独指定密钥或自定义接口。
+- 远程中转、模型推理及探测模型列表都应使用可信 HTTPS 地址。
 - `SPARK_PERSONA` 设置初始个人提示。「恢复默认」优先恢复这个值，未设置时恢复内置默认值。[组件说明](docs/credits.md)。
 
 ## API

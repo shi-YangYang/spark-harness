@@ -16,6 +16,7 @@ import type { ModelKeySource } from '../shared/studio.ts'
 import { StudioHttp } from './http.ts'
 import { createRuntimeInspector } from './inspection.ts'
 import { localSpeech } from './local-speech.ts'
+import { createModelApi } from './model-api.ts'
 import { peerResponder } from './responder.ts'
 import { studioRoutes } from './routes.ts'
 import { createSessionUsage, type UsageStore } from './session-usage.ts'
@@ -23,12 +24,13 @@ import { Social } from './social.ts'
 import { personalStyleVariable, personalTemplate, Unregulated } from './unregulated.ts'
 
 export const name = 'spark-harness'
-export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'sessionPersistence', 'workspaceRegistry', 'llm', 'sessionController', 'agents', 'agentDefaultModel']
+export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'sessionPersistence', 'workspaceRegistry',
+  'llm', 'sessionController', 'agents', 'agentDefaultModel', 'piAiProviders', 'credentials']
 
 export type HostOptions = ModelHeaderOptions & {
   home: string
   relay: string
-  goSource?: ModelKeySource
+  launchSource?: ModelKeySource
 }
 
 // Native model discovery bypasses the inference header hook and may resolve a stored key.
@@ -38,6 +40,14 @@ export function guardModelDiscovery(ctx: Context) {
   const original = llm.discoverModels
   const guarded: typeof original = async function (this: LlmRuntime, settingsNs, request, signal) {
     const draft = request.baseURL ? { ...request, baseURL: normalizeModelEndpoint(request.baseURL) } : request
+    // A draft URL must not receive a managed provider's loopback token. Its Pi-AI inventory is local.
+    const provider = draft.provider
+    if (provider && (provider === 'spark-model' ||
+        this.listConfigurableProviders().some(row => row.provider === provider && row.settingsNs === 'spark-harness'))) {
+      signal?.throwIfAborted()
+      const models = await this.listModels(provider)
+      return models.map(({ id, name, inputModalities }) => ({ id, name, inputModalities }))
+    }
     return original.call(this, settingsNs, draft, signal)
   }
   return ctx.effect(() => {
@@ -91,7 +101,6 @@ export async function apply(ctx: Context, config: HostOptions) {
   // web's OS Documents lookup ignores both cwd and HOME on macOS. Seed only an empty registry.
   await ctx.workspaceRegistry.initializeDefault(async () => process.cwd())
   brand(ctx)
-  modelHeaders(ctx, config)
   const db = openDatabase(join(config.home, 'studio.sqlite'))
   const http = new StudioHttp()
   const { social, personal, ledger } = (() => {
@@ -132,11 +141,13 @@ export async function apply(ctx: Context, config: HostOptions) {
   const sessionUsage = createSessionUsage(ctx.get('sessionPersistence') as UsageStore, ctx.sessions, id => ledger.isPeerSession(id))
   const currentModel = () => ctx.agentDefaultModel.currentSelection().model
   ctx.on('settings/document-updated', () => http.notify())
-  const inspect = createRuntimeInspector(db, social, () => {
-    const { provider, model } = ctx.agentDefaultModel.currentSelection()
-    return provider === 'spark-model' && config.goSource === 'missing' ? '' : model
-  })
-  const handler = http.handler(studioRoutes(social, currentModel, personal, inspect, ({ channel, days }) =>
+  const api = await createModelApi(ctx, db, {
+    provider: 'spark-model', model: process.env.DSH_SPARK_MODEL!, go: Boolean(config.goGateway),
+    source: config.launchSource ?? 'missing',
+  }, key)
+  modelHeaders(ctx, { goGateway: config.goGateway, manualGoGateway: api.manualGoGateway })
+  const inspect = createRuntimeInspector(db, social, api.configuredModel)
+  const handler = http.handler(studioRoutes(social, currentModel, personal, api, inspect, ({ channel, days }) =>
     channel === 'peer' ? ledger.report(days, channel) : sessionUsage(days)))
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))
   // The native Web app publishes entries only after the loader settles. Collect after all contributors.

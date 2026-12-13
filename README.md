@@ -101,7 +101,10 @@ Use one trusted operating-system account per workbench; team logout is not a loc
 - For a custom OpenAI-compatible endpoint, set both `SPARK_BASE_URL` (without `/chat/completions`) and
   `SPARK_MODEL`, plus `SPARK_API_KEY` if needed. Custom endpoints never inherit the DSH Go key.
   Restart after environment changes.
-- Native settings may store personal model credentials. Use trusted HTTPS endpoints for remote relays, models and model discovery.
+- Keys entered in Spark are kept in the local credential store under `native/`. Treat backups as private.
+  Custom endpoint and model names live in `studio.sqlite`. Workbenches under the same OS account see the same
+  DSH Go configuration by default. For separate accounts, supply per-process credentials or a custom endpoint.
+- Use trusted HTTPS endpoints for remote relays, models and model discovery.
 - `SPARK_PERSONA` sets the initial personal prompt. Reset to restore it or the built-in default. [Components](docs/credits.md).
 
 ## API

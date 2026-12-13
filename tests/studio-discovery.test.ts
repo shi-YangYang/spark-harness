@@ -4,7 +4,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { LlmRuntime, type LlmModelDiscoveryRequest } from '@deepseek-ai/dsh-llm'
 import { guardModelDiscovery } from '../src/studio/host.ts'
 
-test('native discovery validates drafts before delegating and restores the service on unload', async () => {
+test('native discovery validates drafts before delegating and restores the service on unload', async t => {
   const ctx = new Context()
   const runtime = new LlmRuntime(ctx)
   const calls: LlmModelDiscoveryRequest[] = []
@@ -29,6 +29,14 @@ test('native discovery validates drafts before delegating and restores the servi
     assert.deepEqual(await ctx.llm.remoteDiscoverModels('fixture', draft, signal), [{ id: 'model' }])
   }
   assert.deepEqual(calls, [catalog, { ...local, baseURL: 'http://127.0.0.1:1234/v1' }, remote])
+  const delegated = calls.length
+  t.mock.method(runtime, 'listConfigurableProviders', () => [{ provider: 'managed', settingsNs: 'spark-harness' }])
+  t.mock.method(runtime, 'listModels', async (provider: string) => [{ provider, id: 'configured', name: 'Model' }])
+  for (const provider of ['spark-model', 'managed']) {
+    const models = await runtime.remoteDiscoverModels('fixture', { provider, baseURL: 'https://other.invalid' }, signal)
+    assert.equal(models[0].id, 'configured')
+  }
+  assert.equal(calls.length, delegated)
   const aborted = AbortSignal.abort(new Error('cancelled'))
   await assert.rejects(runtime.discoverModels('fixture', local, aborted), aborted.reason)
   await assert.rejects(runtime.discoverModels('missing', local), { code: 'NO_DISCOVERY' })
