@@ -45,12 +45,14 @@ export class Messages {
         }
         return { message, created: false }
       }
+      if (kind === 'ask') this.#contacts.requireAgentAccess(friendshipId, to)
       if (replyTo !== null) {
         const ask = db.prepare(`
           SELECT 1 FROM messages
           WHERE id = ? AND friendshipId = ? AND recipient = ? AND sender = ? AND kind = 'ask'
         `).get(replyTo, friendshipId, me, to)
         if (!ask) throw new TeamError(404, 'unknown_request', '未找到可答复的助手请求')
+        this.#contacts.requireAgentAccess(friendshipId, me, replyTo)
         if (db.prepare('SELECT 1 FROM messages WHERE replyTo = ?').get(replyTo)) {
           throw new TeamError(409, 'answered', '该请求已有答复')
         }
@@ -71,14 +73,19 @@ export class Messages {
     return { messages: rows.slice(0, limit).reverse(), hasMore: rows.length > limit }
   }
 
-  pending(me: string, after: number, limit: number) {
+  pending(me: string, after: number, limit: number, supportsAccess: boolean) {
+    // A row exists only after revocation. Older hosts cannot retire their cached automatic consent.
     return this.#db.prepare(`
       SELECT friendshipId, ${fields} FROM messages m
       WHERE m.recipient = ? AND m.kind = 'ask' AND m.id > ?
         AND EXISTS (SELECT 1 FROM friendships f WHERE f.id = m.friendshipId AND f.state = 'accepted')
+        AND NOT EXISTS (
+          SELECT 1 FROM agent_access a WHERE a.friendshipId = m.friendshipId AND a.recipient = m.recipient
+            AND (? = 0 OR a.allowed = 0 OR m.id <= a.through)
+        )
         AND NOT EXISTS (SELECT 1 FROM messages reply WHERE reply.replyTo = m.id)
       ORDER BY m.id LIMIT ?
-    `).all(me, after, limit) as PendingMessage[]
+    `).all(me, after, Number(supportsAccess), limit) as PendingMessage[]
   }
 
   read(me: string, peer: string, through: number, expectedId?: string) {

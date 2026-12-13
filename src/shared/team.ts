@@ -8,6 +8,9 @@ export const messageText = z.string().max(16384).refine(s => s.trim().length > 0
 export const friendAction = z.enum(['request', 'accept', 'reject', 'cancel', 'remove'])
 export const friendRequest = z.strictObject({ handle: handleSchema, action: friendAction.exclude(['remove']) })
 export const friendRemoval = z.strictObject({ handle: handleSchema, action: z.literal('remove'), friendshipId: z.uuid() })
+export const agentAccessInput = z.strictObject({
+  peer: handleSchema, friendshipId: z.uuid(), allowed: z.boolean(), revision: z.int().nonnegative().optional()
+})
 export const messageInput = z.strictObject({
   to: handleSchema, text: messageText, kind: z.enum(['text', 'ask', 'reply']),
   friendshipId: z.uuid().optional(),
@@ -23,8 +26,11 @@ const pendingPage = z.array(pendingMessage).max(100)
 const maxPendingPages = 8
 const user = z.strictObject({ handle: handleSchema, displayName: displayNameSchema })
 const session = z.strictObject({ token: z.string().regex(/^[\w-]{43}$/), user })
+const agentAccess = z.strictObject({
+  allowed: z.boolean(), canAsk: z.boolean(), revision: z.int().nonnegative(), through: z.int().nonnegative(),
+})
 const friend = user.extend({
-  friendshipId: z.uuid(), unread: z.int().nonnegative(), last: message.nullable()
+  friendshipId: z.uuid(), unread: z.int().nonnegative(), last: message.nullable(), agentAccess: agentAccess.optional()
 })
 const snapshot = z.strictObject({
   me: user, friends: z.array(friend), incoming: z.array(user), outgoing: z.array(user)
@@ -36,6 +42,7 @@ const failure = z.object({ code: z.string(), message: z.string() })
 export type User = z.infer<typeof user>
 export type Friend = z.infer<typeof friend>
 export type FriendAction = z.infer<typeof friendAction>
+export type AgentAccessInput = z.infer<typeof agentAccessInput>
 export type Session = z.infer<typeof session>
 export type Message = z.infer<typeof message>
 export type PendingMessage = z.infer<typeof pendingMessage>
@@ -57,6 +64,10 @@ export class TeamError extends Error {
     this.code = code
   }
 }
+
+export const accessChanged = () => new TeamError(409, 'agent_access_changed', 'Agent 聊天权限已变化，请刷新后重试')
+export const accessUnsupported = () => new TeamError(501, 'agent_access_unsupported', '请先升级中转服务，再设置 Agent 聊天权限')
+export const askDenied = () => new TeamError(403, 'agent_access_denied', '对方已关闭 Agent 聊天，仍可发送私信')
 
 function unreachable(): never {
   throw new TeamError(503, 'unreachable', '无法连接中转服务，请检查地址与网络')
@@ -140,8 +151,18 @@ export class TeamClient {
     this.#pendingPages.clear()
   }
 
-  snapshot() {
-    return this.#request('/snapshot', snapshot)
+  /** Opt in to permission metadata; unupgraded relays return friends without agentAccess. */
+  snapshot(options?: { agentAccess: boolean }) {
+    return this.#request(options?.agentAccess ? '/snapshot?agentAccess=1' : '/snapshot', snapshot)
+  }
+
+  async agentAccess(peer: string, friendshipId: string, allowed: boolean, revision?: number) {
+    try {
+      await this.#request('/agent-access', ok, { peer, friendshipId, allowed, revision })
+    } catch (error) {
+      if (error instanceof TeamError && error.code === 'not_found') throw accessUnsupported()
+      throw error
+    }
   }
 
   /** Pass the displayed friendshipId on removal so a stale view cannot remove a new friendship. */
@@ -205,6 +226,7 @@ export class TeamClient {
   async #fetch(path: string, signal: AbortSignal, body?: unknown, etag?: string) {
     try {
       const headers = new Headers({ Accept: path === '/events' ? 'text/event-stream' : 'application/json' })
+      if (path.startsWith('/pending?')) headers.set('X-Spark-Agent-Access', '1')
       if (this.#token) headers.set('Authorization', 'Bearer ' + this.#token)
       if (etag) headers.set('If-None-Match', etag)
       if (body !== undefined) headers.set('Content-Type', 'application/json')

@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { transaction } from '../shared/database.ts'
 import type { StudioApi, TeamState } from '../shared/studio.ts'
 import {
-  TeamClient, TeamError, type ConnectionState, type Credentials, type PendingMessage,
+  TeamClient, TeamError, accessChanged, accessUnsupported, askDenied, type ConnectionState, type Credentials, type PendingMessage,
   type Registration, type Session, type Snapshot, type User
 } from '../shared/team.ts'
 import { startAnswer, type Responder, type UnfinishedAnswer } from './answer-job.ts'
@@ -23,9 +23,10 @@ type Account = {
   stop: () => void
   error: string | null
   pending: Map<number, PendingMessage>
-  grants: Map<string, number>
+  grants: Map<string, { through: number; revision: number }>
   unfinished: Map<number, UnfinishedAnswer>
   enabling: Map<string, symbol>
+  changingAccess: Set<string>
   refresh?: Promise<void>
   dirty: boolean
   retry?: NodeJS.Timeout
@@ -63,6 +64,7 @@ export class Social {
       ) STRICT;
       CREATE TABLE IF NOT EXISTS local_grants (
         relay TEXT NOT NULL, owner TEXT NOT NULL, friendshipId TEXT NOT NULL, through INTEGER NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (relay, owner, friendshipId)
       ) STRICT;
       CREATE TABLE IF NOT EXISTS local_manual_claims (
@@ -71,6 +73,10 @@ export class Social {
         FOREIGN KEY (relay, owner, friendshipId) REFERENCES local_grants ON DELETE CASCADE
       ) STRICT;
     `)
+    // Existing grants are valid only for a friendship that has never had its access revoked.
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('local_grants') WHERE name = 'revision'").get()) {
+      db.exec('ALTER TABLE local_grants ADD COLUMN revision INTEGER NOT NULL DEFAULT 0')
+    }
     const saved = db.prepare('SELECT handle, displayName, token FROM local_team WHERE relay = ?')
       .get(this.#relay) as (User & { token: string }) | undefined
     if (saved) {
@@ -143,12 +149,12 @@ export class Social {
   }
 
   #attach({ user, token }: Session) {
-    const rules = this.#db.prepare('SELECT friendshipId, through FROM local_grants WHERE relay = ? AND owner = ?')
+    const rules = this.#db.prepare('SELECT friendshipId, through, revision FROM local_grants WHERE relay = ? AND owner = ?')
       .all(this.#relay, user.handle)
     const s: Account = {
       user, client: new TeamClient(this.#relay, token), status: 'offline', snapshot: null,
-      grants: new Map(rules.map(row => [String(row.friendshipId), Number(row.through)])),
-      pending: new Map(), unfinished: new Map(), enabling: new Map(), dirty: false,
+      grants: new Map(rules.map(row => [String(row.friendshipId), { through: Number(row.through), revision: Number(row.revision) }])),
+      pending: new Map(), unfinished: new Map(), enabling: new Map(), changingAccess: new Set(), dirty: false,
       attempts: [], retryDelay: 1000, error: null, stop: () => {}
     }
     this.#account = s
@@ -211,9 +217,13 @@ export class Social {
 
   #check(s: Account, peer?: Peer) {
     if (this.#account !== s) throw stale()
-    if (peer && !s.snapshot?.friends.some(f => f.handle === peer.peer && f.friendshipId === peer.friendshipId)) {
-      throw changed()
-    }
+    if (peer) this.#friend(s, peer)
+  }
+
+  #friend(s: Account, peer: Peer) {
+    const friend = s.snapshot?.friends.find(f => f.handle === peer.peer && f.friendshipId === peer.friendshipId)
+    if (!friend) throw changed()
+    return friend
   }
 
   async #inbox(s: Account) {
@@ -234,7 +244,7 @@ export class Social {
   }
 
   // Coalesce invalidations, but never miss a change that landed during the previous read.
-  async #refresh(s: Account) {
+  async #refresh(s: Account): Promise<void> {
     if (this.#account !== s) return
     s.dirty = true
     if (s.refresh) return s.refresh
@@ -242,8 +252,8 @@ export class Social {
     s.refresh = this.#pull(s).finally(() => {
       s.refresh = undefined
       if (this.#account !== s) return
-      if (s.dirty) void this.#refresh(s)
-      else this.#pump(s)
+      if (s.dirty) return this.#refresh(s)
+      this.#pump(s)
     })
     return s.refresh
   }
@@ -252,14 +262,24 @@ export class Social {
     try {
       do {
         s.dirty = false
-        const [snapshot, pending] = await Promise.all([s.client.snapshot(), this.#inbox(s)])
+        // Read consent last: a post-reopen question must never meet a pre-revocation grant.
+        const pending = await this.#inbox(s)
+        const snapshot = await s.client.snapshot({ agentAccess: true })
         if (this.#account !== s) return
         if (snapshot.me.handle !== s.user.handle) return this.#forget(s, true)
-        const friends = new Map(snapshot.friends.map(f => [f.friendshipId, f.handle]))
+        if (s.dirty && s.changingAccess.size) continue
+        const friends = new Map(snapshot.friends.map(f => [f.friendshipId, f]))
         for (const [id, request] of pending) {
-          if (friends.get(request.friendshipId) !== request.from) pending.delete(id)
+          const friend = friends.get(request.friendshipId)
+          const access = friend?.agentAccess
+          if (friend?.handle !== request.from || (access && (!access.allowed || id <= access.through))) pending.delete(id)
         }
-        for (const id of s.grants.keys()) if (!friends.has(id)) this.#revoke(s, id)
+        for (const [id, grant] of s.grants) {
+          const friend = friends.get(id)
+          if (!friend || friend.agentAccess?.allowed === false || (friend.agentAccess?.revision ?? 0) !== grant.revision) {
+            this.#revoke(s, id)
+          }
+        }
         this.#pruneClaims(s, pending)
         for (const id of s.unfinished.keys()) {
           if (pending.get(id)?.friendshipId !== s.pending.get(id)?.friendshipId) s.unfinished.delete(id)
@@ -290,15 +310,7 @@ export class Social {
     }
     await s.client.friend(action, handle, friendshipId)
     this.#check(s)
-    if (action === 'remove') {
-      // The relay confirmed removal. Discard this relationship's replies even if the next sync fails.
-      if (s.job?.request.friendshipId === friendshipId) s.job.invalidate()
-      for (const [id, message] of s.pending) {
-        if (message.friendshipId !== friendshipId) continue
-        s.pending.delete(id)
-        s.unfinished.delete(id)
-      }
-    }
+    if (action === 'remove') this.#discard(s, friendshipId)
     await this.#refresh(s)
     this.#check(s)
     return ok
@@ -320,8 +332,10 @@ export class Social {
   }
 
   async send(input: StudioApi['send'][0]) {
-    const s = this.#active(input)
+    const s = this.#active()
+    const friend = this.#friend(s, input)
     const { peer: to, friendshipId, text, kind, clientId } = input
+    if (kind === 'ask' && friend.agentAccess?.canAsk === false) throw askDenied()
     const result = await s.client.send({ to, friendshipId, text, kind, clientId })
     this.#check(s, input)
     await this.#refresh(s)
@@ -336,8 +350,43 @@ export class Social {
     s.grants.delete(friendshipId)
   }
 
+  // A confirmed revocation invalidates cached deliveries even if the following refresh fails.
+  #discard(s: Account, friendshipId: string) {
+    if (s.job?.request.friendshipId === friendshipId) s.job.invalidate()
+    for (const [id, message] of s.pending) {
+      if (message.friendshipId !== friendshipId) continue
+      s.pending.delete(id)
+      s.unfinished.delete(id)
+    }
+  }
+
+  async agentAccess(input: StudioApi['agentAccess'][0]) {
+    const s = this.#active()
+    const access = this.#friend(s, input).agentAccess
+    if (!access) throw accessUnsupported()
+    const { peer, friendshipId, allowed, revision = access.revision } = input
+    if (s.changingAccess.has(friendshipId) || revision !== access.revision) throw accessChanged()
+    s.changingAccess.add(friendshipId)
+    try {
+      if (!allowed) {
+        this.#revoke(s, friendshipId)
+        if (s.job?.request.friendshipId === friendshipId) s.job.stopGeneration()
+        this.#notify()
+      }
+      await s.client.agentAccess(peer, friendshipId, allowed, revision)
+      this.#check(s, input)
+      if (!allowed) this.#discard(s, friendshipId)
+      await this.#refresh(s)
+      this.#check(s, input)
+      return ok
+    } finally {
+      s.changingAccess.delete(friendshipId)
+    }
+  }
+
   async auto(input: StudioApi['auto'][0]) {
-    const s = this.#active(input)
+    const s = this.#active()
+    const access = this.#friend(s, input).agentAccess
     const { friendshipId, enabled } = input
     if (!enabled) {
       this.#revoke(s, friendshipId)
@@ -346,19 +395,26 @@ export class Social {
       this.#notify()
       return ok
     }
+    if (s.changingAccess.has(friendshipId) || (input.revision !== undefined && input.revision !== access?.revision)) {
+      throw accessChanged()
+    }
+    if (access?.allowed === false) throw new TeamError(403, 'agent_access_denied', '请先允许该好友与我的 Agent 聊天')
     if (s.grants.has(friendshipId)) return ok
     const change = Symbol()
     s.enabling.set(friendshipId, change)
     try {
       // A fresh server cursor is the boundary of consent, not the possibly stale local preview.
-      const snapshot = await s.client.snapshot()
-      this.#check(s, input)
+      const snapshot = await s.client.snapshot({ agentAccess: true })
+      this.#check(s)
       const friend = snapshot.friends.find(f => f.handle === input.peer && f.friendshipId === friendshipId)
       if (!friend || s.enabling.get(friendshipId) !== change || snapshot.me.handle !== s.user.handle) throw changed()
+      if (friend.agentAccess?.allowed === false || access?.revision !== friend.agentAccess?.revision ||
+          access?.revision !== this.#friend(s, input).agentAccess?.revision) throw accessChanged()
       const through = friend.last?.id ?? 0
-      this.#db.prepare('INSERT INTO local_grants (relay, owner, friendshipId, through) VALUES (?, ?, ?, ?)')
-        .run(this.#relay, s.user.handle, friendshipId, through)
-      s.grants.set(friendshipId, through)
+      const revision = access?.revision ?? 0
+      this.#db.prepare('INSERT INTO local_grants (relay, owner, friendshipId, through, revision) VALUES (?, ?, ?, ?, ?)')
+        .run(this.#relay, s.user.handle, friendshipId, through, revision)
+      s.grants.set(friendshipId, { through, revision })
       this.#notify()
       this.#pump(s)
       return ok
@@ -368,6 +424,7 @@ export class Social {
   }
 
   #question(s: Account, input: StudioApi['pendingQuestion'][0]) {
+    if (s.changingAccess.has(input.friendshipId)) throw accessChanged()
     const message = s.pending.get(input.id)
     if (!message || message.from !== input.peer || message.friendshipId !== input.friendshipId) {
       throw new TeamError(404, 'unknown_request', '未找到待答复的助手请求')
@@ -439,8 +496,8 @@ export class Social {
     if (this.#account !== s || s.job || s.refresh || s.error || s.status !== 'online' || s.cooldown) return
     for (const request of s.pending.values()) {
       const { id, friendshipId } = request
-      const through = s.grants.get(friendshipId)
-      if (through === undefined || id <= through || s.unfinished.has(id)) continue
+      const grant = s.grants.get(friendshipId)
+      if (!grant || id <= grant.through || s.unfinished.has(id)) continue
       const now = Date.now()
       s.attempts = s.attempts.filter(at => at + 60000 > now)
       if (s.attempts.length >= 6) {
@@ -460,7 +517,7 @@ export class Social {
           )
       `).run(id, this.#relay, s.user.handle, friendshipId, id, id)
       if (!claim.changes) continue
-      s.grants.set(friendshipId, id)
+      grant.through = id
       s.attempts.push(now)
       this.#start(s, request, true)
       return
@@ -477,7 +534,12 @@ export class Social {
         if (this.#account !== s || !s.pending.has(id)) return
         this.#check(s, { peer: to, friendshipId })
         if (!previous) this.#notify()
-        await s.client.send({ to, friendshipId, text, kind: 'reply', replyTo: id, clientId: 'reply:' + id })
+        try {
+          await s.client.send({ to, friendshipId, text, kind: 'reply', replyTo: id, clientId: 'reply:' + id })
+        } catch (error) {
+          // A definitive rejection isn't an ambiguous delivery and must never offer a resend.
+          if (!(error instanceof TeamError && error.code === 'agent_request_revoked')) throw error
+        }
         s.unfinished.delete(id)
         s.pending.delete(id)
       },

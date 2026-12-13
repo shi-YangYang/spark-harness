@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import {
-  TeamError, displayNameSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput, messageText, passwordSchema,
+  TeamError, agentAccessInput, displayNameSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
+  messageText, passwordSchema,
 } from '../shared/team.ts'
 import { personalPromptLimit, type StudioApi, type UsageQuery, type UsageReport } from '../shared/studio.ts'
 import type { createRuntimeInspector } from './inspection.ts'
@@ -32,7 +33,7 @@ const friend = z.discriminatedUnion('action', [friendRequest, friendRemoval])
 const peer = z.strictObject({ peer: handleSchema, friendshipId: z.uuid() })
 const history = peer.extend({ before: idSchema.optional() })
 const read = peer.extend({ through: idSchema })
-const auto = peer.extend({ enabled: z.boolean() })
+const auto = peer.extend({ enabled: z.boolean(), revision: agentAccessInput.shape.revision })
 const question = peer.extend({ id: idSchema })
 const answer = question.extend({ resendId: z.uuid().optional() })
 const cancelAnswer = question.extend({ runId: z.uuid() })
@@ -76,6 +77,7 @@ export function studioRoutes(social: Social, model: () => string, personal: Unre
     friend: input => social.friend(friend.parse(input)),
     history: input => social.history(history.parse(input)),
     read: input => social.read(read.parse(input)),
+    agentAccess: input => social.agentAccess(agentAccessInput.parse(input)),
     auto: input => social.auto(auto.parse(input)),
     pendingQuestion: input => social.pendingQuestion(question.parse(input)),
     answer: input => social.answer(answer.parse(input)),

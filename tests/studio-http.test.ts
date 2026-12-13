@@ -93,6 +93,14 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal((await post('friend', { action: 'request', handle: 'amy' })).status, 401)
     assert.equal((await post('friend', { action: 'remove', handle: 'amy' })).status, 400)
     assert.equal((await post('friend', { action: 'remove', handle: 'amy', friendshipId: randomUUID() })).status, 401)
+    const access = { peer: 'amy', friendshipId: randomUUID(), allowed: false }
+    assert.equal((await post('agentAccess', access, { cookie: '' })).status, 401)
+    assert.equal((await post('agentAccess', access, { origin: 'https://external.invalid' })).status, 403)
+    assert.equal((await post('agentAccess', access)).status, 401)
+    for (const invalid of [{ ...access, friendshipId: undefined }, { ...access, allowed: 'true' },
+      { ...access, recipient: 'bob' }, { ...access, revision: -1 }]) {
+      assert.equal((await post('agentAccess', invalid)).status, 400)
+    }
     const question = { peer: 'amy', friendshipId: randomUUID(), id: 1 }
     assert.equal((await post('answer', { ...question, resendId: randomUUID() })).status, 401)
     assert.equal((await post('answer', { ...question, resendId: 'invalid' })).status, 400)
@@ -169,6 +177,7 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     const state = await status.json() as StudioState
     assert.equal(state.model, 'local-test')
     assert.equal(state.team.user?.handle, 'sam')
+    assert.equal((await post('agentAccess', access)).status, 409)
     assert.equal((await post('pendingQuestion', question)).status, 409)
     assert.doesNotMatch(JSON.stringify(state), /private-test-key|private-local-prompt|private-env-prompt|token|password|workspace/i)
     assert.equal((await post('logout', {})).status, 200)

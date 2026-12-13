@@ -180,6 +180,54 @@ test('team pending: revalidate every cursor, isolate caller edits and notice an 
   assert.deepEqual(await reader.pending(0, 2), [])
 })
 
+test('agent access: only the recipient controls one direction; a revoked question never becomes eligible again', async t => {
+  const url = await start(t, createRelay({ database: ':memory:' }))
+  const guest = new TeamClient(url)
+  const sender = new TeamClient(url, (await guest.register(alice)).token)
+  const { token } = await guest.register({ ...alice, handle: 'bob' })
+  const reader = new TeamClient(url, token)
+  const third = new TeamClient(url, (await guest.register({ ...alice, handle: 'carol' })).token)
+  const access = async (client: TeamClient) => (await client.snapshot({ agentAccess: true })).friends[0].agentAccess
+  const legacyPending = async () => (await fetch(url + '/v1/pending', { headers: { Authorization: 'Bearer ' + token } })).json()
+  await sender.friend('request', 'bob')
+  await reader.friend('accept', 'alice')
+  const { friendshipId } = (await sender.snapshot()).friends[0]
+  const initial = { allowed: true, canAsk: true, revision: 0, through: 0 }
+  assert.deepEqual(await access(reader), initial)
+  await assert.rejects(third.agentAccess('alice', friendshipId, false), denied(403, 'not_friends'))
+  const ask = { to: 'bob', kind: 'ask', clientId: 'a', text: '提问' } as const
+  const first = await sender.send(ask)
+  const reply = { to: 'alice', kind: 'reply', clientId: 'b', text: '答复', replyTo: first.id } as const
+  assert.deepEqual(await legacyPending(), [{ ...first, friendshipId }])
+  assert.deepEqual(await reader.pending(), [{ ...first, friendshipId }])
+  await reader.agentAccess('alice', friendshipId, false, 0)
+  await reader.agentAccess('alice', friendshipId, false)
+  assert.deepEqual(await access(reader), { ...initial, allowed: false, revision: 1, through: first.id })
+  assert.deepEqual(await access(sender), { ...initial, canAsk: false })
+  assert.equal('agentAccess' in (await reader.snapshot()).friends[0], false)
+  await assert.rejects(reader.agentAccess('alice', friendshipId, true, 0), denied(409, 'agent_access_changed'))
+  assert.deepEqual(await reader.pending(), [])
+  assert.deepEqual(await sender.send(ask), first)
+  await assert.rejects(sender.send({ ...ask, clientId: 'next' }), denied(403, 'agent_access_denied'))
+  await assert.rejects(reader.send(reply), denied(409, 'agent_request_revoked'))
+  const dm = await sender.send({ ...ask, kind: 'text', clientId: 'dm' })
+  const reverse = await reader.send({ ...ask, to: 'alice' })
+  assert.deepEqual((await reader.history('alice')).messages, [first, dm, reverse])
+  assert.deepEqual(await sender.pending(), [{ ...reverse, friendshipId }])
+  await reader.agentAccess('alice', friendshipId, true, 1)
+  const next = await sender.send({ ...ask, clientId: 'next' })
+  await assert.rejects(reader.send(reply), denied(409, 'agent_request_revoked'))
+  assert.deepEqual(await reader.pending(), [{ ...next, friendshipId }])
+  assert.deepEqual(await legacyPending(), [])
+  await reader.send({ ...reply, replyTo: next.id })
+  await reader.agentAccess('alice', friendshipId, false, 2)
+  await reader.friend('remove', 'alice', friendshipId)
+  await reader.friend('request', 'alice')
+  await sender.friend('accept', 'bob')
+  await assert.rejects(reader.agentAccess('alice', friendshipId, false), denied(409, 'friendship_changed'))
+  assert.deepEqual(await access(reader), initial)
+})
+
 test('team pending: retry an unproven 304, reject corrupt pages and downgrade to a relay without validators', async t => {
   const tag = '"spark-' + 'a'.repeat(64) + '"'
   const other = '"spark-' + 'b'.repeat(64) + '"'

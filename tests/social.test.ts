@@ -75,6 +75,8 @@ test('studio social: explicit consent, manual answers, offline catch-up and fres
   await assert.rejects(p.peer.answer({ ...toAlice, id: before.id }), { code: 'unknown_request' })
 
   await p.peer.close()
+  // Upgrade a pre-permission database: an unchanged relationship retains its consent cursor.
+  p.bobDb.exec('ALTER TABLE local_grants DROP COLUMN revision')
   const offline = await send('掉线期间')
   p.restart()
   await replied(offline.id)
@@ -96,6 +98,73 @@ test('studio social: explicit consent, manual answers, offline catch-up and fres
   await owner.auto({ peer: bob.handle, friendshipId: current, enabled: true })
   await assert.rejects(owner.friend(remove), { code: 'friendship_changed' })
   assert.deepEqual(owner.state().auto, [current])
+})
+
+test('studio social: close during manual generation, discard queued questions and reopen without automatic consent', async t => {
+  const started = Promise.withResolvers<AbortSignal>()
+  const late = Promise.withResolvers<string>()
+  const calls: number[] = []
+  const p = await pair(t, async (request, signal) => {
+    calls.push(request.id)
+    started.resolve(signal)
+    return late.promise
+  })
+  const first = await p.send('手动答复中')
+  const second = await p.send('待答')
+  const question = { ...p.toAlice, id: first.id }
+  await p.peer.answer(question)
+  const signal = await started.promise
+  try {
+    await p.peer.agentAccess({ ...p.toAlice, allowed: false, revision: 0 })
+    assert.ok(signal.aborted)
+    assert.deepEqual(p.peer.state().pending, [])
+    await p.until(() => p.owner.state().snapshot?.friends[0].agentAccess?.canAsk === false)
+    await assert.rejects(p.send('被拒'), { code: 'agent_access_denied' })
+    await assert.rejects(p.peer.auto({ ...p.toAlice, enabled: true }), { code: 'agent_access_denied' })
+    await assert.rejects(p.peer.agentAccess({ ...p.toAlice, allowed: true, revision: 0 }), { code: 'agent_access_changed' })
+    const dm = await p.send('私信', 'text')
+    assert.equal(dm.kind, 'text')
+    assert.deepEqual((await p.owner.history(p.toBob)).messages, [first, second, dm])
+    await p.peer.agentAccess({ ...p.toAlice, allowed: true, revision: 1 })
+    await p.until(() => p.owner.state().snapshot?.friends[0].agentAccess?.canAsk === true)
+    await assert.rejects(p.peer.answer(question), { code: 'unknown_request' })
+    await assert.rejects(p.peer.auto({ ...p.toAlice, enabled: true, revision: 0 }), { code: 'agent_access_changed' })
+  } finally { late.resolve('迟到的结果') }
+  await p.until(() => !p.peer.state().answering.length)
+  const next = await p.send('重新提问')
+  await p.until(() => p.peer.state().pending.includes(next.id))
+  assert.deepEqual(p.peer.state().pending, [next.id])
+  assert.deepEqual(p.peer.state().auto, [])
+  assert.deepEqual(p.peer.state().resendIds, {})
+  assert.deepEqual(calls, [first.id])
+  assert.equal((await p.owner.history(p.toBob)).messages.some(m => m.kind === 'reply'), false)
+})
+
+test('studio social: missing an entire revoke/reopen interval while offline still retires the grant', async t => {
+  const calls: number[] = []
+  const p = await pair(t, async request => { calls.push(request.id); return '答复' })
+  const guest = new TeamClient(p.peer.relay)
+  const other = new TeamClient(p.peer.relay, (await guest.login({ handle: bob.handle, password })).token)
+  const { peer, friendshipId } = p.toAlice
+  await p.peer.auto({ ...p.toAlice, enabled: true })
+  await p.peer.close()
+  // No messages at revocation: a comparison of message cursors alone could not detect this.
+  await other.agentAccess(peer, friendshipId, false)
+  await p.until(() => p.owner.state().snapshot?.friends[0].agentAccess?.canAsk === false)
+  await other.agentAccess(peer, friendshipId, true)
+  await p.until(() => p.owner.state().snapshot?.friends[0].agentAccess?.canAsk === true)
+  const next = await p.send('新请求')
+  p.restart()
+  await p.until(() => p.peer.state().pending.includes(next.id))
+  assert.deepEqual(p.peer.state().auto, [])
+  assert.deepEqual(p.bobDb.prepare('SELECT * FROM local_grants').all(), [])
+  await p.peer.auto({ ...p.toAlice, enabled: true, revision: 2 })
+  await p.peer.close()
+  const later = await p.send('重新授权后')
+  p.restart()
+  await p.replied(later.id)
+  assert.deepEqual(calls, [later.id])
+  assert.deepEqual(p.peer.state().pending, [next.id])
 })
 
 test('studio social: pending questions are scoped, independent of reads and answered only once', async t => {
@@ -296,7 +365,7 @@ test('studio social: a stale stop cannot cancel a manual retry, delivery or rese
   assert.equal(calls, 2)
 })
 
-for (const change of ['disable auto', 'failed removal', 'confirmed removal']) {
+for (const change of ['disable auto', 'failed removal', 'confirmed removal', 'deny agent access']) {
   test('studio social: delivery fails during ' + change, async t => {
     let calls = 0
     const p = await pair(t, async () => '答复 ' + ++calls)
@@ -320,6 +389,7 @@ for (const change of ['disable auto', 'failed removal', 'confirmed removal']) {
     try {
       await sending.promise
       if (change === 'disable auto') await p.peer.auto({ ...p.toAlice, enabled: false })
+      else if (change === 'deny agent access') await p.peer.agentAccess({ ...p.toAlice, allowed: false })
       else if (change === 'failed removal') {
         t.mock.method(TeamClient.prototype, 'friend', async () => { throw new TeamError(503, 'unreachable', 'offline') })
         await assert.rejects(remove(), { code: 'unreachable' })
@@ -331,7 +401,7 @@ for (const change of ['disable auto', 'failed removal', 'confirmed removal']) {
     const { auto, pending, resendIds } = p.peer.state()
     assert.deepEqual(auto, [])
     assert.equal(attempts.length, 1)
-    if (change === 'confirmed removal') {
+    if (change === 'confirmed removal' || change === 'deny agent access') {
       assert.deepEqual(pending, [])
       assert.deepEqual(resendIds, {})
       return
@@ -471,8 +541,8 @@ test('studio social: a pending grant cannot race a manual start and replay it on
   const captured = Promise.withResolvers<void>()
   const resume = Promise.withResolvers<void>()
   const snapshot = TeamClient.prototype.snapshot
-  t.mock.method(TeamClient.prototype, 'snapshot', async function (this: TeamClient) {
-    const before = await snapshot.call(this)
+  t.mock.method(TeamClient.prototype, 'snapshot', async function (this: TeamClient, ...options: Parameters<typeof snapshot>) {
+    const before = await snapshot.call(this, ...options)
     captured.resolve()
     await resume.promise
     return before

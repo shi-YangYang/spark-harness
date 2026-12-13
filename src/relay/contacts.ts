@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { TeamError, type FriendAction, type Message, type Snapshot, type User } from '../shared/team.ts'
+import {
+  TeamError, accessChanged, askDenied, type AgentAccessInput, type FriendAction, type Message, type Snapshot, type User,
+} from '../shared/team.ts'
 import { transaction } from '../shared/database.ts'
 
 type Link = { id: string; requester: string; state: 'pending' | 'accepted' }
-type SummaryRow = User & Omit<Link, 'id'> & { friendshipId: string; unread: number }
+type AccessRow = { allowed: number; revision: number; through: number }
+type SummaryRow = User & Omit<Link, 'id'> & AccessRow & { friendshipId: string; unread: number; canAsk: number }
   & (Message | { id: null })
 
 export class Contacts {
@@ -23,6 +26,11 @@ export class Contacts {
       ) STRICT;
       CREATE UNIQUE INDEX IF NOT EXISTS active_pair ON friendships(lo, hi) WHERE state <> 'closed';
       CREATE INDEX IF NOT EXISTS active_high ON friendships(hi) WHERE state <> 'closed';
+      CREATE TABLE IF NOT EXISTS agent_access (
+        friendshipId TEXT NOT NULL REFERENCES friendships, recipient TEXT NOT NULL REFERENCES users,
+        allowed INTEGER NOT NULL CHECK(allowed IN (0, 1)), revision INTEGER NOT NULL, through INTEGER NOT NULL,
+        PRIMARY KEY (friendshipId, recipient)
+      ) STRICT;
     `)
   }
 
@@ -40,6 +48,41 @@ export class Contacts {
       throw new TeamError(409, 'friendship_changed', '好友关系已变化，请重新打开会话')
     }
     return link.id
+  }
+
+  #access(friendshipId: string, recipient: string) {
+    return this.#db.prepare('SELECT allowed, revision, through FROM agent_access WHERE friendshipId = ? AND recipient = ?')
+      .get(friendshipId, recipient) as AccessRow | undefined
+  }
+
+  requireAgentAccess(friendshipId: string, recipient: string, questionId?: number) {
+    const rule = this.#access(friendshipId, recipient)
+    if (!rule) return
+    if (questionId === undefined) {
+      if (!rule.allowed) throw askDenied()
+    } else if (!rule.allowed || questionId <= rule.through) {
+      throw new TeamError(409, 'agent_request_revoked', '这条助手请求已失效，不能再答复')
+    }
+  }
+
+  agentAccess(me: string, { peer, friendshipId, allowed, revision }: AgentAccessInput) {
+    const db = this.#db
+    return transaction(db, () => {
+      this.requireFriend(me, peer, friendshipId)
+      const current = this.#access(friendshipId, me) ?? { allowed: 1, revision: 0, through: 0 }
+      if (revision !== undefined && revision !== current.revision) throw accessChanged()
+      if (allowed === Boolean(current.allowed)) return false
+      // Reopening must not make questions received before this cut eligible again.
+      const through = allowed ? current.through : db.prepare(`
+        SELECT COALESCE(MAX(id), 0) AS last FROM messages WHERE friendshipId = ? AND recipient = ?
+      `).get(friendshipId, me)!.last
+      db.prepare(`
+        INSERT INTO agent_access (friendshipId, recipient, allowed, revision, through) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (friendshipId, recipient) DO UPDATE SET
+          allowed = excluded.allowed, revision = excluded.revision, through = excluded.through
+      `).run(friendshipId, me, Number(allowed), current.revision + 1, through)
+      return true
+    })
   }
 
   change(me: string, action: FriendAction, peer: string, expectedId?: string) {
@@ -75,25 +118,32 @@ export class Contacts {
     })
   }
 
-  snapshot(me: string): Snapshot {
+  snapshot(me: string, includeAccess = false): Snapshot {
     const profile = this.#db.prepare('SELECT handle, displayName FROM users WHERE handle = ?').get(me) as User
     const result: Snapshot = { me: profile, friends: [], incoming: [], outgoing: [] }
     const rows = this.#db.prepare(`
       SELECT f.id AS friendshipId, f.state, f.requester, u.handle, u.displayName,
+        COALESCE(mine.allowed, 1) AS allowed, COALESCE(theirs.allowed, 1) AS canAsk,
+        COALESCE(mine.revision, 0) AS revision, COALESCE(mine.through, 0) AS through,
         (SELECT COUNT(*) FROM messages t WHERE t.friendshipId = f.id AND t.recipient = $me
            AND t.id > CASE WHEN f.lo = $me THEN f.readLo ELSE f.readHi END) AS unread,
         m.id, m.sender AS "from", m.recipient AS "to", m.kind, m.text, m.createdAt, m.clientId, m.replyTo
       FROM friendships f
       JOIN users u ON u.handle = CASE WHEN f.lo = $me THEN f.hi ELSE f.lo END
+      LEFT JOIN agent_access mine ON mine.friendshipId = f.id AND mine.recipient = $me
+      LEFT JOIN agent_access theirs ON theirs.friendshipId = f.id AND theirs.recipient = u.handle
       LEFT JOIN messages m ON m.id = (SELECT MAX(t.id) FROM messages t WHERE t.friendshipId = f.id)
       WHERE f.state <> 'closed' AND (f.lo = $me OR f.hi = $me)
       ORDER BY m.id DESC, u.handle
     `).all({ me }) as SummaryRow[]
     for (const row of rows) {
-      const { friendshipId, state, requester, handle, displayName, unread, ...last } = row
+      const { friendshipId, state, requester, handle, displayName, unread, allowed, canAsk, revision, through, ...last } = row
       const user = { handle, displayName }
       if (state === 'accepted') {
-        result.friends.push({ ...user, friendshipId, unread, last: last.id === null ? null : last })
+        result.friends.push({
+          ...user, friendshipId, unread, last: last.id === null ? null : last,
+          ...(includeAccess && { agentAccess: { allowed: !!allowed, canAsk: !!canAsk, revision, through } }),
+        })
       } else {
         const requests = requester === me ? result.outgoing : result.incoming
         requests.push(user)

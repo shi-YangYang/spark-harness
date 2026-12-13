@@ -2,7 +2,8 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { z } from 'zod'
 import { openDatabase } from '../shared/database.ts'
 import {
-  TeamError, displayNameSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput, passwordSchema
+  TeamError, agentAccessInput, displayNameSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
+  passwordSchema,
 } from '../shared/team.ts'
 import { Accounts } from './accounts.ts'
 import { Contacts } from './contacts.ts'
@@ -62,7 +63,13 @@ export function createRelay({ database, invite }: RelayOptions): Server {
       case 'GET /v1/events':
         return server.subscribe(session, res)
       case 'GET /v1/snapshot':
-        return json(res, contacts.snapshot(me))
+        return json(res, contacts.snapshot(me, url.searchParams.get('agentAccess') === '1'))
+      case 'POST /v1/agent-access': {
+        limits.take('contacts:' + me, 60)
+        const input = parse(agentAccessInput, body)
+        if (contacts.agentAccess(me, input)) server.refresh(me, input.peer)
+        return json(res, { ok: true })
+      }
       case 'POST /v1/friend': {
         limits.take('contacts:' + me, 60)
         const input = parse(relationship, body)
@@ -76,8 +83,9 @@ export function createRelay({ database, invite }: RelayOptions): Server {
       }
       case 'GET /v1/pending': {
         const { after, limit } = parse(pending, Object.fromEntries(url.searchParams))
-        const rows = messages.pending(me, after, limit)
-        return conditionalJson(res, rows, session.hash, JSON.stringify([route, me, after, limit]))
+        const supportsAccess = req.headers['x-spark-agent-access'] === '1'
+        const rows = messages.pending(me, after, limit, supportsAccess)
+        return conditionalJson(res, rows, session.hash, JSON.stringify([route, me, after, limit, supportsAccess]))
       }
       case 'POST /v1/send': {
         const input = parse(messageInput, body, '消息不能为空，最多 16384 个字符，请检查发送参数')
