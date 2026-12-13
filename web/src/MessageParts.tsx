@@ -43,7 +43,8 @@ export function MessageTime({ createdAt }: { createdAt: number }) {
   return <time dateTime={new Date(createdAt).toISOString()}>{date.format(createdAt)}</time>
 }
 
-export type QuestionRef = Pick<Message, 'id' | 'from' | 'to'>
+type QuestionRef = Pick<Message, 'id' | 'from' | 'to'>
+export type QuestionLookup = { target: QuestionRef; cached?: Message }
 
 export function matchesQuestion(item: Message, target: QuestionRef) {
   return item.kind === 'ask' && item.id === target.id && item.from === target.from && item.to === target.to
@@ -51,16 +52,19 @@ export function matchesQuestion(item: Message, target: QuestionRef) {
 
 type QuestionSource =
   | { source: 'pending'; id: number; children: ReactNode }
-  | { source: 'original'; target: QuestionRef; children?: never }
+  | ({ source: 'original'; children?: never } & QuestionLookup)
 
 export function QuestionContent(props: QuestionSource & { friend: Friend }) {
   const { handle: peer, friendshipId } = props.friend
   const target = props.source === 'original' ? props.target : undefined
+  const cached = props.source === 'original' ? props.cached : undefined
   const id = props.source === 'pending' ? props.id : props.target.id
-  const [question, setQuestion] = useState<Pick<Message, 'text' | 'createdAt'>>()
+  const [fetched, setFetched] = useState<Pick<Message, 'text' | 'createdAt'>>()
+  const question = cached ?? fetched
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
+    if (cached) return
     const controller = new AbortController()
     // History has an exclusive upper bound. Keep the lookup separate from the conversation's read cursor.
     const request = target
@@ -71,10 +75,10 @@ export function QuestionContent(props: QuestionSource & { friend: Friend }) {
       })
       : api('pendingQuestion', { peer, friendshipId, id }, controller.signal)
     void request.then(data => {
-      if (!controller.signal.aborted) setQuestion(data)
+      if (!controller.signal.aborted) setFetched(data)
     }).catch(e => { if (!controller.signal.aborted) setError(describe(e)) })
     return () => controller.abort()
-  }, [peer, friendshipId, id, target, attempt])
+  }, [peer, friendshipId, id, target, cached, attempt])
 
   if (error) return <div className="spark-stack spark-error" role="alert">{error}
     <Button size="sm" onClick={() => { setError(''); setAttempt(n => n + 1) }}>重试</Button>

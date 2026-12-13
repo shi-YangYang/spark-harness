@@ -4,7 +4,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend, HistoryPage, Message } from '../../src/shared/team.ts'
-import { Answer, matchesQuestion, MessageTime, QuestionContent, type QuestionRef } from './MessageParts.tsx'
+import { Answer, matchesQuestion, MessageTime, QuestionContent, type QuestionLookup } from './MessageParts.tsx'
 import { api, describe, useAction, type Team } from './team.ts'
 
 // After reconnect the latest page may no longer overlap. Do not imply continuity.
@@ -23,21 +23,22 @@ function awayFromTail(node: HTMLElement) {
 type Props = { client: Team; team: TeamState; friend: Friend }
 
 function Entry({ message, quote, onLookup, ...props }: Props & {
-  message: Message; quote?: Message; onLookup: (target: QuestionRef) => void
+  message: Message; quote?: Message; onLookup: (lookup: QuestionLookup) => void
 }) {
   const { kind, text, createdAt, from, to, replyTo } = message
   const own = from !== props.friend.handle
-  const original = kind === 'reply' && replyTo ? { id: replyTo, from: to, to: from } : undefined
+  const target = kind === 'reply' && replyTo ? { id: replyTo, from: to, to: from } : undefined
+  const cached = target && quote && matchesQuestion(quote, target) ? quote : undefined
   return <article className="spark-entry" data-own={own} data-message-id={message.id}>
-    <small className="spark-row spark-subtle">
+    <small className="spark-row spark-subtle spark-entry-meta">
       {kind === 'ask' && <Tag tone="info">{own ? '问对方助手' : '问我的助手'}</Tag>}
       {kind === 'reply' && <Tag>{own ? '我的助手' : '对方助手'}</Tag>}
       <MessageTime createdAt={createdAt} />
-    </small>
-    {original && (quote && matchesQuestion(quote, original) ? <QuotePreview text={quote.text} />
-      : <Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => onLookup(original)}>
+      {target && <Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => onLookup({ target, cached })}>
         查看原提问
-      </Button>)}
+      </Button>}
+    </small>
+    {cached && <QuotePreview text={cached.text} />}
     {/* Team content is plain text: no local file links, tools or embedded remote images. */}
     {own ? <UserMessageBubble>{text}</UserMessageBubble> : <div className="spark-message">{text}</div>}
     {!own && kind === 'ask' && <Answer {...props} id={message.id} />}
@@ -46,7 +47,7 @@ function Entry({ message, quote, onLookup, ...props }: Props & {
 
 export function History(props: Props & { obscured: boolean }) {
   const { client, friend, team } = props
-  const [lookup, setLookup] = useState<QuestionRef>()
+  const [lookup, setLookup] = useState<QuestionLookup>()
   const obscured = props.obscured || !!lookup
   const { issue } = client.useView()
   const { handle: peer, friendshipId, unread } = friend
@@ -200,7 +201,7 @@ export function History(props: Props & { obscured: boolean }) {
       onClick={() => toLatest(scroller.current!)}>回到最新消息</Button>}
     {lookup && <Modal open title="原提问" closeLabel="关闭" onClose={() => setLookup(undefined)}
       className="spark-modal" contentClassName="spark-scroll">
-      <QuestionContent key={lookup.id} source="original" friend={friend} target={lookup} />
+      <QuestionContent key={lookup.target.id} source="original" friend={friend} {...lookup} />
     </Modal>}
   </>
 }

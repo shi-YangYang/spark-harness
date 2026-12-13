@@ -82,3 +82,8 @@
 - Spec Coverage：切换后保留在途状态，确认只清原稿；失去回执同 ID 重试；转发与账号切换隔离。
 - Validation：S2。独立核对状态归属、Chrome 2/2、延迟确认及切换账号对照、Web 构建及定向类型。
 - Issues / Required Rework：无。Regression Risks：草稿仅在本页内存中保存，刷新页面不恢复。
+
+## 12 · PASS — 原提问
+- Spec Coverage：同页缓存与跨页定向回查共用详情，校验双方、ID、类型。草稿、未读与滚动位置保持正确。
+- Validation：S2。独立核对 UI 与待答契约、Chrome 3 例、360px 对照截图、类型和构建证据。
+- Issues / Required Rework：无。Regression Risks：触控为 Chrome 模拟，不代表移动真机。

@@ -301,10 +301,12 @@ test('pending questions stay accessible past a page and reads, and do not cross 
   await expect(dialog).toContainText(second.text, { timeout: 40000 })
   await expect.poll(async () => (await beta.history()).messages.at(-1)?.replyTo).toBe(first.id)
   expect(calls).toHaveLength(1)
-  expect(calls[0].tools ?? []).toHaveLength(0)
+  expect(calls[0].tools?.map(tool => tool.function.name)).toContain('plugin_manager')
   const input = JSON.stringify(calls[0].messages)
   expect(input).toContain(first.text)
-  for (const text of [other.text, second.text, latest.text, '先保留这份草稿', 'SPARK_TEST_PERSONAL']) {
+  expect(input).toContain('SPARK_TEST_PERSONAL')
+  expect(JSON.stringify((await beta.history()).messages)).not.toContain('SPARK_TEST_PERSONAL')
+  for (const text of [other.text, second.text, latest.text, '先保留这份草稿']) {
     expect(input).not.toContain(text)
   }
   expect((await state()).pending.sort((a, b) => a - b)).toEqual([other.id, second.id])
@@ -366,6 +368,46 @@ test('tail stays visible across a resize without stealing the reader’s positio
   await expect.poll(beta.unread).toBe(0)
   expect((await beta.history()).messages.at(-2)?.replyTo).toBe(first.id)
   expect(calls).toHaveLength(1)
+  expect(errors).toEqual([])
+})
+
+test('a same-page reply opens the full question by keyboard without another lookup or losing the reading position', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { beta } = await inbox(alice)
+  await alice.setViewportSize({ width: 360, height: 740 })
+  const ask = await beta.ask('请核对安排：' + '交通指引、会场布局和时间。'.repeat(12) + '\n下午三点见。')
+  const answer = await beta.reply(ask.id, '已核对。')
+  for (let i = 1; i <= 12; i++) await beta.receive('后续讨论 ' + i)
+  await expect(alice.getByText('13 条未读', { exact: true })).toBeVisible()
+  await button(alice, '与 @beta 聊天').click()
+  await expect.poll(beta.unread).toBe(0)
+  const editor = alice.getByLabel('消息', { exact: true })
+  await editor.fill('暂存')
+  const log = alice.getByRole('log')
+  const article = log.getByRole('article').filter({ hasText: answer.text })
+  const lookup = article.getByRole('button', { name: '查看原提问' })
+  await lookup.scrollIntoViewIfNeeded()
+  await expect(button(alice, '回到最新消息')).toBeVisible()
+  await expect(article.locator('[data-quote-preview-text]')).toHaveText(ask.text)
+  const top = await log.evaluate(node => node.scrollTop)
+  let lookups = 0
+  alice.on('request', request => {
+    if (new URL(request.url()).pathname === '/spark/history' && request.postDataJSON().before) lookups++
+  })
+  await lookup.press('Enter')
+  const dialog = alice.getByRole('dialog', { name: '原提问' })
+  await expect(dialog.getByText(ask.text, { exact: true })).toBeInViewport()
+  await expect(dialog.getByText('@alpha')).toBeVisible()
+  await expect(dialog.locator('time')).toHaveAttribute('datetime', new Date(ask.createdAt).toISOString())
+  const fresh = await beta.receive('新讨论')
+  await expect(alice.getByRole('log', { includeHidden: true })).toContainText(fresh.text)
+  await dialog.getByRole('button', { name: '关闭' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(await log.evaluate(node => node.scrollTop)).toBe(top)
+  await expect(editor).toHaveValue('暂存')
+  expect(await beta.unread()).toBe(1)
+  expect(lookups).toBe(0)
+  expect(calls).toHaveLength(0)
   expect(errors).toEqual([])
 })
 
