@@ -1,8 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
-import type {} from '@deepseek-ai/dsh-user-questions'
 import { TeamError } from '../shared/team.ts'
+import { approve } from './friend-approval.ts'
 import { friendPresetId, type friendConversations } from './friend-conversations.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -19,22 +19,6 @@ export const inject = ['agentPresets', 'tools', 'userQuestions', 'sparkFriends']
 function preview(text: string) {
   const fence = '`'.repeat(Math.max(2, ...[...text.matchAll(/`+/g)].map(m => m[0].length)) + 1)
   return fence + '\n' + text + '\n' + fence
-}
-
-async function confirm(ctx: Context, exec: ToolRunContext, handle: string, text: string) {
-  const approve = '确认发送'
-  const reject = '取消'
-  const result = await ctx.userQuestions.ask({
-    questions: [{
-      id: 'send', question: '将以下消息发送给 @' + handle + ' 的 Agent？', detail: preview(text),
-      options: [{ label: approve }, { label: reject }], intent: { kind: 'approval', approve, reject },
-    }],
-    agent: exec.agent, signal: exec.signal,
-  }).catch(() => undefined)
-  exec.signal.throwIfAborted()
-  const answer = result?.answers[0]
-  return result?.answers.length === 1 && answer?.id === 'send' && !answer.custom &&
-    answer.selected.length === 1 && answer.selected[0] === approve
 }
 
 const output = {
@@ -82,7 +66,10 @@ export function apply(ctx: Context) {
     },
     output,
     execute: ({ handle, text }, exec) => run(exec, scope =>
-      friends.ask(scope, exec.callId, handle, text, () => confirm(ctx, exec, handle, text))),
+      friends.ask(scope, exec.callId, handle, text, () => approve(ctx, exec.agent!, exec.signal, {
+        id: 'send', question: '将以下消息发送给 @' + handle + ' 的 Agent？', detail: preview(text),
+        approve: '确认发送', reject: '取消',
+      }))),
   }))
   ctx.tools.register(defineTool({
     name: 'get_friend_reply', host: 'independent',

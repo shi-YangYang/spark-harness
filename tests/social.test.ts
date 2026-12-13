@@ -53,6 +53,28 @@ async function pair(t: TestContext, respond: Responder) {
     restart() { peer = open() }, bobDb }
 }
 
+test('friend context: only a live owner can import, and cancellation or logout ends a pending choice', async t => {
+  const p = await pair(t, async () => '不应触发')
+  const tools = friendConversations(p.bobDb, p.peer, id => id === 'peer')
+  const controller = new AbortController()
+  const scope = { sessionId: 'native', signal: controller.signal }
+  await p.until(() => p.peer.status === 'online')
+  assert.equal(tools.contextSignal({ ...scope, sessionId: 'peer' }), undefined)
+  const cancelled = tools.contextSignal(scope)!
+  assert.equal(cancelled.aborted, false)
+  controller.abort()
+  assert.equal(cancelled.aborted, true)
+  const current = { sessionId: 'native', signal: new AbortController().signal }
+  const previous = tools.contextSignal(current)!
+  await p.peer.logout()
+  assert.equal(previous.aborted, true)
+  assert.equal(tools.contextSignal(current), undefined)
+  await p.peer.login({ handle: bob.handle, password })
+  await p.until(() => p.peer.status === 'online')
+  assert.equal(tools.contextSignal(current)?.aborted, false)
+  assert.equal(previous.aborted, true)
+})
+
 test('friend tools: a send approval never crosses login, cancellation or an access revocation', async t => {
   const p = await pair(t, async () => '不应触发')
   const tools = friendConversations(p.bobDb, p.peer, id => id === 'peer')

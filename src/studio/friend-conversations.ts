@@ -53,6 +53,19 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
     })) }
   }
 
+  /** Bind the same owner as the tools and cancel consent or reading when that authority ends. */
+  function contextSignal(scope: Scope) {
+    try {
+      const { friends, thread, accessSignal } = directory(scope)
+      if (friends.some(f => (!thread?.peer || thread.friendshipId === f.friendshipId) &&
+          f.agentAccess?.canAsk && f.agentAccess.canAskRevision !== undefined)) {
+        return AbortSignal.any([scope.signal, accessSignal])
+      }
+    } catch (error) {
+      if (!(error instanceof TeamError)) throw error
+    }
+  }
+
   async function lookup(ref: Address, ask: Ask, signal: AbortSignal) {
     try {
       const result = await social.agentReply({ ...ref, clientId: ask.clientId }, signal)
@@ -141,5 +154,5 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
     }
   }
 
-  return { list, ask, reply }
+  return { list, ask, reply, contextSignal }
 }

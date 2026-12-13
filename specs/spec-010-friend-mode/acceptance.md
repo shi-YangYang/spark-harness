@@ -34,3 +34,9 @@
 - Spec Coverage：明文和多帧读取、最新成功摘要、目录边界、损坏、预算、取消符合要求。
 - Validation：S3。独立核对原生格式、实现及证据；定向测试 4/4、类型与 ESLint 通过。157 个合成会话纳入 155 份不同摘要，另 1 个无摘要、1 个不可读，未混入原文，目录哈希不变。
 - Issues / Required Rework：无。Regression Risks：过滤不保证消除全部敏感信息。D2 必须先取得本人同意，未用真实桌面聊天测试。
+
+## D2 · PASS — accept_first_context
+- Spec Coverage：本人首次选择、合并和重开复用，拒绝、过期、非好友与来信隔离，外发另行确认，双方同一内核。A–D 功能验收通过。
+- Validation：S3。独立审阅实现、测试、文档及记录；构建、类型和定向 ESLint 通过，浏览器 3/3、权限与取消 1/1。双端本机三次模型输入各含 8 份测试摘要，标题、收件方模型和中转记录均无标记。
+- Issues / Required Rework：无。Regression Risks：摘要会保存在本机 Spark 会话并交给当前模型服务；过滤不保证消除所有敏感内容。未使用真实桌面数据或付费推理。
+- 交付记录：本轮从 dev 88c9186 按阶段提交。源归档的同输入基线、修改、回滚和重应用哈希以本轮仓库外 VERIFICATION.txt 的 ROUND010 段和 TRANSACTION_RESULTS.json 为准。

@@ -21,6 +21,8 @@ async function listen(server: Server) {
 
 type Pair = {
   alice: Page
+  desktopHome: string
+  restartAlice: () => Promise<Page>
   openBob: () => Promise<Page>
   readAfterRestart: () => Promise<UsageReport>
   calls: ModelCall[]
@@ -90,6 +92,7 @@ export const test = base.extend<{ pair: Pair }>({
       const studio = await studioModule.startStudio({
         home: join(folder, name), relay, port: 0,
         env: {
+          HOME: join(folder, name + '-desktop'),
           SPARK_MODEL: 'spark-demo', SPARK_BASE_URL: model.baseUrl,
           SPARK_PERSONA: name === 'alice' ? 'SPARK_TEST_PERSONAL' : '',
         },
@@ -116,6 +119,11 @@ export const test = base.extend<{ pair: Pair }>({
     }
     try {
       const alice = await open('alice', 1360)
+      async function restartAlice() {
+        await alice.close()
+        await studios[0].close()
+        return open('alice', 1360)
+      }
       async function readAfterRestart(): Promise<UsageReport> {
         await alice.close()
         await studios[0].close()
@@ -132,7 +140,10 @@ export const test = base.extend<{ pair: Pair }>({
         expect(response.status).toBe(200)
         return response.json() as Promise<UsageReport>
       }
-      await use({ alice, openBob: () => open('bob', 390), calls, replies, titleCalls, errors, holdReply, readAfterRestart, modelBaseUrl: model.baseUrl })
+      await use({
+        alice, desktopHome: join(folder, 'alice-desktop'), restartAlice, openBob: () => open('bob', 390),
+        calls, replies, titleCalls, errors, holdReply, readAfterRestart, modelBaseUrl: model.baseUrl,
+      })
     } finally {
       gate?.resolve()
       await Promise.all(pages.filter(page => !page.isClosed()).map(page => page.close()))

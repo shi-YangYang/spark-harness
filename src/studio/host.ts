@@ -13,6 +13,7 @@ import { apply as localPluginCatalog } from '../sdk/plugin-catalog.ts'
 import { openDatabase } from '../shared/database.ts'
 import { normalizeModelEndpoint } from '../shared/model-endpoint.ts'
 import type { ModelKeySource } from '../shared/studio.ts'
+import { installFriendContext } from './friend-context.ts'
 import { friendConversations } from './friend-conversations.ts'
 import { StudioHttp } from './http.ts'
 import { createRuntimeInspector } from './inspection.ts'
@@ -26,7 +27,7 @@ import { personalStyleVariable, personalTemplate, Unregulated } from './unregula
 
 export const name = 'spark-harness'
 export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'sessionPersistence', 'workspaceRegistry',
-  'llm', 'sessionController', 'agents', 'agentDefaultModel', 'piAiProviders', 'credentials']
+  'llm', 'sessionController', 'agents', 'agentDefaultModel', 'piAiProviders', 'credentials', 'agentPresets', 'userQuestions']
 
 export type HostOptions = ModelHeaderOptions & {
   home: string
@@ -89,6 +90,8 @@ function brand(ctx: Context) {
 }
 
 export async function apply(ctx: Context, config: HostOptions) {
+  const desktopHome = process.env.SPARK_DESKTOP_HOME
+  delete process.env.SPARK_DESKTOP_HOME
   const key = process.env.SPARK_ROUTE_TOKEN
   if (!key) throw new Error('缺少本机工作台模型路由')
   guardModelDiscovery(ctx)
@@ -123,7 +126,9 @@ export async function apply(ctx: Context, config: HostOptions) {
     try { await social.close() }
     finally { db.close() }
   })
-  ctx.provide('sparkFriends', friendConversations(db, social, id => ledger.isPeerSession(id)))
+  const friends = friendConversations(db, social, id => ledger.isPeerSession(id))
+  ctx.provide('sparkFriends', friends)
+  if (desktopHome) installFriendContext(ctx, desktopHome, friends.contextSignal)
   // The receiver is marked immediately after initial creation; also keep reopened sessions text-only.
   ctx.on('agent/created', ({ agent }) => {
     if (ledger.isPeerSession(agent.id)) agent.ctx.tools.restrict({ allow: [] })

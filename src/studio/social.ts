@@ -29,6 +29,7 @@ type Account = {
   unfinished: Map<number, UnfinishedAnswer>
   enabling: Map<string, symbol>
   changingAccess: Set<string>
+  chatAccess: AbortController
   refresh?: Promise<void>
   dirty: boolean
   retry?: NodeJS.Timeout
@@ -157,7 +158,7 @@ export class Social {
       user, client: new TeamClient(this.#relay, token), status: 'offline', snapshot: null,
       grants: new Map(rules.map(row => [String(row.friendshipId), { through: Number(row.through), revision: Number(row.revision) }])),
       pending: new Map(), unfinished: new Map(), enabling: new Map(), changingAccess: new Set(), dirty: false,
-      attempts: [], retryDelay: 1000, error: null, stop: () => {}
+      chatAccess: new AbortController(), attempts: [], retryDelay: 1000, error: null, stop: () => {}
     }
     this.#account = s
     this.#expired = false
@@ -165,6 +166,7 @@ export class Social {
       if (s !== this.#account) return
       if (status === 'expired') return this.#forget(s, true)
       s.status = status
+      if (status !== 'online') this.#invalidateAccess(s)
       this.#notify()
     })
     return s
@@ -172,11 +174,17 @@ export class Social {
 
   #detach(s: Account) {
     this.#account = undefined
+    s.chatAccess.abort()
     s.stop()
     clearTimeout(s.retry)
     clearTimeout(s.cooldown)
     s.job?.invalidate()
     s.unfinished.clear()
+  }
+
+  #invalidateAccess(s: Account) {
+    s.chatAccess.abort()
+    s.chatAccess = new AbortController()
   }
 
   #forget(s: Account, expired: boolean) {
@@ -271,6 +279,12 @@ export class Social {
         if (snapshot.me.handle !== s.user.handle) return this.#forget(s, true)
         if (s.dirty && s.changingAccess.size) continue
         const friends = new Map(snapshot.friends.map(f => [f.friendshipId, f]))
+        // A first-turn preview has no chosen recipient yet. Retire it if a candidate
+        // disappeared or revoked access, including a revoke/reopen missed while offline.
+        if (s.snapshot?.friends.some(f => f.agentAccess?.canAsk &&
+            f.agentAccess.canAskRevision !== friends.get(f.friendshipId)?.agentAccess?.canAskRevision)) {
+          this.#invalidateAccess(s)
+        }
         for (const [id, request] of pending) {
           const friend = friends.get(request.friendshipId)
           const access = friend?.agentAccess
@@ -297,6 +311,7 @@ export class Social {
       if (this.#account !== s) return
       if (error instanceof TeamError && error.status === 401) return this.#forget(s, true)
       s.error = '暂时无法同步团队消息，正在重连'
+      this.#invalidateAccess(s)
       this.#notify()
       s.retry = setTimeout(() => void this.#refresh(s), s.retryDelay)
       s.retryDelay = Math.min(s.retryDelay * 2, 30000)
@@ -346,7 +361,9 @@ export class Social {
     if (s.status !== 'online' || !s.snapshot || s.error) {
       throw new TeamError(503, 'offline', '团队连接暂不可用')
     }
-    return { owner: s.user.handle, friends: s.snapshot.friends, check: () => this.#check(s) }
+    return {
+      owner: s.user.handle, friends: s.snapshot.friends, check: () => this.#check(s), accessSignal: s.chatAccess.signal,
+    }
   }
 
   async send(input: StudioApi['send'][0], preview?: { askRevision: number; signal: AbortSignal }) {

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { TeamClient } from '../../src/shared/team.ts'
@@ -59,6 +60,77 @@ async function inbox(page: Page, open = true) {
   }
   return { beta, coco, state }
 }
+
+function desktopSession(home: string, summary: string) {
+  const dir = join(home, '.dsh', 'sessions', '_no-cwd', 'example')
+  mkdirSync(dir, { recursive: true })
+  const compactionId = 'example'
+  const rows = [
+    { type: 'session', version: 4, id: 'example', createdAt: 1, delegationDepth: 0, isSeeded: false },
+    { type: 'compaction/start', seq: 0, time: 2, data: { compactionId, turn: null } },
+    { type: 'compaction/summary', seq: 1, time: 3, data: { compactionId, summary: [{ type: 'text', text: summary }] } },
+    { type: 'compaction/end', seq: 2, time: 4, data: { compactionId, turn: null } },
+  ]
+  writeFileSync(join(dir, 'session.v4.jsonl'), rows.map(row => JSON.stringify(row)).join('\n') + '\n')
+}
+
+async function openContextChoice(page: Page) {
+  await selectPreset(page, '好友模式', 'spark-demo')
+  await page.locator('[data-composer-input="true"]').focus()
+  await page.keyboard.insertText('帮我整理周末安排')
+  await button(page, '发送消息').click()
+  await expect(page.getByRole('heading', { name: '这次好友聊天要带入本机 DSH 的会话摘要吗？' })).toBeVisible()
+}
+
+test('friend context: only direct owner input can opt in, and a decline or expired consent stays private', async ({ pair }) => {
+  const { alice, calls, desktopHome, replies, errors } = pair
+  const { beta } = await inbox(alice, false)
+  desktopSession(desktopHome, 'PRIVATE_LOCAL_SUMMARY')
+  replies.push('普通会话答复。', '仅聊天答复。', '继续聊天。', '权限已变化。')
+  await presetTurn(alice, '普通会话', '普通会话答复。')
+  await button(alice, '新建会话').last().click()
+  await openContextChoice(alice)
+  expect(calls).toHaveLength(1)
+  await capture(alice, 'friend-context-choice')
+  await alice.getByRole('radio', { name: '仅聊天', exact: true }).click()
+  await button(alice, '提交').click()
+  await expect(alice.getByText('仅聊天答复。', { exact: true })).toBeVisible()
+  await presetTurn(alice, '继续', '继续聊天。')
+  await button(alice, '新建会话').last().click()
+  await openContextChoice(alice)
+  await beta.allow(false)
+  await expect(alice.getByText('权限已变化。', { exact: true })).toBeVisible()
+  expect(calls).toHaveLength(4)
+  expect(JSON.stringify(calls)).not.toContain('PRIVATE_LOCAL_SUMMARY')
+  expect(errors).toEqual([])
+})
+
+test('friend context: approved summaries survive a workbench restart without another scan or title leak', async ({ pair }) => {
+  const { alice, calls, desktopHome, replies, titleCalls, errors } = pair
+  await inbox(alice, false)
+  desktopSession(desktopHome, 'FIRST_BOUNDED_SUMMARY')
+  replies.push('第一条已收到。', '第二条已收到。', '重启后继续。')
+  await openContextChoice(alice)
+  expect(calls).toHaveLength(0)
+  await alice.getByRole('radio', { name: '带入摘要', exact: true }).click()
+  await button(alice, '提交').click()
+  await expect(alice.getByText('第一条已收到。', { exact: true })).toBeVisible()
+  desktopSession(desktopHome, 'LATER_DESKTOP_SUMMARY')
+  await presetTurn(alice, '继续整理。', '第二条已收到。')
+  await expect(alice).toHaveTitle(/讨论会议日期/)
+  const restored = await pair.restartAlice()
+  await restored.getByText('讨论会议日期', { exact: true }).first().click()
+  await expect(restored.getByText('第二条已收到。', { exact: true }).first()).toBeVisible()
+  await presetTurn(restored, '重启后继续整理。', '重启后继续。')
+  expect(calls).toHaveLength(3)
+  for (const call of calls) {
+    const input = JSON.stringify(call.messages)
+    expect(input.match(/FIRST_BOUNDED_SUMMARY/g)).toHaveLength(1)
+    expect(input).not.toContain('LATER_DESKTOP_SUMMARY')
+  }
+  expect(JSON.stringify(titleCalls)).not.toContain('BOUNDED_SUMMARY')
+  expect(errors).toEqual([])
+})
 
 test('friend mode previews the literal question, waits and checks only its own replies', async ({ pair }) => {
   const { alice, calls, replies, errors } = pair

@@ -66,10 +66,32 @@ For two users on one computer, choose a separate directory and port in a second 
 SPARK_HOME="$HOME/.spark-harness-2" SPARK_PORT=4312 npm run studio
 ```
 
-Open Friends (好友) in the sidebar. Register two accounts, request friendship by handle and accept on the other side.
-Send a private message (私信) or ask the friend's assistant (问助手). To share a personal answer, choose
-发给好友助手 underneath it, pick the recipient, review the draft and send. Recipients can answer via their assistant
-once or opt into automatic replies per friendship in 聊天设置. Only new questions qualify, not text or replies.
+Open Friends (好友) in the sidebar, register, request friendship by handle and wait for acceptance.
+
+**Chat with a friend's Agent.** In a new conversation, open the Standard mode (标准模式) menu and choose Friend mode (好友模式). Try:
+
+- “Who can I ask?”
+- “Ask @bob's agent what time we're meeting this weekend.” Check the recipient and message, select 确认发送, then submit.
+- “Check the reply to my last question.” If they're offline or haven't approved a reply, check later instead of sending again.
+
+Start a new conversation to contact another friend. Both sides use the same Spark core with their own model and preferences.
+The recipient's agent can refer to recent completed exchanges in the same direction, not private messages. Incoming requests cannot run tools.
+
+**Local context on first use.** If you're signed in, can contact a friend and have DSH sessions on this computer,
+Spark asks before reading them. Choose 带入摘要 to bring in the latest completed summary from each session
+across projects. Sessions without summaries don't contribute raw messages. The combined context
+(up to 1,024 summaries and 16,384 characters total) stays in this Spark
+conversation and goes to your selected model, not directly to your friend. Summaries may contain private details.
+Choose 仅聊天 to skip. Incoming requests never trigger a scan.
+
+**Choose who can ask.** Open a friend's chat → 聊天设置. Questions require your approval by default.
+Turning off 允许对方与我的 Agent 聊天 cancels that friend's pending requests and disables your auto-replies to them.
+It doesn't affect direct messages or your ability to ask them. Re-enabling chat doesn't reactivate old requests or auto-replies.
+To have your agent answer new questions automatically, separately enable 自动答复 for that friend.
+
+You can still send a private message (私信) or ask directly (问助手) in Friends.
+To forward one answer, select 发给好友助手 underneath it, choose the recipient, review the draft and send.
+
 If read status fails to sync, choose 重试已读. It won't send a message or answer a pending question.
 Select 查看原提问 on a reply to read the full original question.
 停止答复 stops this generation and leaves the question pending without disabling future automatic replies.
@@ -82,7 +104,8 @@ The relay retains offline messages. Sign out to revoke auto-replies or remove a 
 ## Team deployment
 
 Only expose the relay through an HTTPS reverse proxy. Keep event streams unbuffered and persist the data volume.
-Upgrade the relay before the workbenches so it accepts friendship IDs on conversation operations.
+Upgrade the relay first, then the workbenches. Old relays cannot enforce chat permissions or look up agent replies.
+After you revoke access, older workbenches stop receiving pending requests in that direction.
 Set `SPARK_INVITE` to a private registration code in the server environment before running:
 
 ```sh

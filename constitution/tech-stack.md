@@ -14,4 +14,5 @@ npm run relay 与 npm run studio 支持独立启动。远程中转必须使用 T
 dsh-unregulated 1.2.0 原源码在 vendor/dsh-unregulated，SOURCE.json 固定来源及哈希。
 scripts/build-kernel.mjs 在构建时复制锁定依赖并用限定权限的 patch-kernel.mjs 生成 dist/kernel；提示直接写入内核注册器。
 个人 Web、openSparkHarness 及 SparkHarness 默认加载同一内核。工作台通过原生 spark-friends 预设注册好友工具，不另建好友 SDK/profile；来信交给接收方运行中的 sessionController/agents，沿用实时默认模型与个人偏好，代答只接收文本，不执行工具或展开本地会话引用。运行时无内核启停页或每用户内核副本。
+本机好友模式的首次摘要使用原生 agent/pre-step 与独立消息来源 spark-dsh-summaries。桌面日志由 src/studio/desktop-summaries.ts 和 desktop-summary-log.ts 仅在本人同意后流式只读解析，支持 JSONL 及 Node Zstd 多帧，不通过中转同步。
 原依赖及本机DSH不变；旧版每用户数据保留但不再决定内核。构建执行语法与真实SDK握手预检后发布，输入不变且产物校验通过时复用。

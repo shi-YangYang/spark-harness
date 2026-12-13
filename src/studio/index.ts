@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { lstatSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { modelGateway } from '../sdk/gateway.ts'
 import { GO_BASE_URL } from '../shared/model-endpoint.ts'
@@ -32,11 +32,13 @@ function claimHome(home: string) {
   }
 }
 
-function environment(home: string, token: string, settings: Preferences) {
+function environment(home: string, token: string, settings: Preferences, desktopHome?: string) {
   const env: NodeJS.ProcessEnv = {
     HOME: home, USERPROFILE: home, DSH_HOME: home, DSH_PRIMARY_RUNTIME: '', DSH_TELEMETRY_DISABLED: '1',
     SPARK_ROUTE_TOKEN: token, DSH_SPARK_PERSONA: settings.persona, DSH_SPARK_MODEL: settings.model,
   }
+  // Don't repoint the native profile at the desktop or inherit any desktop API keys.
+  if (desktopHome && isAbsolute(desktopHome)) env.SPARK_DESKTOP_HOME = desktopHome
   for (const key of ['PATH', 'SystemRoot', 'LANG', 'LC_ALL', 'TZ', 'SHELL', 'TMPDIR', 'TMP', 'TEMP', 'DISPLAY', 'WAYLAND_DISPLAY']) {
     if (process.env[key]) env[key] = process.env[key]
   }
@@ -117,7 +119,7 @@ export async function startStudio({ home, relay, port, env = process.env, signal
       runtimeRequire.resolve('@deepseek-ai/dsh/lib/bin.js'), '--profile', 'web', '--patch', patch,
       '--host', '127.0.0.1', '--port', String(port), '--no-open',
     ], {
-      cwd: settings.workspace, env: environment(native, gateway.token, settings),
+      cwd: settings.workspace, env: environment(native, gateway.token, settings, env.HOME || env.USERPROFILE),
       stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     })
     child.once('close', () => {
