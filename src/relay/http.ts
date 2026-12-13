@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { z } from 'zod'
 import { TeamError } from '../shared/team.ts'
@@ -46,12 +47,27 @@ export function parse<T>(schema: z.ZodType<T>, value: unknown, message = '请求
   return result.data
 }
 
-export function json(res: ServerResponse, data: unknown, status = 200) {
+function sendJson(res: ServerResponse, status: number, body?: string) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff'
-  }).end(JSON.stringify(data))
+  }).end(body)
+}
+
+export function json(res: ServerResponse, data: unknown, status = 200) {
+  sendJson(res, status, JSON.stringify(data))
+}
+
+/** The validator belongs to one authenticated session, query and exact response body. */
+export function conditionalJson(res: ServerResponse, data: unknown, key: Uint8Array, scope: string) {
+  const body = JSON.stringify(data)
+  const digest = createHmac('sha256', key).update(scope).update(body).digest('hex')
+  const etag = '"spark-' + digest + '"'
+  res.setHeader('Vary', 'Authorization')
+  res.setHeader('ETag', etag)
+  if (res.req.headers['if-none-match'] === etag) return sendJson(res, 304)
+  sendJson(res, 200, body)
 }
 
 export function respondError(res: ServerResponse, error: unknown) {

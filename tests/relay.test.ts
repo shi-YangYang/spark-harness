@@ -117,6 +117,94 @@ test('team client: reject insecure remote origins and do not follow redirects ca
   assert.equal(calls, 1)
 })
 
+test('relay pending: validators are private to a live session and exact page, including empty pages', async t => {
+  const url = await start(t, createRelay({ database: ':memory:' }))
+  const guest = new TeamClient(url)
+  const { token } = await guest.register(alice)
+  const second = await guest.login({ handle: alice.handle, password: alice.password })
+  const page = (session: string, tag?: string, after = 0, limit = 2) =>
+    fetch(url + '/v1/pending?after=' + after + '&limit=' + limit, {
+      headers: { Authorization: 'Bearer ' + session, ...(tag && { 'If-None-Match': tag }) }
+    })
+  const full = await page(token)
+  assert.deepEqual(await full.json(), [])
+  const tag = full.headers.get('etag')
+  assert.ok(tag)
+  const matched = await page(token, tag)
+  assert.equal(matched.status, 304)
+  assert.equal(matched.headers.get('etag'), tag)
+  assert.equal(matched.headers.get('cache-control'), 'no-store')
+  assert.equal(matched.headers.get('vary'), 'Authorization')
+  assert.equal(await matched.text(), '')
+  for (const response of [await page(second.token, tag), await page(token, tag, 1), await page(token, tag, 0, 1)]) {
+    assert.equal(response.status, 200)
+    assert.notEqual(response.headers.get('etag'), tag)
+    assert.deepEqual(await response.json(), [])
+  }
+  await new TeamClient(url, token).logout()
+  assert.equal((await page(token, tag)).status, 401)
+})
+
+test('team pending: revalidate every cursor, isolate caller edits and notice an earlier reply on another device', async t => {
+  const server = createRelay({ database: ':memory:' })
+  const transfers: number[] = []
+  server.on('request', (req, res) => {
+    if (req.url?.startsWith('/v1/pending?')) res.once('finish', () => transfers.push(res.statusCode))
+  })
+  const url = await start(t, server)
+  const guest = new TeamClient(url)
+  const sender = new TeamClient(url, (await guest.register(alice)).token)
+  const bob = { ...alice, handle: 'bob' }
+  const reader = new TeamClient(url, (await guest.register(bob)).token)
+  const other = new TeamClient(url, (await guest.login({ handle: bob.handle, password: bob.password })).token)
+  await sender.friend('request', 'bob')
+  await reader.friend('accept', 'alice')
+  const ask = (clientId: string) => sender.send({ to: 'bob', kind: 'ask', clientId, text: '提问' + clientId })
+  const first = await ask('a')
+  const second = await ask('b')
+  const head = await reader.pending(0, 2)
+  head[0].text = 'caller edit'
+  assert.deepEqual(await reader.pending(second.id, 2), [])
+  const last = await ask('c')
+  const again = await reader.pending(0, 2)
+  assert.equal(again[0].text, first.text)
+  again.splice(0)
+  assert.deepEqual((await reader.pending(second.id, 2)).map(row => row.id), [last.id])
+  await reader.read('alice', last.id)
+  assert.equal((await reader.pending(0, 2)).length, 2)
+  assert.equal((await reader.pending(second.id, 2)).length, 1)
+  assert.deepEqual(transfers, [200, 200, 304, 200, 304, 304])
+  await other.send({ to: 'alice', kind: 'reply', clientId: 'reply', text: '已答', replyTo: first.id })
+  assert.deepEqual((await reader.pending(0, 2)).map(row => row.id), [second.id, last.id])
+  await sender.friend('remove', 'bob')
+  assert.deepEqual(await reader.pending(0, 2), [])
+})
+
+test('team pending: retry an unproven 304, reject corrupt pages and downgrade to a relay without validators', async t => {
+  const tag = '"spark-' + 'a'.repeat(64) + '"'
+  const other = '"spark-' + 'b'.repeat(64) + '"'
+  const requests: (string | undefined)[] = []
+  const url = await start(t, createServer((req, res) => {
+    requests.push(req.headers['if-none-match'])
+    switch (requests.length) {
+      case 1: return res.writeHead(200, { ETag: tag }).end('[]')
+      case 2: return res.writeHead(304, { ETag: other }).end()
+      case 3: return res.writeHead(200, { ETag: tag }).end('[]')
+      case 4: return res.writeHead(200, { ETag: other }).end('[{}]')
+      case 5: return res.writeHead(304, { ETag: tag }).end()
+      default: return res.end('[]')
+    }
+  }))
+  const client = new TeamClient(url, 'test')
+  assert.deepEqual(await client.pending(), [])
+  assert.deepEqual(await client.pending(), [])
+  await assert.rejects(client.pending(), denied(502, 'protocol'))
+  assert.deepEqual(await client.pending(), [])
+  assert.deepEqual(await client.pending(), [])
+  assert.deepEqual(await client.pending(), [])
+  assert.deepEqual(requests, [undefined, tag, undefined, tag, tag, tag, undefined])
+})
+
 test('team client: refresh only on complete message frames across stream chunks', async t => {
   const chunks = [
     ': heartbeat\r\n\r\n', 'data: refresh\r', '\nevent: other\r\n\r\n',

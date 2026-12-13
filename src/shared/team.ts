@@ -19,6 +19,8 @@ const message = messageInput.omit({ friendshipId: true }).extend({
 const pendingMessage = message.extend({
   kind: z.literal('ask'), replyTo: z.null(), friendshipId: z.uuid()
 })
+const pendingPage = z.array(pendingMessage).max(100)
+const maxPendingPages = 8
 const user = z.strictObject({ handle: handleSchema, displayName: displayNameSchema })
 const session = z.strictObject({ token: z.string().regex(/^[\w-]{43}$/), user })
 const friend = user.extend({
@@ -54,6 +56,22 @@ export class TeamError extends Error {
     this.status = status
     this.code = code
   }
+}
+
+function unreachable(): never {
+  throw new TeamError(503, 'unreachable', '无法连接中转服务，请检查地址与网络')
+}
+
+async function decode<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
+  const data: unknown = await response.json().catch(unreachable)
+  if (!response.ok) {
+    const result = failure.safeParse(data)
+    if (result.success) throw new TeamError(response.status, result.data.code, result.data.message)
+    throw new TeamError(response.status, 'http_error', '中转请求失败')
+  }
+  const result = schema.safeParse(data)
+  if (!result.success) throw new TeamError(502, 'protocol', '中转返回了无效数据')
+  return result.data
 }
 
 /** Decode one stream at a time. Multiple invalidations in a read need only one snapshot. */
@@ -96,6 +114,7 @@ function notificationReader() {
 export class TeamClient {
   readonly #base: string
   readonly #token?: string
+  readonly #pendingPages = new Map<string, { after: number; etag: string; rows: PendingMessage[] }>()
 
   constructor(baseUrl: string, token?: string) {
     const url = new URL(baseUrl)
@@ -118,6 +137,7 @@ export class TeamClient {
 
   async logout() {
     await this.#request('/logout', ok, {})
+    this.#pendingPages.clear()
   }
 
   snapshot() {
@@ -146,9 +166,33 @@ export class TeamClient {
   }
 
   /** Unanswered incoming requests only, oldest first. Pass the last id for another page. */
-  pending(after = 0, limit = 100) {
-    return this.#request('/pending?' + new URLSearchParams({ after: String(after), limit: String(limit) }),
-      z.array(pendingMessage))
+  async pending(after = 0, limit = 100): Promise<PendingMessage[]> {
+    const path = '/pending?' + new URLSearchParams({ after: String(after), limit: String(limit) })
+    const cached = this.#pendingPages.get(path)
+    const signal = AbortSignal.timeout(15000)
+    let response = await this.#fetch(path, signal, undefined, cached?.etag)
+    if (response.status === 304) {
+      if (cached && response.headers.get('etag') === cached.etag) return cached.rows.map(row => ({ ...row }))
+      // An intermediary may have stripped or replaced the validator. Retry without it once.
+      response = await this.#fetch(path, signal)
+      if (response.status === 304) throw new TeamError(502, 'protocol', '中转未返回待答列表')
+    }
+    const rows = await decode(response, pendingPage)
+    if (response.status !== 200 || rows.length > limit ||
+        rows.some((row, i) => row.id <= (i ? rows[i - 1].id : after) || row.to !== rows[0].to)) {
+      throw new TeamError(502, 'protocol', '中转返回了无效的待答列表')
+    }
+    // Keep a bounded prefix even for long scans. A changed page can shift all later cursors.
+    if (cached) {
+      for (const [key, page] of this.#pendingPages) {
+        if (page.after >= after) this.#pendingPages.delete(key)
+      }
+    }
+    const etag = response.headers.get('etag')
+    if (this.#token && etag && /^"spark-[a-f0-9]{64}"$/.test(etag) && this.#pendingPages.size < maxPendingPages) {
+      this.#pendingPages.set(path, { after, etag, rows: rows.map(row => ({ ...row })) })
+    }
+    return rows
   }
 
   /** The initial event and each reconnect invalidate snapshots, including any offline interval. */
@@ -158,33 +202,23 @@ export class TeamClient {
     return () => abort.abort()
   }
 
-  #fetch(path: string, signal: AbortSignal, body?: unknown) {
-    const headers = new Headers({ Accept: path === '/events' ? 'text/event-stream' : 'application/json' })
-    if (this.#token) headers.set('Authorization', 'Bearer ' + this.#token)
-    if (body !== undefined) headers.set('Content-Type', 'application/json')
-    return fetch(this.#base + path, {
-      method: body === undefined ? 'GET' : 'POST',
-      headers, body: JSON.stringify(body), signal, redirect: 'error', credentials: 'omit'
-    })
+  async #fetch(path: string, signal: AbortSignal, body?: unknown, etag?: string) {
+    try {
+      const headers = new Headers({ Accept: path === '/events' ? 'text/event-stream' : 'application/json' })
+      if (this.#token) headers.set('Authorization', 'Bearer ' + this.#token)
+      if (etag) headers.set('If-None-Match', etag)
+      if (body !== undefined) headers.set('Content-Type', 'application/json')
+      return await fetch(this.#base + path, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers, body: JSON.stringify(body), signal, redirect: 'error', credentials: 'omit'
+      })
+    } catch {
+      return unreachable()
+    }
   }
 
   async #request<T>(path: string, schema: z.ZodType<T>, body?: unknown): Promise<T> {
-    let response: Response
-    let data: unknown
-    try {
-      response = await this.#fetch(path, AbortSignal.timeout(15000), body)
-      data = await response.json()
-    } catch {
-      throw new TeamError(503, 'unreachable', '无法连接中转服务，请检查地址与网络')
-    }
-    if (!response.ok) {
-      const result = failure.safeParse(data)
-      if (result.success) throw new TeamError(response.status, result.data.code, result.data.message)
-      throw new TeamError(response.status, 'http_error', '中转请求失败')
-    }
-    const result = schema.safeParse(data)
-    if (!result.success) throw new TeamError(502, 'protocol', '中转返回了无效数据')
-    return result.data
+    return decode(await this.#fetch(path, AbortSignal.timeout(15000), body), schema)
   }
 
   async #watch(signal: AbortSignal, refresh: () => void, state?: (s: ConnectionState) => void) {

@@ -113,3 +113,8 @@
 - Spec Coverage：同目录（含别名）第二实例被拒绝，原实例可用。不同目录可并行，生命周期结束可重用目录。
 - Validation：S3。独立核对启动互斥、生命周期 2/2、真正 CLI 的路径别名、登录和强杀恢复对照。
 - Issues / Required Rework：无。Regression Risks：依赖本地 SQLite 文件锁；强杀覆盖启动完成后的进程。
+
+## 19 · PASS — 待答条件同步
+- Spec Coverage：先认证、查询再校验当前页，客户端限 8 页私有副本。不可信的条件回取全量，旧版兼容。双语 API 说明符合真实语义。
+- Validation：S3。独立审查 diff、23/23、类型、lint、构建。72 页未变正文 12,781,656 → 0 字节，新增、异地答复、解除关系和新旧混用通过。
+- Issues / Required Rework：无。Regression Risks：仍有查询、序列化、认证成本，超出缓存上限的页仍传正文。

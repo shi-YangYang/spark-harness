@@ -1,3 +1,6 @@
+# Spec 008 后续迭代
+EXISTING / dev。新要求 Spec 009 在 dev 上实施并独立验收；继续同一轮五小时工作台与中转迭代，依据已复现的问题处理，保留订阅、自定义 API 及同一 Spark 内核。实施者按本次明确编号工作，子 Agent 不另派；协调者维护文档和 Git，逐轮本地 commit，不推送或部署。测试仅用隔离临时数据、受控回环，不访问本机 DSH、真实模型或真实账号。长测及证据在 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round008。
+
 # Spec 009 当前任务
 EXISTING / dev，d189636 后优先处理用户指定的真实 OpenCode Go 与设置 → API。按 specs/spec-009-model-api、Decision 007/011/015、现有实现流程执行单轮分配任务；Spec 008 的长测继续。仅协调者只读核对真实 DSH、进行一次真实 Go 验证并在验收后逐轮本地提交。其他角色只用受控临时数据，不接触真实账号、不改本机 DSH、依赖原件或内核，不另派 Agent。无推送、同步或部署授权。
 

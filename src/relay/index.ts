@@ -7,7 +7,7 @@ import {
 import { Accounts } from './accounts.ts'
 import { Contacts } from './contacts.ts'
 import { RelayServer } from './events.ts'
-import { json, Limits, parse, readJson, respondError } from './http.ts'
+import { conditionalJson, json, Limits, parse, readJson, respondError } from './http.ts'
 import { Messages } from './messages.ts'
 
 const credentials = z.strictObject({ handle: handleSchema, password: passwordSchema })
@@ -75,8 +75,9 @@ export function createRelay({ database, invite }: RelayOptions): Server {
         return json(res, messages.history(me, query.peer, query.limit, query.before, query.friendshipId))
       }
       case 'GET /v1/pending': {
-        const query = parse(pending, Object.fromEntries(url.searchParams))
-        return json(res, messages.pending(me, query.after, query.limit))
+        const { after, limit } = parse(pending, Object.fromEntries(url.searchParams))
+        const rows = messages.pending(me, after, limit)
+        return conditionalJson(res, rows, session.hash, JSON.stringify([route, me, after, limit]))
       }
       case 'POST /v1/send': {
         const input = parse(messageInput, body, '消息不能为空，最多 16384 个字符，请检查发送参数')

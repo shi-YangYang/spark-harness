@@ -101,12 +101,16 @@ Pass the displayed friendship ID as the last argument to history, `team.read(han
 and `team.friend('remove', handle, friendshipId)`. If the relationship changed, reopen it from the latest snapshot;
 do not retry without the ID. Older calls without the ID act on the current relationship.
 The local workbench saves a revocable session token in its private database, not your password.
+Use `team.pending(after, limit)` for unanswered requests, oldest first. Pass the last ID to fetch the next page.
+After a notification, start again at zero: another device may have answered an older request. Unchanged pages can be revalidated without retransmitting their contents.
 
 `team.subscribe` 返回取消订阅函数。通知和重连后重新取快照与历史，可用
 `team.history(handle, before?, limit?, friendshipId?)` 向前翻页。不要把团队凭据写入前端源码。
 历史、`team.read(handle, through, friendshipId)` 和 `team.friend('remove', handle, friendshipId)` 的最后一个参数传入
 界面上那段好友关系的 ID。关系已变化时请刷新快照并重新打开会话，不要去掉 ID 重试。旧调用未传 ID 时按当前关系处理。
 本机工作台在私有数据库保存可撤销的会话令牌，不保存密码。
+`team.pending(after, limit)` 按时间从早到晚列出待答提问，下一页传入上页最后一个 ID。
+收到通知后从 0 开始刷新，避免遗漏其他设备已答复的旧问题。未变化的页可以只校验，不再传输正文。
 
 ## Optional offline fixture · 可选的离线测试
 
