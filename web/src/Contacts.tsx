@@ -18,7 +18,7 @@ export function SignIn({ client, relay }: { client: Team; relay: string }) {
   const [register, setRegister] = useState(false)
   const { busy, run } = useAction(client)
   return <div className="spark-page">
-    <form className="spark-signin spark-stack" key={String(register)} onSubmit={event => {
+    <form className="spark-signin spark-stack" onSubmit={event => {
       event.preventDefault()
       const data = new FormData(event.currentTarget)
       const handle = String(data.get('handle')).trim().toLowerCase()
@@ -33,7 +33,7 @@ export function SignIn({ client, relay }: { client: Team; relay: string }) {
       <label>账号<Input name="handle" required minLength={3} maxLength={32} pattern="[a-zA-Z0-9_\-]{3,32}"
         autoCapitalize="none" autoCorrect="off" autoComplete="username" placeholder="3–32 位字母、数字、_ 或 -" /></label>
       {register && <label>昵称<Input name="displayName" required maxLength={48} autoComplete="nickname" /></label>}
-      <label>密码<Input name="password" type="password" minLength={8} maxLength={256} required
+      <label key={String(register)}>密码<Input name="password" type="password" minLength={8} maxLength={256} required
         autoComplete={register ? 'new-password' : 'current-password'} placeholder="至少 8 个字符" /></label>
       {register && <label>邀请码<Input name="invite" type="password" maxLength={256} autoComplete="off"
         placeholder="未设置时可留空" /></label>}

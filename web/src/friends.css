@@ -29,8 +29,10 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   --dsw-alias-button-primary-fill: var(--dsw-alias-state-error-primary);
   --dsw-alias-button-primary-hover: var(--dsw-alias-state-error-secondary);
 }
-.spark-signin { margin: auto; width: min(340px, 100% - 40px); padding-block: 20px; }
+.spark-signin { margin: auto; width: min(340px, 100% - 32px); padding-block: 20px; }
 .spark-signin label { display: grid; gap: 4px; }
+.spark-signin label > span, .spark-contacts form > .spark-grow { box-sizing: border-box; height: 36px; }
+.spark-signin input, .spark-contacts input { box-sizing: border-box; height: 100%; }
 .spark-contacts, .spark-chat {
   width: min(720px, calc(100% - 32px));
   min-width: 0;
@@ -42,6 +44,7 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 }
 .spark-identity { display: flex; flex-direction: column; text-align: start; }
 .spark-identity > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spark-contacts .spark-identity small { white-space: normal; overflow-wrap: anywhere; }
 .spark-stack .spark-contact { flex: none; height: auto; min-height: 44px; padding: 6px 8px; gap: 8px; }
 .spark-contact-copy, .spark-contact-status { display: flex; flex-direction: column; gap: 2px; }
 .spark-contact-copy { text-align: start; }
@@ -89,11 +92,27 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   .spark-editor textarea { max-height: 18dvh; overflow-y: auto; }
 }
 
+@media (max-width: 600px), (max-height: 480px) {
+  .spark-signin { padding-block: 12px; gap: 10px; }
+  .spark-contacts { padding-block: 8px max(16px, env(safe-area-inset-bottom)); gap: 16px; }
+  .spark-contacts > .spark-stack { gap: 8px; }
+}
+
+@media (max-width: 600px), (pointer: coarse) {
+  .spark-signin label > span, .spark-contacts form > .spark-grow,
+  .spark-signin button, .spark-contacts .spark-row > button { min-height: 40px; }
+  .spark-signin input, .spark-contacts input { font-size: 16px; }
+  .spark-contacts .spark-row > button { font-size: 14px; }
+}
+
 @media (max-width: 600px) {
   .spark-chat { padding-top: 4px; }
   .spark-unread .spark-subtle { width: 100%; text-align: center; }
-  .spark-contacts { padding-top: 8px; }
   .spark-editor textarea { font-size: 16px; }
+}
+
+@media (width > 420px) {
+  .spark-contacts .spark-contact-copy .spark-identity { flex-wrap: wrap; row-gap: 0; }
 }
 
 @media (max-width: 420px) {
