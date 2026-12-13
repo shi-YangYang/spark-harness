@@ -12,16 +12,18 @@ export const friendRemoval = z.strictObject({ handle: handleSchema, action: z.li
 export const agentAccessInput = z.strictObject({
   peer: handleSchema, friendshipId: z.uuid(), allowed: z.boolean(), revision: z.int().nonnegative().optional()
 })
+export const taskAccessInput = agentAccessInput.required()
+const grant = z.strictObject({ revision: z.int().nonnegative(), through: z.int().nonnegative() })
 export const messageInput = z.strictObject({
   to: handleSchema, text: messageText, kind: z.enum(['text', 'ask', 'reply']),
-  friendshipId: z.uuid().optional(), askRevision: z.int().nonnegative().optional(),
+  friendshipId: z.uuid().optional(), taskRevision: z.int().nonnegative().optional(), askRevision: z.int().nonnegative().optional(),
   replyTo: idSchema.nullish(), clientId: z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/)
 })
-const message = messageInput.omit({ friendshipId: true, askRevision: true }).extend({
+const message = messageInput.omit({ friendshipId: true, taskRevision: true, askRevision: true }).extend({
   from: handleSchema, id: idSchema, createdAt: idSchema, replyTo: idSchema.nullable()
 })
 const pendingMessage = message.extend({
-  kind: z.literal('ask'), replyTo: z.null(), friendshipId: z.uuid()
+  kind: z.literal('ask'), replyTo: z.null(), friendshipId: z.uuid(), taskRevision: idSchema
 })
 const agentReply = z.discriminatedUnion('status', [
   z.strictObject({ id: idSchema, status: z.enum(['pending', 'revoked']) }),
@@ -31,8 +33,8 @@ const pendingPage = z.array(pendingMessage).max(100)
 const maxPendingPages = 8
 const user = z.strictObject({ handle: handleSchema, displayName: displayNameSchema })
 const session = z.strictObject({ token: z.string().regex(/^[\w-]{43}$/), user })
-const agentAccess = z.strictObject({
-  allowed: z.boolean(), canAsk: z.boolean(), revision: z.int().nonnegative(), through: z.int().nonnegative(),
+const agentAccess = grant.extend({
+  allowed: z.boolean(), canAsk: z.boolean(), onThisDevice: z.boolean().optional(),
   canAskRevision: z.int().nonnegative().optional(),
 })
 const summary = z.strictObject({ unread: z.int().nonnegative(), last: message.nullable() })
@@ -52,6 +54,7 @@ export type Friend = z.infer<typeof friend>
 export type TeamChannel = z.infer<typeof channelSchema>
 export type FriendAction = z.infer<typeof friendAction>
 export type AgentAccessInput = z.infer<typeof agentAccessInput>
+export type TaskAccessInput = z.infer<typeof taskAccessInput>
 export type AgentReply = z.infer<typeof agentReply>
 export type Session = z.infer<typeof session>
 export type Message = z.infer<typeof message>
@@ -76,8 +79,18 @@ export class TeamError extends Error {
 }
 
 export const accessChanged = () => new TeamError(409, 'agent_access_changed', 'Agent 聊天权限已变化，请刷新后重试')
-export const accessUnsupported = () => new TeamError(501, 'agent_access_unsupported', '请先升级中转服务，再设置 Agent 聊天权限')
-export const askDenied = () => new TeamError(403, 'agent_access_denied', '对方已关闭 Agent 聊天，仍可发送私信')
+export const accessUnsupported = () => new TeamError(501, 'agent_access_unsupported', '请先升级中转服务，再使用 Agent 聊天')
+export const taskUpgradeRequired = () => new TeamError(426, 'task_upgrade_required', '请升级工作台后再使用 Agent 聊天')
+export const askDenied = () => new TeamError(403, 'agent_access_denied', '对方未授权访问 Agent，仍可发送普通消息')
+
+/** Never downgrade a missing task version to the old question protocol. */
+export function taskVersion({ kind, friendshipId, taskRevision, askRevision }: SendMessage) {
+  if (kind === 'ask' && (askRevision !== undefined || taskRevision === undefined)) throw taskUpgradeRequired()
+  if (askRevision !== undefined || (taskRevision !== undefined && (kind !== 'ask' || !friendshipId))) {
+    throw new TeamError(400, 'invalid_revision', '任务版本仅适用于指定好友关系的 Agent 任务')
+  }
+  return taskRevision ?? null
+}
 
 function unreachable(): never {
   throw new TeamError(503, 'unreachable', '无法连接中转服务，请检查地址与网络')
@@ -161,14 +174,27 @@ export class TeamClient {
     this.#pendingPages.clear()
   }
 
-  /** Opt in to permission and channel metadata; older relays may omit either. */
-  snapshot(options?: { agentAccess: boolean }) {
-    return this.#request(options?.agentAccess ? '/snapshot?agentAccess=1&askRevision=1&channels=1' : '/snapshot', snapshot)
+  /** A legacy relay may report that questions are allowed. That is never a task grant. */
+  async snapshot(options?: { agentAccess: boolean }) {
+    const path = options?.agentAccess ? '/snapshot?agentAccess=1&taskAccess=1&channels=1' : '/snapshot'
+    const data = await this.#request(path, snapshot)
+    for (const friend of data.friends) {
+      const access = friend.agentAccess
+      if (access && (access.onThisDevice === undefined || access.canAskRevision === undefined)) {
+        friend.agentAccess = { allowed: false, canAsk: false, revision: 0, through: 0 }
+      }
+    }
+    return data
   }
 
-  async agentAccess(peer: string, friendshipId: string, allowed: boolean, revision?: number) {
+  /** @deprecated Question permissions cannot grant or revoke task execution. */
+  async agentAccess(_peer: string, _friendshipId: string, _allowed: boolean, _revision?: number): Promise<void> {
+    throw taskUpgradeRequired()
+  }
+
+  async taskAccess(peer: string, friendshipId: string, allowed: boolean, revision: number) {
     try {
-      await this.#request('/agent-access', ok, { peer, friendshipId, allowed, revision })
+      return await this.#request('/task-access', grant, { peer, friendshipId, allowed, revision })
     } catch (error) {
       if (error instanceof TeamError && error.code === 'not_found') throw accessUnsupported()
       throw error
@@ -206,20 +232,29 @@ export class TeamClient {
     await this.#request('/read', ok, { peer, through, friendshipId, channel })
   }
 
-  send(body: SendMessage, signal?: AbortSignal) {
+  async send(body: SendMessage, signal?: AbortSignal) {
+    taskVersion(body)
     return this.#request('/send', message, body, signal)
   }
 
-  /** Unanswered incoming requests only, oldest first. Pass the last id for another page. */
+  /** Only this login's authorized, unanswered tasks, oldest first. */
   async pending(after = 0, limit = 100): Promise<PendingMessage[]> {
     const path = '/pending?' + new URLSearchParams({ after: String(after), limit: String(limit) })
     const cached = this.#pendingPages.get(path)
     const signal = AbortSignal.timeout(15000)
-    let response = await this.#fetch(path, signal, undefined, cached?.etag)
+    const fetchPage = async (etag?: string) => {
+      const response = await this.#fetch(path, signal, undefined, etag)
+      if ((response.ok || response.status === 304) && response.headers.get('X-Spark-Task-Access') !== '1') {
+        await response.body?.cancel()
+        throw accessUnsupported()
+      }
+      return response
+    }
+    let response = await fetchPage(cached?.etag)
     if (response.status === 304) {
       if (cached && response.headers.get('etag') === cached.etag) return cached.rows.map(row => ({ ...row }))
       // An intermediary may have stripped or replaced the validator. Retry without it once.
-      response = await this.#fetch(path, signal)
+      response = await fetchPage()
       if (response.status === 304) throw new TeamError(502, 'protocol', '中转未返回待答列表')
     }
     const rows = await decode(response, pendingPage)
@@ -250,7 +285,7 @@ export class TeamClient {
   async #fetch(path: string, signal: AbortSignal, body?: unknown, etag?: string) {
     try {
       const headers = new Headers({ Accept: path === '/events' ? 'text/event-stream' : 'application/json' })
-      if (path.startsWith('/pending?')) headers.set('X-Spark-Agent-Access', '1')
+      if (path.startsWith('/pending?')) headers.set('X-Spark-Task-Access', '1')
       if (this.#token) headers.set('Authorization', 'Bearer ' + this.#token)
       if (etag) headers.set('If-None-Match', etag)
       if (body !== undefined) headers.set('Content-Type', 'application/json')

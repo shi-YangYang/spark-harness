@@ -64,7 +64,7 @@ export function conditionalJson(res: ServerResponse, data: unknown, key: Uint8Ar
   const body = JSON.stringify(data)
   const digest = createHmac('sha256', key).update(scope).update(body).digest('hex')
   const etag = '"spark-' + digest + '"'
-  res.setHeader('Vary', 'Authorization')
+  res.setHeader('Vary', 'Authorization, X-Spark-Task-Access')
   res.setHeader('ETag', etag)
   if (res.req.headers['if-none-match'] === etag) return sendJson(res, 304)
   sendJson(res, 200, body)

@@ -1,8 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { transaction } from '../shared/database.ts'
 import {
-  TeamError, type AgentReply, type HistoryPage, type Message, type PendingMessage, type SendMessage, type TeamChannel,
+  TeamError, taskVersion, type AgentReply, type HistoryPage, type Message, type PendingMessage, type SendMessage, type TeamChannel,
 } from '../shared/team.ts'
+import type { Principal } from './accounts.ts'
 import type { Contacts } from './contacts.ts'
 
 const fields = 'id, sender AS "from", recipient AS "to", kind, text, createdAt, clientId, replyTo'
@@ -35,48 +36,63 @@ export class Messages {
         channel TEXT NOT NULL CHECK(channel IN ('chat', 'agent')), through INTEGER NOT NULL,
         PRIMARY KEY (friendshipId, recipient, channel)
       ) STRICT;
+      -- Only new, explicitly versioned asks have a task record. Never backfill old questions.
+      CREATE TABLE IF NOT EXISTS agent_tasks (
+        messageId INTEGER PRIMARY KEY REFERENCES messages, revision INTEGER NOT NULL CHECK(revision > 0)
+      ) STRICT;
+      CREATE VIEW IF NOT EXISTS active_tasks AS
+        SELECT m.*, t.revision AS taskRevision, a.sessionHash
+        FROM messages m JOIN agent_tasks t ON t.messageId = m.id
+        JOIN task_permissions a ON a.friendshipId = m.friendshipId AND a.recipient = m.recipient
+        WHERE m.kind = 'ask' AND a.sessionHash IS NOT NULL AND t.revision = a.revision AND m.id > a.through;
     `)
   }
 
-  send(me: string, body: SendMessage) {
+  send(session: Principal, body: SendMessage) {
+    const me = session.handle
     const { to, text, kind, clientId } = body
     const replyTo = body.replyTo ?? null
     if ((kind === 'reply') !== (replyTo !== null)) {
       throw new TeamError(400, 'invalid_reply', '只有助手答复需要关联原始请求')
     }
-    if (body.askRevision !== undefined && (kind !== 'ask' || !body.friendshipId)) {
-      throw new TeamError(400, 'invalid_revision', '提问授权版本仅适用于指定好友关系的助手请求')
-    }
+    const taskRevision = taskVersion(body)
     const db = this.#db
     return transaction(db, () => {
       const friendshipId = this.#contacts.requireFriend(me, to, body.friendshipId)
-      const previous = db.prepare(`SELECT friendshipId, ${fields} FROM messages WHERE sender = ? AND clientId = ?`)
-        .get(me, clientId) as (Message & { friendshipId: string }) | undefined
+      if (replyTo !== null) {
+        const request = db.prepare(`
+          SELECT EXISTS(SELECT 1 FROM active_tasks t WHERE t.id = q.id AND t.sessionHash = ?) AS authorized
+          FROM messages q
+          WHERE q.id = ? AND q.friendshipId = ? AND q.recipient = ? AND q.sender = ? AND q.kind = 'ask'
+        `).get(session.hash, replyTo, friendshipId, me, to)
+        if (!request) throw new TeamError(404, 'unknown_request', '未找到可答复的 Agent 任务')
+        if (!request.authorized) {
+          throw new TeamError(409, 'agent_request_revoked', '本机不再有权回复这条 Agent 任务')
+        }
+      }
+      const previous = db.prepare(`
+        SELECT friendshipId, ${fields}, (SELECT revision FROM agent_tasks WHERE messageId = m.id) AS taskRevision
+        FROM messages m WHERE sender = ? AND clientId = ?
+      `).get(me, clientId) as (Message & { friendshipId: string; taskRevision: number | null }) | undefined
       if (previous) {
-        const { friendshipId: link, ...message } = previous
-        if (link !== friendshipId || message.text !== text || message.kind !== kind || message.replyTo !== replyTo) {
+        const { friendshipId: link, taskRevision: version, ...message } = previous
+        if (link !== friendshipId || version !== taskRevision || message.text !== text ||
+            message.kind !== kind || message.replyTo !== replyTo) {
           throw new TeamError(409, 'id_conflict', '发送标识已用于其他消息')
         }
         return { message, created: false }
       }
-      if (kind === 'ask') this.#contacts.requireAskAccess(friendshipId, to, body.askRevision)
-      if (replyTo !== null) {
-        const ask = db.prepare(`
-          SELECT 1 FROM messages
-          WHERE id = ? AND friendshipId = ? AND recipient = ? AND sender = ? AND kind = 'ask'
-        `).get(replyTo, friendshipId, me, to)
-        if (!ask) throw new TeamError(404, 'unknown_request', '未找到可答复的助手请求')
-        if (!this.#contacts.hasAgentAccess(friendshipId, me, replyTo)) {
-          throw new TeamError(409, 'agent_request_revoked', '这条助手请求已失效，不能再答复')
-        }
-        if (db.prepare('SELECT 1 FROM messages WHERE replyTo = ?').get(replyTo)) {
-          throw new TeamError(409, 'answered', '该请求已有答复')
-        }
+      if (taskRevision !== null) this.#contacts.requireTaskAccess(friendshipId, to, taskRevision)
+      if (replyTo !== null && db.prepare('SELECT 1 FROM messages WHERE replyTo = ?').get(replyTo)) {
+        throw new TeamError(409, 'answered', '该请求已有答复')
       }
       const message = db.prepare(`
         INSERT INTO messages (friendshipId, sender, recipient, text, kind, replyTo, clientId, createdAt)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${fields}
       `).get(friendshipId, me, to, text, kind, replyTo, clientId, Date.now()) as Message
+      if (taskRevision !== null) {
+        db.prepare('INSERT INTO agent_tasks (messageId, revision) VALUES (?, ?)').run(message.id, taskRevision)
+      }
       return { message, created: true }
     })
   }
@@ -94,31 +110,25 @@ export class Messages {
   agentReply(me: string, peer: string, friendshipId: string, clientId: string): AgentReply {
     this.#contacts.requireFriend(me, peer, friendshipId)
     const row = this.#db.prepare(`
-      SELECT q.id, r.text FROM messages q
+      SELECT q.id, r.text, EXISTS(SELECT 1 FROM active_tasks t WHERE t.id = q.id) AS active FROM messages q
       LEFT JOIN messages r ON r.replyTo = q.id AND r.friendshipId = q.friendshipId
         AND r.sender = q.recipient AND r.recipient = q.sender AND r.kind = 'reply'
       WHERE q.sender = ? AND q.clientId = ? AND q.recipient = ? AND q.friendshipId = ? AND q.kind = 'ask'
-    `).get(me, clientId, peer, friendshipId) as { id: number; text: string | null } | undefined
+    `).get(me, clientId, peer, friendshipId) as { id: number; text: string | null; active: number } | undefined
     if (!row) throw new TeamError(404, 'unknown_request', '未找到已发送的助手请求')
     const { id, text } = row
     // Revocation closes unanswered asks, not the recipient's already delivered messages.
     if (text !== null) return { id, status: 'answered', text }
-    return { id, status: this.#contacts.hasAgentAccess(friendshipId, peer, id) ? 'pending' : 'revoked' }
+    return { id, status: row.active ? 'pending' : 'revoked' }
   }
 
-  pending(me: string, after: number, limit: number, supportsAccess: boolean) {
-    // A row exists only after revocation. Older hosts cannot retire their cached automatic consent.
+  pending(session: Principal, after: number, limit: number) {
     return this.#db.prepare(`
-      SELECT friendshipId, ${fields} FROM messages m
-      WHERE m.recipient = ? AND m.kind = 'ask' AND m.id > ?
-        AND EXISTS (SELECT 1 FROM friendships f WHERE f.id = m.friendshipId AND f.state = 'accepted')
-        AND NOT EXISTS (
-          SELECT 1 FROM agent_access a WHERE a.friendshipId = m.friendshipId AND a.recipient = m.recipient
-            AND (? = 0 OR a.allowed = 0 OR m.id <= a.through)
-        )
+      SELECT friendshipId, taskRevision, ${fields} FROM active_tasks m
+      WHERE m.recipient = ? AND m.sessionHash = ? AND m.id > ?
         AND NOT EXISTS (SELECT 1 FROM messages reply WHERE reply.replyTo = m.id)
       ORDER BY m.id LIMIT ?
-    `).all(me, after, Number(supportsAccess), limit) as PendingMessage[]
+    `).all(session.handle, session.hash, after, limit) as PendingMessage[]
   }
 
   read(me: string, peer: string, through: number, expectedId?: string, channel?: TeamChannel) {

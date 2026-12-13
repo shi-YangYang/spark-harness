@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import {
-  TeamError, accessChanged, askDenied, type AgentAccessInput, type Friend, type FriendAction, type Message, type Snapshot,
+  TeamError, accessChanged, askDenied, type TaskAccessInput, type Friend, type FriendAction, type Message, type Snapshot,
   type TeamChannel, type User,
 } from '../shared/team.ts'
 import { transaction } from '../shared/database.ts'
+import type { Principal } from './accounts.ts'
 
 type Link = { id: string; requester: string; state: 'pending' | 'accepted' }
-type AccessRow = { allowed: number; revision: number; through: number }
-type SummaryRow = User & Omit<Link, 'id'> & AccessRow & {
+type Grant = { revision: number; through: number }
+type SummaryRow = User & Omit<Link, 'id'> & Grant & {
   friendshipId: string; channel: TeamChannel; unread: number; canAsk: number; canAskRevision: number
+  allowed: number; onThisDevice: number
 } & (Message | { id: null })
 
 export class Contacts {
@@ -28,11 +30,23 @@ export class Contacts {
       ) STRICT;
       CREATE UNIQUE INDEX IF NOT EXISTS active_pair ON friendships(lo, hi) WHERE state <> 'closed';
       CREATE INDEX IF NOT EXISTS active_high ON friendships(hi) WHERE state <> 'closed';
-      CREATE TABLE IF NOT EXISTS agent_access (
+      -- Legacy agent_access rows describe questions only. Never import them.
+      CREATE TABLE IF NOT EXISTS task_access (
         friendshipId TEXT NOT NULL REFERENCES friendships, recipient TEXT NOT NULL REFERENCES users,
-        allowed INTEGER NOT NULL CHECK(allowed IN (0, 1)), revision INTEGER NOT NULL, through INTEGER NOT NULL,
+        sessionHash BLOB REFERENCES sessions(hash) ON DELETE SET NULL,
+        grantRevision INTEGER NOT NULL CHECK(grantRevision > 0), through INTEGER NOT NULL,
         PRIMARY KEY (friendshipId, recipient)
       ) STRICT;
+      CREATE INDEX IF NOT EXISTS task_session ON task_access(sessionHash) WHERE sessionHash IS NOT NULL;
+      -- A grant closes exactly once, whether disabled, expired or logged out. Session
+      -- cleanup cannot roll the version back or restore an expired login's tasks.
+      CREATE VIEW IF NOT EXISTS task_permissions AS
+        SELECT a.friendshipId, a.recipient, s.hash AS sessionHash, a.through,
+          a.grantRevision + (s.hash IS NULL) AS revision
+        FROM task_access a
+        JOIN friendships f ON f.id = a.friendshipId AND f.state = 'accepted'
+        LEFT JOIN sessions s ON s.hash = a.sessionHash AND s.handle = a.recipient
+          AND s.expires > unixepoch('subsec') * 1000;
     `)
   }
 
@@ -53,38 +67,50 @@ export class Contacts {
   }
 
   #access(friendshipId: string, recipient: string) {
-    return this.#db.prepare('SELECT allowed, revision, through FROM agent_access WHERE friendshipId = ? AND recipient = ?')
-      .get(friendshipId, recipient) as AccessRow | undefined
+    return this.#db.prepare(`
+      SELECT sessionHash, revision, through FROM task_permissions WHERE friendshipId = ? AND recipient = ?
+    `).get(friendshipId, recipient) as (Grant & { sessionHash: Uint8Array | null }) | undefined
   }
 
-  hasAgentAccess(friendshipId: string, recipient: string, questionId: number) {
+  requireTaskAccess(friendshipId: string, recipient: string, revision: number) {
     const rule = this.#access(friendshipId, recipient)
-    return !rule || (rule.allowed === 1 && questionId > rule.through)
+    if (!rule?.sessionHash) throw askDenied()
+    if (rule.revision !== revision) throw accessChanged()
   }
 
-  requireAskAccess(friendshipId: string, recipient: string, askRevision?: number) {
-    const rule = this.#access(friendshipId, recipient)
-    if (rule?.allowed === 0) throw askDenied()
-    if (askRevision !== undefined && (rule?.revision ?? 0) !== askRevision) throw accessChanged()
+  grantPeers(session: Principal) {
+    return this.#db.prepare(`
+      SELECT CASE WHEN f.lo = a.recipient THEN f.hi ELSE f.lo END AS peer
+      FROM task_access a JOIN friendships f ON f.id = a.friendshipId
+      WHERE a.sessionHash = ? AND a.recipient = ? AND f.state = 'accepted'
+    `).all(session.hash, session.handle).map(row => String(row.peer))
   }
 
-  agentAccess(me: string, { peer, friendshipId, allowed, revision }: AgentAccessInput) {
+  taskAccess(session: Principal, { peer, friendshipId, allowed, revision }: TaskAccessInput): Grant {
     const db = this.#db
+    const me = session.handle
     return transaction(db, () => {
       this.requireFriend(me, peer, friendshipId)
-      const current = this.#access(friendshipId, me) ?? { allowed: 1, revision: 0, through: 0 }
-      if (revision !== undefined && revision !== current.revision) throw accessChanged()
-      if (allowed === Boolean(current.allowed)) return false
-      // Reopening must not make questions received before this cut eligible again.
-      const through = allowed ? current.through : db.prepare(`
+      const current = this.#access(friendshipId, me) ?? { sessionHash: null, revision: 0, through: 0 }
+      if (revision !== current.revision) throw accessChanged()
+      if (allowed && current.sessionHash && !Buffer.from(current.sessionHash).equals(session.hash)) {
+        throw new TeamError(409, 'agent_access_elsewhere', '已在另一台设备授权，请先关闭再在本机开启')
+      }
+      if (allowed === !!current.sessionHash) return { revision, through: current.through }
+      const through = Number(db.prepare(`
         SELECT COALESCE(MAX(id), 0) AS last FROM messages WHERE friendshipId = ? AND recipient = ?
-      `).get(friendshipId, me)!.last
-      db.prepare(`
-        INSERT INTO agent_access (friendshipId, recipient, allowed, revision, through) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT (friendshipId, recipient) DO UPDATE SET
-          allowed = excluded.allowed, revision = excluded.revision, through = excluded.through
-      `).run(friendshipId, me, Number(allowed), current.revision + 1, through)
-      return true
+      `).get(friendshipId, me)!.last)
+      if (allowed) {
+        db.prepare(`
+          INSERT INTO task_access (friendshipId, recipient, sessionHash, grantRevision, through) VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT (friendshipId, recipient) DO UPDATE SET
+            sessionHash = excluded.sessionHash, grantRevision = excluded.grantRevision, through = excluded.through
+        `).run(friendshipId, me, session.hash, revision + 1, through)
+      } else {
+        db.prepare('UPDATE task_access SET sessionHash = NULL, through = ? WHERE friendshipId = ? AND recipient = ?')
+          .run(through, friendshipId, me)
+      }
+      return { revision: revision + 1, through }
     })
   }
 
@@ -121,13 +147,17 @@ export class Contacts {
     })
   }
 
-  snapshot(me: string, include: { agentAccess: boolean; askRevision: boolean; channels: boolean }): Snapshot {
+  snapshot(session: Principal, include: {
+    agentAccess: boolean; taskAccess: boolean; askRevision: boolean; channels: boolean
+  }): Snapshot {
+    const me = session.handle
     const profile = this.#db.prepare('SELECT handle, displayName FROM users WHERE handle = ?').get(me) as User
     const result: Snapshot = { me: profile, friends: [], incoming: [], outgoing: [] }
     const rows = this.#db.prepare(`
       WITH channels(channel) AS (VALUES ('chat'), ('agent'))
       SELECT f.id AS friendshipId, f.state, f.requester, u.handle, u.displayName, c.channel,
-        COALESCE(mine.allowed, 1) AS allowed, COALESCE(theirs.allowed, 1) AS canAsk,
+        mine.sessionHash IS NOT NULL AS allowed, mine.sessionHash IS $login AS onThisDevice,
+        theirs.sessionHash IS NOT NULL AS canAsk,
         COALESCE(theirs.revision, 0) AS canAskRevision,
         COALESCE(mine.revision, 0) AS revision, COALESCE(mine.through, 0) AS through,
         (SELECT COUNT(*) FROM channel_messages t WHERE t.friendshipId = f.id AND t.recipient = $me
@@ -138,17 +168,17 @@ export class Contacts {
       JOIN users u ON u.handle = CASE WHEN f.lo = $me THEN f.hi ELSE f.lo END
       JOIN channels c ON f.state = 'accepted' OR c.channel = 'chat'
       LEFT JOIN channel_reads r ON r.friendshipId = f.id AND r.recipient = $me AND r.channel = c.channel
-      LEFT JOIN agent_access mine ON mine.friendshipId = f.id AND mine.recipient = $me
-      LEFT JOIN agent_access theirs ON theirs.friendshipId = f.id AND theirs.recipient = u.handle
+      LEFT JOIN task_permissions mine ON mine.friendshipId = f.id AND mine.recipient = $me
+      LEFT JOIN task_permissions theirs ON theirs.friendshipId = f.id AND theirs.recipient = u.handle
       LEFT JOIN messages m ON m.id = (
         SELECT MAX(t.id) FROM channel_messages t WHERE t.friendshipId = f.id AND t.channel = c.channel
       )
       WHERE f.state <> 'closed' AND (f.lo = $me OR f.hi = $me)
       ORDER BY m.id DESC, u.handle
-    `).all({ me }) as SummaryRow[]
+    `).all({ me, login: session.hash }) as SummaryRow[]
     const friends = new Map<string, Friend>()
     for (const row of rows) {
-      const { friendshipId, state, requester, handle, displayName, channel, unread, allowed, canAsk,
+      const { friendshipId, state, requester, handle, displayName, channel, unread, allowed, onThisDevice, canAsk,
         revision, canAskRevision, through, ...last } = row
       const user = { handle, displayName }
       if (state !== 'accepted') {
@@ -163,9 +193,13 @@ export class Contacts {
         friend = {
           ...user, friendshipId, unread: 0, last: message,
           ...(include.channels && { channels: { chat: { unread: 0, last: null }, agent: { unread: 0, last: null } } }),
-          ...(include.agentAccess && { agentAccess: {
-            allowed: !!allowed, canAsk: !!canAsk, revision, through, ...(include.askRevision && { canAskRevision }),
-          } }),
+        }
+        if (include.taskAccess) {
+          friend.agentAccess = { allowed: !!allowed, onThisDevice: !!onThisDevice, canAsk: !!canAsk,
+            revision, through, canAskRevision }
+        } else if (include.agentAccess) {
+          friend.agentAccess = { allowed: false, canAsk: false, revision: 0, through: 0,
+            ...(include.askRevision && { canAskRevision: 0 }) }
         }
         friends.set(friendshipId, friend)
         result.friends.push(friend)

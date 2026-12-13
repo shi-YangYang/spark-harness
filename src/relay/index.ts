@@ -2,8 +2,8 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { z } from 'zod'
 import { openDatabase } from '../shared/database.ts'
 import {
-  TeamError, agentAccessInput, displayNameSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
-  channelSchema, passwordSchema,
+  TeamError, displayNameSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
+  channelSchema, passwordSchema, taskAccessInput, taskUpgradeRequired,
 } from '../shared/team.ts'
 import { Accounts } from './accounts.ts'
 import { Contacts } from './contacts.ts'
@@ -57,22 +57,27 @@ export function createRelay({ database, invite }: RelayOptions): Server {
     limits.take('user:' + me, 1200)
     switch (route) {
       case 'POST /v1/logout': {
+        const peers = contacts.grantPeers(session)
         accounts.logout(session)
         server.revoke(session)
+        if (peers.length) server.refresh(me, ...peers)
         return json(res, { ok: true })
       }
       case 'GET /v1/events':
         return server.subscribe(session, res)
       case 'GET /v1/snapshot':
-        return json(res, contacts.snapshot(me, {
+        return json(res, contacts.snapshot(session, {
           agentAccess: url.searchParams.get('agentAccess') === '1', askRevision: url.searchParams.get('askRevision') === '1',
-          channels: url.searchParams.get('channels') === '1',
+          channels: url.searchParams.get('channels') === '1', taskAccess: url.searchParams.get('taskAccess') === '1',
         }))
-      case 'POST /v1/agent-access': {
+      case 'POST /v1/agent-access':
+        throw taskUpgradeRequired()
+      case 'POST /v1/task-access': {
         limits.take('contacts:' + me, 60)
-        const input = parse(agentAccessInput, body)
-        if (contacts.agentAccess(me, input)) server.refresh(me, input.peer)
-        return json(res, { ok: true })
+        const input = parse(taskAccessInput, body)
+        const grant = contacts.taskAccess(session, input)
+        if (grant.revision !== input.revision) server.refresh(me, input.peer)
+        return json(res, grant)
       }
       case 'POST /v1/friend': {
         limits.take('contacts:' + me, 60)
@@ -91,14 +96,15 @@ export function createRelay({ database, invite }: RelayOptions): Server {
       }
       case 'GET /v1/pending': {
         const { after, limit } = parse(pending, Object.fromEntries(url.searchParams))
-        const supportsAccess = req.headers['x-spark-agent-access'] === '1'
-        const rows = messages.pending(me, after, limit, supportsAccess)
-        return conditionalJson(res, rows, session.hash, JSON.stringify([route, me, after, limit, supportsAccess]))
+        const tasks = req.headers['x-spark-task-access'] === '1'
+        if (tasks) res.setHeader('X-Spark-Task-Access', '1')
+        const rows = tasks ? messages.pending(session, after, limit) : []
+        return conditionalJson(res, rows, session.hash, JSON.stringify([route, me, after, limit, { tasks }]))
       }
       case 'POST /v1/send': {
         const input = parse(messageInput, body, '消息不能为空，最多 16384 个字符，请检查发送参数')
         limits.take('send:' + me, 240)
-        const { message, created } = messages.send(me, input)
+        const { message, created } = messages.send(session, input)
         if (created) server.refresh(me, message.to)
         return json(res, message, created ? 201 : 200)
       }
