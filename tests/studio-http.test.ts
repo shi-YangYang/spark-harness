@@ -67,6 +67,9 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal((await post('friend', { action: 'remove', handle: 'amy' })).status, 400)
     assert.equal((await post('friend', { action: 'remove', handle: 'amy', friendshipId: randomUUID() })).status, 401)
     const question = { peer: 'amy', friendshipId: randomUUID(), id: 1 }
+    assert.equal((await post('answer', { ...question, resendId: randomUUID() })).status, 401)
+    assert.equal((await post('answer', { ...question, resendId: 'invalid' })).status, 400)
+    assert.equal((await post('answer', { ...question, text: 'not a cached reply' })).status, 400)
     assert.equal((await post('pendingQuestion', question, { cookie: '' })).status, 401)
     assert.equal((await post('pendingQuestion', question, { origin: 'https://external.invalid' })).status, 403)
     assert.equal((await post('pendingQuestion', question)).status, 401)

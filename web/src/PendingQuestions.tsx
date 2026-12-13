@@ -20,7 +20,9 @@ export function PendingQuestions({ ids, onClose, ...props }: Props & { ids: numb
       <Button size="sm" disabled={index === ids.length - 1} onClick={() => select(ids[index + 1])}>下一条</Button>
     </> : undefined}>
     {id ? <QuestionContent key={id} source="pending" friend={props.friend} id={id}>
-      <small className="spark-subtle">由我的 Harness 使用当前模型（{props.model}）、个人偏好和预设工具处理这条提问。答复直接发回好友，可能产生费用。</small>
+      {!props.team.resendIds[id] && <small className="spark-subtle">
+        由我的 Harness 使用当前模型（{props.model}）、个人偏好和预设工具处理这条提问。答复直接发回好友，可能产生费用。
+      </small>}
       <Answer client={props.client} team={props.team} friend={props.friend} id={id} />
     </QuestionContent> : <span role="status">暂无待答提问</span>}
   </Modal>

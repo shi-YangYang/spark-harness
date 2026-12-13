@@ -8,15 +8,18 @@ export function Answer({ client, team, friend, id }: {
   client: Team; team: TeamState; friend: Friend; id: number
 }) {
   const { busy, run } = useAction(client)
-  if (team.answering.includes(id)) return <small className="spark-row"><StateDot state="ongoing" />助手正在答复</small>
+  const resendId = team.resendIds[id]
+  if (team.answering.includes(id)) return <small className="spark-row">
+    <StateDot state="ongoing" />{resendId ? '正在重新发送' : '助手正在答复'}
+  </small>
   if (!team.pending.includes(id)) return null
   const failure = team.failures[id]
   return <>
     {failure && <small role="alert" className="spark-error">{failure}</small>}
     <Button variant="outline" size="sm" disabled={busy || team.answering.length > 0}
-      title="只将这条提问交给模型，答复直接发回好友，可能产生费用"
-      onClick={() => void run(() => api('answer', { peer: friend.handle, friendshipId: friend.friendshipId, id }))}>
-      {failure ? '重试答复' : '让助手答复'}
+      title={resendId ? '只发送已生成的答复，不再调用模型' : '只将这条提问交给模型，答复直接发回好友，可能产生费用'}
+      onClick={() => void run(() => api('answer', { peer: friend.handle, friendshipId: friend.friendshipId, id, resendId }))}>
+      {resendId ? '重新发送' : failure ? '重试答复' : '让助手答复'}
     </Button>
   </>
 }

@@ -1,8 +1,9 @@
+import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { transaction } from '../shared/database.ts'
 import type { StudioApi, TeamState } from '../shared/studio.ts'
 import {
-  TeamClient, TeamError, type ConnectionState, type Credentials, type PendingMessage,
+  TeamClient, TeamError, messageText, type ConnectionState, type Credentials, type PendingMessage,
   type Registration, type Session, type Snapshot, type User
 } from '../shared/team.ts'
 
@@ -15,6 +16,7 @@ type Options = {
 
 type Peer = Pick<StudioApi['history'][0], 'peer' | 'friendshipId'>
 type Job = { request: PendingMessage; automatic: boolean; abort: AbortController; done: Promise<void> }
+type Failure = { message: string; delivery?: { resendId: string; text: string } }
 type Account = {
   user: User
   client: TeamClient
@@ -24,7 +26,7 @@ type Account = {
   error: string | null
   pending: Map<number, PendingMessage>
   grants: Map<string, number>
-  failures: Map<number, string>
+  failures: Map<number, Failure>
   enabling: Map<string, symbol>
   refresh?: Promise<void>
   dirty: boolean
@@ -65,6 +67,11 @@ export class Social {
         relay TEXT NOT NULL, owner TEXT NOT NULL, friendshipId TEXT NOT NULL, through INTEGER NOT NULL,
         PRIMARY KEY (relay, owner, friendshipId)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS local_manual_claims (
+        relay TEXT NOT NULL, owner TEXT NOT NULL, friendshipId TEXT NOT NULL, messageId INTEGER NOT NULL,
+        PRIMARY KEY (relay, owner, friendshipId, messageId),
+        FOREIGN KEY (relay, owner, friendshipId) REFERENCES local_grants ON DELETE CASCADE
+      ) STRICT;
     `)
     const saved = db.prepare('SELECT handle, displayName, token FROM local_team WHERE relay = ?')
       .get(this.#relay) as (User & { token: string }) | undefined
@@ -77,9 +84,15 @@ export class Social {
   state(): TeamState {
     const s = this.#account
     const pendingByFriend: TeamState['pendingByFriend'] = {}
+    const failures: TeamState['failures'] = {}
+    const resendIds: TeamState['resendIds'] = {}
     if (s) {
       for (const { id, friendshipId } of s.pending.values()) {
         (pendingByFriend[friendshipId] ??= []).push(id)
+      }
+      for (const [id, failure] of s.failures) {
+        failures[id] = failure.message
+        if (failure.delivery) resendIds[id] = failure.delivery.resendId
       }
     }
     return {
@@ -89,7 +102,7 @@ export class Social {
       auto: s?.snapshot?.friends.filter(f => s.grants.has(f.friendshipId)).map(f => f.friendshipId) ?? [],
       pending: s ? [...s.pending.keys()] : [], pendingByFriend,
       answering: s?.job ? [s.job.request.id] : [],
-      failures: s ? Object.fromEntries(s.failures) : {}
+      failures, resendIds,
     }
   }
 
@@ -148,6 +161,7 @@ export class Social {
     clearTimeout(s.retry)
     clearTimeout(s.cooldown)
     s.job?.abort.abort()
+    s.failures.clear()
   }
 
   #forget(s: Account, expired: boolean) {
@@ -239,8 +253,11 @@ export class Social {
           if (friends.get(request.friendshipId) !== request.from) pending.delete(id)
         }
         for (const id of s.grants.keys()) if (!friends.has(id)) this.#revoke(s, id)
-        for (const id of s.failures.keys()) if (!pending.has(id)) s.failures.delete(id)
-        if (s.job && !pending.has(s.job.request.id)) s.job.abort.abort()
+        this.#pruneClaims(s, pending)
+        for (const id of s.failures.keys()) {
+          if (pending.get(id)?.friendshipId !== s.pending.get(id)?.friendshipId) s.failures.delete(id)
+        }
+        if (s.job && pending.get(s.job.request.id)?.friendshipId !== s.job.request.friendshipId) s.job.abort.abort()
         s.snapshot = snapshot
         s.pending = pending
         s.error = null
@@ -346,14 +363,42 @@ export class Social {
     return { id, text, createdAt }
   }
 
+  // A successful inbox sync also covers lost acknowledgments and answers sent on another device.
+  #pruneClaims(s: Account, pending: Account['pending']) {
+    if (!s.grants.size) return
+    const claims = this.#db.prepare('SELECT friendshipId, messageId FROM local_manual_claims WHERE relay=? AND owner=?')
+      .all(this.#relay, s.user.handle)
+    for (const { friendshipId, messageId } of claims) {
+      if (pending.get(Number(messageId))?.friendshipId === friendshipId) continue
+      this.#db.prepare('DELETE FROM local_manual_claims WHERE relay=? AND owner=? AND friendshipId=? AND messageId=?')
+        .run(this.#relay, s.user.handle, friendshipId, messageId)
+    }
+  }
+
   async answer(input: StudioApi['answer'][0]) {
     const s = this.#active(input)
     await this.#refresh(s)
     this.#check(s, input)
     if (s.error) throw new TeamError(503, 'sync', s.error)
     const message = this.#question(s, input)
+    const delivery = s.failures.get(input.id)?.delivery
+    // An old tab's resend action must never initiate another model or tool call.
+    if (input.resendId !== undefined && delivery?.resendId !== input.resendId) {
+      throw new TeamError(409, 'delivery_expired', '待发送的答复已失效，请重新查看提问')
+    }
     if (s.job?.request.id === input.id) return ok
     if (s.job) throw new TeamError(409, 'busy', '助手正在答复其他请求')
+    // Until the consent cursor is stored, no grant exists to record a manual claim against.
+    if (!delivery && s.enabling.has(message.friendshipId)) {
+      throw new TeamError(409, 'grant_pending', '正在开启该好友的自动答复，请稍后再试')
+    }
+    // Manual choices can jump a queue during cooldown. Reserve just this ID before inference.
+    this.#db.prepare(`
+      INSERT INTO local_manual_claims (relay, owner, friendshipId, messageId)
+      SELECT relay, owner, friendshipId, ? FROM local_grants
+      WHERE relay = ? AND owner = ? AND friendshipId = ? AND through < ?
+      ON CONFLICT DO NOTHING
+    `).run(message.id, this.#relay, s.user.handle, message.friendshipId, message.id)
     this.#start(s, message, false)
     return ok
   }
@@ -377,9 +422,13 @@ export class Social {
       const claim = this.#db.prepare(`
         UPDATE local_grants SET through = ?
         WHERE relay = ? AND owner = ? AND friendshipId = ? AND through < ?
-      `).run(id, this.#relay, s.user.handle, friendshipId, id)
-      s.grants.set(friendshipId, id)
+          AND NOT EXISTS (
+            SELECT 1 FROM local_manual_claims c WHERE c.relay = local_grants.relay AND c.owner = local_grants.owner
+              AND c.friendshipId = local_grants.friendshipId AND c.messageId = ?
+          )
+      `).run(id, this.#relay, s.user.handle, friendshipId, id, id)
       if (!claim.changes) continue
+      s.grants.set(friendshipId, id)
       s.attempts.push(now)
       this.#start(s, request, true)
       return
@@ -389,17 +438,27 @@ export class Social {
   #start(s: Account, request: PendingMessage, automatic: boolean) {
     const abort = new AbortController()
     const { id, from: to, friendshipId } = request
-    s.failures.delete(id)
+    let delivery = s.failures.get(id)?.delivery
+    if (!delivery) s.failures.delete(id)
     const done = Promise.resolve().then(async () => {
       if (abort.signal.aborted) return
-      const text = await this.#respond(request, abort.signal)
+      if (!delivery) {
+        const text = await this.#respond(request, abort.signal)
+        if (!messageText.safeParse(text).success || !text.isWellFormed()) {
+          throw new TeamError(422, 'invalid_answer', '答复内容无效或超过 16,384 个字符，未发送。请调整模型设置后重试。')
+        }
+        delivery = { resendId: randomUUID(), text }
+      }
       if (abort.signal.aborted || this.#account !== s || !s.pending.has(id)) return
       this.#check(s, { peer: to, friendshipId })
-      await s.client.send({ to, friendshipId, text, kind: 'reply', replyTo: id, clientId: 'reply:' + id })
+      await s.client.send({ to, friendshipId, text: delivery.text, kind: 'reply', replyTo: id, clientId: 'reply:' + id })
+      s.failures.delete(id)
       s.pending.delete(id)
     }).catch(error => {
       if (this.#account === s && !abort.signal.aborted) {
-        s.failures.set(id, error instanceof TeamError ? error.message : '助手答复失败，请检查模型设置后重试')
+        // A relay error might echo the submitted text. Do not expose it in team state.
+        if (delivery) s.failures.set(id, { message: '答复已生成，发送未确认。重新发送不会再次调用模型。', delivery })
+        else s.failures.set(id, { message: error instanceof TeamError ? error.message : '助手答复失败，请检查模型设置后重试' })
       }
     }).finally(() => {
       s.job = undefined

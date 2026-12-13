@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { createRelay } from '../src/relay/index.ts'
-import { TeamClient, type Message, type PendingMessage } from '../src/shared/team.ts'
+import { TeamClient, TeamError, type Message, type PendingMessage, type SendMessage } from '../src/shared/team.ts'
 import { Social } from '../src/studio/social.ts'
 
 const password = 'fixture-password'
@@ -191,6 +191,73 @@ test('studio social: failed automatic calls are not replayed; revocation and log
   assert.equal((await owner.history(toBob)).messages.at(-1)?.id, last.id)
 })
 
+test('studio social: retry the original delivery without re-running inference or exposing unsent text', async t => {
+  let calls = 0
+  const p = await pair(t, async () => 'private-answer-' + ++calls)
+  const attempts: SendMessage[] = []
+  const send = TeamClient.prototype.send
+  t.mock.method(TeamClient.prototype, 'send', async function (this: TeamClient, body: SendMessage) {
+    if (body.kind !== 'reply') return send.call(this, body)
+    attempts.push(body)
+    if (attempts.length === 1) throw new TeamError(503, 'unreachable', body.text)
+    const delivered = await send.call(this, body)
+    if (attempts.length === 3) throw new Error('lost acknowledgment')
+    return delivered
+  })
+
+  await p.peer.auto({ ...p.toAlice, enabled: true })
+  const first = await p.send('第一次投递未到达')
+  await p.until(() => Boolean(p.peer.state().resendIds[first.id]))
+  const state = p.peer.state()
+  const resendId = state.resendIds[first.id]
+  assert.doesNotMatch(JSON.stringify(state), /private-answer/)
+  assert.ok(state.failures[first.id])
+  await p.send('其他消息不触发重发', 'text')
+  assert.equal(attempts.length, 1)
+  await p.peer.answer({ ...p.toAlice, id: first.id, resendId })
+  await p.replied(first.id)
+  await p.until(() => !p.peer.state().answering.length)
+  assert.deepEqual(attempts[1], attempts[0])
+  assert.equal(calls, 1)
+  assert.deepEqual(p.peer.state().resendIds, {})
+
+  const second = await p.send('中转已写入，但响应丢失')
+  await p.replied(second.id)
+  await p.until(() => !p.peer.state().pending.includes(second.id) && !p.peer.state().answering.length)
+  await assert.rejects(p.peer.answer({ ...p.toAlice, id: second.id }), { code: 'unknown_request' })
+  assert.equal(calls, 2)
+  assert.equal(attempts.length, 3)
+  assert.deepEqual(p.peer.state().failures, {})
+  assert.deepEqual(p.peer.state().resendIds, {})
+})
+
+test('studio social: invalid answers never enter delivery; a stale resend cannot generate after login', async t => {
+  let calls = 0
+  const p = await pair(t, async () => ++calls === 1 ? 'x'.repeat(16385) : '有效答复')
+  const send = TeamClient.prototype.send
+  let deliveries = 0
+  t.mock.method(TeamClient.prototype, 'send', async function (this: TeamClient, body: SendMessage) {
+    if (body.kind !== 'reply') return send.call(this, body)
+    deliveries++
+    throw new Error('offline')
+  })
+  const { id } = await p.send('请答复')
+  const question = { ...p.toAlice, id }
+  await p.peer.answer(question)
+  await p.until(() => Boolean(p.peer.state().failures[id]))
+  assert.equal(deliveries, 0)
+  assert.deepEqual(p.peer.state().resendIds, {})
+  await p.peer.answer(question)
+  await p.until(() => Boolean(p.peer.state().resendIds[id]))
+  const resend = { ...question, resendId: p.peer.state().resendIds[id] }
+  await p.peer.logout()
+  await p.peer.login({ handle: bob.handle, password })
+  assert.deepEqual(p.peer.state().resendIds, {})
+  await assert.rejects(p.peer.answer(resend), { code: 'delivery_expired' })
+  assert.equal(calls, 2)
+  assert.equal(deliveries, 1)
+})
+
 test('studio social: a burst is limited to six automatic calls; explicit manual replies are available', async t => {
   let calls = 0
   const p = await pair(t, async () => '答复 ' + ++calls)
@@ -203,4 +270,79 @@ test('studio social: a burst is limited to six automatic calls; explicit manual 
   await p.peer.answer({ ...p.toAlice, id: requests[6].id })
   await p.replied(requests[6].id)
   assert.equal(calls, 7)
+})
+
+test('studio social: a manual reply during cooldown survives restart without skipping older questions', async t => {
+  const calls: number[] = []
+  const p = await pair(t, async request => {
+    calls.push(request.id)
+    return '答复 ' + calls.length
+  })
+  await p.peer.auto({ ...p.toAlice, enabled: true })
+  for (let i = 0; i < 6; i++) await p.replied((await p.send('提问 ' + i)).id)
+  const older = await p.send('先到，仍应自动答复')
+  const manual = await p.send('后到，手动答复')
+  const send = TeamClient.prototype.send
+  let offline = true
+  t.mock.method(TeamClient.prototype, 'send', async function (this: TeamClient, body: SendMessage) {
+    if (body.replyTo === manual.id && offline) throw new Error('offline')
+    return send.call(this, body)
+  })
+  const question = { ...p.toAlice, id: manual.id }
+  await p.peer.answer(question)
+  await p.until(() => Boolean(p.peer.state().resendIds[manual.id]))
+  assert.deepEqual(calls.slice(6), [manual.id])
+  await p.peer.close()
+  const claimed = () => p.bobDb.prepare('SELECT messageId FROM local_manual_claims').all().map(row => row.messageId)
+  assert.deepEqual(claimed(), [manual.id])
+  offline = false
+  const newer = await p.send('重启后继续自动答复')
+  p.restart()
+  await p.replied(newer.id)
+  assert.deepEqual(calls.slice(6), [manual.id, older.id, newer.id])
+  await p.until(() => !p.peer.state().answering.length)
+  assert.deepEqual(p.peer.state().pending, [manual.id])
+  assert.deepEqual(p.peer.state().resendIds, {})
+  await p.peer.answer(question)
+  await p.replied(manual.id)
+  await p.until(() => !claimed().length)
+  assert.deepEqual(calls.slice(6), [manual.id, older.id, newer.id, manual.id])
+})
+
+test('studio social: a pending grant cannot race a manual start and replay it on restart', async t => {
+  const calls: number[] = []
+  const p = await pair(t, async request => { calls.push(request.id); return '答复' })
+  // Hold only the consent snapshot. Subsequent inbox refreshes can see the new question.
+  const captured = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const snapshot = TeamClient.prototype.snapshot
+  t.mock.method(TeamClient.prototype, 'snapshot', async function (this: TeamClient) {
+    const before = await snapshot.call(this)
+    captured.resolve()
+    await resume.promise
+    return before
+  }, { times: 1 })
+  const grant = p.peer.auto({ ...p.toAlice, enabled: true })
+  await captured.promise
+  const { id } = await p.send('授权请求已发出，响应尚未返回')
+  const send = TeamClient.prototype.send
+  t.mock.method(TeamClient.prototype, 'send', async function (this: TeamClient, body: SendMessage) {
+    if (body.replyTo === id) throw new Error('offline')
+    return send.call(this, body)
+  })
+  try {
+    await assert.rejects(p.peer.answer({ ...p.toAlice, id }), { status: 409, code: 'grant_pending' })
+    assert.deepEqual(calls, [])
+  } finally {
+    resume.resolve()
+    await grant
+  }
+  await p.until(() => Boolean(p.peer.state().resendIds[id]))
+  await p.peer.close()
+  const newer = await p.send('下一条')
+  p.restart()
+  await p.replied(newer.id)
+  await p.until(() => !p.peer.state().answering.length)
+  assert.deepEqual(calls, [id, newer.id])
+  assert.deepEqual(p.peer.state().pending, [id])
 })

@@ -25,6 +25,8 @@ export type TeamState = {
   pendingByFriend: Record<string, number[]>
   answering: number[]
   failures: Record<number, string>
+  /** Opaque handles for unconfirmed deliveries. Their text stays in this login's host memory. */
+  resendIds: Record<number, string>
   error: string | null
 }
 
@@ -112,5 +114,5 @@ export type StudioApi = {
   send: [Peer & { text: string; kind: 'ask' | 'text'; clientId: string }, Message]
   auto: [Peer & { enabled: boolean }, Result]
   pendingQuestion: [Question, Pick<Message, 'id' | 'text' | 'createdAt'>]
-  answer: [Question, Result]
+  answer: [Question & { resendId?: string }, Result]
 }

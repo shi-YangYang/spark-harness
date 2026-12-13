@@ -17,3 +17,16 @@
 - Spec Coverage：从界面到中转历史、已读和删除均传递关系 ID，拒绝旧操作，不撤销新关系授权。
 - Validation：S3。两组对照均保留 1 条未读和新关系，定向 6/6、Chrome 2/2、类型检查、TS/Web 构建通过。
 - Issues / Required Rework：无。Regression Risks：旧 SDK 省略 ID 仍按当前关系处理；需先更新中转。
+
+## 04 · FAIL — 初验
+- Validation：S3。Chrome 和同登录重发逻辑通过；独立验收另复现限流期手动处理第 7 条失败，重启后模型自动调用由 7 增至 8。
+- Issues / Required Rework：仅自动路径持久化认领。按 rework.md 保护手动处理的请求，不能跳过未处理的更早问题。
+
+## 04 · FAIL — 第一次复验
+- Validation：限流乱序与重发通过；并发实测授权尚未落库时手动推理，投递失败，授权完成后重启又生成并发出。
+- Issues / Required Rework：同一关系授权变动窗口须与新手动推理互斥，见 rework.md。
+
+## 04 · PASS — 重发及两处并发返工
+- Spec Coverage：工作台的“重新发送”不触发新推理，未确认的原文只在本次登录内存中；新生成失败和投递失败的操作不同。
+- Validation：S3。两组投递对照均由 2 次推理降到 1 次；乱序手答重启为 14 → 13 → 15，同关系授权交接返回 409 grant_pending，定向 8/8。
+- Issues / Required Rework：无。Regression Risks：进程重启后用户明确重新作答仍可能计费；不是跨设备全局推理锁。

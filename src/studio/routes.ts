@@ -21,6 +21,7 @@ const history = peer.extend({ before: idSchema.optional() })
 const read = peer.extend({ through: idSchema })
 const auto = peer.extend({ enabled: z.boolean() })
 const question = peer.extend({ id: idSchema })
+const answer = question.extend({ resendId: z.uuid().optional() })
 const send = peer.extend({
   text: messageText, kind: z.enum(['text', 'ask']), clientId: messageInput.shape.clientId,
 })
@@ -60,7 +61,7 @@ export function studioRoutes(social: Social, model: () => string, personal: Unre
     read: input => social.read(read.parse(input)),
     auto: input => social.auto(auto.parse(input)),
     pendingQuestion: input => social.pendingQuestion(question.parse(input)),
-    answer: input => social.answer(question.parse(input)),
+    answer: input => social.answer(answer.parse(input)),
     send: input => social.send(send.parse(input)),
   }
   return (name: string, input: unknown) => {
