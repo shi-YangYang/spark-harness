@@ -25,3 +25,7 @@
 ## C2-1 · 收到回执后查收失败
 - 已收到投递回执后，将登录检查与查收错误一并留在查收阶段。失败只返回 sent、问题编号和稍后查收提示，不泄漏旧身份答复，不删除原账号映射。取消与发送未确认路径不变。
 - src/studio/friend-conversations.ts、tests/social.test.ts；c2r1-impl-receipt 的成功回执后注销及删除好友 2/2 通过。
+
+## D1 · 只读桌面摘要（S3）
+- src/studio/desktop-{summaries,summary-log}.ts 与 tests/desktop-summaries.test.ts。仅按明确的绝对用户目录遍历，使用原生日志格式读取最新可用代的已完成摘要，支持明文和多帧 Zstd。过滤明显凭据，跳过越界路径。统计无摘要、不可读及截断，最多合并 1,024 份、总计 16,384 字符，单文件及解压各限 256 MiB，单行 8 Mi 字符。
+- d1-impl-{types,lint,logs,logs2}：首次文件提前释放，显式等待管道结束后 4/4 通过，类型与定向 lint 通过。协调者 d1-native-scale 用 DSH v4 原生编码器合成 154 份校验和多帧 + 1 份明文总结、1 份无总结、1 份坏文件和外部链接；157 个会话、155 份不同总结、无旧/原文标志，合成目录哈希不变。不读真实桌面会话。

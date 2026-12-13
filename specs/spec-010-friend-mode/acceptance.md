@@ -29,3 +29,8 @@
 - Spec Coverage：成功投递后注销、删除好友或查收失败仅返回 sent 和原问题编号，不暴露旧账号答复；保留查收映射与取消语义。原生工具、发送确认、身份、权限及同核代答通过。
 - Validation：S3。独立核对返工、测试和执行记录，确认后注销及删除 2/2、原生浏览器 4/4、双工作台 4 轮正确关联。
 - Issues / Required Rework：无。Regression Risks：sent 仅表示中转接收，不代表答复。仅受控模型与临时身份。
+
+## D1 · PASS — accept_desktop_summaries
+- Spec Coverage：明文和多帧读取、最新成功摘要、目录边界、损坏、预算、取消符合要求。
+- Validation：S3。独立核对原生格式、实现及证据；定向测试 4/4、类型与 ESLint 通过。157 个合成会话纳入 155 份不同摘要，另 1 个无摘要、1 个不可读，未混入原文，目录哈希不变。
+- Issues / Required Rework：无。Regression Risks：过滤不保证消除全部敏感信息。D2 必须先取得本人同意，未用真实桌面聊天测试。
