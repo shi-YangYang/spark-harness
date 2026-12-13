@@ -51,3 +51,8 @@
 - Spec Coverage：两个分区切换时显示完整起点；确认默认取消，保留草稿与冲突反馈。
 - Validation：S2 独立审阅新组件、diff、构建和定向结果，复核 f-screen、f2-comparison。320×260 确认与检查操作可见。
 - Issues / Regression Risks / Required Rework：无阻断。初跑 5/6，跨窗口冲突单项 3.8s 复验通过，首次 150s 超时原因未确定。
+
+## L2 · PASS
+- Spec Coverage：失败后焦点留在弹窗内，错误与操作可读可达，提交、切换、关闭和凭据清空逻辑未变。
+- Validation：S1 只读审阅 SignIn.tsx、构建与 l-phone、l2-phone 对比，横屏按钮距底部 16px。
+- Issues / Regression Risks / Required Rework：无阻断，无需返工。

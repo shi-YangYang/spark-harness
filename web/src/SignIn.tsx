@@ -13,7 +13,11 @@ export function SignIn({ relay, connection }: { relay: string; connection: React
   const register = mode === 'register'
   const title = register ? '创建团队账号' : '登录团队'
 
-  useEffect(() => { feedback.current?.scrollIntoView({ block: 'nearest' }) }, [error])
+  useEffect(() => {
+    feedback.current?.focus({ preventScroll: true })
+    // Keep the actions immediately below the error in view on short screens.
+    feedback.current?.scrollIntoView({ block: 'start' })
+  }, [error])
   function close() {
     if (busy) return
     setError('')
@@ -67,7 +71,7 @@ export function SignIn({ relay, connection }: { relay: string; connection: React
         placeholder={register ? '至少 8 个字符' : '输入密码'} /></label>
       {register && <label>邀请码<Input name="invite" type="password" maxLength={256} autoComplete="off"
         disabled={busy} placeholder="未设置时可留空" /></label>}
-      {error && <div ref={feedback} role="alert" className="spark-error">{error}</div>}
+      {error && <div ref={feedback} tabIndex={-1} role="alert" className="spark-error">{error}</div>}
       <div className="spark-row spark-signin-actions">
         <Button disabled={busy} onClick={() => {
           setError('')
