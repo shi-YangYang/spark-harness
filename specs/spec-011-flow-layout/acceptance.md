@@ -41,3 +41,8 @@
 - Spec Coverage：完整账号区分、草稿替换、撤权、点击才发以及好友模式预览、批准、拒绝与查收。
 - Validation：独立审阅代码、分享与好友模式各 3/3、g-mobile 和 g-ui，S2。320px 选人裁切从 26/136 降至 0。
 - Issues / Regression Risks / Required Rework：无阻断。临时账号、隔离资料与受控模型，不代表真实账号或真实推理。
+
+## E · PASS
+- Spec Coverage：订阅与多地址编辑、清除确认、异常恢复和取消回焦。保留密钥与跨窗口保护。
+- Validation：S2 独立审阅 diff、构建、3/3 定向用例和 e-screen。320、1440 长地址横溢均为 0；320×300 正文可滚、确认完整。
+- Issues / Regression Risks / Required Rework：无阻断。隔离 Chromium、临时凭据与受控上游。
