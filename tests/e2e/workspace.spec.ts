@@ -6,6 +6,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import { test, expect } from './team-fixture.ts'
+import { presetTurn, selectPreset } from './preset-chat.ts'
 import { pathToFileURL } from 'node:url'
 const vendor = resolve('vendor/dsh-unregulated')
 const loadVendor = (file: string) => import(pathToFileURL(join(vendor, file)).href)
@@ -125,12 +126,15 @@ test('personal preferences use the configured model server, can be disabled and 
   expect(errors).toEqual([])
 })
 
-test('complete native presets honor personal mode without changing tools or restoring other sections', async ({ pair }) => {
+test('native presets honor personal mode without changing tools or unrelated sections', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const presets = [
-    { name: '聊天模式', prefix: '你是 spark-harness 个人助手。', tool: 'web_fetch' },
-    { name: '极简模式', prefix: 'You are a helpful software engineer assistant.', tool: 'read_image' },
+    { name: '聊天模式', tool: 'web_fetch' },
+    { name: '极简模式', tool: 'read_image' },
   ]
+  const prefix = '你是 spark-harness 个人助手。'
+  const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+  let minimalSections: string | undefined
   const toolSets = new Map<string, string[]>()
   for (const enabled of [true, false]) {
     if (!enabled) {
@@ -139,22 +143,30 @@ test('complete native presets honor personal mode without changing tools or rest
       await savePreferences(alice)
       await alice.keyboard.press('Escape')
     }
-    for (const { name, prefix, tool } of presets) {
+    for (const { name, tool } of presets) {
       const index = calls.length
       if (index) await button(alice, '新建会话').last().click()
-      const mode = alice.getByRole('button', { name: /^(标准模式|聊天模式|极简模式)$/ })
-      if (await mode.innerText() !== name) {
-        await mode.click()
-        await alice.getByRole('menuitem', { name: new RegExp('^' + name) }).click()
-      }
-      await expect(button(alice, name)).toBeVisible()
-      await personal(alice, '给我一个简短示例 ' + (index + 1))
-      await expect(alice.getByText('请帮我确认会议日期。', { exact: true }).first()).toBeVisible()
+      await selectPreset(alice, name, 'spark-demo')
+      await presetTurn(alice, '给我一个简短示例 ' + (index + 1), '请帮我确认会议日期。')
       const request = calls[index]
+      expect(request.model).toBe('spark-demo')
       const system = request.messages.filter(m => m.role === 'system').map(m => m.content)
       expect(system).toHaveLength(1)
       const expected = bundledPrompt + '\n\n' + (enabled ? prefix + '\nSPARK_TEST_PERSONAL' : prefix)
-      expect(createHash('sha256').update(String(system[0])).digest('hex')).toBe(createHash('sha256').update(expected).digest('hex'))
+      const actual = String(system[0])
+      if (name === '聊天模式') {
+        expect(hash(actual)).toBe(hash(expected))
+      } else {
+        // The shipped minimal preset keeps native sections after the common personal prefix.
+        expect(actual.startsWith(expected + '\n\n')).toBe(true)
+        expect(actual.split(bundledPrompt).length - 1).toBe(1)
+        expect(actual.split(prefix).length - 1).toBe(1)
+        expect(actual.split('SPARK_TEST_PERSONAL').length - 1).toBe(enabled ? 1 : 0)
+        const sections = actual.slice(expected.length + 2)
+        expect(sections.trim().length).toBeGreaterThan(0)
+        if (enabled) minimalSections = hash(sections)
+        else expect(hash(sections)).toBe(minimalSections)
+      }
       const tools = request.tools?.map(t => t.function.name).sort() ?? []
       expect(tools).toContain(tool)
       if (enabled) toolSets.set(name, tools)

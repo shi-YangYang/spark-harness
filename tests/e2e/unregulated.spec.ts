@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import type { startStudio as StartStudio } from '../../src/studio/index.ts'
 import { createRelay } from '../../src/relay/index.ts'
 import { startProvider, type ModelCall } from '../provider.ts'
+import { presetTurn, selectPreset } from './preset-chat.ts'
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 for (const legacyOff of [false, true]) test(`default core without activation, legacy off=${legacyOff}`, async ({ browser }) => {
   test.setTimeout(120_000)
@@ -23,7 +24,8 @@ for (const legacyOff of [false, true]) test(`default core without activation, le
   const calls: ModelCall[] = []
   const provider = await startProvider(call => {
     if (JSON.stringify(call.messages).includes('Generate the session title from this JSON array of human messages:')) return '内核验证'
-    calls.push(call); return '默认内核答复'
+    calls.push(call)
+    return '默认内核答复 ' + calls.length
   })
   const errors: string[] = []
   const page = await browser.newPage({ viewport: { width: 1360, height: 860 }, locale: 'zh-CN' })
@@ -34,20 +36,20 @@ for (const legacyOff of [false, true]) test(`default core without activation, le
     await page.goto(studio.url)
     await expect(page.locator('[data-composer-input="true"]')).toBeVisible()
     await expect(button(page,'打开 Unregulated 设置')).toHaveCount(0)
-    for (const name of ['标准模式','聊天模式','极简模式']) {
-      if(calls.length) await button(page,'新建会话').last().click()
-      const mode=page.getByRole('button',{name:/^(标准模式|聊天模式|极简模式)$/})
-      if(await mode.innerText()!==name) { await mode.click(); await page.getByRole('menuitem',{name:new RegExp('^'+name)}).click() }
-      for(const round of [1,2]) {
-        const count=calls.length
-        await page.locator('[data-composer-input="true"]').click(); await page.keyboard.insertText(`CORE ${name} ${round}`)
-        await button(page,'发送消息').click(); await expect.poll(()=>calls.length).toBe(count+1)
-        await expect(page.locator('[data-chat-running]:not([data-holding])')).toHaveCount(0)
+    for (const name of ['标准模式', '聊天模式', '极简模式']) {
+      if (calls.length) await button(page, '新建会话').last().click()
+      await selectPreset(page, name, 'fixture')
+      for (const round of [1, 2]) {
+        const count = calls.length
+        await presetTurn(page, `CORE ${name} ${round}`, '默认内核答复 ' + (count + 1))
+        expect(calls).toHaveLength(count + 1)
+        expect(calls[count].model).toBe('fixture')
         const system=calls[count].messages.filter(m=>m.role==='system').map(m=>String(m.content)).join('\n')
         expect(system.split(prompt).length-1).toBe(1)
         expect(calls[count].tools?.filter(t=>t.function.name.startsWith('unregulated_'))??[]).toHaveLength(0)
       }
     }
+    expect(calls).toHaveLength(6)
     await button(page,'打开运行检查').click()
     await expect(button(page,'Unregulated')).toHaveCount(0)
     await expect(button(page,'一键检查')).toBeVisible()

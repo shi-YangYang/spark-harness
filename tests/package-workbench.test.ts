@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { test, type TestContext } from 'node:test'
+
+function fixture(t: TestContext) {
+  const cwd = mkdtempSync(join(tmpdir(), 'spark-workbench-build-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const path = (file: string) => join(cwd, file)
+  return {
+    path,
+    write(file: string, value: string) {
+      mkdirSync(dirname(path(file)), { recursive: true })
+      writeFileSync(path(file), value)
+    },
+    read: (file: string) => readFileSync(path(file), 'utf8'),
+    list: (dir: string) => readdirSync(path(dir)).sort(),
+    run: (...args: string[]) => spawnSync(process.execPath, args, { cwd, encoding: 'utf8' }),
+  }
+}
+
+test('workbench publish reverses earlier replacements if the last staged directory cannot be moved', t => {
+  const f = fixture(t)
+  const outputs = ['src', 'vendor/dsh-unregulated', 'web']
+  const helper = new URL('../scripts/publish-workbench.mjs', import.meta.url).href
+  const publish = () => f.run('--input-type=module', '-e', `
+    import { cpSync } from 'node:fs'
+    import { publish } from ${JSON.stringify(helper)}
+    await publish(${JSON.stringify(outputs)}, stage => cpSync('prepared', stage, { recursive: true }))
+  `)
+  for (const name of outputs) f.write('dist/' + name + '/old', name)
+  f.write('dist/relay/data', 'separate')
+  f.write('dist/vendor/other', 'unrelated')
+  f.write('prepared/src/main.js', 'new')
+  f.write('prepared/vendor/dsh-unregulated/LICENSE', 'new')
+  // The final rename fails after the first two swaps and the backup of the old Web bundle.
+  const failed = publish()
+  assert.notEqual(failed.status, 0)
+  assert.match(failed.stderr, /ENOENT.*rename.*web/)
+  for (const name of outputs) assert.equal(f.read('dist/' + name + '/old'), name)
+  assert.deepEqual(f.list('dist'), ['relay', 'src', 'vendor', 'web'])
+
+  f.write('prepared/web/client.js', 'new')
+  const retry = publish()
+  assert.equal(retry.status, 0, retry.stderr)
+  assert.deepEqual(f.list('dist/src'), ['main.js'])
+  assert.deepEqual(f.list('dist/vendor/dsh-unregulated'), ['LICENSE'])
+  assert.deepEqual(f.list('dist/web'), ['client.js'])
+  assert.equal(f.read('dist/relay/data'), 'separate')
+  assert.equal(f.read('dist/vendor/other'), 'unrelated')
+  assert.deepEqual(f.list('dist'), ['relay', 'src', 'vendor', 'web'])
+})
+
+test('resource packaging trusts only listed regular files and refuses linked output ancestors', t => {
+  const f = fixture(t)
+  const build = () => f.run(resolve('scripts/package-unregulated.mjs'))
+  const source = 'vendor/dsh-unregulated/'
+  const files = { 'docs/README.md': createHash('sha256').update('sample').digest('hex') }
+  const manifest = JSON.stringify({ version: 'test', files })
+  f.write(source + 'SOURCE.json', manifest)
+  f.write(source + 'docs/README.md', 'sample')
+  f.write(source + '.env', 'local')
+  const first = build()
+  assert.equal(first.status, 0, first.stderr)
+  assert.deepEqual(f.list('dist/' + source), ['SOURCE.json', 'docs'])
+  assert.equal(f.read('dist/' + source + 'SOURCE.json'), manifest)
+
+  f.write('private/README.md', 'sample')
+  rmSync(f.path(source + 'docs'), { recursive: true })
+  symlinkSync(f.path('private'), f.path(source + 'docs'), 'dir')
+  assert.match(build().stderr, /regular file/)
+  assert.equal(f.read('dist/' + source + 'docs/README.md'), 'sample')
+  rmSync(f.path(source + 'docs'))
+  f.write(source + 'docs/README.md', 'sample')
+  rmSync(f.path('dist/vendor'), { recursive: true })
+  symlinkSync(f.path('private'), f.path('dist/vendor'), 'dir')
+  assert.match(build().stderr, /real directory/)
+  assert.deepEqual(f.list('private'), ['README.md'])
+  assert.deepEqual(f.list('dist'), ['vendor'])
+})

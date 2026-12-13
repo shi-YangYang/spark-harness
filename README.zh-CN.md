@@ -19,6 +19,8 @@ npm ci
 npm run build
 ```
 
+仅改工作台界面可运行 `npm run build:web`。不要同时运行多个构建。遇到“构建目录已占用”时，先确认没有在运行的构建，再检查并移走 `dist/.workbench-stage`，保留其中的旧产物后重试。
+
 ## 使用
 
 ```sh

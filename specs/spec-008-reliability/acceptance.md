@@ -87,3 +87,14 @@
 - Spec Coverage：同页缓存与跨页定向回查共用详情，校验双方、ID、类型。草稿、未读与滚动位置保持正确。
 - Validation：S2。独立核对 UI 与待答契约、Chrome 3 例、360px 对照截图、类型和构建证据。
 - Issues / Required Rework：无。Regression Risks：触控为 Chrome 模拟，不代表移动真机。
+
+## 13 · FAIL — 发布后的浏览器回归
+- Spec Coverage：发布事务和清单边界通过，浏览器入口验收未通过。
+- Validation：S3。独立核对隔离候选、故障注入、CLI 两次、Node 51/51、Chrome 20/23。
+- Issues / Required Rework：新旧目录启动停在工作区菜单；极简模式沿用未适配依赖的完整前缀假设。修正等待条件及不符产品的断言，重跑失败的三项正式用例。
+- Regression Risks：多目录切换遇强杀不原子；暂存保留和恢复说明已就位。
+
+## 13 返工 · PASS — 发布后的浏览器回归
+- Spec Coverage：核对正式测试和发布脚本与隔离候选一致，含旧目录、新目录、真实预设、个性化及工具不变。
+- Validation：S3 / 返工 S2。复核构建、清单、CLI、故障恢复、Node 51/51，Chrome 首轮 20/23 及修改后原失败三项 3/3。无全量重复运行。
+- Issues / Required Rework：无。Regression Risks：按 Decision 012 保留强杀后的人工恢复边界。

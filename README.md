@@ -19,6 +19,8 @@ npm ci
 npm run build
 ```
 
+For UI-only changes, run `npm run build:web`. Run one build at a time. If a build was interrupted, first check that no build is active, then move `dist/.workbench-stage` aside, keeping any previous outputs, and retry.
+
 ## Usage
 
 ```sh
