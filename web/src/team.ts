@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore } from 'react'
 import type { StudioApi, StudioState } from '../../src/shared/studio.ts'
 import type { Friend } from '../../src/shared/team.ts'
+import { createDrafts } from './drafts.ts'
 
 const reopen = '请从本机登录链接重新打开工作台'
 const disconnected = '实时更新中断，正在重连'
@@ -28,8 +29,6 @@ export function describe(error: unknown) {
   return error instanceof Error && !(error instanceof TypeError) ? error.message : '无法连接本机工作台'
 }
 
-export type Draft = Pick<StudioApi['send'][0], 'text' | 'kind' | 'clientId'> & { shared?: boolean }
-
 type View = {
   state?: StudioState
   issue?: string
@@ -41,7 +40,7 @@ type View = {
 /** One stream for all slots. No account or draft is serialized in the browser. */
 export function createTeam() {
   const listeners = new Set<() => void>()
-  const drafts = new Map<string, Draft>()
+  const drafts = createDrafts(input => api('send', input), describe)
   let view: View = {}
 
   function publish(change: Partial<View>) {
@@ -56,11 +55,11 @@ export function createTeam() {
   function update(state: StudioState, issue?: string, retry?: () => void) {
     let selected = view.selected
     if (view.state?.team.user?.handle !== state.team.user?.handle) {
-      drafts.clear()
+      drafts.prune()
       selected = undefined
     } else if (state.team.snapshot) {
       const valid = new Set(state.team.snapshot.friends.map(friend => friend.friendshipId))
-      for (const id of drafts.keys()) if (!valid.has(id)) drafts.delete(id)
+      drafts.prune(valid)
       if (selected && !valid.has(selected)) selected = undefined
     }
     publish({ state, selected, issue, retry })
@@ -149,7 +148,7 @@ export function createTeam() {
     document.addEventListener('visibilitychange', wake)
     return () => {
       disconnect()
-      drafts.clear()
+      drafts.prune()
     }
   }
 

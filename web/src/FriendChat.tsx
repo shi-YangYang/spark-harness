@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import {
-  Button, IconChevronLeftOutlineRegular, IconEllipsisOutlineRegular, InlineEditor, Modal, Pill, Switch, Tag,
+  Button, IconChevronLeftOutlineRegular, IconEllipsisOutlineRegular, InlineEditor, Modal, Pill, StateDot, Switch, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend } from '../../src/shared/team.ts'
 import { Identity } from './Contacts.tsx'
 import { History } from './History.tsx'
 import { PendingQuestions } from './PendingQuestions.tsx'
-import { api, useAction, type Team, type Draft } from './team.ts'
+import { api, useAction, type Team } from './team.ts'
 
 type Props = { client: Team; friend: Friend }
 type Step = 'closed' | 'settings' | 'consent' | 'remove'
@@ -53,43 +53,31 @@ function ChatSettings({ client, friend, enabled, model }: Props & { enabled: boo
   </>
 }
 
-const empty: Draft = { text: '', kind: 'text', clientId: '' }
-
 function MessageDraft({ client, friend }: Props) {
-  const { friendshipId, handle: peer } = friend
-  const [draft, setDraft] = useState(() => client.drafts.get(friendshipId) ?? empty)
-  const { busy, run } = useAction(client)
-  const { text, kind, clientId } = draft
+  const { friendshipId } = friend
+  const draft = client.drafts.useDraft(friendshipId)
+  const { text, kind, sending } = draft
   const asking = kind === 'ask'
   const tooLong = text.length > 16384
-  const canSend = !busy && !tooLong && text.trim().length > 0
-  function edit(next: Partial<Draft>) {
-    const updated = { ...draft, ...next, clientId: crypto.randomUUID() }
-    client.drafts.set(friendshipId, updated)
-    setDraft(updated)
-  }
+  const canSend = !sending && !tooLong && text.trim().length > 0
   function send() {
-    if (!canSend) return
-    // Retry the same unedited draft with its original id after an unknown outcome.
-    void run(async () => {
-      await api('send', { peer, friendshipId, text, kind, clientId })
-      if (client.drafts.get(friendshipId) !== draft) return
-      client.drafts.delete(friendshipId)
-      setDraft(empty)
-    })
+    if (canSend) void client.drafts.send(friend, draft)
   }
-  return <fieldset disabled={busy} className="spark-editor">
+  return <fieldset disabled={sending} className="spark-editor">
     <div className="spark-row" role="group" aria-label="消息类型">
-      <Pill active={!asking} aria-pressed={!asking} onClick={() => edit({ kind: 'text' })}>私信</Pill>
-      <Pill active={asking} aria-pressed={asking} onClick={() => edit({ kind: 'ask' })}>问助手</Pill>
+      <Pill active={!asking} aria-pressed={!asking} onClick={() => client.drafts.edit(friendshipId, { kind: 'text' })}>私信</Pill>
+      <Pill active={asking} aria-pressed={asking} onClick={() => client.drafts.edit(friendshipId, { kind: 'ask' })}>问助手</Pill>
     </div>
     {draft.shared && <small className="spark-subtle">这是个人助手的答复草稿，请核对后点击发送。</small>}
     {asking && <small className="spark-subtle">好友和对方的助手都能看到这条提问。</small>}
     {tooLong && <small role="alert" className="spark-error">消息不能超过 16,384 个字符。</small>}
+    {draft.error && <small role="alert" className="spark-error">发送未确认：{draft.error}</small>}
     <div className="spark-row">
-      <InlineEditor label="消息" value={text} onChange={text => edit({ text })}
+      <InlineEditor label="消息" value={text} onChange={text => client.drafts.edit(friendshipId, { text })}
         onSave={() => { if (!draft.shared) send() }} onCancel={() => client.open()} />
-      <Button variant="primary" disabled={!canSend} onClick={send}>发送</Button>
+      <Button variant="primary" disabled={!canSend} aria-busy={sending} onClick={send}>
+        {sending && <StateDot state="ongoing" />}发送
+      </Button>
     </div>
   </fieldset>
 }

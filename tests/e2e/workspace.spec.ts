@@ -211,11 +211,27 @@ test('two devices: official shell, friendship, private messages, manual and auto
   await expect(field(bob, '自动答复')).toHaveAttribute('aria-checked', 'true')
   await button(bob, '关闭').click()
 
-  await button(alice, '新建会话').last().click()
-  await personal(alice, '帮我拟一个短问题，确认下次会议日期。')
-  await expect(alice.getByText('请帮我确认会议日期。', { exact: true }).first()).toBeVisible({ timeout: 45000 })
-  await button(alice, '发给好友助手').click()
-  await button(alice, '选择 @bob').click()
+  // Replacing an in-flight draft must not let its late receipt clear the shared text.
+  const release = Promise.withResolvers<void>()
+  await alice.route('**/spark/send', async route => {
+    const response = await route.fetch()
+    await release.promise
+    await route.fulfill({ response })
+  }, { times: 1 })
+  try {
+    await send(alice, '稍后确认会议日期。')
+    await expect(chat(bob, '稍后确认会议日期。')).toBeVisible()
+    await button(alice, '新建会话').last().click()
+    await personal(alice, '帮我拟一个短问题，确认下次会议日期。')
+    await expect(alice.getByText('请帮我确认会议日期。', { exact: true }).first()).toBeVisible({ timeout: 45000 })
+    await button(alice, '发给好友助手').click()
+    await button(alice, '选择 @bob').click()
+    await button(alice, '替换草稿').click()
+    const receipt = alice.waitForResponse('**/spark/send')
+    release.resolve()
+    await receipt
+  } finally { release.resolve() }
+  await field(alice, '消息').press('Enter')
   await expect(field(alice, '消息')).toHaveValue('请帮我确认会议日期。')
   await expect(chat(bob, '请帮我确认会议日期。')).toHaveCount(0)
   expect(calls).toHaveLength(2)

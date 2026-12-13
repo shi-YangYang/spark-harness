@@ -24,14 +24,14 @@ function Picker({ client, messageId, useChat, showFriends, close }: Props & { cl
   const text: string = useChat((snapshot: ChatSnapshot) => prose(snapshot, messageId))
   const { state, issue } = client.useView()
   const friends = state?.team.snapshot?.friends
-  const [replace, setReplace] = useState<string>()
-  const target = friends?.find(friend => friend.friendshipId === replace)
+  const [replace, setReplace] = useState<{ id: string; clientId: string }>()
+  const draft = client.drafts.useDraft(replace?.id)
+  const target = replace?.clientId === draft.clientId && friends?.find(friend => friend.friendshipId === replace.id)
 
   function choose(friend?: Friend) {
     if (friend) {
-      const id = friend.friendshipId
-      if (client.drafts.get(id)?.text && id !== replace) return setReplace(id)
-      client.drafts.set(id, { text, kind: 'ask', clientId: crypto.randomUUID(), shared: true })
+      const conflict = client.drafts.share(friend.friendshipId, text, target ? replace?.clientId : undefined)
+      if (conflict) return setReplace(conflict)
     }
     client.open(friend)
     close()

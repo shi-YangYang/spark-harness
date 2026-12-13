@@ -77,3 +77,8 @@
 - Spec Coverage：布局调整与人工上滚区分，已读条件不放宽。
 - Validation：S2。独立复核几何和游标、Web 构建与定向类型、Chrome 3/3、短对照 12/12。
 - Issues / Required Rework：无。Regression Risks：更长的多次断线场景纳入持续观察。
+
+## 11B · PASS — 发送与草稿一致
+- Spec Coverage：切换后保留在途状态，确认只清原稿；失去回执同 ID 重试；转发与账号切换隔离。
+- Validation：S2。独立核对状态归属、Chrome 2/2、延迟确认及切换账号对照、Web 构建及定向类型。
+- Issues / Required Rework：无。Regression Risks：草稿仅在本页内存中保存，刷新页面不恢复。

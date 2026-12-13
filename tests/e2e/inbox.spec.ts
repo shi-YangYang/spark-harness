@@ -56,6 +56,55 @@ async function inbox(page: Page) {
   return { beta, coco, state }
 }
 
+test('a pending draft survives chat switches and retries a lost receipt with the same id', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { beta, coco } = await inbox(alice)
+  const editor = alice.getByLabel('消息', { exact: true })
+  const send = button(alice, '发送')
+  const attempts: StudioApi['send'][0][] = []
+  const release = Promise.withResolvers<void>()
+  await alice.route('**/spark/send', async route => {
+    attempts.push(route.request().postDataJSON())
+    if (attempts.length > 1) return route.continue()
+    await route.fetch()
+    await release.promise
+    await route.fulfill({ status: 503, json: { message: '回执丢失' } })
+  })
+  try {
+    await button(alice, '与 @beta 聊天').click()
+    await editor.fill('只收一次')
+    await send.click()
+    await expect.poll(async () => (await beta.history()).messages.length).toBe(1)
+    await button(alice, '返回好友列表').click()
+    await button(alice, '与 @coco 聊天').click()
+    await editor.fill('另一份草稿')
+    await button(alice, '返回好友列表').click()
+    await button(alice, '与 @beta 聊天').click()
+    await expect(send).toBeDisabled()
+    await expect(editor).toBeDisabled()
+  } finally { release.resolve() }
+  const failure = alice.getByText('发送未确认：回执丢失')
+  await expect(failure).toBeVisible()
+  await button(alice, '返回好友列表').click()
+  await button(alice, '与 @coco 聊天').click()
+  await expect(editor).toHaveValue('另一份草稿')
+  await expect(failure).toHaveCount(0)
+  await button(alice, '返回好友列表').click()
+  await button(alice, '与 @beta 聊天').click()
+  await expect(failure).toBeVisible()
+  await expect(editor).toHaveValue('只收一次')
+  expect(attempts).toHaveLength(1)
+  await button(alice, '私信').click()
+  await send.click()
+  await expect(editor).toHaveValue('')
+  await expect(failure).toHaveCount(0)
+  expect(attempts).toEqual([attempts[0], attempts[0]])
+  expect((await beta.history()).messages).toHaveLength(1)
+  expect((await coco.history()).messages).toHaveLength(0)
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
 test('manual snapshot retry catches up without leaving the chat or sending its draft', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const { beta } = await inbox(alice)
