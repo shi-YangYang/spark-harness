@@ -7,6 +7,11 @@ type Content = Pick<Send, 'text' | 'kind'>
 type Draft = Content & { clientId: string; shared?: boolean; sending?: boolean; error?: string }
 const empty: Draft = { text: '', kind: 'text', clientId: '' }
 
+// Older relays allow questions but don't advertise per-friend permissions.
+export function canAsk(friend: Friend) {
+  return friend.agentAccess?.canAsk !== false
+}
+
 /** One in-memory draft per friendship, independent of the mounted chat. */
 export function createDrafts(sendMessage: (input: Send) => Promise<unknown>, describe: (error: unknown) => string) {
   const drafts = new Map<string, Draft>()

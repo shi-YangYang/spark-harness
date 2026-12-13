@@ -3,6 +3,7 @@ import { Button, IconShareOutlineRegular, Modal, Tooltip } from '@deepseek-ai/ds
 import type { AssistantActionOwnerProps, ChatSnapshot, UseChat } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { Friend } from '../../src/shared/team.ts'
 import { Identity } from './Contacts.tsx'
+import { canAsk } from './drafts.ts'
 import type { Team } from './team.ts'
 
 type Props = AssistantActionOwnerProps & { useChat: UseChat; client: Team; showFriends: () => void }
@@ -45,15 +46,18 @@ function Picker({ client, messageId, useChat, showFriends, close }: Props & { cl
       {issue ? <span role="alert">{issue}</span>
         : !text.trim() ? <span role="alert">这条消息已不可用。</span>
           : target ? <>
-            <span>@{target.handle} 的聊天中已有草稿，要替换吗？</span>
+            {canAsk(target) ? <span>@{target.handle} 的聊天中已有草稿，要替换吗？</span>
+              : <span role="status">@{target.handle} 已关闭 Agent 聊天，原草稿已保留。</span>}
             <div className="spark-row">
               <Button onClick={() => setReplace(undefined)}>取消</Button>
-              <Button variant="primary" onClick={() => choose(target)}>替换草稿</Button>
+              <Button variant="primary" disabled={!canAsk(target)} onClick={() => choose(target)}>替换草稿</Button>
             </div>
           </> : friends?.length ? friends.map(friend =>
             <Button key={friend.friendshipId} className="spark-contact"
-              aria-label={'选择 @' + friend.handle} onClick={() => choose(friend)}>
+              aria-description={!canAsk(friend) ? '已关闭 Agent 聊天' : undefined}
+              aria-label={'选择 @' + friend.handle} disabled={!canAsk(friend)} onClick={() => choose(friend)}>
               <Identity user={friend} />
+              {!canAsk(friend) && <small className="spark-subtle">已关闭 Agent 聊天</small>}
             </Button>) : <Button onClick={() => choose()}>前往好友，{state?.team.user ? '添加好友' : '登录团队'}</Button>}
     </div>
   </Modal>

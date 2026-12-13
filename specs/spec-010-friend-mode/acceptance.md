@@ -8,3 +8,8 @@
 - Spec Coverage：关系/方向检查，禁止提问、撤销旧待答、生成和本机自动授权；重新允许不恢复旧授权。私信和反方向独立。
 - Validation：S3。独立核对 diff、用例与记录，类型、打包、定向 28/28、真实工作台本机鉴权 1/1。跨版本 501 / 403 / 409 符合预期。
 - Issues / Required Rework：无。Regression Risks：须先升级中转，再升级工作台。发生过撤销的方向旧接收端不再显示待答。已交付的消息不能撤回。
+
+## B2 · PASS — accept_access_ui
+- Spec Coverage：按好友设置开关、撤销与恢复、多窗口陈旧授权、回车与转发、草稿保护和私信通过。
+- Validation：S2。核对 B1 合约、diff、构建与类型、两项浏览器用例和窄屏截图；旧中转显示升级提示且私信成功。
+- Issues / Required Rework：无。Regression Risks：快照尚未刷新时由中转最终拒绝，C 阶段同步手动与自动代答能力说明。

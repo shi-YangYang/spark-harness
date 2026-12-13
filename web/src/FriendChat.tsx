@@ -1,27 +1,35 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import {
   Button, IconChevronLeftOutlineRegular, IconEllipsisOutlineRegular, InlineEditor, Modal, Pill, StateDot, Switch, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend } from '../../src/shared/team.ts'
 import { Identity } from './Contacts.tsx'
+import { canAsk } from './drafts.ts'
 import { History } from './History.tsx'
 import { PendingQuestions } from './PendingQuestions.tsx'
 import { api, useAction, type Team } from './team.ts'
 
 type Props = { client: Team; friend: Friend }
-type Step = 'closed' | 'settings' | 'consent' | 'remove'
+type Step = 'closed' | 'settings' | 'remove' | { action: 'consent' | 'block'; revision?: number }
+const accessLabel = '允许对方与我的 Agent 聊天'
 
 function ChatSettings({ client, friend, enabled, model }: Props & { enabled: boolean; model: string }) {
-  const [step, setStep] = useState<Step>('closed')
+  const [dialog, setStep] = useState<Step>('closed')
   const { busy, run } = useAction(client)
-  const { handle, friendshipId } = friend
-  const toggle = (next: boolean) => void run(async () => {
-    await api('auto', { peer: handle, friendshipId, enabled: next })
-    setStep('settings')
+  const { handle, friendshipId, agentAccess } = friend
+  const revision = agentAccess?.revision
+  // A second device may revoke and reopen while this confirmation is still on screen.
+  const step = typeof dialog !== 'object' ? dialog : dialog.revision === revision ? dialog.action : 'changed'
+  const help = useId()
+  const update = (setting: 'auto' | 'agentAccess', value: boolean) => void run(async () => {
+    const target = { peer: handle, friendshipId, revision }
+    if (setting === 'auto') await api('auto', { ...target, enabled: value })
+    else await api('agentAccess', { ...target, allowed: value })
+    setStep(current => current === 'closed' ? 'closed' : 'settings')
   })
   const remove = () => void run(() => api('friend', { action: 'remove', handle, friendshipId }))
-  const confirm = step === 'consent' || step === 'remove'
+  const confirm = step === 'consent' || step === 'block' || step === 'remove'
   return <>
     <Button size="sm" aria-label="聊天设置" title="聊天设置" onClick={() => setStep('settings')}>
       <IconEllipsisOutlineRegular size={18} />
@@ -30,19 +38,35 @@ function ChatSettings({ client, friend, enabled, model }: Props & { enabled: boo
       title="聊天设置" className="spark-modal" contentClassName="spark-scroll"
       footer={confirm ? <>
         <Button disabled={busy} onClick={() => setStep('settings')}>取消</Button>
-        <Button variant="primary" className={step === 'remove' ? 'spark-danger' : undefined}
-          disabled={busy} onClick={step === 'remove' ? remove : () => toggle(true)}>
-          {step === 'remove' ? '确认删除' : '确认开启'}
+        <Button variant="primary" className={step === 'consent' ? undefined : 'spark-danger'}
+          disabled={busy} onClick={step === 'remove' ? remove
+            : step === 'block' ? () => update('agentAccess', false) : () => update('auto', true)}>
+          {step === 'remove' ? '确认删除' : step === 'block' ? '确认关闭' : '确认开启'}
         </Button>
       </> : undefined}>
       <div className="spark-stack">
         <Identity user={friend} />
+        {agentAccess ? <>
+          <div className="spark-row">
+            <span className="spark-grow">{accessLabel}</span>
+            <Switch label={accessLabel} checked={agentAccess.allowed} disabled={busy || confirm} describedBy={help}
+              onChange={next => next ? update('agentAccess', true) : setStep({ action: 'block', revision })} />
+          </div>
+          <small className="spark-subtle" id={help}>{agentAccess.allowed
+            ? '不影响私信，也不会改变对方为我设置的权限。'
+            : '对方仍可发私信。重新允许后，新提问需要我逐条确认。'}</small>
+        </> : <small className="spark-subtle">请升级中转服务，以管理 Agent 聊天权限。</small>}
         <div className="spark-row">
           <span className="spark-grow">自动答复</span>
-          <Switch label="自动答复" checked={enabled} disabled={busy || confirm}
-            onChange={next => next ? setStep('consent') : toggle(false)} />
+          <Switch label="自动答复" checked={enabled} disabled={busy || confirm || agentAccess?.allowed === false}
+            onChange={next => next ? setStep({ action: 'consent', revision }) : update('auto', false)} />
         </div>
-        <small className="spark-subtle">只答复这位好友新发来的「问助手」提问，不答复普通私信。</small>
+        {agentAccess?.allowed !== false && <small className="spark-subtle">{enabled
+          ? '只自动答复这位好友的新提问，不答复私信。' : '默认由我逐条确认是否答复。'}</small>}
+        {step === 'changed' && !busy && <div role="alert">聊天权限已变更，请重新选择。</div>}
+        {step === 'block' && <div role="alert">
+          关闭后，@{handle} 的待答提问将失效，自动答复授权也会撤销。已发送的消息会保留。
+        </div>}
         {step === 'consent' && <div role="alert">
           本机在线时，@{handle} 的新提问由我的 Harness 答复，使用当前模型（{model}）、个人偏好和预设工具。答复直接发回好友，可能产生费用；请只授权可信好友。
         </div>}
@@ -58,20 +82,23 @@ function MessageDraft({ client, friend }: Props) {
   const draft = client.drafts.useDraft(friendshipId)
   const { text, kind, sending } = draft
   const asking = kind === 'ask'
+  const blocked = !canAsk(friend)
   const tooLong = text.length > 16384
-  const canSend = !sending && !tooLong && text.trim().length > 0
+  const canSend = !sending && !(asking && blocked) && !tooLong && text.trim().length > 0
   function send() {
     if (canSend) void client.drafts.send(friend, draft)
   }
   return <fieldset disabled={sending} className="spark-editor">
     <div className="spark-row" role="group" aria-label="消息类型">
       <Pill active={!asking} aria-pressed={!asking} onClick={() => client.drafts.edit(friendshipId, { kind: 'text' })}>私信</Pill>
-      <Pill active={asking} aria-pressed={asking} onClick={() => client.drafts.edit(friendshipId, { kind: 'ask' })}>问助手</Pill>
+      <Pill active={asking} aria-pressed={asking} disabled={blocked}
+        onClick={() => client.drafts.edit(friendshipId, { kind: 'ask' })}>问助手</Pill>
     </div>
     {draft.shared && <small className="spark-subtle">这是个人助手的答复草稿，请核对后点击发送。</small>}
-    {asking && <small className="spark-subtle">好友和对方的助手都能看到这条提问。</small>}
+    {blocked ? <small role="status" className="spark-subtle">对方已关闭 Agent 聊天，仍可发送私信。</small>
+      : asking && <small className="spark-subtle">好友和对方的助手都能看到这条提问。</small>}
     {tooLong && <small role="alert" className="spark-error">消息不能超过 16,384 个字符。</small>}
-    {draft.error && <small role="alert" className="spark-error">发送未确认：{draft.error}</small>}
+    {draft.error && <small role="alert" className="spark-error">{draft.error}</small>}
     <div className="spark-row">
       <InlineEditor label="消息" value={text} onChange={text => client.drafts.edit(friendshipId, { text })}
         onSave={() => { if (!draft.shared) send() }} onCancel={() => client.open()} />

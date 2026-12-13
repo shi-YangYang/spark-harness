@@ -48,7 +48,9 @@ type View = {
 /** One stream for all slots. No account or draft is serialized in the browser. */
 export function createTeam() {
   const listeners = new Set<() => void>()
-  const drafts = createDrafts(input => api('send', input), describe)
+  const drafts = createDrafts(input => api('send', input), error =>
+    error instanceof ApiError && error.code === 'agent_access_denied'
+      ? '对方未允许这次提问，草稿已保留。' : '发送未确认：' + describe(error))
   let view: View = {}
 
   function publish(change: Partial<View>) {
