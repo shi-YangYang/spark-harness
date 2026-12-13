@@ -123,3 +123,8 @@
 - Spec Coverage：通知首帧挂起时可用，手动恢复只替换旧流；迟到通知不打断读取失败的退避，认证失效和关闭终止重试，未改变写入。
 - Validation：S2。独立审阅改动、宿主首帧及 17-* 记录。挂起从 11 秒无快照变为可登录可重试；恢复后两次连接、三次读取、并发峰值 1、零推理。Web 构建、Playwright 3/3、关闭清理通过。
 - Issues / Required Rework：无。Regression Risks：首帧慢于 350ms 可能短暂出现重连提示；仅受控回环。
+
+## 18 · PASS — 用量明细（独立验收 review_usage_filter）
+- Spec Coverage：刷新保留维度及有效页码，切换查询条件或维度从第一页开始。费用说明区分估算和实际订阅。
+- Validation：S1。独立审阅改动和 18-usage-{before,after}。390px 下请求明细依次为 2/3、2/2、1/2、1/2，加载时旧行隐藏、不可导出，模型调用 0。
+- Issues / Required Rework：无。Regression Risks：低；小时与按天、失败处理按代码核对。

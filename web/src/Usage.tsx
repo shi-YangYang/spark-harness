@@ -61,7 +61,7 @@ function Summary({ report }: { report: UsageReport }) {
     </dl>
     {totals.costUsd !== null && <div className="spark-subtle">
       {totals.unpriced > 0 && '* ' + count(totals.unpriced) + ' 次请求未定价，不计入费用。'}
-      按 {pricingDate} 内置单价估算，实际费用以账单为准。
+      按 {pricingDate} 内置单价估算，不代表订阅扣费或剩余额度。实际费用以服务商账单为准。
     </div>}
   </div>
 }
@@ -88,12 +88,20 @@ function UsageLine({ row, maximum }: { row: UsageRow | UsageRequest; maximum: nu
 
 const pageSize = 12
 
-function Breakdown({ report, today }: { report: UsageReport; today: boolean }) {
+function Breakdown({ report, channel, days }: UsageQuery & { report?: UsageReport }) {
   const id = useId()
   const [view, setView] = useState<typeof views[number]['value']>('models')
-  const [page, setPage] = useState(0)
-  const rows = view === 'days' && today ? report.hours : report[view]
+  const [requestedPage, setPage] = useState(0)
+  const today = days === 1
+  const rows = (view === 'days' && today ? report?.hours : report?.[view]) ?? []
   const pages = Math.ceil(rows.length / pageSize)
+  const page = Math.min(requestedPage, Math.max(0, pages - 1))
+  useEffect(() => setPage(0), [channel, days])
+  // Loading isn't an empty result. Only a completed report can shrink the saved page.
+  useEffect(() => {
+    if (report && page !== requestedPage) setPage(page)
+  }, [report, page, requestedPage])
+  if (!report?.totals.requests) return null
   const maximum = rows.reduce((max, row) => Math.max(max, totalTokens(row)), 0)
   const label = { models: '模型', sessions: '会话', days: today ? '小时' : '日期', recent: '模型 / 请求时间' }[view]
 
@@ -163,9 +171,9 @@ export function Usage() {
         {report && <>
           {report.partial > 0 && <p role="alert">{report.partial} 个会话未能更新，统计可能不完整。</p>}
           <Summary report={report} />
-          {report.totals.requests ? <Breakdown today={days === 1} report={report} />
-            : <p role="status">此期间暂无{channel === 'peer' ? '好友代答' : '个人会话'}用量</p>}
+          {!report.totals.requests && <p role="status">此期间暂无{channel === 'peer' ? '好友代答' : '个人会话'}用量</p>}
         </>}
+        <Breakdown channel={channel} days={days} report={report} />
       </div>
     </div>
   </section>
