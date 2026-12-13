@@ -56,6 +56,42 @@ export class TeamError extends Error {
   }
 }
 
+/** Decode one stream at a time. Multiple invalidations in a read need only one snapshot. */
+function notificationReader() {
+  let afterCR = false
+  let line = ''
+  let size = 0
+  let event = ''
+  let data: string | undefined
+  return (chunk: string) => {
+    let refresh = false
+    for (const char of chunk) {
+      // A CR ends a line immediately, even if the optional LF arrives in the next read.
+      const pairedLF = afterCR && char === '\n'
+      afterCR = char === '\r'
+      if (pairedLF) continue
+      if (!afterCR && char !== '\n') {
+        size += char.length
+        if (size > 4096) throw new Error('中转通知过长')
+        line += char
+      } else if (line) {
+        const field = /^(data|event)(?:: ?(.*))?$/s.exec(line)
+        const value = field?.[2] ?? ''
+        if (field?.[1] === 'event') event = value
+        if (field?.[1] === 'data') data = data === undefined ? value : data + '\n' + value
+        size++
+        line = ''
+      } else {
+        refresh ||= (!event || event === 'message') && data === 'refresh'
+        event = ''
+        data = undefined
+        size = 0
+      }
+    }
+    return refresh
+  }
+}
+
 /** One client binds one session. Keep credentials off URLs and never follow redirects. */
 export class TeamClient {
   readonly #base: string
@@ -166,17 +202,13 @@ export class TeamClient {
         if (response.ok && response.body && response.headers.get('content-type')?.startsWith('text/event-stream')) {
           state?.('online')
           const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
-          let buffer = ''
+          const readNotifications = notificationReader()
           while (!signal.aborted) {
             const { value, done } = await reader.read()
-            if (done) break
+            if (done || signal.aborted) break
             clearTimeout(timer)
             timer = setTimeout(() => idle.abort(), 45000)
-            buffer += value
-            const events = buffer.split('\n\n')
-            buffer = events.pop()!
-            if (buffer.length > 4096) break
-            if (events.includes('data: refresh')) {
+            if (readNotifications(value)) {
               delay = 500
               refresh()
             }

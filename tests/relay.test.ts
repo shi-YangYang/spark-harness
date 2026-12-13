@@ -117,6 +117,46 @@ test('team client: reject insecure remote origins and do not follow redirects ca
   assert.equal(calls, 1)
 })
 
+test('team client: refresh only on complete message frames across stream chunks', async t => {
+  const chunks = [
+    ': heartbeat\r\n\r\n', 'data: refresh\r', '\nevent: other\r\n\r\n',
+    'data:refresh\ndata\n\n', 'data:  refresh\n\n',
+    'id: 1\r\nevent: message\r\ndata:ref', 'resh\r', '\n\r', '\n',
+    'data: refresh\r\r',
+    'event:\ndata: refresh\n\r\ndata:refresh\n\n',
+    ':'.repeat(4083) + '\ndata:refresh\n', '\n',
+    'data: refresh\n',
+  ]
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(Buffer.from(chunk))
+      controller.close()
+    },
+  })
+  t.mock.method(globalThis, 'fetch', async () => new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }))
+  const events = new EventEmitter()
+  const offline = once(events, 'offline', { signal: AbortSignal.timeout(3000) })
+  let refreshes = 0
+  t.after(new TeamClient('http://127.0.0.1').subscribe(() => refreshes++, state => events.emit(state)))
+  await offline
+  assert.equal(refreshes, 4)
+})
+
+test('team client: oversized notifications close the stream before dispatch even within one chunk', async t => {
+  const url = await start(t, createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    res.write(':'.repeat(4084) + '\ndata:refresh\n\n')
+  }))
+  const events = new EventEmitter()
+  const offline = once(events, 'offline', { signal: AbortSignal.timeout(3000) })
+  let refreshes = 0
+  const unsubscribe = new TeamClient(url).subscribe(() => refreshes++, state => events.emit(state))
+  try {
+    await offline
+    assert.equal(refreshes, 0)
+  } finally { unsubscribe() }
+})
+
 test('relay social: consent, private conversations, assistant replies and reconnect', { timeout: 25000 }, async t => {
   const database = storage(t)
   const server = createRelay({ database })

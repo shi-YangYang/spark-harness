@@ -57,3 +57,8 @@
 - Spec Coverage：快照故障单路重试，流关闭先判授权，登录失效停止；草稿保留、写入不重放。
 - Validation：S2。独立复核五种 Chrome 故障对照、手动操作与认证终止 2/2，订阅失效后已恢复。
 - Issues / Required Rework：无。Regression Risks：CONNECTING 的重连时间由浏览器决定。
+
+## 08 · PASS — SDK 订阅分帧
+- Spec Coverage：兼容代理换行、完整消息与跨块元数据；超长和无关帧不触发，取消及重连保留。
+- Validation：S3。独立核对 HTTP 对照、4/4 定向结果、TS 构建与独立包边界。
+- Issues / Required Rework：无。Regression Risks：真实公网代理不在本次回环覆盖范围。
