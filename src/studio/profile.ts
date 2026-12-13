@@ -9,6 +9,7 @@ import { vendorRows } from '../sdk/runtime.ts'
 import { GO_BASE_URL } from '../shared/model-endpoint.ts'
 import type { ModelKeySource, Preferences } from '../shared/studio.ts'
 import type { HostOptions } from './host.ts'
+import { launchModel } from './launch-model.ts'
 import { personalBrand, personalTemplate } from './unregulated.ts'
 
 const require = createRequire(import.meta.url)
@@ -20,10 +21,6 @@ const disabled = [
 ]
 
 type Preset = { id: string; config: { plugins: { id: string; config?: Record<string, unknown> }[] } }
-
-const defaultModel = {
-  id: 'agent-default-model', config: { provider: 'spark-model', model: parseEntryYaml('!!js process.env.DSH_SPARK_MODEL') },
-}
 
 /** Agent tools are scoped to presets, not the equivalent process-wide rows. Preserve the upstream tool graph. */
 function preset(id: string, resolve = require.resolve) {
@@ -47,8 +44,8 @@ function upgradePresets(path: string, presets: Preset[], migrateLocalDefault: bo
   const replacements = new Map<string, string>()
   if (migrateLocalDefault) {
     // Older native saves materialized the factory value instead of its launch expression.
-    const old = { id: defaultModel.id, config: { provider: 'spark-model', model: 'qwen3:8b' } }
-    replacements.set(stringifyEntryYaml([old]), stringifyEntryYaml([defaultModel]))
+    const old = { id: launchModel.id, config: { provider: 'spark-model', model: 'qwen3:8b' } }
+    replacements.set(stringifyEntryYaml([old]), stringifyEntryYaml([launchModel]))
   }
   for (const current of presets) {
     const legacyInline = structuredClone(current)
@@ -118,7 +115,7 @@ export function seedProfile(native: string, resolve = require.resolve, migrateLo
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const rows = [
-    defaultModel,
+    launchModel,
     { id: 'ui-settings-general', config: { welcomeNoticeVersion: '2026-09-28.1' } },
     { id: 'ui-settings-models', config: { credentialOnboarding: false } },
     ...presets,

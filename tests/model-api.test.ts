@@ -12,9 +12,10 @@ import type { ModelApiState } from '../src/shared/studio.ts'
 import { startStudio } from '../src/studio/index.ts'
 import { createModelApi } from '../src/studio/model-api.ts'
 
-async function launch(home: string) {
+async function launch(home: string, model?: string) {
   const app = await startStudio({
-    home, relay: 'http://127.0.0.1:1', port: 0, env: { HOME: home, OPENCODE_GO_API_KEY: 'fixture-launch-secret' },
+    home, relay: 'http://127.0.0.1:1', port: 0,
+    env: { HOME: home, SPARK_MODEL: model, OPENCODE_GO_API_KEY: 'fixture-launch-secret' },
   })
   const origin = new URL(app.url).origin
   const login = await fetch(app.url, { redirect: 'manual' })
@@ -98,6 +99,11 @@ test('model API follows the native default, separates credentials and restores r
     assert.doesNotMatch(readFileSync(file, 'utf8'), /fixture-rotated-secret/)
     await app.post('saveModelApi', { ifMatch: cleared.revision, ...custom }, 400)
     await app.post('saveModelApi', { ifMatch: cleared.revision, kind: 'launch' })
+    assert.equal((await app.post('inspectRuntime', {})).model, 'configured')
+    await app.close()
+    app = await launch(home, 'deepseek-v4-pro')
+    const followed: ModelApiState = await app.post('modelApi', {})
+    assert.deepEqual(followed.current, { provider: 'spark-model', model: 'deepseek-v4-pro' })
     assert.equal((await app.post('inspectRuntime', {})).model, 'configured')
   } finally {
     await app.close()

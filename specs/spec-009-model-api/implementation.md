@@ -17,3 +17,8 @@
 - web/src/{plugin,ModelApiSettings}.tsx、model-api.css、tests/e2e/model-api.spec.ts 及双语 README。S3：定向 lint、类型、Web 构建通过；首批嵌套 select 的 getByLabel 失败，改用可访问角色后 22b2-impl-subs 和 mobile 各 1/1。桌面验证订阅、清除与跨窗口冲突；390px 受控地址完成新会话，模型为 custom-next。
 - 额外的 22b2-web-go 首次因外部临时数据少一个右括号未执行，修正后 22b2-web-go2 通过：使用临时 DSH 配置与受控上游，浏览器连续两次个人会话消息及一次独立好友代答，均使用 deepseek-v4.1-flash、max、相同的 33 项工具，真实会话 ID 稳定、私密历史分隔。没有额外计费调用。
 - 后续 C：22c-follow-before 已发现从手填模型切回启动来源后再改桌面模型重启，原生默认名称仍停在旧值。B2 正确显示需要重选及入口；启动引用持久化另修。
+
+## C · 切回启动来源不固定旧模型
+- 原生 saveSelection 会固化当时的 ID，桌面改选后运行检查变成 missing。src/studio/{launch-model,model-api,profile}.ts 现在在选择启动来源时用配置编辑器恢复和新资料相同的固定环境引用；普通提供商仍走原生保存。
+- S2：tests/model-api.test.ts 等定向 8/8、构建成功。22c-follow-before/after 同输入重启，旧模型 pro / missing → 新模型 flash / configured；明确手选的 DeepSeek 官方仍保留。
+- 22c-live-desktop 实际本机 DSH + 临时 Spark 工作台：API 页默认“本机 DSH · deepseek-v4.1-flash”，无密码框，切换自定义后密钥为空。脚本中 nativeCopiedKeyFile 字段只检查同名文件存在，并非复制结论。22c-key-boundary 检查原生凭据文件和临时工作台运行中 12、退出后 9 个文件，均未包含真实 Go 密钥。本机 DSH 未改，无新增真实请求。

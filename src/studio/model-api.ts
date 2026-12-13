@@ -9,6 +9,7 @@ import { modelRoute } from '../sdk/model-route.ts'
 import { DEEPSEEK_BASE_URL, GO_BASE_URL, GO_DEFAULT_MODEL, normalizeModelEndpoint } from '../shared/model-endpoint.ts'
 import type { ModelApiChange, ModelApiState, ModelEndpoint, StudioApi } from '../shared/studio.ts'
 import { TeamError } from '../shared/team.ts'
+import { restoreLaunchModel } from './launch-model.ts'
 
 type Route = Omit<ModelEndpoint, 'configured'> & { registration?: PiAiProviderRegistration }
 type Launch = ModelApiState['launch']
@@ -101,8 +102,11 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
     return !route || conflicts(route) || route.registration && route.models.includes(model) ? model : ''
   }
   async function select(provider: string, model: string) {
-    if (current().provider === provider && current().model === model) return
-    await ctx.agentDefaultModel.saveSelection({ provider, model })
+    if (provider === launch.provider) await restoreLaunchModel(ctx)
+    else {
+      if (current().provider === provider && current().model === model) return
+      await ctx.agentDefaultModel.saveSelection({ provider, model })
+    }
     const active = current()
     if (active.provider !== provider || active.model !== model) {
       throw new TeamError(409, 'api_selection_failed', '默认模型未切换，请刷新后检查模型设置')

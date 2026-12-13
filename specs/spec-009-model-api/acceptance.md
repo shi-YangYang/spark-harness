@@ -22,3 +22,8 @@ A 无阻断问题。
 - Spec Coverage：原生设置增加 API 并保留模型入口。两种订阅、当前来源、使用 DSH、自定义接口、密钥清除确认和冲突恢复均覆盖。
 - Validation：S3。审阅代码、说明、截图和现有记录。定向 lint、类型、Web 构建通过，修正 select 定位器后桌面和窄屏各 1/1。受控 Go 模型服务覆盖两次个人消息、一次好友代答，工具一致、历史独立。
 - Issues / Required Rework：B2 无。Regression Risks：重启跟随来源的服务端问题由 C 处理。
+
+## C · PASS — 启动模型引用（独立验收 accept_startup_source）
+- Spec Coverage：选择本机 DSH 恢复与新工作台同一动态引用，保持其他手动选择。结合 A、B1、B2，Spec 009 整体 PASS。
+- Validation：S2。独立审查代码、测试及 22c-*，定向 8/8、构建通过。桌面更换模型重启后从 pro / missing 修复为 flash / configured，Spark 工作台数据未含 DSH Go 密钥。
+- Issues / Required Rework：无。Regression Risks：A 已实测真实 Go，未调用 DeepSeek 官方账户。
