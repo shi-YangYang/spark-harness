@@ -29,6 +29,24 @@ test('studio rejects insecure model URLs and invalid workspace paths before laun
   assert.equal(existsSync(join(home, 'workspace')), false)
 })
 
+test('switching to Go migrates only the exact saved local factory selection', t => {
+  const native = directory(t)
+  const file = join(native, 'profiles/web/cordis.patch.yml')
+  seedProfile(native)
+  const original = readFileSync(file, 'utf8')
+  const saved = original.replace('!!js process.env.DSH_SPARK_MODEL', 'qwen3:8b')
+  assert.notEqual(saved, original)
+  writeFileSync(file, saved)
+  seedProfile(native)
+  assert.equal(readFileSync(file, 'utf8'), saved)
+  seedProfile(native, undefined, true)
+  assert.equal(readFileSync(file, 'utf8'), original)
+  const custom = saved.replace('provider: spark-model', 'provider: my-custom-route')
+  writeFileSync(file, custom)
+  seedProfile(native, undefined, true)
+  assert.equal(readFileSync(file, 'utf8'), custom)
+})
+
 test('native presets keep workspace tools; one host uses live native settings without a peer profile', t => {
   const home = directory(t)
   const native = join(home, 'native')

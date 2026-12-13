@@ -8,10 +8,12 @@ never forward its JSON-RPC socket or personal session history to the relay.
 ## Local workspace · 个人工作区
 
 `openSparkHarness` returns a `SparkHarness` client using the supplied model route and `home`.
+The example uses [OpenCode Go](https://opencode.ai/docs/console/go/) with an explicit key. Unlike the workbench, this low-level example does not import a desktop credential.
 Use a **trusted** endpoint and an existing workspace. An invalid workspace is rejected before startup.
 The key goes to the configured model endpoint. The personal process uses Spark’s built-in core and its approval/sandbox defaults. Callbacks handle only requests that this runtime emits.
 
 `openSparkHarness` 返回的 `harness` 是 `SparkHarness` 实例，使用传入的模型配置和 `home`。
+此处演示显式传递 OpenCode Go 密钥，桌面凭据的只读接入由工作台负责。
 只连接可信模型，启动前会检查工作区目录是否存在。个人进程使用 Spark 默认内核及其审批/沙箱设置；回调只处理内核实际发出的审批请求。
 
 ```js
@@ -21,10 +23,10 @@ import { openSparkHarness } from 'spark-harness'
 
 const runtime = await openSparkHarness({
   home: join(homedir(), '.spark-example'),
-  key: process.env.SPARK_API_KEY,
+  key: process.env.OPENCODE_GO_API_KEY,
   preferences: {
-    baseUrl: process.env.SPARK_BASE_URL ?? 'http://127.0.0.1:11434/v1',
-    model: process.env.SPARK_MODEL ?? 'qwen3:8b',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    model: 'deepseek-v4.1-flash',
     workspace: process.cwd(),
     maxTokens: 8192, contextWindow: 131072, effort: '', vision: false,
     persona: '', personaEnabled: false,
@@ -106,7 +108,7 @@ The local workbench saves a revocable session token in its private database, not
 界面上那段好友关系的 ID。关系已变化时请刷新快照并重新打开会话，不要去掉 ID 重试。旧调用未传 ID 时按当前关系处理。
 本机工作台在私有数据库保存可撤销的会话令牌，不保存密码。
 
-## Local model check · 本机模型验证
+## Optional offline fixture · 可选的离线测试
 
 Use a local, keyless Chat Completions server on loopback. The first command tests a direct question;
 omit `--direct` to let the sender's model draft it instead. Both use temporary profiles.
@@ -115,5 +117,5 @@ omit `--direct` to let the sender's model draft it instead. Both use temporary p
 会让发送方模型先拟题，验证两端消息传递，不对拟题质量评分。测试使用临时目录。
 
 ```sh
-SPARK_BASE_URL=http://127.0.0.1:11434/v1 SPARK_MODEL=qwen3:8b node tests/local-model.ts --direct
+SPARK_BASE_URL=http://127.0.0.1:8080/v1 SPARK_MODEL=fixture node tests/local-model.ts --direct
 ```

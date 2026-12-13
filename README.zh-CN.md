@@ -31,7 +31,8 @@ npm start
 链接包含凭据，不要分享。这个命令还会在 4311 端口启动本机中转。
 
 工作台直接运行[原版开源 Web 界面](https://github.com/deepseek-ai/deepseek-harness)，个人会话无需注册团队账号。
-请在 `http://127.0.0.1:11434/v1` 运行 `qwen3:8b`，或在「设置 → 模型」添加提供商。工作台不会自动下载模型。
+默认使用 [OpenCode Go](https://opencode.ai/docs/console/go/)，不需要本地模型。若本机 DSH 桌面版已选择 Go，Spark 启动时只读使用该模型及对应的 Go 密钥，不修改 DSH。
+没有桌面配置时，默认模型为 `deepseek-v4.1-flash`，可用 `OPENCODE_GO_API_KEY` 提供自己的 Go 密钥。不要把密钥写进仓库或发给好友。
 使用工具需模型支持工具调用。自动生成会话标题可能额外调用一次模型。
 
 构建已将 dsh-unregulated 1.2.0 适配写入 Spark 自带内核，本人会话、SDK 和获授权的好友来信默认使用，无需启用页面或开关。
@@ -92,8 +93,8 @@ SPARK_RELAY_URL=https://relay.example.org npm run studio
 - `SPARK_HOME` 默认是 `~/.spark-harness`。原生会话在 `native/`，个人设置、团队登录、授权和代答用量在
   `studio.sqlite`，本机中转数据在 `relay.sqlite`。旧版 `unregulated/` 目录保留，但不再使用或自动清理。停服后备份整个目录。不会自动导入旧版自建界面的个人记录。
 - `SPARK_WORKSPACE` 指定首次打开的工作区，须为已有目录的绝对路径；默认使用数据目录下的 `workspace/`。
-- `SPARK_BASE_URL`、`SPARK_MODEL` 和可选的 `SPARK_API_KEY` 初始化默认模型，使用兼容 OpenAI
-  Chat Completions 的接口。环境变量修改后重启；原生界面的默认模型、预设及已保存个人偏好也用于后续好友来信。
+- 自定义 OpenAI 兼容接口请同时设置 `SPARK_BASE_URL` 与 `SPARK_MODEL`，需要认证时另设 `SPARK_API_KEY`。
+  填服务根地址，不带 `/chat/completions`。自定义地址不会继承 DSH 的 Go 密钥。修改环境变量后重启工作台。
 - 原生设置可能保存个人模型凭据。远程中转、模型推理及探测模型列表都应使用可信 HTTPS 地址。
 - `SPARK_PERSONA` 设置初始个人提示。「恢复默认」优先恢复这个值，未设置时恢复内置默认值。[组件说明](docs/credits.md)。
 

@@ -1,3 +1,6 @@
+# Spec 009 当前任务
+EXISTING / dev，d189636 后优先处理用户指定的真实 OpenCode Go 与设置 → API。按 specs/spec-009-model-api、Decision 007/011/015、现有实现流程执行单轮分配任务；Spec 008 的长测继续。仅协调者只读核对真实 DSH、进行一次真实 Go 验证并在验收后逐轮本地提交。其他角色只用受控临时数据，不接触真实账号、不改本机 DSH、依赖原件或内核，不另派 Agent。无推送、同步或部署授权。
+
 # Spec 008 当前任务
 EXISTING / dev。Spec 005–007 已随 f917534 提交。按用户要求从该提交后迭代至少五小时；每轮验收后由协调者本地 commit，不 push、部署或同步。
 阅读 specs/spec-008-reliability、Decision 007、.ai/workflows/implementation.md；仅实施分配轮次，禁止另派 Agent 或改动本机 DSH、依赖原件和外部账号。

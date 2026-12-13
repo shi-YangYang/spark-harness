@@ -10,9 +10,11 @@ export type Preferences = {
   personaEnabled: boolean
   maxTokens: number
   contextWindow: number
-  effort: '' | 'low' | 'medium' | 'high'
+  effort: '' | 'low' | 'medium' | 'high' | 'max'
   vision: boolean
 }
+
+export type ModelKeySource = 'dsh' | 'environment' | 'missing'
 
 export type AnswerStage =
   | { phase: 'generating'; runId: string }

@@ -5,13 +5,14 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-settings'
 import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
-import type {} from '@deepseek-ai/dsh-llm-pi-ai'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { UsageLedger } from '../plugins/usage.ts'
+import { apply as modelHeaders, type ModelHeaderOptions } from '../sdk/model-headers.ts'
 import { apply as localPluginCatalog } from '../sdk/plugin-catalog.ts'
 import { openDatabase } from '../shared/database.ts'
 import { normalizeModelEndpoint } from '../shared/model-endpoint.ts'
+import type { ModelKeySource } from '../shared/studio.ts'
 import { StudioHttp } from './http.ts'
 import { createRuntimeInspector } from './inspection.ts'
 import { localSpeech } from './local-speech.ts'
@@ -24,9 +25,10 @@ import { personalStyleVariable, personalTemplate, Unregulated } from './unregula
 export const name = 'spark-harness'
 export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'sessionPersistence', 'workspaceRegistry', 'llm', 'sessionController', 'agents', 'agentDefaultModel']
 
-export type HostOptions = {
+export type HostOptions = ModelHeaderOptions & {
   home: string
   relay: string
+  goSource?: ModelKeySource
 }
 
 // Native model discovery bypasses the inference header hook and may resolve a stored key.
@@ -89,10 +91,7 @@ export async function apply(ctx: Context, config: HostOptions) {
   // web's OS Documents lookup ignores both cwd and HOME on macOS. Seed only an empty registry.
   await ctx.workspaceRegistry.initializeDefault(async () => process.cwd())
   brand(ctx)
-  ctx.on('llm-pi-ai/request-headers', ({ baseURL }, _headers, next) => {
-    normalizeModelEndpoint(baseURL)
-    return next()
-  })
+  modelHeaders(ctx, config)
   const db = openDatabase(join(config.home, 'studio.sqlite'))
   const http = new StudioHttp()
   const { social, personal, ledger } = (() => {
@@ -133,7 +132,10 @@ export async function apply(ctx: Context, config: HostOptions) {
   const sessionUsage = createSessionUsage(ctx.get('sessionPersistence') as UsageStore, ctx.sessions, id => ledger.isPeerSession(id))
   const currentModel = () => ctx.agentDefaultModel.currentSelection().model
   ctx.on('settings/document-updated', () => http.notify())
-  const inspect = createRuntimeInspector(db, social, currentModel)
+  const inspect = createRuntimeInspector(db, social, () => {
+    const { provider, model } = ctx.agentDefaultModel.currentSelection()
+    return provider === 'spark-model' && config.goSource === 'missing' ? '' : model
+  })
   const handler = http.handler(studioRoutes(social, currentModel, personal, inspect, ({ channel, days }) =>
     channel === 'peer' ? ledger.report(days, channel) : sessionUsage(days)))
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))

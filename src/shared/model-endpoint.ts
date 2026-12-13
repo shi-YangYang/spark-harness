@@ -1,5 +1,8 @@
 import { TeamError } from './team.ts'
 
+export const GO_BASE_URL = 'https://opencode.ai/inference/go/openai/v1'
+export const GO_DEFAULT_MODEL = 'deepseek-v4.1-flash'
+
 export function normalizeModelEndpoint(value: string) {
   const url = URL.parse(value)
   if (!url || url.username || url.password || /[?#]/.test(url.href) ||

@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseEntryYaml, stringifyEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { modelRoute, vendorRows } from '../sdk/runtime.ts'
-import type { Preferences } from '../shared/studio.ts'
+import { GO_BASE_URL } from '../shared/model-endpoint.ts'
+import type { ModelKeySource, Preferences } from '../shared/studio.ts'
 import type { HostOptions } from './host.ts'
 import { personalBrand, personalTemplate } from './unregulated.ts'
 
@@ -18,6 +19,10 @@ const disabled = [
 ]
 
 type Preset = { id: string; config: { plugins: { id: string; config?: Record<string, unknown> }[] } }
+
+const defaultModel = {
+  id: 'agent-default-model', config: { provider: 'spark-model', model: parseEntryYaml('!!js process.env.DSH_SPARK_MODEL') },
+}
 
 /** Agent tools are scoped to presets, not the equivalent process-wide rows. Preserve the upstream tool graph. */
 function preset(id: string, resolve = require.resolve) {
@@ -36,9 +41,14 @@ function preset(id: string, resolve = require.resolve) {
 }
 
 /** Only replace complete, byte-identical factory rows. Never reserialize user YAML or override it at launch. */
-function upgradePresets(path: string, presets: Preset[]) {
+function upgradePresets(path: string, presets: Preset[], migrateLocalDefault: boolean) {
   const source = readFileSync(path, 'utf8')
   const replacements = new Map<string, string>()
+  if (migrateLocalDefault) {
+    // Older native saves materialized the factory value instead of its launch expression.
+    const old = { id: defaultModel.id, config: { provider: 'spark-model', model: 'qwen3:8b' } }
+    replacements.set(stringifyEntryYaml([old]), stringifyEntryYaml([defaultModel]))
+  }
   for (const current of presets) {
     const legacyInline = structuredClone(current)
     const complete = legacyInline.config.plugins.find(p => p.id === 'persona' && p.config?.complete)
@@ -97,17 +107,17 @@ function syncFactoryPresets(path: string, current: Preset[]) {
 }
 
 /** An overlay would lock the native settings editor. */
-export function seedProfile(native: string, resolve = require.resolve) {
+export function seedProfile(native: string, resolve = require.resolve, migrateLocalDefault = false) {
   const dir = join(native, 'profiles', 'web')
   const path = join(dir, 'cordis.patch.yml')
   const presets = ['standard', 'chat', 'ptc', 'minimal', 'cordis'].map(id => preset(id, resolve))
   if (existsSync(path)) {
-    upgradePresets(path, presets)
+    upgradePresets(path, presets, migrateLocalDefault)
     return syncFactoryPresets(path, presets)
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const rows = [
-    { id: 'agent-default-model', config: { provider: 'spark-model', model: parseEntryYaml('!!js process.env.DSH_SPARK_MODEL') } },
+    defaultModel,
     { id: 'ui-settings-general', config: { welcomeNoticeVersion: '2026-09-28.1' } },
     { id: 'ui-settings-models', config: { credentialOnboarding: false } },
     ...presets,
@@ -117,8 +127,11 @@ export function seedProfile(native: string, resolve = require.resolve) {
 }
 
 /** The temporary overlay contains no credential. The native provider dictionary stays independently editable. */
-export function profile(home: string, relay: string, settings: Preferences, url: string, resolve = require.resolve) {
-  const config: HostOptions = { home, relay }
+export function profile(home: string, relay: string, settings: Preferences, url: string, resolve = require.resolve,
+  source?: ModelKeySource) {
+  const config: HostOptions = {
+    home, relay, ...(settings.baseUrl === GO_BASE_URL && { goGateway: url, goSource: source }),
+  }
   const host = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './host.ts' : './host.js', import.meta.url))
   return [
     ...disabled.map(id => ({ id, disabled: true })),

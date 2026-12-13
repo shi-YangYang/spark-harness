@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { SparkHarness, type SparkHarnessOptions } from './spark.ts'
 import type { ApprovalRequestParams, ApprovalRequestResult } from './protocol.ts'
 import { formatPersona } from '../plugins/vendor/personal/format.ts'
-import { normalizeModelEndpoint } from '../shared/model-endpoint.ts'
+import { GO_BASE_URL, GO_DEFAULT_MODEL, normalizeModelEndpoint } from '../shared/model-endpoint.ts'
 import type { Preferences } from '../shared/studio.ts'
 import { modelGateway } from './gateway.ts'
 import { TeamError } from '../shared/team.ts'
@@ -30,15 +30,21 @@ export const vendorRows = [
 ]
 
 export function modelRoute(settings: Preferences, url: string) {
-  const { model, maxTokens, contextWindow, vision, effort } = settings
+  const { model, baseUrl, maxTokens, contextWindow, vision, effort } = settings
+  const go = baseUrl === GO_BASE_URL
+  const flash = go && model === GO_DEFAULT_MODEL
   return {
-    displayName: 'spark-harness', api: 'openai-completions', baseURL: url, apiKeyEnv: 'SPARK_ROUTE_TOKEN',
+    displayName: go ? 'OpenCode Go' : 'spark-harness',
+    api: 'openai-completions', baseURL: url, apiKeyEnv: 'SPARK_ROUTE_TOKEN',
     retryPolicy: { mode: 'normal', maxRetries: 0 },
+    ...(flash && effort && { reasoning: effort }),
     compat: { supportsDeveloperRole: false, supportsStore: false, supportsUsageInStreaming: true,
-      supportsReasoningEffort: Boolean(effort), maxTokensField: 'max_tokens' },
+      supportsReasoningEffort: flash || Boolean(effort), maxTokensField: 'max_tokens',
+      ...(flash && { thinkingFormat: 'deepseek', requiresReasoningContentOnAssistantMessages: true }) },
     models: [{
       id: model, contextWindow, maxTokens, input: vision ? ['text', 'image'] : ['text'],
-      reasoningEfforts: effort ? { low: 'low', medium: 'medium', high: 'high' } : false,
+      reasoningEfforts: flash ? { low: 'low', high: 'high', max: 'max' }
+        : effort ? { low: 'low', medium: 'medium', high: 'high', ...(effort === 'max' && { max: 'max' }) } : false,
     }],
   }
 }
@@ -54,12 +60,17 @@ function profilePatch(settings: Preferences, url: string) {
       personaPrefix: ['你是 spark-harness 个人助手。', personaEnabled ? formatPersona(persona) : ''].join('\n').trim(),
     } },
   ]
+  const extension = import.meta.url.endsWith('.ts') ? '.ts' : '.js'
   return [
     ...common, adapter,
     { id: 'agent-default-model', config: { provider, model } },
-    { insert: [{ id: 'spark-plugin-catalog', name: fileURLToPath(new URL(
-      import.meta.url.endsWith('.ts') ? './plugin-catalog.ts' : './plugin-catalog.js', import.meta.url,
-    )) }] },
+    { insert: [
+      { id: 'spark-plugin-catalog', name: fileURLToPath(new URL('./plugin-catalog' + extension, import.meta.url)) },
+      ...(settings.baseUrl === GO_BASE_URL ? [{
+        id: 'spark-model-headers', name: fileURLToPath(new URL('./model-headers' + extension, import.meta.url)),
+        config: { goGateway: url },
+      }] : []),
+    ] },
   ]
 }
 
@@ -75,8 +86,8 @@ function childEnv(token: string) {
 
 /** Open an owned, version-matched SDK process. No existing desktop profile is ever imported. */
 export async function openRuntime(launch: Launch) {
-  const settings = launch.preferences
-  const baseUrl = normalizeModelEndpoint(settings.baseUrl)
+  const baseUrl = normalizeModelEndpoint(launch.preferences.baseUrl)
+  const settings = { ...launch.preferences, baseUrl }
   const workspace = settings.workspace
   if (!workspace || !statSync(workspace, { throwIfNoEntry: false })?.isDirectory()) {
     throw new TeamError(400, 'invalid_workspace', '工作区必须是本机已有目录')

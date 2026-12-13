@@ -3,10 +3,11 @@ import { lstatSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:f
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { modelGateway } from '../sdk/gateway.ts'
+import { GO_BASE_URL } from '../shared/model-endpoint.ts'
 import type { Preferences } from '../shared/studio.ts'
 import { TeamClient } from '../shared/team.ts'
 import { profile, seedProfile } from './profile.ts'
-import { studioSettings } from './settings.ts'
+import { studioModel, studioSettings } from './settings.ts'
 import { kernelRequire } from '../kernel.ts'
 
 // Keep one OS-backed write reservation on a dedicated empty file, never on studio.sqlite.
@@ -100,15 +101,17 @@ export async function startStudio({ home, relay, port, env = process.env, signal
     finally { clearTimeout(timer) }
   })()
   try {
-    const settings = studioSettings(home, env)
+    const route = studioModel(env)
+    const settings = studioSettings(home, env, route)
     const native = join(home, 'native')
     mkdirSync(native, { recursive: true, mode: 0o700 })
     const runtimeRequire = kernelRequire()
-    seedProfile(native, runtimeRequire.resolve)
+    seedProfile(native, runtimeRequire.resolve, route.baseUrl === GO_BASE_URL)
     temp = mkdtempSync(join(home, '.launch-'))
     const patch = join(temp, 'spark.patch.yml')
-    gateway = await modelGateway(settings.baseUrl, env.SPARK_API_KEY ?? '')
-    writeFileSync(patch, JSON.stringify(profile(home, relay, settings, gateway.url, runtimeRequire.resolve)), { mode: 0o600 })
+    gateway = await modelGateway(route.baseUrl, route.key)
+    const overlay = profile(home, relay, settings, gateway.url, runtimeRequire.resolve, route.source)
+    writeFileSync(patch, JSON.stringify(overlay), { mode: 0o600 })
     signal?.throwIfAborted()
     child = spawn(process.execPath, [
       runtimeRequire.resolve('@deepseek-ai/dsh/lib/bin.js'), '--profile', 'web', '--patch', patch,

@@ -81,6 +81,8 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal((await post('state', {}, { origin: 'https://external.invalid' })).status, 403)
     assert.equal((await post('state', {}, { 'x-spark-client': 'bad' })).status, 403)
     assert.equal((await post('state', {}, { 'content-type': 'text/plain' })).status, 415)
+    // A legacy custom key without an address cannot make the Go subscription appear configured.
+    assert.equal((await (await post('inspectRuntime', {})).json()).model, 'missing')
     assert.equal((await post('constructor', {})).status, 404)
     for (const name of ['unregulatedStatus', 'activateUnregulated', 'restoreUnregulatedPatches', 'deactivateUnregulated', 'unregulatedLogs', 'unregulatedUpdate']) {
       assert.equal((await post(name, {}, { cookie: '' })).status, 401)

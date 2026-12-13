@@ -30,7 +30,10 @@ npm start
 Open the private **local sign-in link** printed in the terminal. The workbench uses port 4310, the local relay 4311.
 
 The [original Web UI](https://github.com/deepseek-ai/deepseek-harness) works without a team account.
-Run `qwen3:8b` at `http://127.0.0.1:11434/v1` or add a provider under Settings → Models. No automatic downloads.
+The default is [OpenCode Go](https://opencode.ai/docs/console/go/), not a local model.
+When DSH Desktop uses Go, Spark reads its chosen Go model and key at startup without modifying DSH.
+Otherwise the default model is `deepseek-v4.1-flash`. Supply your own Go key via `OPENCODE_GO_API_KEY`.
+Never commit a key or share it with teammates.
 Tools need function calling. Automatic titles may incur an extra model request.
 
 The build incorporates dsh-unregulated 1.2.0 into Spark’s own core. Personal Web, SDK and authorized incoming conversations use it by default,
@@ -95,9 +98,9 @@ Use one trusted operating-system account per workbench; team logout is not a loc
 - `SPARK_HOME` defaults to `~/.spark-harness`. Back up `native/` (sessions), `studio.sqlite` (local settings, team
   sign-in, grants and usage), and `relay.sqlite` (local relay) while stopped. Legacy `unregulated/` directories are preserved but no longer used or automatically reclaimed. The old custom UI is not auto-imported.
 - `SPARK_WORKSPACE` seeds the first workspace. Use an existing absolute directory; the default is `workspace/` under the data directory.
-- `SPARK_BASE_URL`, `SPARK_MODEL` and optionally `SPARK_API_KEY` seed the default model
-  via OpenAI-compatible Chat Completions. Restart after environment changes. Native model/default preset edits and
-  saved personal preferences apply to new incoming requests as well as personal conversations.
+- For a custom OpenAI-compatible endpoint, set both `SPARK_BASE_URL` (without `/chat/completions`) and
+  `SPARK_MODEL`, plus `SPARK_API_KEY` if needed. Custom endpoints never inherit the DSH Go key.
+  Restart after environment changes.
 - Native settings may store personal model credentials. Use trusted HTTPS endpoints for remote relays, models and model discovery.
 - `SPARK_PERSONA` sets the initial personal prompt. Reset to restore it or the built-in default. [Components](docs/credits.md).
 
