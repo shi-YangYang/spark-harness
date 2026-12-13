@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  Button, IconChevronDownOutlineRegular, Modal, QuotePreview, StateDot, Tag, UserMessageBubble,
+  Button, IconChevronDownOutlineRegular, isBehindModal, Modal, QuotePreview, StateDot, Tag, UserMessageBubble,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend, HistoryPage, Message } from '../../src/shared/team.ts'
@@ -69,6 +69,7 @@ export function History(props: Props & { obscured: boolean }) {
   // Last pinned offset, or null while reading older messages. Scroll events and
   // ResizeObserver callbacks can both run before React commits the button state.
   const pinnedTop = useRef<number | null>(0)
+  const readThrough = useRef<number | undefined>(undefined)
   const [away, setAway] = useState(false)
 
   useEffect(() => {
@@ -139,14 +140,35 @@ export function History(props: Props & { obscured: boolean }) {
   useEffect(() => {
     if (obscured || away || !unread || missing || !through) return
     const read = () => {
-      // A prepend can move the viewport before React commits the new scroll state.
+      observer.disconnect()
       const node = scroller.current
-      if (document.hidden || !node?.clientHeight || pinnedTop.current === null || awayFromTail(node)) return
-      void api('read', { peer, friendshipId, through }).catch(error => client.alert(describe(error)))
+      if (document.hidden || !node || through === readThrough.current) return
+      // The drawer toggles inert on the main column. Other host dialogs are
+      // body portals. Watch only the active blocker, then recheck the whole stack.
+      const inert = node.closest('[inert]')
+      if (inert) {
+        observer.observe(inert, { attributeFilter: ['inert'] })
+        return
+      }
+      if (isBehindModal(node)) {
+        observer.observe(document.body, { childList: true })
+        return
+      }
+      // A prepend can move the viewport before React commits the new scroll state.
+      if (!node.clientHeight || pinnedTop.current === null || awayFromTail(node)) return
+      readThrough.current = through
+      void api('read', { peer, friendshipId, through }).catch(error => {
+        if (readThrough.current === through) readThrough.current = undefined
+        client.alert(describe(error))
+      })
     }
+    const observer = new MutationObserver(read)
     read()
     document.addEventListener('visibilitychange', read)
-    return () => document.removeEventListener('visibilitychange', read)
+    return () => {
+      observer.disconnect()
+      document.removeEventListener('visibilitychange', read)
+    }
   }, [obscured, away, unread, missing, through, peer, friendshipId, client])
 
   return <>

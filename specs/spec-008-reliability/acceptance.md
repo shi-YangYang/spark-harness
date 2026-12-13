@@ -30,3 +30,8 @@
 - Spec Coverage：工作台的“重新发送”不触发新推理，未确认的原文只在本次登录内存中；新生成失败和投递失败的操作不同。
 - Validation：S3。两组投递对照均由 2 次推理降到 1 次；乱序手答重启为 14 → 13 → 15，同关系授权交接返回 409 grant_pending，定向 8/8。
 - Issues / Required Rework：无。Regression Risks：进程重启后用户明确重新作答仍可能计费；不是跨设备全局推理锁。
+
+## 05 · PASS — 遮挡与自动已读
+- Spec Coverage：聊天设置、原生抽屉与多层模态均保留未读；全部关闭后推进到当前关系最新可见游标，另一好友不受影响。
+- Validation：S2。复核宿主挂载与卸载、滚动和缺口约束，Web 构建、Chrome 5 例与两组对照通过。
+- Issues / Required Rework：无。Regression Risks：宿主升级时关注 inert 与 body 直属弹层约定。

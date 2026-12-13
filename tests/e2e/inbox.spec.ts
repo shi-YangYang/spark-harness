@@ -98,6 +98,51 @@ test('narrow chat counts only incoming rows and goes to the first older unread b
   expect(pair.errors).toEqual([])
 })
 
+test('covered chat reads only the latest visible tail after dialogs and the drawer close', async ({ pair }) => {
+  const bob = await pair.openBob()
+  const { beta, coco } = await inbox(bob)
+  await button(bob, '与 @beta 聊天').click()
+  const log = bob.getByRole('log', { includeHidden: true })
+  const reads: number[] = []
+  bob.on('request', request => {
+    if (new URL(request.url()).pathname === '/spark/read') reads.push(request.postDataJSON().through)
+  })
+
+  await button(bob, '聊天设置').click()
+  const settings = bob.getByRole('dialog', { name: '聊天设置' })
+  await expect(settings).toBeVisible()
+  const first = await beta.receive('设置里看不到这条消息。')
+  await expect(log).toContainText(first.text)
+  await coco.receive('另一位好友发来的消息。')
+  expect(await beta.unread()).toBe(1)
+  expect(reads).toEqual([])
+  await settings.getByRole('button', { name: '关闭' }).click()
+  await expect.poll(beta.unread).toBe(0)
+  expect(reads).toEqual([first.id])
+
+  await bob.locator('[data-sidebar-opener]').click()
+  const nav = bob.getByRole('dialog', { name: '导航' })
+  await expect(nav).toHaveAttribute('aria-modal', 'true')
+  const second = await beta.receive('导航盖住了聊天。')
+  await expect(log).toContainText(second.text)
+  await button(bob, '设置').click()
+  await expect(button(bob, '个人偏好')).toBeVisible()
+  const last = await beta.receive('关闭设置后导航仍然打开。')
+  await expect(log).toContainText(last.text)
+  await bob.keyboard.press('Escape')
+  await expect(button(bob, '个人偏好')).toHaveCount(0)
+  await expect(nav).toHaveAttribute('aria-modal', 'true')
+  expect(await beta.unread()).toBe(2)
+  expect(reads).toEqual([first.id])
+  await bob.keyboard.press('Escape')
+  await expect(log.getByText(last.text)).toBeInViewport()
+  await expect.poll(beta.unread).toBe(0)
+  expect(reads).toEqual([first.id, last.id])
+  expect(await coco.unread()).toBe(1)
+  expect(pair.calls).toHaveLength(0)
+  expect(pair.errors).toEqual([])
+})
+
 test('pending questions stay accessible past a page and reads, and do not cross friendships', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const { beta, coco, state } = await inbox(alice)
