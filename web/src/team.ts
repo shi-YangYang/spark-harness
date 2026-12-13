@@ -2,6 +2,10 @@ import { useState, useSyncExternalStore } from 'react'
 import type { StudioApi, StudioState } from '../../src/shared/studio.ts'
 import type { Friend } from '../../src/shared/team.ts'
 
+const reopen = '请从本机登录链接重新打开工作台'
+const disconnected = '实时更新中断，正在重连'
+class LoginRequired extends Error {}
+
 export async function api<K extends keyof StudioApi>(
   method: K, input: StudioApi[K][0], signal?: AbortSignal,
 ): Promise<StudioApi[K][1]> {
@@ -10,9 +14,11 @@ export async function api<K extends keyof StudioApi>(
     headers: { 'Content-Type': 'application/json', 'X-Spark-Client': '1' },
     body: JSON.stringify(input), signal,
   })
-  if (!response.headers.get('content-type')?.startsWith('application/json')) {
-    throw new Error('请从本机登录链接重新打开工作台')
+  const json = response.headers.get('content-type')?.startsWith('application/json')
+  if (method === 'state' && (response.status === 401 || response.status === 403 || (response.ok && !json))) {
+    throw new LoginRequired(reopen)
   }
+  if (!json) throw new Error(reopen)
   const data = await response.json()
   if (!response.ok) throw new Error(data.message)
   return data
@@ -27,6 +33,7 @@ export type Draft = Pick<StudioApi['send'][0], 'text' | 'kind' | 'clientId'> & {
 type View = {
   state?: StudioState
   issue?: string
+  retry?: () => void
   selected?: string
   alert?: string
 }
@@ -46,47 +53,102 @@ export function createTeam() {
     return () => listeners.delete(listener)
   }
 
+  function update(state: StudioState, issue?: string, retry?: () => void) {
+    let selected = view.selected
+    if (view.state?.team.user?.handle !== state.team.user?.handle) {
+      drafts.clear()
+      selected = undefined
+    } else if (state.team.snapshot) {
+      const valid = new Set(state.team.snapshot.friends.map(friend => friend.friendshipId))
+      for (const id of drafts.keys()) if (!valid.has(id)) drafts.delete(id)
+      if (selected && !valid.has(selected)) selected = undefined
+    }
+    publish({ state, selected, issue, retry })
+  }
+
   function connect() {
-    const events = new EventSource('/spark/events')
+    let events: EventSource
     const stop = new AbortController()
     let reading = false
     let dirty = false
+    let timer: number | undefined
+    let delay = 1000
+
+    function disconnect() {
+      window.clearTimeout(timer)
+      events.close()
+      stop.abort()
+      document.removeEventListener('visibilitychange', wake)
+    }
+
+    function expired() {
+      disconnect()
+      publish({ issue: reopen, retry: undefined })
+    }
+
+    // A manual retry replaces the scheduled attempt; a stale button can't run it twice.
+    function schedule(action: () => void) {
+      function retry() {
+        if (stop.signal.aborted || timer !== scheduled) return
+        window.clearTimeout(scheduled)
+        timer = undefined
+        publish({ retry: undefined })
+        action()
+      }
+      const scheduled = window.setTimeout(retry, delay)
+      timer = scheduled
+      delay = Math.min(30000, delay * 2)
+      return retry
+    }
+
     // The first refresh also follows every SSE reconnect. Never let two
     // state reads publish out of order across a login or a friendship change.
     async function refresh() {
+      // During backoff the scheduled read already covers further invalidations.
+      if (stop.signal.aborted || timer !== undefined) return
       dirty = true
       if (reading) return
       reading = true
       do {
         dirty = false
+        const timeout = AbortSignal.timeout(8000)
         try {
-          const state = await api('state', {}, stop.signal)
+          const state = await api('state', {}, AbortSignal.any([stop.signal, timeout]))
           if (stop.signal.aborted) return
-          const valid = new Set(state.team.snapshot?.friends.map(friend => friend.friendshipId))
-          if (view.state?.team.user?.handle !== state.team.user?.handle) {
-            drafts.clear()
-            publish({ selected: undefined, state, issue: undefined })
-          } else {
-            for (const id of drafts.keys()) if (!valid.has(id)) drafts.delete(id)
-            const selected = view.selected && valid.has(view.selected) ? view.selected : undefined
-            publish({ state, selected, issue: undefined })
+          if (events.readyState === EventSource.CLOSED) {
+            update(state, disconnected, schedule(listen))
+            break
           }
+          const online = events.readyState === EventSource.OPEN
+          if (online) delay = 1000
+          update(state, online ? undefined : disconnected)
         } catch (error) {
-          if (!stop.signal.aborted) publish({ issue: describe(error) })
+          if (stop.signal.aborted) return
+          if (error instanceof LoginRequired) return expired()
+          const problem = timeout.aborted ? '读取好友状态超时' : '暂时无法读取好友状态'
+          publish({ issue: problem + '，正在自动重试', retry: schedule(refresh) })
+          break
         }
       } while (dirty)
       reading = false
     }
-    events.onmessage = refresh
-    events.onerror = () => publish({
-      issue: events.readyState === EventSource.CLOSED ? '请从本机登录链接重新打开工作台' : '连接中断，正在重连',
-    })
+    function listen() {
+      const stream = new EventSource('/spark/events')
+      events = stream
+      stream.onmessage = refresh
+      stream.onerror = () => {
+        if (stop.signal.aborted || stream !== events || timer !== undefined) return
+        publish({ issue: disconnected })
+        // CONNECTING streams recover natively. CLOSED can also mean HTTP 503;
+        // check the snapshot for authorization before opening a replacement.
+        if (stream.readyState === EventSource.CLOSED) void refresh()
+      }
+    }
     const wake = () => { if (!document.hidden) void refresh() }
+    listen()
     document.addEventListener('visibilitychange', wake)
     return () => {
-      events.close()
-      stop.abort()
-      document.removeEventListener('visibilitychange', wake)
+      disconnect()
       drafts.clear()
     }
   }

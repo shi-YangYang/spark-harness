@@ -48,3 +48,12 @@
 - Spec Coverage：仅本人可停止指定运行；已投递不撤回、不自动补发；仅撤权及删除失败保留重发，确认删除或退出则失效。
 - Validation：S3。独立复核同源、ID、队列、UI 和清理，Social 13/13、HTTP、Chrome 及两条撤权失败对照通过，均只生成一次。
 - Issues / Required Rework：无。Regression Risks：停止需要原生响应器收尾，不能撤销已有操作和费用。
+
+## 07 · FAIL — 首次事件流 503
+- Validation：S2。快照故障对照通过；独立 Chrome 探针发现首次 /spark/events 返回一次 503，快照可用但页面 4.2 秒内未请求，误提示重新登录且无重试。
+- Issues / Required Rework：不能用 EventSource.CLOSED 代替授权判断。见 rework.md，证据 07-accept-events503。
+
+## 07 · PASS — 快照与订阅恢复
+- Spec Coverage：快照故障单路重试，流关闭先判授权，登录失效停止；草稿保留、写入不重放。
+- Validation：S2。独立复核五种 Chrome 故障对照、手动操作与认证终止 2/2，订阅失效后已恢复。
+- Issues / Required Rework：无。Regression Risks：CONNECTING 的重连时间由浏览器决定。

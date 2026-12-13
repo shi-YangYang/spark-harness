@@ -56,6 +56,65 @@ async function inbox(page: Page) {
   return { beta, coco, state }
 }
 
+test('manual snapshot retry catches up without leaving the chat or sending its draft', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { beta } = await inbox(alice)
+  await button(alice, '与 @beta 聊天').click()
+  const editor = alice.getByLabel('消息', { exact: true })
+  await editor.fill('稍后再发')
+  // Freeze the backoff timer so only the button can recover this snapshot.
+  await alice.clock.install()
+  await alice.clock.pauseAt(new Date(Date.now() + 1000))
+  await alice.route('**/spark/state', route => route.fulfill({
+    status: 503, json: { message: '暂不可用' },
+  }), { times: 1 })
+  const message = await beta.receive('下次活动安排在周六。')
+  const retry = button(alice, '立即重试')
+  await expect(retry).toBeVisible()
+  await expect(editor).toHaveValue('稍后再发')
+  expect(await beta.unread()).toBe(1)
+  await retry.click()
+  await expect(alice.getByRole('log').getByText(message.text)).toBeVisible()
+  await expect(retry).toHaveCount(0)
+  await expect.poll(beta.unread).toBe(0)
+  await expect(editor).toHaveValue('稍后再发')
+  expect((await beta.history()).messages).toHaveLength(1)
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
+test('a closed stream still shows a valid snapshot and stops retrying on an auth failure', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  let streams = 0
+  let reads = 0
+  const release = Promise.withResolvers<void>()
+  await alice.route('**/spark/events', route => {
+    streams++
+    return route.fulfill({ status: 503, json: { message: '暂不可用' } })
+  })
+  await alice.route('**/spark/state', async route => {
+    if (++reads > 1) return route.fulfill({ status: 403, json: { message: '需要重新登录' } })
+    await release.promise
+    await route.continue()
+  })
+  try {
+    await alice.reload()
+    await button(alice, '好友').click()
+    await alice.clock.install()
+    await alice.clock.pauseAt(new Date(Date.now() + 1000))
+  } finally { release.resolve() }
+  const retry = button(alice, '立即重试')
+  await expect(button(alice, '登录')).toBeVisible()
+  await expect(retry).toBeVisible()
+  await retry.click()
+  await expect(alice.getByText('请从本机登录链接重新打开工作台')).toBeVisible()
+  await expect(retry).toHaveCount(0)
+  await alice.clock.fastForward(35000)
+  expect({ streams, reads }).toEqual({ streams: 2, reads: 2 })
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
 test('history does not silently acknowledge a gap or apply a read cursor to another friendship', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const { beta, coco, state } = await inbox(alice)
