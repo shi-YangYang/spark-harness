@@ -26,3 +26,8 @@
 - Spec Coverage：昵称与账号查找、同名核对、筛选返回、关系隔离和多行发送对齐。
 - Validation：S2 独立验收审阅 diff、构建、5/5 定向结果与截图。320×568 保留 5 条完整联系人，单行/多行发送均为 57×40 且底边差 0。
 - Issues / Regression Risks / Required Rework：本轮无阻断。极短高叠加提示的记录区高度随 C 处理。
+
+## D · PASS
+- Spec Coverage：统计、筛选和导出口径保留；零请求不再显示空图；有数据时窄屏可直接看到明细。
+- Validation：S2 独立审阅 d-impl-build、2/2 定向用例、d-ui 和 d1-layout。
+- Issues / Regression Risks / Required Rework：未发现阻断项，不重复运行。

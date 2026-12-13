@@ -170,8 +170,8 @@ export function Usage() {
         {current?.error && <p role="alert">{current.error}</p>}
         {report && <>
           {report.partial > 0 && <p role="alert">{report.partial} 个会话未能更新，统计可能不完整。</p>}
-          <Summary report={report} />
-          {!report.totals.requests && <p role="status">此期间暂无{channel === 'peer' ? '好友代答' : '个人会话'}用量</p>}
+          {report.totals.requests ? <Summary report={report} />
+            : <p role="status">此期间暂无{channel === 'peer' ? '好友代答' : '个人会话'}用量</p>}
         </>}
         <Breakdown channel={channel} days={days} report={report} />
       </div>

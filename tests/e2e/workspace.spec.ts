@@ -598,6 +598,10 @@ test('original workspace: native question, settings, session tools and built-in 
   expect(csv).not.toMatch(privateContent)
   await usage.getByRole('button', { name: '全部', exact: true }).click()
   await expect(usage.getByText('60', { exact: true }).first()).toBeVisible()
+  await usage.getByRole('tab', { name: '好友代答' }).click()
+  await expect(usage.getByRole('status')).toHaveText('此期间暂无好友代答用量')
+  await expect(usage.getByText('Token 合计')).toHaveCount(0)
+  await expect(usage.getByRole('button', { name: '导出 CSV' })).toBeDisabled()
   const legacy = await alice.evaluate(async () => {
     const r = await fetch('/dsh-token-dashboard/stats')
     return r.ok && r.headers.get('content-type')?.startsWith('application/json')
