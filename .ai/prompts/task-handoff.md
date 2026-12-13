@@ -1,4 +1,5 @@
 # Spec 011 · 进行中
+用户新增：按成熟产品重新组织好友体验，登录使用原生风格的独立窗口，好友申请等不再挤在主页。先按 Decision 018 落地 L、N 再继续其他功能面。
 EXISTING / dev，基线 7a89c77。用户要求继续五小时检查全工作台流程和 UI 对齐、留白。详见 specs/spec-011-flow-layout/{spec,plan}.md；遵循 AGENTS、constitution、.ai/rules 和实施工作流。逐项阅读所分配阶段记录和相关 Decision，仅处理该阶段，实施与只读独立验收分开，不另派。协调者管理文档、分支与逐轮本地提交；未授权推送。复用原生 Web 插槽，不动本机 DSH、原依赖、真实账号、外部模型。证据保存在 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round011，工具与隔离 Chromium 复用 round008。
 
 # Spec 010 · 好友模式

@@ -10,3 +10,9 @@
 - Spec Coverage：登录切换保留账号、清空敏感字段；申请和通讯录长账号完整显示。原重叠已解决。
 - Validation：新的独立验收者审阅 diff、双端用例、构建与 a1-bounds、a2-320。320、420、421、840、1366 均无内部横溢，间距最小 8px。
 - Issues / Regression Risks / Required Rework：本轮无阻断。用户中途新增的登录窗口与拆分好友页另行实施。
+
+## L · PASS
+- Spec Coverage：原生登录窗口、关闭重开、切换和敏感项清空，错误和断线重试。
+- Validation：S2 独立审阅构建、4/4 定向用例、l-phone 与 l-window 桌面、截图及宿主焦点规则，未重跑。
+- Issues / Regression Risks：失败后焦点暂回 BODY，宿主 Tab 会收回；568×320 报错后底部按钮暂裁切 14px，滚动可达。均未阻断操作，留作表单短高优化依据。
+- Required Rework：无。
