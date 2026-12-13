@@ -5,7 +5,9 @@ import {
   TeamClient, TeamError, accessChanged, accessUnsupported, askDenied, type ConnectionState, type Credentials, type PendingMessage,
   type Registration, type Session, type Snapshot, type User
 } from '../shared/team.ts'
-import { startAnswer, type Responder, type UnfinishedAnswer } from './answer-job.ts'
+import { completedExchanges } from './agent-history.ts'
+import { startAnswer, type UnfinishedAnswer } from './answer-job.ts'
+import type { Responder } from './responder.ts'
 
 type Options = {
   db: DatabaseSync
@@ -323,6 +325,13 @@ export class Social {
     return page
   }
 
+  async agentReply(input: Peer & { clientId: string }, signal?: AbortSignal) {
+    const s = this.#active(input)
+    const reply = await s.client.agentReply(input.peer, input.friendshipId, input.clientId, signal)
+    this.#check(s, input)
+    return reply
+  }
+
   async read(input: StudioApi['read'][0]) {
     const s = this.#active(input)
     await s.client.read(input.peer, input.through, input.friendshipId)
@@ -524,12 +533,30 @@ export class Social {
     }
   }
 
+  async #prior(s: Account, request: PendingMessage, signal: AbortSignal) {
+    signal.throwIfAborted()
+    const { from: peer, friendshipId, id } = request
+    const ref = { peer, friendshipId, id }
+    this.#check(s)
+    const access = this.#friend(s, ref).agentAccess
+    if (!access) return [] // A legacy relay has no revocation boundary.
+    const page = await s.client.history(peer, id, 50, friendshipId, signal).catch(() => {
+      signal.throwIfAborted()
+      throw new TeamError(503, 'history_unavailable', '无法读取此前的助手对话，请稍后重试')
+    })
+    this.#check(s)
+    this.#question(s, ref)
+    if (access.revision !== this.#friend(s, ref).agentAccess?.revision) throw accessChanged()
+    return completedExchanges(request, access.through, page.messages)
+  }
+
   #start(s: Account, request: PendingMessage, automatic: boolean) {
     const { id, from: to, friendshipId } = request
     const previous = s.unfinished.get(id)?.delivery
     if (!previous) s.unfinished.delete(id)
     s.job = startAnswer(request, automatic, {
-      previous, respond: this.#respond,
+      previous,
+      respond: signal => this.#respond(request, signal, () => this.#prior(s, request, signal)),
       send: async text => {
         if (this.#account !== s || !s.pending.has(id)) return
         this.#check(s, { peer: to, friendshipId })

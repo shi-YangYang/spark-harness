@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { transaction } from '../shared/database.ts'
-import { TeamError, type HistoryPage, type Message, type PendingMessage, type SendMessage } from '../shared/team.ts'
+import { TeamError, type AgentReply, type HistoryPage, type Message, type PendingMessage, type SendMessage } from '../shared/team.ts'
 import type { Contacts } from './contacts.ts'
 
 const fields = 'id, sender AS "from", recipient AS "to", kind, text, createdAt, clientId, replyTo'
@@ -71,6 +71,21 @@ export class Messages {
       SELECT ${fields} FROM messages WHERE friendshipId = ? AND id < ? ORDER BY id DESC LIMIT ?
     `).all(friendshipId, before ?? Number.MAX_SAFE_INTEGER, limit + 1) as Message[]
     return { messages: rows.slice(0, limit).reverse(), hasMore: rows.length > limit }
+  }
+
+  agentReply(me: string, peer: string, friendshipId: string, clientId: string): AgentReply {
+    this.#contacts.requireFriend(me, peer, friendshipId)
+    const row = this.#db.prepare(`
+      SELECT q.id, r.text FROM messages q
+      LEFT JOIN messages r ON r.replyTo = q.id AND r.friendshipId = q.friendshipId
+        AND r.sender = q.recipient AND r.recipient = q.sender AND r.kind = 'reply'
+      WHERE q.sender = ? AND q.clientId = ? AND q.recipient = ? AND q.friendshipId = ? AND q.kind = 'ask'
+    `).get(me, clientId, peer, friendshipId) as { id: number; text: string | null } | undefined
+    if (!row) throw new TeamError(404, 'unknown_request', '未找到已发送的助手请求')
+    const { id, text } = row
+    // Revocation closes unanswered asks, not the recipient's already delivered messages.
+    if (text !== null) return { id, status: 'answered', text }
+    return { id, status: this.#contacts.hasAgentAccess(friendshipId, peer, id) ? 'pending' : 'revoked' }
   }
 
   pending(me: string, after: number, limit: number, supportsAccess: boolean) {

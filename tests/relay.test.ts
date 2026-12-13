@@ -197,11 +197,22 @@ test('agent access: only the recipient controls one direction; a revoked questio
   await assert.rejects(third.agentAccess('alice', friendshipId, false), denied(403, 'not_friends'))
   const ask = { to: 'bob', kind: 'ask', clientId: 'a', text: '提问' } as const
   const first = await sender.send(ask)
+  const check = (clientId: string) => sender.agentReply('bob', friendshipId, clientId)
+  await assert.rejects(guest.agentReply('bob', friendshipId, first.clientId), denied(401))
+  await assert.rejects(third.agentReply('bob', friendshipId, first.clientId), denied(403))
+  await assert.rejects(reader.agentReply('alice', friendshipId, first.clientId), denied(404, 'unknown_request'))
+  await assert.rejects(check(''), denied(400))
+  const missingId = await fetch(url + '/v1/agent-reply?peer=alice&clientId=a', {
+    headers: { Authorization: 'Bearer ' + token },
+  })
+  assert.equal(missingId.status, 400)
+  assert.deepEqual(await check(first.clientId), { id: first.id, status: 'pending' })
   const reply = { to: 'alice', kind: 'reply', clientId: 'b', text: '答复', replyTo: first.id } as const
   assert.deepEqual(await legacyPending(), [{ ...first, friendshipId }])
   assert.deepEqual(await reader.pending(), [{ ...first, friendshipId }])
   await reader.agentAccess('alice', friendshipId, false, 0)
   await reader.agentAccess('alice', friendshipId, false)
+  assert.deepEqual(await check(first.clientId), { id: first.id, status: 'revoked' })
   assert.deepEqual(await access(reader), { ...initial, allowed: false, revision: 1, through: first.id })
   assert.deepEqual(await access(sender), { ...initial, canAsk: false })
   assert.equal('agentAccess' in (await reader.snapshot()).friends[0], false)
@@ -212,20 +223,40 @@ test('agent access: only the recipient controls one direction; a revoked questio
   await assert.rejects(reader.send(reply), denied(409, 'agent_request_revoked'))
   const dm = await sender.send({ ...ask, kind: 'text', clientId: 'dm' })
   const reverse = await reader.send({ ...ask, to: 'alice' })
+  await assert.rejects(check(dm.clientId), denied(404, 'unknown_request'))
+  assert.deepEqual(await reader.agentReply('alice', friendshipId, reverse.clientId), { id: reverse.id, status: 'pending' })
   assert.deepEqual((await reader.history('alice')).messages, [first, dm, reverse])
   assert.deepEqual(await sender.pending(), [{ ...reverse, friendshipId }])
   await reader.agentAccess('alice', friendshipId, true, 1)
+  assert.deepEqual(await check(first.clientId), { id: first.id, status: 'revoked' })
   const next = await sender.send({ ...ask, clientId: 'next' })
   await assert.rejects(reader.send(reply), denied(409, 'agent_request_revoked'))
   assert.deepEqual(await reader.pending(), [{ ...next, friendshipId }])
   assert.deepEqual(await legacyPending(), [])
   await reader.send({ ...reply, replyTo: next.id })
   await reader.agentAccess('alice', friendshipId, false, 2)
+  assert.deepEqual(await check(next.clientId), { id: next.id, status: 'answered', text: reply.text })
+  await assert.rejects(reader.agentReply('alice', friendshipId, reply.clientId), denied(404, 'unknown_request'))
   await reader.friend('remove', 'alice', friendshipId)
   await reader.friend('request', 'alice')
   await sender.friend('accept', 'bob')
   await assert.rejects(reader.agentAccess('alice', friendshipId, false), denied(409, 'friendship_changed'))
+  await assert.rejects(check(next.clientId), denied(409, 'friendship_changed'))
+  const newId = (await sender.snapshot()).friends[0].friendshipId
+  await assert.rejects(sender.agentReply('bob', newId, next.clientId), denied(404, 'unknown_request'))
   assert.deepEqual(await access(reader), initial)
+})
+
+test('agent reply: distinguish an old relay and cancellation from missing or malformed replies', async t => {
+  const url = await start(t, createServer((req, res) => {
+    if (req.url?.includes('clientId=old')) return res.writeHead(404).end('{"code":"not_found","message":"接口不存在"}')
+    res.end('{"id":1,"status":"pending","text":"not an answer"}')
+  }))
+  const client = new TeamClient(url)
+  const id = '578637f4-aea7-4589-86a5-d4ce949a1aca'
+  await assert.rejects(client.agentReply('bob', id, 'old'), denied(501, 'agent_reply_unsupported'))
+  await assert.rejects(client.agentReply('bob', id, 'bad'), denied(502, 'protocol'))
+  await assert.rejects(client.agentReply('bob', id, 'old', AbortSignal.abort()), { name: 'AbortError' })
 })
 
 test('team pending: retry an unproven 304, reject corrupt pages and downgrade to a relay without validators', async t => {

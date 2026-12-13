@@ -13,3 +13,8 @@
 - Spec Coverage：按好友设置开关、撤销与恢复、多窗口陈旧授权、回车与转发、草稿保护和私信通过。
 - Validation：S2。核对 B1 合约、diff、构建与类型、两项浏览器用例和窄屏截图；旧中转显示升级提示且私信成功。
 - Issues / Required Rework：无。Regression Risks：快照尚未刷新时由中转最终拒绝，C 阶段同步手动与自动代答能力说明。
+
+## C1 · PASS — accept_exchange
+- Spec Coverage：查收限本人、关系和发送标识；背景仅同方向、撤销后、当前问题前已完成的问答。私信、待答、反向和后续消息排除。
+- Validation：S3。独立审阅代码、测试及记录，类型与定向测试 29/29 通过，覆盖注销、取消、重发、旧中转。
+- Issues / Required Rework：无。Regression Risks：窗口 50 条、4 组、每段 512 字符，C2 再验证实际模型输入。

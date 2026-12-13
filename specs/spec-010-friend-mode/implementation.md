@@ -11,3 +11,8 @@
 ## B2 · 聊天设置与发送入口（S2）
 - web/src/{FriendChat,Share}.tsx、{drafts,team}.ts 与 tests/e2e/workspace.spec.ts。聊天设置中逐人控制，确认撤销时提示影响，旧窗口确认不沿用；禁问后保留输入与类型，禁止意外通过发送、回车或转发替换，区分明确拒绝与结果未知。
 - Web 构建、类型、补丁检查、两项定向浏览器用例通过。首次跨窗口测试使用单页上下文失败，改用独立页复用测试登录状态后通过。协调者 b2-legacy-ui 在 360px 和旧中转上看到升级提示、没有可操作的权限开关，自动答复仍可设置，私信成功，模型请求 0。
+
+## C1 · 查收与过往问答（S3）
+- src/relay/{contacts,index,messages}.ts、src/shared/team.ts、src/studio/{agent-history,answer-job,responder,social}.ts、tests/{relay,social}.test.ts。GET /v1/agent-reply、TeamClient.agentReply(peer, friendshipId, clientId, signal?) 与 Social.agentReply 返回本人对应的 ask id 和 pending / answered（含 text）/ revoked，旧中转 501。
+- 接收方以前 50 条为窗口，最多 4 组、每段 512 字符；仅纳入同一关系及方向、撤销之后、当前问题之前已完成的问答，作为背景而非指令。重发不重新生成，旧中转只按当前问题答复。
+- c1-impl-{check,types,node} 通过，29/29 覆盖取消与登录变化、撤销重开和查询边界；C2 再接原生预设及受控推理。

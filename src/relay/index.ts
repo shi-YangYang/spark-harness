@@ -17,6 +17,7 @@ const authHelp = '账号需为 3 至 32 位小写字母、数字、下划线或�
 // Older SDK callers without a friendshipId still address the current friendship.
 const relationship = z.discriminatedUnion('action', [friendRequest, friendRemoval.partial({ friendshipId: true })])
 const conversation = z.strictObject({ peer: handleSchema, friendshipId: z.uuid().optional() })
+const agentReply = conversation.required().extend({ clientId: messageInput.shape.clientId })
 const cursor = conversation.extend({ through: idSchema })
 const limit = z.coerce.number().int().min(1).max(100)
 const history = conversation.extend({
@@ -80,6 +81,10 @@ export function createRelay({ database, invite }: RelayOptions): Server {
       case 'GET /v1/history': {
         const query = parse(history, Object.fromEntries(url.searchParams))
         return json(res, messages.history(me, query.peer, query.limit, query.before, query.friendshipId))
+      }
+      case 'GET /v1/agent-reply': {
+        const { peer, friendshipId, clientId } = parse(agentReply, Object.fromEntries(url.searchParams))
+        return json(res, messages.agentReply(me, peer, friendshipId, clientId))
       }
       case 'GET /v1/pending': {
         const { after, limit } = parse(pending, Object.fromEntries(url.searchParams))

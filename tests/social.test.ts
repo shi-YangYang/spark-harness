@@ -4,14 +4,16 @@ import type { AddressInfo } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { createRelay } from '../src/relay/index.ts'
-import { TeamClient, TeamError, type Message, type PendingMessage, type SendMessage } from '../src/shared/team.ts'
+import { TeamClient, TeamError, type Message, type SendMessage } from '../src/shared/team.ts'
+import type { Exchange } from '../src/studio/agent-history.ts'
+import type { Responder } from '../src/studio/responder.ts'
 import { Social } from '../src/studio/social.ts'
 
 const password = 'fixture-password'
 const alice = { handle: 'alice', displayName: '阿莉', password }
 const bob = { handle: 'bob', displayName: '鲍勃', password }
 
-async function pair(t: TestContext, respond: (message: PendingMessage, signal: AbortSignal) => Promise<string>) {
+async function pair(t: TestContext, respond: Responder) {
   const server = createRelay({ database: ':memory:' })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -98,6 +100,56 @@ test('studio social: explicit consent, manual answers, offline catch-up and fres
   await owner.auto({ peer: bob.handle, friendshipId: current, enabled: true })
   await assert.rejects(owner.friend(remove), { code: 'friendship_changed' })
   assert.deepEqual(owner.state().auto, [current])
+})
+
+test('studio social: only earlier completed turns from this direction and grant enter the next question', async t => {
+  const contexts: Exchange[][] = []
+  const p = await pair(t, async (request, _signal, prior) => {
+    contexts.push(await prior())
+    return '答复：' + request.text
+  })
+  const answer = async (message: Message) => {
+    await p.peer.answer({ ...p.toAlice, id: message.id })
+    await p.replied(message.id)
+    await p.until(() => !p.peer.state().answering.length)
+  }
+  const first = await p.send('上次约在几点？')
+  await answer(first)
+  await p.send('私信内容', 'text')
+  await p.send('未答提问')
+  const reverse = await p.peer.send({ ...p.toAlice, kind: 'ask', clientId: 'back', text: '反向提问' })
+  await p.owner.answer({ ...p.toBob, id: reverse.id })
+  await p.until(() => p.peer.state().snapshot?.friends[0].last?.replyTo === reverse.id)
+  const current = await p.send('接着上次讨论')
+  await answer(await p.send('较晚发出却先答的问题'))
+  await answer(current)
+  const prior = [{ question: first.text, answer: '答复：' + first.text }]
+  assert.deepEqual(contexts, [[], prior, prior])
+  const input = { ...p.toBob, clientId: current.clientId }
+  assert.deepEqual(await p.owner.agentReply(input), { id: current.id, status: 'answered', text: '答复：' + current.text })
+  await p.peer.agentAccess({ ...p.toAlice, allowed: false })
+  await p.peer.agentAccess({ ...p.toAlice, allowed: true })
+  await p.until(() => p.owner.state().snapshot?.friends[0].agentAccess?.canAsk === true)
+  await answer(await p.send('重新开始'))
+  assert.deepEqual(contexts[3], [])
+  await assert.rejects(p.owner.agentReply({ ...input, friendshipId: 'stale' }), { code: 'friendship_changed' })
+
+  // A reply that has been fetched but not yet handed to the tool cannot survive account replacement.
+  const fetched = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const get = TeamClient.prototype.agentReply
+  t.mock.method(TeamClient.prototype, 'agentReply', async function (this: TeamClient, ...args: Parameters<typeof get>) {
+    const reply = await get.call(this, ...args)
+    fetched.resolve()
+    await release.promise
+    return reply
+  })
+  const late = p.owner.agentReply(input)
+  await fetched.promise
+  await p.owner.logout()
+  release.resolve()
+  await assert.rejects(late, { code: 'session_changed' })
+  await assert.rejects(p.owner.agentReply(input), { code: 'signed_out' })
 })
 
 test('studio social: close during manual generation, discard queued questions and reopen without automatic consent', async t => {

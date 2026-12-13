@@ -22,6 +22,10 @@ const message = messageInput.omit({ friendshipId: true }).extend({
 const pendingMessage = message.extend({
   kind: z.literal('ask'), replyTo: z.null(), friendshipId: z.uuid()
 })
+const agentReply = z.discriminatedUnion('status', [
+  z.strictObject({ id: idSchema, status: z.enum(['pending', 'revoked']) }),
+  z.strictObject({ id: idSchema, status: z.literal('answered'), text: messageText }),
+])
 const pendingPage = z.array(pendingMessage).max(100)
 const maxPendingPages = 8
 const user = z.strictObject({ handle: handleSchema, displayName: displayNameSchema })
@@ -43,6 +47,7 @@ export type User = z.infer<typeof user>
 export type Friend = z.infer<typeof friend>
 export type FriendAction = z.infer<typeof friendAction>
 export type AgentAccessInput = z.infer<typeof agentAccessInput>
+export type AgentReply = z.infer<typeof agentReply>
 export type Session = z.infer<typeof session>
 export type Message = z.infer<typeof message>
 export type PendingMessage = z.infer<typeof pendingMessage>
@@ -165,17 +170,30 @@ export class TeamClient {
     }
   }
 
+  /** Recover an ask by its send identifier even when the delivery receipt was lost. */
+  async agentReply(peer: string, friendshipId: string, clientId: string, signal?: AbortSignal) {
+    const query = new URLSearchParams({ peer, friendshipId, clientId })
+    try {
+      return await this.#request('/agent-reply?' + query, agentReply, undefined, signal)
+    } catch (error) {
+      if (error instanceof TeamError && error.code === 'not_found') {
+        throw new TeamError(501, 'agent_reply_unsupported', '请先升级中转服务，再查收 Agent 答复')
+      }
+      throw error
+    }
+  }
+
   /** Pass the displayed friendshipId on removal so a stale view cannot remove a new friendship. */
   async friend(action: FriendAction, handle: string, friendshipId?: string) {
     await this.#request('/friend', ok, { action, handle, friendshipId })
   }
 
   /** Ascending messages; omit before for the newest page, pass its first id to go back. */
-  history(peer: string, before?: number, limit = 50, friendshipId?: string) {
+  history(peer: string, before?: number, limit = 50, friendshipId?: string, signal?: AbortSignal) {
     const query = new URLSearchParams({ peer, limit: String(limit) })
     if (before !== undefined) query.set('before', String(before))
     if (friendshipId !== undefined) query.set('friendshipId', friendshipId)
-    return this.#request('/history?' + query, page)
+    return this.#request('/history?' + query, page, undefined, signal)
   }
 
   async read(peer: string, through: number, friendshipId?: string) {
@@ -239,8 +257,18 @@ export class TeamClient {
     }
   }
 
-  async #request<T>(path: string, schema: z.ZodType<T>, body?: unknown): Promise<T> {
-    return decode(await this.#fetch(path, AbortSignal.timeout(15000), body), schema)
+  async #request<T>(path: string, schema: z.ZodType<T>, body?: unknown, signal?: AbortSignal): Promise<T> {
+    const timeout = AbortSignal.timeout(15000)
+    const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout
+    try {
+      const data = await decode(await this.#fetch(path, deadline, body), schema)
+      signal?.throwIfAborted()
+      return data
+    } catch (error) {
+      // Preserve caller cancellation even if fetch or the body decoder reported a network error.
+      signal?.throwIfAborted()
+      throw error
+    }
   }
 
   async #watch(signal: AbortSignal, refresh: () => void, state?: (s: ConnectionState) => void) {

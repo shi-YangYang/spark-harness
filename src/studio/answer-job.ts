@@ -5,11 +5,10 @@ import { messageText, TeamError, type PendingMessage } from '../shared/team.ts'
 type Delivery = { resendId: string; text: string }
 type Failure = { message: string; delivery?: Delivery }
 export type UnfinishedAnswer = Failure | { stopped: true; delivery?: never }
-export type Responder = (message: PendingMessage, signal: AbortSignal) => Promise<string>
 
 type Options = {
   previous?: Delivery
-  respond: Responder
+  respond: (signal: AbortSignal) => Promise<string>
   send: (text: string) => Promise<void>
   finish: (failure?: Failure) => void
 }
@@ -25,7 +24,7 @@ export function startAnswer(request: PendingMessage, automatic: boolean, options
     if (signal.aborted) return
     try {
       if (!delivery) {
-        const text = await options.respond(request, signal)
+        const text = await options.respond(signal)
         // A provider may finish after cancellation. Never hand a late answer to the relay.
         if (signal.aborted) return
         if (!messageText.safeParse(text).success || !text.isWellFormed()) {

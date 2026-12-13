@@ -55,14 +55,15 @@ export class Contacts {
       .get(friendshipId, recipient) as AccessRow | undefined
   }
 
-  requireAgentAccess(friendshipId: string, recipient: string, questionId?: number) {
+  hasAgentAccess(friendshipId: string, recipient: string, questionId?: number) {
     const rule = this.#access(friendshipId, recipient)
-    if (!rule) return
-    if (questionId === undefined) {
-      if (!rule.allowed) throw askDenied()
-    } else if (!rule.allowed || questionId <= rule.through) {
-      throw new TeamError(409, 'agent_request_revoked', '这条助手请求已失效，不能再答复')
-    }
+    return !rule || (rule.allowed === 1 && (questionId === undefined || questionId > rule.through))
+  }
+
+  requireAgentAccess(friendshipId: string, recipient: string, questionId?: number) {
+    if (this.hasAgentAccess(friendshipId, recipient, questionId)) return
+    if (questionId === undefined) throw askDenied()
+    throw new TeamError(409, 'agent_request_revoked', '这条助手请求已失效，不能再答复')
   }
 
   agentAccess(me: string, { peer, friendshipId, allowed, revision }: AgentAccessInput) {
