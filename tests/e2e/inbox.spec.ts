@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { TeamClient } from '../../src/shared/team.ts'
 import type { StudioApi } from '../../src/shared/studio.ts'
+import { presetTurn, selectPreset } from './preset-chat.ts'
 import { test, expect } from './team-fixture.ts'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -14,7 +15,7 @@ async function capture(page: Page, file: string) {
 }
 
 // Senders use the exported team client, not the UI of the receiving browser.
-async function inbox(page: Page) {
+async function inbox(page: Page, open = true) {
   const origin = new URL(page.url()).origin
   async function post<K extends keyof StudioApi>(method: K, data: StudioApi[K][0]): Promise<StudioApi[K][1]> {
     const response = await page.request.post(origin + '/spark/' + method, {
@@ -36,6 +37,7 @@ async function inbox(page: Page) {
     const friendshipId = (await current())!.friendshipId
     return {
       unread: async () => (await current())?.unread,
+      allow: (enabled: boolean) => remote.agentAccess('alpha', friendshipId, enabled),
       remove: () => remote.friend('remove', 'alpha'),
       request: () => remote.friend('request', 'alpha'),
       receive: (text: string, kind: 'text' | 'ask' = 'text') => remote.send({
@@ -51,10 +53,70 @@ async function inbox(page: Page) {
   }
   const beta = await add('beta', '何知夏')
   const coco = await add('coco', '小周')
-  if (!await button(page, '好友').isVisible()) await button(page, '打开侧边栏').click()
-  await button(page, '好友').click()
+  if (open) {
+    if (!await button(page, '好友').isVisible()) await button(page, '打开侧边栏').click()
+    await button(page, '好友').click()
+  }
   return { beta, coco, state }
 }
+
+test('friend mode previews the literal question, waits and checks only its own replies', async ({ pair }) => {
+  const { alice, calls, replies, errors } = pair
+  const { beta, coco, state } = await inbox(alice, false)
+  await beta.receive('私信内容不带给模型')
+  const other = await coco.ask('另一个会话的问题')
+  await coco.reply(other.id, '另一段关系的答复')
+  await selectPreset(alice, '好友模式', 'spark-demo')
+  const lastResult = () => String(calls.at(-1)?.messages.findLast(m => m.role === 'tool')?.content)
+  replies.push({ tool: 'list_friends', args: {} }, '可以向何知夏提问。')
+  await presetTurn(alice, '有哪些好友？', '可以向何知夏提问。')
+  expect(calls[0].tools?.map(t => t.function.name).sort()).toEqual(['ask_friend_agent', 'get_friend_reply', 'list_friends'])
+  expect(JSON.stringify(calls[0].messages)).toContain('SPARK_TEST_PERSONAL')
+  expect(lastResult()).toContain('何知夏')
+  expect(lastResult()).not.toContain('私信内容不带给模型')
+  expect(lastResult()).not.toContain('另一段关系的答复')
+
+  const text = '在哪里集合？\n```\n[第二行](https://example.invalid/)'
+  const ask = { tool: 'ask_friend_agent', args: { handle: 'beta', text } }
+  const preview = async (decision: string, output: string) => {
+    replies.push(ask, output)
+    const editor = alice.locator('[data-composer-input="true"]')
+    await editor.focus()
+    await alice.keyboard.insertText('问问 @beta 在哪里集合。')
+    await button(alice, '发送消息').click()
+    await expect(alice.getByRole('heading', { name: '将以下消息发送给 @beta 的 Agent？' })).toBeVisible()
+    await expect(alice.locator('a[href="https://example.invalid/"]')).toHaveCount(0)
+    await expect(alice.getByText('[第二行](https://example.invalid/)', { exact: false }).first()).toBeVisible()
+    await capture(alice, 'friend-preview')
+    expect((await beta.history()).messages.map(m => m.kind)).toEqual(['text'])
+    await alice.getByRole('radio', { name: decision, exact: true }).click()
+    await button(alice, '提交').click()
+    await expect(alice.getByText(output, { exact: true }).first()).toBeVisible()
+  }
+  await preview('取消', '提问已取消。')
+  expect(lastResult()).toContain('cancelled')
+  await preview('确认发送', '已发出，等待答复。')
+  expect(lastResult()).toContain('pending')
+  const sent = (await beta.history()).messages.at(-1)!
+  expect(sent.kind).toBe('ask')
+  expect(sent.text).toBe(text)
+  await beta.reply(sent.id, '在公园门口见面。')
+  replies.push({ tool: 'get_friend_reply', args: { id: other.id } }, '没有匹配的问题。')
+  await presetTurn(alice, '查看另一段关系的回复。', '没有匹配的问题。')
+  expect(lastResult()).toContain('denied')
+  replies.push({ tool: 'get_friend_reply', args: {} }, '对方约在公园门口。')
+  await presetTurn(alice, '查一下刚才的答复。', '对方约在公园门口。')
+  expect(lastResult()).toContain('answered')
+  expect(lastResult()).toContain('在公园门口见面。')
+  await beta.allow(false)
+  await expect.poll(async () => (await state()).snapshot?.friends.find(f => f.handle === 'beta')?.agentAccess?.canAsk).toBe(false)
+  replies.push(ask, '对方已关闭聊天。')
+  await presetTurn(alice, '再问一次。', '对方已关闭聊天。')
+  expect(lastResult()).toContain('denied')
+  expect((await beta.history()).messages.map(m => m.kind)).toEqual(['text', 'ask', 'reply'])
+  expect(JSON.stringify(calls)).not.toContain('另一段关系的答复')
+  expect(errors).toEqual([])
+})
 
 test('a pending draft survives chat switches and retries a lost receipt with the same id', async ({ pair }) => {
   const { alice, calls, errors } = pair
@@ -446,7 +508,7 @@ test('pending questions stay accessible past a page and reads, and do not cross 
   await expect(dialog).toContainText(second.text, { timeout: 40000 })
   await expect.poll(async () => (await beta.history()).messages.at(-1)?.replyTo).toBe(first.id)
   expect(calls).toHaveLength(1)
-  expect(calls[0].tools?.map(tool => tool.function.name)).toContain('plugin_manager')
+  expect(calls[0].tools ?? []).toHaveLength(0)
   const input = JSON.stringify(calls[0].messages)
   expect(input).toContain(first.text)
   expect(input).toContain('SPARK_TEST_PERSONAL')

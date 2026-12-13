@@ -68,7 +68,7 @@ function ChatSettings({ client, friend, enabled, model }: Props & { enabled: boo
           关闭后，@{handle} 的待答提问将失效，自动答复授权也会撤销。已发送的消息会保留。
         </div>}
         {step === 'consent' && <div role="alert">
-          本机在线时，@{handle} 的新提问由我的 Harness 答复，使用当前模型（{model}）、个人偏好和预设工具。答复直接发回好友，可能产生费用；请只授权可信好友。
+          本机在线时，@{handle} 的新提问由当前模型（{model}）按我的个人偏好和此前问答直接回复。只聊天，不调用工具。可能产生费用，请只授权可信好友。
         </div>}
         {step === 'remove' && <div role="alert">删除 @{handle} 后将无法互发消息，同时撤销自动答复授权。</div>}
         {!confirm && <Button className="spark-error" disabled={busy} onClick={() => setStep('remove')}>删除好友</Button>}

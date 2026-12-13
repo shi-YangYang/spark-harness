@@ -340,12 +340,23 @@ export class Social {
     return ok
   }
 
-  async send(input: StudioApi['send'][0]) {
+  // A preview belongs to one login instance, even after logging back in as the same account.
+  agentDirectory() {
+    const s = this.#active()
+    if (s.status !== 'online' || !s.snapshot || s.error) {
+      throw new TeamError(503, 'offline', '团队连接暂不可用')
+    }
+    return { owner: s.user.handle, friends: s.snapshot.friends, check: () => this.#check(s) }
+  }
+
+  async send(input: StudioApi['send'][0], preview?: { askRevision: number; signal: AbortSignal }) {
     const s = this.#active()
     const friend = this.#friend(s, input)
     const { peer: to, friendshipId, text, kind, clientId } = input
     if (kind === 'ask' && friend.agentAccess?.canAsk === false) throw askDenied()
-    const result = await s.client.send({ to, friendshipId, text, kind, clientId })
+    const result = await s.client.send({
+      to, friendshipId, text, kind, clientId, ...(preview && { askRevision: preview.askRevision }),
+    }, preview?.signal)
     this.#check(s, input)
     await this.#refresh(s)
     this.#check(s, input)

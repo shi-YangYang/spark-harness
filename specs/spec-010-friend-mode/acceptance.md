@@ -18,3 +18,14 @@
 - Spec Coverage：查收限本人、关系和发送标识；背景仅同方向、撤销后、当前问题前已完成的问答。私信、待答、反向和后续消息排除。
 - Validation：S3。独立审阅代码、测试及记录，类型与定向测试 29/29 通过，覆盖注销、取消、重发、旧中转。
 - Issues / Required Rework：无。Regression Risks：窗口 50 条、4 组、每段 512 字符，C2 再验证实际模型输入。
+
+## C2 · FAIL — accept_native_friends
+- Spec Coverage：原生入口、三种工具、同核模型、确认、身份与关系、持久化和接收方隔离有通过证据；已确认投递后的状态仍不准确。
+- Validation：S3。独立审阅与内存 SQLite 模拟：一条提问收到 questionId=42 的成功回执，在 2.2 秒短等期间退出账号，最终工具却报告 denied。
+- Issues：friend-conversations.ts 的 check() 或查收 4xx 在写入回执后被 friend-tools.ts 统一当作拒绝。
+- Regression Risks / Required Rework：用户可能重复发送。保留成功回执及原账号映射，无法查收时明确已发送，不泄漏原账号答复；定向覆盖确认回执后注销。
+
+## C2 / C2-1 · PASS — accept_confirmed_delivery
+- Spec Coverage：成功投递后注销、删除好友或查收失败仅返回 sent 和原问题编号，不暴露旧账号答复；保留查收映射与取消语义。原生工具、发送确认、身份、权限及同核代答通过。
+- Validation：S3。独立核对返工、测试和执行记录，确认后注销及删除 2/2、原生浏览器 4/4、双工作台 4 轮正确关联。
+- Issues / Required Rework：无。Regression Risks：sent 仅表示中转接收，不代表答复。仅受控模型与临时身份。

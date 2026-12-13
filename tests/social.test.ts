@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test'
 import { createRelay } from '../src/relay/index.ts'
 import { TeamClient, TeamError, type Message, type SendMessage } from '../src/shared/team.ts'
 import type { Exchange } from '../src/studio/agent-history.ts'
+import { friendConversations } from '../src/studio/friend-conversations.ts'
 import type { Responder } from '../src/studio/responder.ts'
 import { Social } from '../src/studio/social.ts'
 
@@ -50,6 +51,119 @@ async function pair(t: TestContext, respond: Responder) {
     until(() => owner.state().snapshot?.friends[0].last?.replyTo === replyTo)
   return { owner, get peer() { return peer }, toAlice, toBob, until, send, replied,
     restart() { peer = open() }, bobDb }
+}
+
+test('friend tools: a send approval never crosses login, cancellation or an access revocation', async t => {
+  const p = await pair(t, async () => '不应触发')
+  const tools = friendConversations(p.bobDb, p.peer, id => id === 'peer')
+  const controller = new AbortController()
+  const scope = { sessionId: 'native', signal: controller.signal }
+  const ready = () => p.until(() => p.peer.status === 'online' && !!p.peer.state().snapshot)
+  await ready()
+  assert.throws(() => tools.list({ ...scope, sessionId: 'peer' }), { code: 'not_owner' })
+  await assert.rejects(tools.ask(scope, 'a', 'alice', '登录过期', async () => {
+    await p.peer.logout()
+    await p.peer.login({ handle: bob.handle, password })
+    return true
+  }), { code: 'session_changed' })
+  await ready()
+  const denied = await tools.ask(scope, 'b', 'alice', '预览已失效', async () => {
+    await p.owner.agentAccess({ ...p.toBob, allowed: false })
+    await p.owner.agentAccess({ ...p.toBob, allowed: true })
+    await p.until(() => p.peer.state().snapshot?.friends[0].agentAccess?.canAskRevision === 2)
+    return true
+  })
+  assert.equal(denied.status, 'denied')
+  await assert.rejects(tools.ask(scope, 'c', 'alice', '已停止', async () => {
+    controller.abort()
+    return true
+  }), { name: 'AbortError' })
+  assert.deepEqual((await p.owner.history(p.toBob)).messages, [])
+})
+
+test('friend tools: recover an uncertain send after restart without relaying it twice or leaking across sessions', async t => {
+  const p = await pair(t, async () => '不应触发')
+  const open = () => friendConversations(p.bobDb, p.peer, () => false)
+  const scope = { sessionId: 'native', signal: new AbortController().signal }
+  const dispatch = TeamClient.prototype.send
+  let attempts = 0
+  t.mock.method(TeamClient.prototype, 'send', async function (this: TeamClient, message: SendMessage) {
+    const receipt = await dispatch.call(this, message)
+    if (message.kind !== 'ask') return receipt
+    attempts++
+    throw new TeamError(503, 'unreachable', 'receipt lost')
+  })
+  await p.until(() => p.peer.status === 'online')
+  const text = '复用发送标识'
+  const result = await open().ask(scope, 'call-1', 'alice', text, async () => true)
+  assert.equal(result.status, 'unconfirmed')
+  const { id } = (await p.owner.history(p.toBob)).messages[0]
+  await p.peer.close()
+  await p.owner.answer({ ...p.toBob, id })
+  await p.until(() => p.owner.state().snapshot?.friends[0].last?.replyTo === id)
+  p.restart()
+  await p.until(() => p.peer.status === 'online' && !!p.peer.state().snapshot)
+  const tools = open()
+  const answered = { id, status: 'answered', text: '本机助手' }
+  assert.deepEqual(await tools.reply(scope), answered)
+  assert.deepEqual(await tools.reply(scope, id), answered)
+  assert.deepEqual(await tools.ask(scope, 'call-1', 'alice', text, async () => assert.fail()), answered)
+  assert.equal(attempts, 1)
+  assert.equal((await tools.reply({ ...scope, sessionId: 'unrelated' }, id)).status, 'denied')
+  assert.equal((await tools.ask(scope, 'call-2', 'other', text, async () => assert.fail())).status, 'denied')
+  assert.doesNotMatch(JSON.stringify(p.bobDb.prepare('SELECT * FROM local_friend_asks').all()), /复用发送标识|本机助手/)
+  await p.peer.logout()
+  await p.peer.login({ handle: alice.handle, password })
+  await p.until(() => p.peer.status === 'online')
+  await assert.rejects(tools.reply(scope, id), { code: 'friendship_changed' })
+})
+
+test('friend tools: signing out during delivery preserves the receipt lookup for the original owner', async t => {
+  const p = await pair(t, async () => '不应触发')
+  const tools = friendConversations(p.bobDb, p.peer, () => false)
+  const scope = { sessionId: 'native', signal: new AbortController().signal }
+  const dispatch = TeamClient.prototype.send
+  t.mock.method(TeamClient.prototype, 'send', async function (this: TeamClient, message: SendMessage) {
+    const sent = await dispatch.call(this, message)
+    await p.peer.logout()
+    return sent
+  })
+  await p.until(() => p.peer.status === 'online')
+  assert.equal((await tools.ask(scope, 'a', 'alice', '已投递', async () => true)).status, 'unconfirmed')
+  await assert.rejects(tools.reply(scope), { code: 'signed_out' })
+  await p.peer.login({ handle: bob.handle, password })
+  await p.until(() => p.peer.status === 'online')
+  const { id } = (await p.owner.history(p.toBob)).messages[0]
+  assert.deepEqual(await tools.reply(scope), { id, status: 'pending' })
+})
+
+for (const change of ['logout', 'remove friend']) {
+  test('friend tools: confirmed delivery stays sent after ' + change + ' before lookup', async t => {
+    const p = await pair(t, async () => '不应触发')
+    const tools = friendConversations(p.bobDb, p.peer, () => false)
+    const scope = { sessionId: 'native', signal: new AbortController().signal }
+    const lookup = t.mock.method(p.peer, 'agentReply')
+    const receipt = p.bobDb.prepare('SELECT questionId FROM local_friend_asks')
+    await p.until(() => p.peer.status === 'online')
+    const sending = tools.ask(scope, 'a', 'alice', '已收到回执', async () => true)
+    const id = await t.waitFor(() => {
+      const value = receipt.get()?.questionId
+      assert.ok(typeof value === 'number')
+      return value
+    })
+    if (change === 'logout') await p.peer.logout()
+    else await p.peer.friend({ action: 'remove', handle: 'alice', friendshipId: p.toAlice.friendshipId })
+    const result = await sending
+    assert.equal(result.status, 'sent')
+    assert.ok('id' in result && result.id === id)
+    assert.equal('text' in result, false)
+    if (change === 'logout') {
+      assert.equal(lookup.mock.callCount(), 0)
+      await p.peer.login({ handle: bob.handle, password })
+      await p.until(() => p.peer.status === 'online')
+      assert.deepEqual(await tools.reply(scope), { id, status: 'pending' })
+    }
+  })
 }
 
 test('studio social: explicit consent, manual answers, offline catch-up and fresh friendship identity', async t => {

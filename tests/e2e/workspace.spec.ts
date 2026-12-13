@@ -209,7 +209,7 @@ test('two devices: official shell, friendship, private messages, manual and auto
   await button(bob, '让助手答复').click()
   await expect(chat(alice, '来自好友助手：已收到提问。')).toBeVisible()
   expect(calls).toHaveLength(1)
-  expect(calls[0].tools?.length).toBeGreaterThan(0)
+  expect(calls[0].tools ?? []).toHaveLength(0)
   expect(JSON.stringify(calls[0].messages)).toContain(privateStyle)
   const updatedStyle = '更新后的个人习惯：先列日期，再写行动。'
   await openPreferences(bob)
@@ -252,7 +252,7 @@ test('two devices: official shell, friendship, private messages, manual and auto
   await expect(chat(bob, '周五下午见。')).toBeVisible()
   expect(calls).toHaveLength(3)
   expect(calls[1].tools?.length).toBeGreaterThan(0)
-  expect(calls[2].tools?.length).toBeGreaterThan(0)
+  expect(calls[2].tools ?? []).toHaveLength(0)
   expect(JSON.stringify(calls[2].messages)).not.toContain('帮我拟一个短问题')
   expect(JSON.stringify(calls[2].messages)).not.toContain('SPARK_TEST_PERSONAL')
   expect(JSON.stringify(calls[2].messages)).toContain(updatedStyle)
@@ -273,9 +273,10 @@ test('two devices: official shell, friendship, private messages, manual and auto
   expect(JSON.stringify(calls[3].messages)).not.toContain(updatedStyle)
   for (const call of calls) {
     expect(call.messages.filter(m => m.role === 'system').map(m => m.content).join('\n')).toContain(bundledPrompt)
-    expect(call.tools?.map(t => t.function.name)).toContain('plugin_manager')
   }
-  expect(calls[0].tools).toEqual(calls[2].tools)
+  expect(calls[1].tools?.map(t => t.function.name)).toContain('plugin_manager')
+  expect(calls[1].tools?.map(t => t.function.name)).not.toContain('ask_friend_agent')
+  expect(calls[3].tools ?? []).toHaveLength(0)
   await expect(button(alice, '让助手答复')).toHaveCount(0)
   await expect(button(bob, '让助手答复')).toHaveCount(0)
   await button(alice, '聊天设置').click()
@@ -372,7 +373,7 @@ test('friend access follows the recipient across tabs, pending questions, drafts
   expect(errors).toEqual([])
 })
 
-test('incoming messages use the recipient’s live native model and default preset', async ({ pair }) => {
+test('incoming messages use the recipient’s live native model and preferences without tools', async ({ pair }) => {
   const { alice, calls, errors } = pair
   alice.setDefaultTimeout(15000)
   const bob = await pair.openBob()
@@ -409,16 +410,18 @@ test('incoming messages use the recipient’s live native model and default pres
   await button(bob, '与 @alice 聊天').click()
   await button(alice, '与 @bob 聊天').click()
   await button(bob, '问助手').click()
-  await send(bob, '请使用你自己的当前配置答复。')
+  const mention = '@[示例](dsh-session:' + Buffer.from('"synthetic-session"').toString('base64url') + ')'
+  await send(bob, '请使用你自己的当前配置答复。' + mention)
   await button(alice, '让助手答复').click()
   await expect(chat(bob, '来自好友助手：已收到提问。')).toBeVisible()
   expect(calls).toHaveLength(2)
   expect(calls[1].model).toBe('spark-current')
-  expect(calls[1].tools).toEqual(calls[0].tools)
-  expect(calls[1].tools?.map(t => t.function.name)).toContain('web_fetch')
-  expect(calls[1].tools?.map(t => t.function.name)).not.toContain('bash')
+  expect(calls[0].tools?.map(t => t.function.name)).toContain('web_fetch')
+  expect(calls[0].tools?.map(t => t.function.name)).not.toContain('ask_friend_agent')
+  expect(calls[1].tools ?? []).toHaveLength(0)
+  expect(JSON.stringify(calls[1].messages)).toContain(mention)
   const system = (index: number) => calls[index].messages.filter(m => m.role === 'system').map(m => m.content).join('\n')
-  expect(system(1)).toEqual(system(0))
+  expect(system(0)).toContain('SPARK_TEST_PERSONAL')
   expect(system(1)).toContain('SPARK_TEST_PERSONAL')
   expect(system(1)).toContain(bundledPrompt)
   expect(JSON.stringify(calls[1].messages)).not.toContain('LOCAL_PRIVATE_HISTORY_DO_NOT_FORWARD')

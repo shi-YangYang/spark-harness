@@ -33,6 +33,9 @@ export class Messages {
     if ((kind === 'reply') !== (replyTo !== null)) {
       throw new TeamError(400, 'invalid_reply', '只有助手答复需要关联原始请求')
     }
+    if (body.askRevision !== undefined && (kind !== 'ask' || !body.friendshipId)) {
+      throw new TeamError(400, 'invalid_revision', '提问授权版本仅适用于指定好友关系的助手请求')
+    }
     const db = this.#db
     return transaction(db, () => {
       const friendshipId = this.#contacts.requireFriend(me, to, body.friendshipId)
@@ -45,14 +48,16 @@ export class Messages {
         }
         return { message, created: false }
       }
-      if (kind === 'ask') this.#contacts.requireAgentAccess(friendshipId, to)
+      if (kind === 'ask') this.#contacts.requireAskAccess(friendshipId, to, body.askRevision)
       if (replyTo !== null) {
         const ask = db.prepare(`
           SELECT 1 FROM messages
           WHERE id = ? AND friendshipId = ? AND recipient = ? AND sender = ? AND kind = 'ask'
         `).get(replyTo, friendshipId, me, to)
         if (!ask) throw new TeamError(404, 'unknown_request', '未找到可答复的助手请求')
-        this.#contacts.requireAgentAccess(friendshipId, me, replyTo)
+        if (!this.#contacts.hasAgentAccess(friendshipId, me, replyTo)) {
+          throw new TeamError(409, 'agent_request_revoked', '这条助手请求已失效，不能再答复')
+        }
         if (db.prepare('SELECT 1 FROM messages WHERE replyTo = ?').get(replyTo)) {
           throw new TeamError(409, 'answered', '该请求已有答复')
         }

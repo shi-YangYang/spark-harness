@@ -63,13 +63,13 @@ Use `dshHome` to reopen an existing profile or `dshBin` to select a specific exe
 
 The two accounts must already be friends. Send `text` for a plain message, or `ask` to
 request an assistant answer. Reuse the same client ID when retrying the same send.
-Server acceptance does not mean the other assistant has answered. After recipient authorization, `ask` runs
-in the recipient’s already-running Harness with their current default model, preset tools and personal preferences.
-It is not a restricted friend SDK or a remote JSON-RPC connection. Only the selected message is forwarded.
+Delivery to the relay isn't a reply. Once authorized, the recipient’s own Harness uses its current model
+and personal preferences to answer. Both sides use the same Spark SDK. Chat access does not grant
+access to the other person's tools, files, or desktop history.
 
 先在工作台建立好友关系。`text` 为私信，`ask` 为助手请求。重试同一条消息时必须沿用同一个
-`clientId`。授权后由收件方自己的运行中 Harness 执行，复用当前默认模型、预设能力及个人偏好，
-不另建受限好友 SDK，也不开放远程 JSON-RPC。发送成功仅表示中转已接收，答复回到原会话的 `replyTo`。
+`clientId`。收件方授权后，由其本机 Harness 使用当前模型和个人偏好答复。双方用同一个 Spark SDK。
+聊天权限不开放远程工具、文件或对方的桌面历史。发送成功仅表示中转已接收。
 
 ```js
 import { randomUUID } from 'node:crypto'
@@ -82,22 +82,40 @@ const { token } = await new TeamClient(url).login({
 })
 const team = new TeamClient(url, token)
 try {
-  const friend = (await team.snapshot()).friends.find(f => f.handle === 'bob')
+  const friend = (await team.snapshot({ agentAccess: true })).friends.find(f => f.handle === 'bob')
   if (!friend) throw new Error('Add bob first')
+  if (friend.agentAccess?.canAskRevision === undefined) throw new Error('Upgrade the relay first')
+  if (!friend.agentAccess.canAsk) throw new Error('Bob has disabled agent chat')
+  const clientId = randomUUID()
   const ask = await team.send({
-    to: friend.handle, friendshipId: friend.friendshipId,
-    clientId: randomUUID(), text: 'How do you say hello in French?', kind: 'ask',
+    to: friend.handle, friendshipId: friend.friendshipId, askRevision: friend.agentAccess.canAskRevision,
+    clientId, text: 'How do you say hello in French?', kind: 'ask',
   })
-  console.log(ask.id)
+  const reply = await team.agentReply(friend.handle, friend.friendshipId, clientId)
+  console.log(ask.id, reply.status)
 } finally {
   await team.logout()
 }
 ```
 
+`agentReply` looks up your own question without returning unrelated messages. After a refresh, look up
+the same `clientId` again for `pending`, `answered` (with `text`), or `revoked`. To stop incoming questions
+from Bob, use `team.agentAccess(friend.handle, friend.friendshipId, false, friend.agentAccess.revision)`.
+Refresh before re-enabling. This doesn't change your right to ask Bob or authorize automatic replies.
+For a confirmed `ask`, send the `canAskRevision` you showed the sender as `askRevision`. Never retry
+a version conflict without a fresh preview.
+
+`agentReply` 只查本人发出的这条提问。刷新后用同一 `clientId` 查收：`pending` 等待答复，
+`answered` 含答复 `text`，`revoked` 表示这条待答已失效。增强快照中的 `allowed` 是我允许对方提问，
+`canAsk` 是对方允许我提问。调用 `team.agentAccess(handle, friendshipId, allowed, revision)` 修改前者。
+预览的 `ask` 同时传关系 ID 与 `askRevision: friend.agentAccess.canAskRevision`，对方在确认期间
+关闭又重开也会使旧确认失效。版本冲突时重新取快照并确认，不能删掉版本号自动重试。
+恢复聊天不会恢复旧待答或授权自动答复。
+
 `team.subscribe(refresh, connectionChanged)` returns an unsubscribe function. Refresh the
-snapshot and read `team.history(handle, before?, limit?, friendshipId?)` after invalidations or reconnection;
+snapshot and read `team.history(handle, before?, limit?, friendshipId?, signal?)` after invalidations or reconnection;
 a reply has `kind === 'reply'` and `replyTo === ask.id`. Keep credentials out of browser bundles.
-Pass the displayed friendship ID as the last argument to history, `team.read(handle, through, friendshipId)`
+Pass the displayed friendship ID to history, `team.read(handle, through, friendshipId)`
 and `team.friend('remove', handle, friendshipId)`. If the relationship changed, reopen it from the latest snapshot;
 do not retry without the ID. Older calls without the ID act on the current relationship.
 The local workbench saves a revocable session token in its private database, not your password.
@@ -105,8 +123,8 @@ Use `team.pending(after, limit)` for unanswered requests, oldest first. Pass the
 After a notification, start again at zero: another device may have answered an older request. Unchanged pages can be revalidated without retransmitting their contents.
 
 `team.subscribe` 返回取消订阅函数。通知和重连后重新取快照与历史，可用
-`team.history(handle, before?, limit?, friendshipId?)` 向前翻页。不要把团队凭据写入前端源码。
-历史、`team.read(handle, through, friendshipId)` 和 `team.friend('remove', handle, friendshipId)` 的最后一个参数传入
+`team.history(handle, before?, limit?, friendshipId?, signal?)` 向前翻页。不要把团队凭据写入前端源码。
+查历史、`team.read(handle, through, friendshipId)` 和 `team.friend('remove', handle, friendshipId)` 时传入
 界面上那段好友关系的 ID。关系已变化时请刷新快照并重新打开会话，不要去掉 ID 重试。旧调用未传 ID 时按当前关系处理。
 本机工作台在私有数据库保存可撤销的会话令牌，不保存密码。
 `team.pending(after, limit)` 按时间从早到晚列出待答提问，下一页传入上页最后一个 ID。

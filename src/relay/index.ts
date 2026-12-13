@@ -64,7 +64,9 @@ export function createRelay({ database, invite }: RelayOptions): Server {
       case 'GET /v1/events':
         return server.subscribe(session, res)
       case 'GET /v1/snapshot':
-        return json(res, contacts.snapshot(me, url.searchParams.get('agentAccess') === '1'))
+        return json(res, contacts.snapshot(me, {
+          agentAccess: url.searchParams.get('agentAccess') === '1', askRevision: url.searchParams.get('askRevision') === '1',
+        }))
       case 'POST /v1/agent-access': {
         limits.take('contacts:' + me, 60)
         const input = parse(agentAccessInput, body)

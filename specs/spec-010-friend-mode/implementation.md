@@ -16,3 +16,12 @@
 - src/relay/{contacts,index,messages}.ts、src/shared/team.ts、src/studio/{agent-history,answer-job,responder,social}.ts、tests/{relay,social}.test.ts。GET /v1/agent-reply、TeamClient.agentReply(peer, friendshipId, clientId, signal?) 与 Social.agentReply 返回本人对应的 ask id 和 pending / answered（含 text）/ revoked，旧中转 501。
 - 接收方以前 50 条为窗口，最多 4 组、每段 512 字符；仅纳入同一关系及方向、撤销之后、当前问题之前已完成的问答，作为背景而非指令。重发不重新生成，旧中转只按当前问题答复。
 - c1-impl-{check,types,node} 通过，29/29 覆盖取消与登录变化、撤销重开和查询边界；C2 再接原生预设及受控推理。
+
+## C2 · 原生好友工具（S3）
+- src/studio/{friend-conversations,friend-tools,profile,host,social,responder}.ts、src/relay/{contacts,index,messages}.ts、src/shared/team.ts、手动和自动代答提示及相关测试。登记已有依赖。原生 spark-friends 预设注册查人、提问与查收；工具问答按登录和关系绑定，只存必要的本地发送映射。预览后核实 canAskRevision，写入事务再验 askRevision；保留旧协议。使用 spark-friend 文本来源，收件方同内核、自己的实时模型与偏好，禁用代答工具。
+- c2-impl-*：构建修正 Hook 返回值后通过；类型、定向 ESLint、diff 通过。Node 36/38，修正测试登录参数后余下 2/2，追加协商与投递期间注销用例 4/4。原生浏览器 4/4，通过确认、取消、等待、查收、拒绝和来信边界。
+- 协调者 c2-dual：两个原生工作台、临时中转、两个不同的受控模型完成 4 组问答，含后续追问、撤销后重新授权、反向提问。逐条观察到 ask → reply 对应，发送预览与实际正文一致；本人三个好友工具、接收侧零工具，各用各的模型和偏好，私信未入模，重开后不带旧问答。无浏览器错误。未调用真实账号或付费推理。
+
+## C2-1 · 收到回执后查收失败
+- 已收到投递回执后，将登录检查与查收错误一并留在查收阶段。失败只返回 sent、问题编号和稍后查收提示，不泄漏旧身份答复，不删除原账号映射。取消与发送未确认路径不变。
+- src/studio/friend-conversations.ts、tests/social.test.ts；c2r1-impl-receipt 的成功回执后注销及删除好友 2/2 通过。

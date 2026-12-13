@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url'
 import type { createRelay } from '../../src/relay/index.ts'
 import type { startStudio } from '../../src/studio/index.ts'
 import type { UsageReport } from '../../src/shared/studio.ts'
-import { startProvider, type ModelCall } from '../provider.ts'
+import { startProvider, type Answer, type ModelCall } from '../provider.ts'
 
 async function listen(server: Server) {
   server.listen(0, '127.0.0.1')
@@ -24,6 +24,7 @@ type Pair = {
   openBob: () => Promise<Page>
   readAfterRestart: () => Promise<UsageReport>
   calls: ModelCall[]
+  replies: Answer[]
   modelBaseUrl: string
   titleCalls: ModelCall[]
   errors: string[]
@@ -49,6 +50,7 @@ export const test = base.extend<{ pair: Pair }>({
     const relay = await listen(relayServer)
     let asked = false
     const calls: ModelCall[] = []
+    const replies: Answer[] = []
     const titleCalls: ModelCall[] = []
     // Inspect the native running indicator without relying on a slow machine or a timed response.
     let gate: PromiseWithResolvers<void> | undefined
@@ -66,6 +68,7 @@ export const test = base.extend<{ pair: Pair }>({
         return input.includes('确认地点') ? '确认地点与安排' : '讨论会议日期'
       }
       calls.push(call)
+      if (replies.length) return replies.shift()!
       if (input.includes('来自 @')) {
         if (input.includes('会议日期')) return '周五下午见。'
         return '来自好友助手：已收到提问。'
@@ -129,7 +132,7 @@ export const test = base.extend<{ pair: Pair }>({
         expect(response.status).toBe(200)
         return response.json() as Promise<UsageReport>
       }
-      await use({ alice, openBob: () => open('bob', 390), calls, titleCalls, errors, holdReply, readAfterRestart, modelBaseUrl: model.baseUrl })
+      await use({ alice, openBob: () => open('bob', 390), calls, replies, titleCalls, errors, holdReply, readAfterRestart, modelBaseUrl: model.baseUrl })
     } finally {
       gate?.resolve()
       await Promise.all(pages.filter(page => !page.isClosed()).map(page => page.close()))

@@ -21,7 +21,7 @@ export function PendingQuestions({ ids, onClose, ...props }: Props & { ids: numb
     </> : undefined}>
     {id ? <QuestionContent key={id} source="pending" friend={props.friend} id={id}>
       {!props.team.resendIds[id] && <small className="spark-subtle">
-        由我的 Harness 使用当前模型（{props.model}）、个人偏好和预设工具处理这条提问。答复直接发回好友，可能产生费用。
+        当前模型（{props.model}）将参考我的个人偏好和此前问答，不调用工具。答复直接发回好友，可能产生费用。
       </small>}
       <Answer client={props.client} team={props.team} friend={props.friend} id={id} />
     </QuestionContent> : <span role="status">暂无待答提问</span>}

@@ -13,10 +13,10 @@ export const agentAccessInput = z.strictObject({
 })
 export const messageInput = z.strictObject({
   to: handleSchema, text: messageText, kind: z.enum(['text', 'ask', 'reply']),
-  friendshipId: z.uuid().optional(),
+  friendshipId: z.uuid().optional(), askRevision: z.int().nonnegative().optional(),
   replyTo: idSchema.nullish(), clientId: z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/)
 })
-const message = messageInput.omit({ friendshipId: true }).extend({
+const message = messageInput.omit({ friendshipId: true, askRevision: true }).extend({
   from: handleSchema, id: idSchema, createdAt: idSchema, replyTo: idSchema.nullable()
 })
 const pendingMessage = message.extend({
@@ -32,6 +32,7 @@ const user = z.strictObject({ handle: handleSchema, displayName: displayNameSche
 const session = z.strictObject({ token: z.string().regex(/^[\w-]{43}$/), user })
 const agentAccess = z.strictObject({
   allowed: z.boolean(), canAsk: z.boolean(), revision: z.int().nonnegative(), through: z.int().nonnegative(),
+  canAskRevision: z.int().nonnegative().optional(),
 })
 const friend = user.extend({
   friendshipId: z.uuid(), unread: z.int().nonnegative(), last: message.nullable(), agentAccess: agentAccess.optional()
@@ -158,7 +159,7 @@ export class TeamClient {
 
   /** Opt in to permission metadata; unupgraded relays return friends without agentAccess. */
   snapshot(options?: { agentAccess: boolean }) {
-    return this.#request(options?.agentAccess ? '/snapshot?agentAccess=1' : '/snapshot', snapshot)
+    return this.#request(options?.agentAccess ? '/snapshot?agentAccess=1&askRevision=1' : '/snapshot', snapshot)
   }
 
   async agentAccess(peer: string, friendshipId: string, allowed: boolean, revision?: number) {
@@ -200,8 +201,8 @@ export class TeamClient {
     await this.#request('/read', ok, { peer, through, friendshipId })
   }
 
-  send(body: SendMessage) {
-    return this.#request('/send', message, body)
+  send(body: SendMessage, signal?: AbortSignal) {
+    return this.#request('/send', message, body, signal)
   }
 
   /** Unanswered incoming requests only, oldest first. Pass the last id for another page. */

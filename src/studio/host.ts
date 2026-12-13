@@ -13,6 +13,7 @@ import { apply as localPluginCatalog } from '../sdk/plugin-catalog.ts'
 import { openDatabase } from '../shared/database.ts'
 import { normalizeModelEndpoint } from '../shared/model-endpoint.ts'
 import type { ModelKeySource } from '../shared/studio.ts'
+import { friendConversations } from './friend-conversations.ts'
 import { StudioHttp } from './http.ts'
 import { createRuntimeInspector } from './inspection.ts'
 import { localSpeech } from './local-speech.ts'
@@ -122,6 +123,12 @@ export async function apply(ctx: Context, config: HostOptions) {
     try { await social.close() }
     finally { db.close() }
   })
+  ctx.provide('sparkFriends', friendConversations(db, social, id => ledger.isPeerSession(id)))
+  // The receiver is marked immediately after initial creation; also keep reopened sessions text-only.
+  ctx.on('agent/created', ({ agent }) => {
+    if (ledger.isPeerSession(agent.id)) agent.ctx.tools.restrict({ allow: [] })
+    return undefined
+  }, { global: true })
   // Keep source accounting attached to native sessions, including later owner turns and children.
   const observePeer = ledger.observe('', 'peer')
   ctx.on('session/created', session => {

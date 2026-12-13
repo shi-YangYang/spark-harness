@@ -192,8 +192,12 @@ test('agent access: only the recipient controls one direction; a revoked questio
   await sender.friend('request', 'bob')
   await reader.friend('accept', 'alice')
   const { friendshipId } = (await sender.snapshot()).friends[0]
-  const initial = { allowed: true, canAsk: true, revision: 0, through: 0 }
+  const initial = { allowed: true, canAsk: true, revision: 0, through: 0, canAskRevision: 0 }
   assert.deepEqual(await access(reader), initial)
+  // Earlier permission-aware clients used a strict schema without the peer revision.
+  const legacy = await fetch(url + '/v1/snapshot?agentAccess=1', { headers: { Authorization: 'Bearer ' + token } })
+  const old = await legacy.json() as { friends: { agentAccess: object }[] }
+  assert.deepEqual(old.friends[0].agentAccess, { allowed: true, canAsk: true, revision: 0, through: 0 })
   await assert.rejects(third.agentAccess('alice', friendshipId, false), denied(403, 'not_friends'))
   const ask = { to: 'bob', kind: 'ask', clientId: 'a', text: '提问' } as const
   const first = await sender.send(ask)
@@ -214,7 +218,7 @@ test('agent access: only the recipient controls one direction; a revoked questio
   await reader.agentAccess('alice', friendshipId, false)
   assert.deepEqual(await check(first.clientId), { id: first.id, status: 'revoked' })
   assert.deepEqual(await access(reader), { ...initial, allowed: false, revision: 1, through: first.id })
-  assert.deepEqual(await access(sender), { ...initial, canAsk: false })
+  assert.deepEqual(await access(sender), { ...initial, canAsk: false, canAskRevision: 1 })
   assert.equal('agentAccess' in (await reader.snapshot()).friends[0], false)
   await assert.rejects(reader.agentAccess('alice', friendshipId, true, 0), denied(409, 'agent_access_changed'))
   assert.deepEqual(await reader.pending(), [])
@@ -229,7 +233,11 @@ test('agent access: only the recipient controls one direction; a revoked questio
   assert.deepEqual(await sender.pending(), [{ ...reverse, friendshipId }])
   await reader.agentAccess('alice', friendshipId, true, 1)
   assert.deepEqual(await check(first.clientId), { id: first.id, status: 'revoked' })
-  const next = await sender.send({ ...ask, clientId: 'next' })
+  const preview = { ...ask, friendshipId, askRevision: 0, clientId: 'next' }
+  await assert.rejects(sender.send(preview), denied(409, 'agent_access_changed'))
+  await assert.rejects(sender.send({ ...preview, kind: 'text' }), denied(400, 'invalid_revision'))
+  const next = await sender.send({ ...preview, askRevision: (await access(sender))?.canAskRevision })
+  assert.equal('askRevision' in next, false)
   await assert.rejects(reader.send(reply), denied(409, 'agent_request_revoked'))
   assert.deepEqual(await reader.pending(), [{ ...next, friendshipId }])
   assert.deepEqual(await legacyPending(), [])

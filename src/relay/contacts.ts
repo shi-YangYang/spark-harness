@@ -7,8 +7,9 @@ import { transaction } from '../shared/database.ts'
 
 type Link = { id: string; requester: string; state: 'pending' | 'accepted' }
 type AccessRow = { allowed: number; revision: number; through: number }
-type SummaryRow = User & Omit<Link, 'id'> & AccessRow & { friendshipId: string; unread: number; canAsk: number }
-  & (Message | { id: null })
+type SummaryRow = User & Omit<Link, 'id'> & AccessRow & {
+  friendshipId: string; unread: number; canAsk: number; canAskRevision: number
+} & (Message | { id: null })
 
 export class Contacts {
   readonly #db: DatabaseSync
@@ -55,15 +56,15 @@ export class Contacts {
       .get(friendshipId, recipient) as AccessRow | undefined
   }
 
-  hasAgentAccess(friendshipId: string, recipient: string, questionId?: number) {
+  hasAgentAccess(friendshipId: string, recipient: string, questionId: number) {
     const rule = this.#access(friendshipId, recipient)
-    return !rule || (rule.allowed === 1 && (questionId === undefined || questionId > rule.through))
+    return !rule || (rule.allowed === 1 && questionId > rule.through)
   }
 
-  requireAgentAccess(friendshipId: string, recipient: string, questionId?: number) {
-    if (this.hasAgentAccess(friendshipId, recipient, questionId)) return
-    if (questionId === undefined) throw askDenied()
-    throw new TeamError(409, 'agent_request_revoked', '这条助手请求已失效，不能再答复')
+  requireAskAccess(friendshipId: string, recipient: string, askRevision?: number) {
+    const rule = this.#access(friendshipId, recipient)
+    if (rule?.allowed === 0) throw askDenied()
+    if (askRevision !== undefined && (rule?.revision ?? 0) !== askRevision) throw accessChanged()
   }
 
   agentAccess(me: string, { peer, friendshipId, allowed, revision }: AgentAccessInput) {
@@ -119,12 +120,13 @@ export class Contacts {
     })
   }
 
-  snapshot(me: string, includeAccess = false): Snapshot {
+  snapshot(me: string, include: { agentAccess: boolean; askRevision: boolean }): Snapshot {
     const profile = this.#db.prepare('SELECT handle, displayName FROM users WHERE handle = ?').get(me) as User
     const result: Snapshot = { me: profile, friends: [], incoming: [], outgoing: [] }
     const rows = this.#db.prepare(`
       SELECT f.id AS friendshipId, f.state, f.requester, u.handle, u.displayName,
         COALESCE(mine.allowed, 1) AS allowed, COALESCE(theirs.allowed, 1) AS canAsk,
+        COALESCE(theirs.revision, 0) AS canAskRevision,
         COALESCE(mine.revision, 0) AS revision, COALESCE(mine.through, 0) AS through,
         (SELECT COUNT(*) FROM messages t WHERE t.friendshipId = f.id AND t.recipient = $me
            AND t.id > CASE WHEN f.lo = $me THEN f.readLo ELSE f.readHi END) AS unread,
@@ -138,12 +140,15 @@ export class Contacts {
       ORDER BY m.id DESC, u.handle
     `).all({ me }) as SummaryRow[]
     for (const row of rows) {
-      const { friendshipId, state, requester, handle, displayName, unread, allowed, canAsk, revision, through, ...last } = row
+      const { friendshipId, state, requester, handle, displayName, unread, allowed, canAsk,
+        revision, canAskRevision, through, ...last } = row
       const user = { handle, displayName }
       if (state === 'accepted') {
         result.friends.push({
           ...user, friendshipId, unread, last: last.id === null ? null : last,
-          ...(includeAccess && { agentAccess: { allowed: !!allowed, canAsk: !!canAsk, revision, through } }),
+          ...(include.agentAccess && { agentAccess: {
+            allowed: !!allowed, canAsk: !!canAsk, revision, through, ...(include.askRevision && { canAskRevision }),
+          } }),
         })
       } else {
         const requests = requester === me ? result.outgoing : result.incoming

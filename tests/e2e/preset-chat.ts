@@ -3,7 +3,7 @@ import { expect, type Page } from '@playwright/test'
 export async function selectPreset(page: Page, name: string, model: string) {
   await expect(page.getByRole('button', { name: '选择模型，当前 ' + model, exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '选择工作区', exact: true })).toHaveText('workspace')
-  const mode = page.getByRole('button', { name: /^(标准模式|聊天模式|极简模式)$/ })
+  const mode = page.getByRole('button', { name: /^(标准模式|聊天模式|极简模式|好友模式)$/ })
   await expect(mode).toBeVisible()
   if (await mode.innerText() !== name) {
     await mode.press('Enter')

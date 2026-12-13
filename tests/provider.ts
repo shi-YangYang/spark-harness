@@ -8,7 +8,7 @@ export type ModelCall = {
   tools?: { function: { name: string } }[]
 }
 
-type Answer = string | { tool: string; args: Record<string, unknown> }
+export type Answer = string | { tool: string; args: Record<string, unknown> }
 
 /** A deterministic OpenAI-compatible HTTP peer. The actual SDK and its subprocess are not mocked. */
 export async function startProvider(reply: (call: ModelCall) => Answer | Promise<Answer> = () => '收到，来自本机助手。') {
