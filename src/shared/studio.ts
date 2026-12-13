@@ -89,6 +89,9 @@ export type UsageReport = {
 }
 type Result = { ok: true }
 type Peer = { peer: string; friendshipId: string }
+type FriendChange =
+  | { handle: string; action: Exclude<FriendAction, 'remove'>; friendshipId?: never }
+  | { handle: string; action: 'remove'; friendshipId: string }
 type Question = Peer & { id: number }
 type Empty = Record<string, never>
 
@@ -103,7 +106,7 @@ export type StudioApi = {
   login: [Credentials, Result]
   register: [Registration, Result]
   logout: [Empty, Result]
-  friend: [{ handle: string; action: FriendAction }, Result]
+  friend: [FriendChange, Result]
   history: [Peer & { before?: number }, HistoryPage]
   read: [Peer & { through: number }, Result]
   send: [Peer & { text: string; kind: 'ask' | 'text'; clientId: string }, Message]

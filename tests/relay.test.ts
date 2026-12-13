@@ -208,6 +208,17 @@ test('relay social: consent, private conversations, assistant replies and reconn
   assert.deepEqual(await peer.pending(), [])
   await assert.rejects(peer.send({ ...reply, clientId: 'late', replyTo: old.id }), denied(404))
   await assert.rejects(owner.send({ ...send, clientId: 'late', friendshipId }), denied(409, 'friendship_changed'))
+  const current = (await owner.snapshot()).friends.find(f => f.handle === 'bob')!.friendshipId
+  const fresh = await owner.send({ ...send, clientId: 'fresh', friendshipId: current })
+  await assert.rejects(peer.history('alice', undefined, 1, friendshipId), denied(409, 'friendship_changed'))
+  await assert.rejects(peer.read('alice', fresh.id, friendshipId), denied(409, 'friendship_changed'))
+  await assert.rejects(peer.friend('remove', 'alice', friendshipId), denied(409, 'friendship_changed'))
+  assert.equal((await peer.snapshot()).friends[0].unread, 1)
+  assert.deepEqual((await peer.history('alice', undefined, 1, current)).messages, [fresh])
+  await peer.read('alice', fresh.id, current)
+  assert.equal((await peer.snapshot()).friends[0].unread, 0)
+  await peer.friend('remove', 'alice', current)
+  assert.deepEqual((await peer.snapshot()).friends, [])
   const expired = wait('expired')
   await peer.logout()
   await expired

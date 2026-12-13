@@ -90,12 +90,17 @@ try {
 ```
 
 `team.subscribe(refresh, connectionChanged)` returns an unsubscribe function. Refresh the
-snapshot and read `team.history(handle, before?, limit?)` after invalidations or reconnection;
+snapshot and read `team.history(handle, before?, limit?, friendshipId?)` after invalidations or reconnection;
 a reply has `kind === 'reply'` and `replyTo === ask.id`. Keep credentials out of browser bundles.
+Pass the displayed friendship ID as the last argument to history, `team.read(handle, through, friendshipId)`
+and `team.friend('remove', handle, friendshipId)`. If the relationship changed, reopen it from the latest snapshot;
+do not retry without the ID. Older calls without the ID act on the current relationship.
 The local workbench saves a revocable session token in its private database, not your password.
 
 `team.subscribe` 返回取消订阅函数。通知和重连后重新取快照与历史，可用
-`team.history(handle, before?, limit?)` 向前翻页。不要把团队凭据写入前端源码。
+`team.history(handle, before?, limit?, friendshipId?)` 向前翻页。不要把团队凭据写入前端源码。
+历史、`team.read(handle, through, friendshipId)` 和 `team.friend('remove', handle, friendshipId)` 的最后一个参数传入
+界面上那段好友关系的 ID。关系已变化时请刷新快照并重新打开会话，不要去掉 ID 重试。旧调用未传 ID 时按当前关系处理。
 本机工作台在私有数据库保存可撤销的会话令牌，不保存密码。
 
 ## Local model check · 本机模型验证

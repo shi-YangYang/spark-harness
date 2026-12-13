@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import {
-  TeamError, displayNameSchema, friendAction, handleSchema, idSchema, messageInput, messageText, passwordSchema,
+  TeamError, displayNameSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput, messageText, passwordSchema,
 } from '../shared/team.ts'
 import { personalPromptLimit, type StudioApi, type UsageQuery, type UsageReport } from '../shared/studio.ts'
 import type { createRuntimeInspector } from './inspection.ts'
@@ -15,7 +15,7 @@ const personalMode = z.strictObject({
 }).refine(({ enabled, prompt }) => !enabled || prompt.trim().length > 0)
 const credentials = z.strictObject({ handle: handleSchema, password: passwordSchema })
 const registration = credentials.extend({ displayName: displayNameSchema, invite: z.string().max(256).optional() })
-const friend = z.strictObject({ handle: handleSchema, action: friendAction })
+const friend = z.discriminatedUnion('action', [friendRequest, friendRemoval])
 const peer = z.strictObject({ peer: handleSchema, friendshipId: z.uuid() })
 const history = peer.extend({ before: idSchema.optional() })
 const read = peer.extend({ through: idSchema })

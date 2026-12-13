@@ -257,16 +257,14 @@ export class Social {
     }
   }
 
-  async friend({ handle, action }: StudioApi['friend'][0]) {
-    const s = this.#active()
+  async friend({ handle, action, friendshipId }: StudioApi['friend'][0]) {
+    const s = this.#active(action === 'remove' ? { peer: handle, friendshipId } : undefined)
     if (action === 'remove') {
-      const current = s.snapshot?.friends.find(f => f.handle === handle)
-      if (!current) throw changed()
-      this.#revoke(s, current.friendshipId)
-      if (s.job?.request.from === handle) s.job.abort.abort()
+      this.#revoke(s, friendshipId)
+      if (s.job?.request.friendshipId === friendshipId) s.job.abort.abort()
       this.#notify()
     }
-    await s.client.friend(action, handle)
+    await s.client.friend(action, handle, friendshipId)
     this.#check(s)
     await this.#refresh(s)
     this.#check(s)
@@ -275,14 +273,14 @@ export class Social {
 
   async history(input: StudioApi['history'][0]) {
     const s = this.#active(input)
-    const page = await s.client.history(input.peer, input.before)
+    const page = await s.client.history(input.peer, input.before, undefined, input.friendshipId)
     this.#check(s, input)
     return page
   }
 
   async read(input: StudioApi['read'][0]) {
     const s = this.#active(input)
-    await s.client.read(input.peer, input.through)
+    await s.client.read(input.peer, input.through, input.friendshipId)
     if (s.snapshot?.friends.some(f => f.friendshipId === input.friendshipId && f.unread)) await this.#refresh(s)
     this.#check(s, input)
     return ok

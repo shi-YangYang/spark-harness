@@ -35,10 +35,7 @@ export class Messages {
     }
     const db = this.#db
     return transaction(db, () => {
-      const friendshipId = this.#contacts.requireFriend(me, to)
-      if (body.friendshipId !== undefined && body.friendshipId !== friendshipId) {
-        throw new TeamError(409, 'friendship_changed', '好友关系已变化，请重新打开会话')
-      }
+      const friendshipId = this.#contacts.requireFriend(me, to, body.friendshipId)
       const previous = db.prepare(`SELECT friendshipId, ${fields} FROM messages WHERE sender = ? AND clientId = ?`)
         .get(me, clientId) as (Message & { friendshipId: string }) | undefined
       if (previous) {
@@ -66,8 +63,8 @@ export class Messages {
     })
   }
 
-  history(me: string, peer: string, limit: number, before?: number): HistoryPage {
-    const friendshipId = this.#contacts.requireFriend(me, peer)
+  history(me: string, peer: string, limit: number, before?: number, expectedId?: string): HistoryPage {
+    const friendshipId = this.#contacts.requireFriend(me, peer, expectedId)
     const rows = this.#db.prepare(`
       SELECT ${fields} FROM messages WHERE friendshipId = ? AND id < ? ORDER BY id DESC LIMIT ?
     `).all(friendshipId, before ?? Number.MAX_SAFE_INTEGER, limit + 1) as Message[]
@@ -84,8 +81,8 @@ export class Messages {
     `).all(me, after, limit) as PendingMessage[]
   }
 
-  read(me: string, peer: string, through: number) {
-    const id = this.#contacts.requireFriend(me, peer)
+  read(me: string, peer: string, through: number, expectedId?: string) {
+    const id = this.#contacts.requireFriend(me, peer, expectedId)
     if (!this.#db.prepare('SELECT 1 FROM messages WHERE id = ? AND friendshipId = ?').get(through, id)) {
       throw new TeamError(404, 'unknown_message', '会话中没有这条消息')
     }

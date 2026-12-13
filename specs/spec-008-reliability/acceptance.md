@@ -12,3 +12,8 @@
 - Spec Coverage：独立复核中转与工作台停机、SSE、重复信号和 SQLite 时序。
 - Validation：S3。中转测试 5/5 与定向类型检查通过。SIGTERM 探针 11.219 → 3.010 秒，均退出 0，数据库检查正常。
 - Issues / Required Rework：无。Regression Risks：3 秒是连接缓冲窗口，不是强杀事务或加密计算的期限。
+
+## 03 · PASS — 旧窗口隔离
+- Spec Coverage：从界面到中转历史、已读和删除均传递关系 ID，拒绝旧操作，不撤销新关系授权。
+- Validation：S3。两组对照均保留 1 条未读和新关系，定向 6/6、Chrome 2/2、类型检查、TS/Web 构建通过。
+- Issues / Required Rework：无。Regression Risks：旧 SDK 省略 ID 仍按当前关系处理；需先更新中转。

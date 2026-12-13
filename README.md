@@ -57,6 +57,7 @@ The relay retains offline messages. Sign out to revoke auto-replies or remove a 
 ## Team deployment
 
 Only expose the relay through an HTTPS reverse proxy. Keep event streams unbuffered and persist the data volume.
+Upgrade the relay before the workbenches so it accepts friendship IDs on conversation operations.
 Set `SPARK_INVITE` to a private registration code in the server environment before running:
 
 ```sh

@@ -2,7 +2,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { z } from 'zod'
 import { openDatabase } from '../shared/database.ts'
 import {
-  TeamError, displayNameSchema, friendAction, handleSchema, idSchema, messageInput, passwordSchema
+  TeamError, displayNameSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput, passwordSchema
 } from '../shared/team.ts'
 import { Accounts } from './accounts.ts'
 import { Contacts } from './contacts.ts'
@@ -13,11 +13,13 @@ import { Messages } from './messages.ts'
 const credentials = z.strictObject({ handle: handleSchema, password: passwordSchema })
 const registration = credentials.extend({ displayName: displayNameSchema, invite: z.string().max(256).optional() })
 const authHelp = '账号需为 3 至 32 位小写字母、数字、下划线或短横线，密码需为 8 至 256 位'
-const relationship = z.strictObject({ handle: handleSchema, action: friendAction })
-const cursor = z.strictObject({ peer: handleSchema, through: idSchema })
+// Older SDK callers without a friendshipId still address the current friendship.
+const relationship = z.discriminatedUnion('action', [friendRequest, friendRemoval.partial({ friendshipId: true })])
+const conversation = z.strictObject({ peer: handleSchema, friendshipId: z.uuid().optional() })
+const cursor = conversation.extend({ through: idSchema })
 const limit = z.coerce.number().int().min(1).max(100)
-const history = z.strictObject({
-  peer: handleSchema, before: z.coerce.number().int().positive().optional(), limit: limit.default(50)
+const history = conversation.extend({
+  before: z.coerce.number().int().positive().optional(), limit: limit.default(50)
 })
 const pending = z.strictObject({ after: z.coerce.number().int().nonnegative().default(0), limit: limit.default(100) })
 
@@ -63,14 +65,14 @@ export function createRelay({ database, invite }: RelayOptions): Server {
         return json(res, contacts.snapshot(me))
       case 'POST /v1/friend': {
         limits.take('contacts:' + me, 60)
-        const { handle, action } = parse(relationship, body)
-        contacts.change(me, action, handle)
-        server.refresh(me, handle)
+        const input = parse(relationship, body)
+        contacts.change(me, input.action, input.handle, input.action === 'remove' ? input.friendshipId : undefined)
+        server.refresh(me, input.handle)
         return json(res, { ok: true })
       }
       case 'GET /v1/history': {
         const query = parse(history, Object.fromEntries(url.searchParams))
-        return json(res, messages.history(me, query.peer, query.limit, query.before))
+        return json(res, messages.history(me, query.peer, query.limit, query.before, query.friendshipId))
       }
       case 'GET /v1/pending': {
         const query = parse(pending, Object.fromEntries(url.searchParams))
@@ -84,8 +86,8 @@ export function createRelay({ database, invite }: RelayOptions): Server {
         return json(res, message, created ? 201 : 200)
       }
       case 'POST /v1/read': {
-        const { peer, through } = parse(cursor, body)
-        if (messages.read(me, peer, through)) server.refresh(me)
+        const { peer, through, friendshipId } = parse(cursor, body)
+        if (messages.read(me, peer, through, friendshipId)) server.refresh(me)
         return json(res, { ok: true })
       }
       default:

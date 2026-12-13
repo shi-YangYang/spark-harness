@@ -81,7 +81,8 @@ test('studio social: explicit consent, manual answers, offline catch-up and fres
   assert.deepEqual(p.peer.state().auto, [toAlice.friendshipId])
   assert.deepEqual(calls, [after.id, before.id, offline.id])
 
-  await owner.friend({ action: 'remove', handle: bob.handle })
+  const remove = { action: 'remove', handle: bob.handle, friendshipId: toBob.friendshipId } as const
+  await owner.friend(remove)
   await until(() => p.peer.state().snapshot?.friends.length === 0)
   await owner.friend({ action: 'request', handle: bob.handle })
   await until(() => p.peer.state().snapshot?.incoming.length === 1)
@@ -91,6 +92,10 @@ test('studio social: explicit consent, manual answers, offline catch-up and fres
   await assert.rejects(send('旧会话'), { code: 'friendship_changed' })
   assert.throws(() => p.peer.pendingQuestion({ ...toAlice, id: before.id }), { code: 'friendship_changed' })
   assert.notEqual(p.peer.state().snapshot?.friends[0].friendshipId, toAlice.friendshipId)
+  const current = owner.state().snapshot!.friends[0].friendshipId
+  await owner.auto({ peer: bob.handle, friendshipId: current, enabled: true })
+  await assert.rejects(owner.friend(remove), { code: 'friendship_changed' })
+  assert.deepEqual(owner.state().auto, [current])
 })
 
 test('studio social: pending questions are scoped, independent of reads and answered only once', async t => {

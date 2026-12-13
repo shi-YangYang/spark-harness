@@ -20,7 +20,7 @@ function ChatSettings({ client, friend, enabled, model }: Props & { enabled: boo
     await api('auto', { peer: handle, friendshipId, enabled: next })
     setStep('settings')
   })
-  const remove = () => void run(() => api('friend', { action: 'remove', handle }))
+  const remove = () => void run(() => api('friend', { action: 'remove', handle, friendshipId }))
   const confirm = step === 'consent' || step === 'remove'
   return <>
     <Button size="sm" aria-label="聊天设置" title="聊天设置" onClick={() => setStep('settings')}>

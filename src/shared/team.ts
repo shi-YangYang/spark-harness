@@ -6,6 +6,8 @@ export const passwordSchema = z.string().min(8).max(256)
 export const idSchema = z.int().positive()
 export const messageText = z.string().max(16384).refine(s => s.trim().length > 0 && !s.includes('\0'))
 export const friendAction = z.enum(['request', 'accept', 'reject', 'cancel', 'remove'])
+export const friendRequest = z.strictObject({ handle: handleSchema, action: friendAction.exclude(['remove']) })
+export const friendRemoval = z.strictObject({ handle: handleSchema, action: z.literal('remove'), friendshipId: z.uuid() })
 export const messageInput = z.strictObject({
   to: handleSchema, text: messageText, kind: z.enum(['text', 'ask', 'reply']),
   friendshipId: z.uuid().optional(),
@@ -86,19 +88,21 @@ export class TeamClient {
     return this.#request('/snapshot', snapshot)
   }
 
-  async friend(action: FriendAction, handle: string) {
-    await this.#request('/friend', ok, { action, handle })
+  /** Pass the displayed friendshipId on removal so a stale view cannot remove a new friendship. */
+  async friend(action: FriendAction, handle: string, friendshipId?: string) {
+    await this.#request('/friend', ok, { action, handle, friendshipId })
   }
 
   /** Ascending messages; omit before for the newest page, pass its first id to go back. */
-  history(peer: string, before?: number, limit = 50) {
+  history(peer: string, before?: number, limit = 50, friendshipId?: string) {
     const query = new URLSearchParams({ peer, limit: String(limit) })
     if (before !== undefined) query.set('before', String(before))
+    if (friendshipId !== undefined) query.set('friendshipId', friendshipId)
     return this.#request('/history?' + query, page)
   }
 
-  async read(peer: string, through: number) {
-    await this.#request('/read', ok, { peer, through })
+  async read(peer: string, through: number, friendshipId?: string) {
+    await this.#request('/read', ok, { peer, through, friendshipId })
   }
 
   send(body: SendMessage) {

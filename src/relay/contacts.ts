@@ -33,16 +33,24 @@ export class Contacts {
     `).get(me, peer, me, peer) as Link | undefined
   }
 
-  requireFriend(me: string, peer: string) {
+  requireFriend(me: string, peer: string, expectedId?: string) {
     const link = this.#link(me, peer)
     if (link?.state !== 'accepted') throw new TeamError(403, 'not_friends', '仅好友可访问该会话')
+    if (expectedId !== undefined && expectedId !== link.id) {
+      throw new TeamError(409, 'friendship_changed', '好友关系已变化，请重新打开会话')
+    }
     return link.id
   }
 
-  change(me: string, action: FriendAction, peer: string) {
+  change(me: string, action: FriendAction, peer: string, expectedId?: string) {
     if (me === peer) throw new TeamError(400, 'self', '不能添加自己为好友')
     const db = this.#db
     transaction(db, () => {
+      if (action === 'remove') {
+        const id = this.requireFriend(me, peer, expectedId)
+        db.prepare("UPDATE friendships SET state = 'closed' WHERE id = ?").run(id)
+        return
+      }
       const link = this.#link(me, peer)
       if (action === 'request') {
         if (!db.prepare('SELECT 1 FROM users WHERE handle = ?').get(peer)) {
@@ -53,9 +61,6 @@ export class Contacts {
         db.prepare(`
           INSERT INTO friendships (id, lo, hi, requester, state) VALUES (?, ?, ?, ?, 'pending')
         `).run(randomUUID(), lo, hi, me)
-      } else if (action === 'remove') {
-        // Re-adding creates a new relationship; old history and agent consents stay isolated.
-        db.prepare("UPDATE friendships SET state = 'closed' WHERE id = ?").run(this.requireFriend(me, peer))
       } else {
         if (link?.state !== 'pending') throw new TeamError(409, 'not_pending', '申请已失效')
         if ((action === 'cancel') !== (link.requester === me)) {

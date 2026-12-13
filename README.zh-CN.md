@@ -57,6 +57,7 @@ SPARK_HOME="$HOME/.spark-harness-2" SPARK_PORT=4312 npm run studio
 ## 团队部署
 
 只把中转服务放到 HTTPS 反向代理后，对事件流关闭代理缓冲，并保留数据卷。
+已有团队请先更新中转，再更新各自的工作台，以免旧中转无法识别会话的好友关系 ID。
 先在服务器环境中为 `SPARK_INVITE` 设置私密注册邀请码，再运行：
 
 ```sh
