@@ -31,3 +31,8 @@
 - Spec Coverage：统计、筛选和导出口径保留；零请求不再显示空图；有数据时窄屏可直接看到明细。
 - Validation：S2 独立审阅 d-impl-build、2/2 定向用例、d-ui 和 d1-layout。
 - Issues / Regression Risks / Required Rework：未发现阻断项，不重复运行。
+
+## C · PASS
+- Spec Coverage：后果确认、权限变化、待答翻页、原问题和极短视口已按计划覆盖。
+- Validation：S2 独立审查 diff、8/8 定向结果和 c-ui、c-live 实测。三项警示完整可见；长题的操作按钮可达，392×260 记录区 38px，发送完整。
+- Issues / Regression Risks / Required Rework：无阻断。短高为浏览器视口，不能等同于真机输入法。

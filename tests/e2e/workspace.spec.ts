@@ -347,7 +347,13 @@ test('friend access follows the recipient across tabs, pending questions, drafts
 
   await button(bob, '聊天设置').click()
   await expect(access).toBeChecked()
+  const viewport = bob.viewportSize()!
+  await bob.setViewportSize({ width: 600, height: 300 })
   await auto.click()
+  await expect(bob.getByRole('alert')).toContainText('可能产生费用')
+  await expect(bob.getByRole('alert')).toBeInViewport({ ratio: 0.99 })
+  await expect(button(bob, '取消')).toBeFocused()
+  await bob.setViewportSize(viewport)
   await button(bob, '确认开启').click()
   await expect(auto).toBeChecked()
   await access.press('Space')

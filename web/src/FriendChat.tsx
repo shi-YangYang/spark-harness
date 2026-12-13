@@ -34,22 +34,33 @@ function ChatSettings({ client, friend, enabled, model }: Props & { enabled: boo
     <Button size="sm" aria-label="聊天设置" title="聊天设置" onClick={() => setStep('settings')}>
       <IconEllipsisOutlineRegular size={18} />
     </Button>
-    <Modal open={step !== 'closed'} onClose={() => setStep('closed')} closeLabel="关闭"
-      title="聊天设置" className="spark-modal" contentClassName="spark-scroll"
-      footer={confirm ? <>
-        <Button disabled={busy} onClick={() => setStep('settings')}>取消</Button>
+    {confirm ? <Modal key="confirm" open onClose={() => setStep('closed')} closeLabel="关闭"
+      title={step === 'remove' ? '删除好友？' : step === 'block' ? '关闭 Agent 聊天？' : '开启自动答复？'}
+      tone="warning" className="spark-modal spark-chat-dialog" contentClassName="spark-scroll"
+      footer={<>
+        <Button data-modal-autofocus disabled={busy} onClick={() => setStep('settings')}>取消</Button>
         <Button variant="primary" className={step === 'consent' ? undefined : 'spark-danger'}
           disabled={busy} onClick={step === 'remove' ? remove
             : step === 'block' ? () => update('agentAccess', false) : () => update('auto', true)}>
           {step === 'remove' ? '确认删除' : step === 'block' ? '确认关闭' : '确认开启'}
         </Button>
-      </> : undefined}>
+      </>}>
+      <div className="spark-stack" role="alert">
+        {step === 'block' && <>关闭后，@{handle} 的待答提问将失效，自动答复授权也会撤销。已发送的消息会保留。</>}
+        {step === 'consent' && <>
+          本机在线时，@{handle} 的新提问由当前模型（{model}）按我的个人偏好和此前问答直接回复。只聊天，不调用工具。可能产生费用，请只授权可信好友。
+        </>}
+        {step === 'remove' && <>删除 @{handle} 后将无法互发消息，同时撤销自动答复授权。</>}
+      </div>
+    </Modal> : <Modal open={step !== 'closed'} onClose={() => setStep('closed')} closeLabel="关闭"
+      title="聊天设置" className="spark-modal spark-chat-dialog" contentClassName="spark-scroll">
       <div className="spark-stack">
+        {step === 'changed' && !busy && <div role="alert">聊天权限已变更，请重新选择。</div>}
         <Identity user={friend} />
         {agentAccess ? <>
           <div className="spark-row">
             <span className="spark-grow">{accessLabel}</span>
-            <Switch label={accessLabel} checked={agentAccess.allowed} disabled={busy || confirm} describedBy={help}
+            <Switch label={accessLabel} checked={agentAccess.allowed} disabled={busy} describedBy={help}
               onChange={next => next ? update('agentAccess', true) : setStep({ action: 'block', revision })} />
           </div>
           <small className="spark-subtle" id={help}>{agentAccess.allowed
@@ -58,22 +69,14 @@ function ChatSettings({ client, friend, enabled, model }: Props & { enabled: boo
         </> : <small className="spark-subtle">请升级中转服务，以管理 Agent 聊天权限。</small>}
         <div className="spark-row">
           <span className="spark-grow">自动答复</span>
-          <Switch label="自动答复" checked={enabled} disabled={busy || confirm || agentAccess?.allowed === false}
+          <Switch label="自动答复" checked={enabled} disabled={busy || agentAccess?.allowed === false}
             onChange={next => next ? setStep({ action: 'consent', revision }) : update('auto', false)} />
         </div>
         {agentAccess?.allowed !== false && <small className="spark-subtle">{enabled
           ? '只自动答复这位好友的新提问，不答复私信。' : '默认由我逐条确认是否答复。'}</small>}
-        {step === 'changed' && !busy && <div role="alert">聊天权限已变更，请重新选择。</div>}
-        {step === 'block' && <div role="alert">
-          关闭后，@{handle} 的待答提问将失效，自动答复授权也会撤销。已发送的消息会保留。
-        </div>}
-        {step === 'consent' && <div role="alert">
-          本机在线时，@{handle} 的新提问由当前模型（{model}）按我的个人偏好和此前问答直接回复。只聊天，不调用工具。可能产生费用，请只授权可信好友。
-        </div>}
-        {step === 'remove' && <div role="alert">删除 @{handle} 后将无法互发消息，同时撤销自动答复授权。</div>}
-        {!confirm && <Button className="spark-error" disabled={busy} onClick={() => setStep('remove')}>删除好友</Button>}
+        <Button className="spark-error" disabled={busy} onClick={() => setStep('remove')}>删除好友</Button>
       </div>
-    </Modal>
+    </Modal>}
   </>
 }
 
@@ -94,11 +97,13 @@ function MessageDraft({ client, friend }: Props) {
       <Pill active={asking} aria-pressed={asking} disabled={blocked}
         onClick={() => client.drafts.edit(friendshipId, { kind: 'ask' })}>问助手</Pill>
     </div>
-    {draft.shared && <small className="spark-subtle">这是个人助手的答复草稿，请核对后点击发送。</small>}
-    {blocked ? <small role="status" className="spark-subtle">对方已关闭 Agent 聊天，仍可发送私信。</small>
-      : asking && <small className="spark-subtle">好友和对方的助手都能看到这条提问。</small>}
-    {tooLong && <small role="alert" className="spark-error">消息不能超过 16,384 个字符。</small>}
-    {draft.error && <small role="alert" className="spark-error">{draft.error}</small>}
+    <div className="spark-stack spark-draft-notes">
+      {tooLong && <small role="alert" className="spark-error">消息不能超过 16,384 个字符。</small>}
+      {draft.error && <small role="alert" className="spark-error">{draft.error}</small>}
+      {draft.shared && <small className="spark-subtle">这是个人助手的答复草稿，请核对后点击发送。</small>}
+      {blocked ? <small role="status" className="spark-subtle">对方已关闭 Agent 聊天，仍可发送私信。</small>
+        : asking && <small className="spark-subtle">好友和对方的助手都能看到这条提问。</small>}
+    </div>
     <div className="spark-row spark-compose-line">
       <InlineEditor label="消息" value={text} onChange={text => client.drafts.edit(friendshipId, { text })}
         onSave={() => { if (!draft.shared) send() }} onCancel={() => client.open()} />
