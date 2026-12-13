@@ -27,3 +27,8 @@ A 无阻断问题。
 - Spec Coverage：选择本机 DSH 恢复与新工作台同一动态引用，保持其他手动选择。结合 A、B1、B2，Spec 009 整体 PASS。
 - Validation：S2。独立审查代码、测试及 22c-*，定向 8/8、构建通过。桌面更换模型重启后从 pro / missing 修复为 flash / configured，Spark 工作台数据未含 DSH Go 密钥。
 - Issues / Required Rework：无。Regression Risks：A 已实测真实 Go，未调用 DeepSeek 官方账户。
+
+## D · PASS — 配置入口（独立验收 review_api_setup）
+- Spec Coverage：缺配置时在发送前可从侧栏直达 API；清除、恢复当前密钥后跨窗口更新。只新增可选布尔项，保留运行检查、原生高级选择和密钥隔离，不误报显式免密自定义服务。
+- Validation：S2。独立审阅代码、双语说明、390px 截图和 22d-* 记录。构建通过，修正测试上下文后 Playwright 1/1。隔离环境中同输入点击后两项订阅与自定义 API 均可见，外部推理 0 次。
+- Issues / Required Rework：无。Regression Risks：配置状态不代表可用性，无密钥仍直接发送时沿用原生错误。

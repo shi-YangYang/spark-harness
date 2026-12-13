@@ -144,7 +144,7 @@ export async function apply(ctx: Context, config: HostOptions) {
   const api = await createModelApi(ctx, db, {
     provider: 'spark-model', model: process.env.DSH_SPARK_MODEL!, go: Boolean(config.goGateway),
     source: config.launchSource ?? 'missing',
-  }, key)
+  }, key, () => http.notify())
   modelHeaders(ctx, { goGateway: config.goGateway, manualGoGateway: api.manualGoGateway })
   const inspect = createRuntimeInspector(db, social, api.configuredModel)
   const handler = http.handler(studioRoutes(social, currentModel, personal, api, inspect, ({ channel, days }) =>

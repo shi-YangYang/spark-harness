@@ -40,7 +40,7 @@ npm start
 
 ### 选择模型
 
-打开 **设置 → API**，选择一个来源：
+打开 **设置 → API**，选择一个来源。默认模型尚未配置时，也可以直接点侧栏的「配置 API」。
 
 - **订阅 → OpenCode Go**：已显示“本机 DSH”时无需粘贴密钥。也可以为 Spark 单独填写 Go 密钥。
 - **订阅 → DeepSeek 官方 API**：使用自己的 DeepSeek API 密钥，选择 [DeepSeek 官方模型](https://api-docs.deepseek.com/)，如 `deepseek-flash` 或 `deepseek-v4-pro`。Go 的密钥不能在这里用。

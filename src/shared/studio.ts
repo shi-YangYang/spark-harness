@@ -64,6 +64,7 @@ export type TeamState = {
 
 export type StudioState = {
   model: string
+  modelNeedsSetup?: boolean
   team: TeamState
 }
 

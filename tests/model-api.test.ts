@@ -152,7 +152,7 @@ test('managed routing binds each key to its endpoint and can recover a failed sa
     },
   } as unknown as Context
   const token = 'test-local-route'
-  const api = await createModelApi(ctx, db, launch, token)
+  const api = await createModelApi(ctx, db, launch, token, () => {})
   const custom = { kind: 'custom', baseUrl: 'https://example.invalid/v1', model: 'first' } as const
   const initial = await api.state()
   await assert.rejects(api.save({ kind: 'launch', ifMatch: initial.revision }), { code: 'api_key_missing' })

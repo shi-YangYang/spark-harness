@@ -42,7 +42,7 @@ The first build needs about 1.6 GB extra; original dependencies and installed DS
 
 ### Choose a model
 
-Open **Settings → API** (设置 → API).
+Open **Settings → API** (设置 → API). If the default model needs setup, the sidebar also offers a **Configure API** (配置 API) shortcut.
 
 - **Subscription → OpenCode Go**: if the source is DSH Desktop (本机 DSH), no key entry is needed. You can also use a separate Go key in Spark.
 - **Subscription → DeepSeek official API**: enter your [DeepSeek API](https://api-docs.deepseek.com/) key and select `deepseek-flash` or `deepseek-v4-pro`. A Go key is not a DeepSeek key.

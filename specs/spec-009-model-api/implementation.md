@@ -22,3 +22,8 @@
 - 原生 saveSelection 会固化当时的 ID，桌面改选后运行检查变成 missing。src/studio/{launch-model,model-api,profile}.ts 现在在选择启动来源时用配置编辑器恢复和新资料相同的固定环境引用；普通提供商仍走原生保存。
 - S2：tests/model-api.test.ts 等定向 8/8、构建成功。22c-follow-before/after 同输入重启，旧模型 pro / missing → 新模型 flash / configured；明确手选的 DeepSeek 官方仍保留。
 - 22c-live-desktop 实际本机 DSH + 临时 Spark 工作台：API 页默认“本机 DSH · deepseek-v4.1-flash”，无密码框，切换自定义后密钥为空。脚本中 nativeCopiedKeyFile 字段只检查同名文件存在，并非复制结论。22c-key-boundary 检查原生凭据文件和临时工作台运行中 12、退出后 9 个文件，均未包含真实 Go 密钥。本机 DSH 未改，无新增真实请求。
+
+## D · 未配置模型时直接设置
+- 复用 configuredModel()，仅缺配置时通过工作台 state 返回 modelNeedsSetup: true。当前凭据单独更改后通知其他窗口，不轮询。settings.notice 保留运行检查；缺配置时侧栏“配置 API”直达订阅页，双语用法已同步。原生报错文案未改，显式无密钥自定义服务不被误判。
+- S2：22d-impl-build 通过。初次多窗口测试的 Playwright 单页上下文不能开第二页，换成共享临时登录状态的独立页面后 22d-impl-mobile 1/1；桌面清除、390px 直达、恢复同一提供商密钥后另一窗口提示消失，模型调用 0。
+- 22d-empty-ready → 22d-empty-after：在隔离环境提交同一句话。发送前已能看到配置入口；未配置时发送仍显示原生失败，点击入口可见 OpenCode Go、DeepSeek 官方 API 和自定义 API，未发出任何上游请求。visibleSettings 字段检查纯文本“设置 → API”，新增 canSetUpBeforeSend 和点击后各分区的可见性才是按钮行为。

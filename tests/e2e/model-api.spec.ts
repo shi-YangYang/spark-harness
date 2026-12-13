@@ -22,6 +22,49 @@ async function capture(page: Page, label: string) {
   }
 }
 
+test('API setup follows the active key across tabs and opens subscriptions on mobile', async ({ browser, pair }) => {
+  const { alice, calls, errors } = pair
+  const mobile = await browser.newPage({
+    viewport: { width: 390, height: 844 }, locale: 'zh-CN', storageState: await alice.context().storageState(),
+  })
+  try {
+    await mobile.goto(alice.url())
+    await button(mobile, '打开侧边栏').click()
+    await expect(button(mobile, '打开运行检查')).toBeVisible()
+    // The fixture's explicit local endpoint works without a key.
+    await expect(button(mobile, '配置 API')).toHaveCount(0)
+    await openApi(alice)
+    const go = alice.getByRole('region', { name: 'OpenCode Go' })
+    await go.getByRole('button', { name: '配置' }).click()
+    await key(alice).fill('fixture-first')
+    await save(alice)
+    await go.getByRole('button', { name: '管理' }).click()
+    await button(alice, '清除密钥').click()
+    await button(alice, '确认清除').click()
+    await expect(go).toContainText('缺少密钥')
+    await alice.keyboard.press('Escape')
+    await expect(button(alice, '配置 API')).toBeVisible()
+    await expect(button(mobile, '配置 API')).toBeVisible()
+    await expect(button(mobile, '打开运行检查')).toBeVisible()
+    if (process.env.SPARK_SHOTS) {
+      await mobile.screenshot({ path: join(process.env.SPARK_SHOTS, '22d-impl-shortcut.png') })
+    }
+    await button(mobile, '配置 API').click()
+    await expect(tab(mobile, '订阅')).toHaveAttribute('aria-selected', 'true')
+    const restore = mobile.getByRole('region', { name: 'OpenCode Go' })
+    await restore.getByRole('button', { name: '配置' }).click()
+    await key(mobile).fill('fixture-restored')
+    await save(mobile)
+    await expect(restore).toContainText('当前默认')
+    await expect(button(alice, '配置 API')).toHaveCount(0)
+    await expect(button(alice, '打开运行检查')).toBeVisible()
+    expect(calls).toHaveLength(0)
+    expect(errors).toEqual([])
+  } finally {
+    await mobile.close()
+  }
+})
+
 test('subscriptions use independent write-only credentials, detect stale edits and confirm removal', async ({ pair }) => {
   const { alice, calls, errors } = pair
   await openApi(alice)

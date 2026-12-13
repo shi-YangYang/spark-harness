@@ -37,7 +37,8 @@ function profile(route: Route, url: string) {
 }
 
 /** Only public endpoint metadata lives in SQLite. Credentials are native records with no ambient fallbacks. */
-export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Launch, token: string) {
+export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Launch, token: string,
+  notify: () => void) {
   db.exec(`CREATE TABLE IF NOT EXISTS local_model_api (
     base_url TEXT NOT NULL, model TEXT NOT NULL, PRIMARY KEY(base_url, model)
   ) STRICT`)
@@ -197,6 +198,8 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
       if (!route) return
       if (!await readKey(route.provider)) withdraw(route)
       else if (!route.registration && !conflicts(route)) publish(route)
+      // Clearing or restoring a key alone does not change the native default selection.
+      if (current().provider === route.provider) notify()
     })
   })
   return {

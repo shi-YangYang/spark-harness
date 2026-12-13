@@ -74,8 +74,14 @@ export function apply(ctx: Context) {
     return () => style.remove()
   }, 'spark-harness: client styles')
   ctx.slots.inject('settings.notice', () => ctx.slots.register({ name: 'settings.notice' },
-    ({ openSettings }) => <Button className="spark-inspection-open" aria-label="打开运行检查" aria-haspopup="dialog"
-      icon={<IconGaugeOutlineRegular size={16} />} onClick={() => openSettings(inspectionSection)}>运行检查</Button>))
+    ({ openSettings }) => <div className="spark-settings-shortcuts">
+      {client.useView().state?.modelNeedsSetup && <Button aria-label="配置 API" aria-haspopup="dialog"
+        icon={<IconApiOutlineRegular size={16} />} onClick={() => openSettings(apiSection)}>
+        配置 API <span className="spark-subtle">默认模型未配置</span>
+      </Button>}
+      <Button aria-label="打开运行检查" aria-haspopup="dialog" icon={<IconGaugeOutlineRegular size={16} />}
+        onClick={() => openSettings(inspectionSection)}>运行检查</Button>
+    </div>))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: apiSection, order: 5, label: 'API',
   }, ModelApiSettings))

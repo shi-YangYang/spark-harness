@@ -48,7 +48,7 @@ export function studioRoutes(social: Social, model: () => string, personal: Unre
   const methods: Methods = {
     state(input) {
       empty.parse(input)
-      return { model: model(), team: social.state() }
+      return { model: model(), ...(api.configuredModel() ? {} : { modelNeedsSetup: true }), team: social.state() }
     },
     inspectRuntime(input) {
       empty.parse(input)
