@@ -2,9 +2,10 @@ import { useState, useSyncExternalStore } from 'react'
 import {
   Button, IconAgentPresetOutlineRegular, IconDatabaseOutlineRegular, IconGaugeOutlineRegular,
   IconGlobeOutlineRegular, IconRefreshOutlineRegular, IconShieldOutlineRegular, IconUserOutlineRegular,
-  IconWindowOutlineRegular, Modal, StateDot, Tag,
+  IconWindowOutlineRegular, StateDot, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { RuntimeReport } from '../../src/shared/studio.ts'
+import { ConfirmSettingsChange, SettingsSection } from './SettingsSection.tsx'
 import { api } from './team.ts'
 
 const limit = 8
@@ -80,14 +81,11 @@ export function RuntimeInspection({ inspection }: { inspection: ReturnType<typeo
   const [confirm, setConfirm] = useState(false)
   const { phase, report, log } = inspection.useView()
   const busy = phase === 'checking'
-  return <div className="spark-inspection spark-stack">
-    <div className="spark-row">
-      <h2 className="spark-grow">运行检查</h2>
-      <Button variant="primary" disabled={busy} onClick={() => void inspection.check()}
-        icon={busy ? <StateDot state="ongoing" /> : phase === 'idle' ? <IconGaugeOutlineRegular /> : <IconRefreshOutlineRegular />}>
-        {busy ? '检查中…' : phase === 'idle' ? '一键检查' : '重新检查'}
-      </Button>
-    </div>
+  const action = <Button variant="primary" disabled={busy} onClick={() => void inspection.check()}
+    icon={busy ? <StateDot state="ongoing" /> : phase === 'idle' ? <IconGaugeOutlineRegular /> : <IconRefreshOutlineRegular />}>
+    {busy ? '检查中…' : phase === 'idle' ? '一键检查' : '重新检查'}
+  </Button>
+  return <SettingsSection className="spark-inspection" title="运行检查" action={action}>
     <section className="spark-row spark-inspection-context">
       <IconShieldOutlineRegular size={22} />
       <div>
@@ -113,14 +111,8 @@ export function RuntimeInspection({ inspection }: { inspection: ReturnType<typeo
       </div>
       <Log entries={log} />
     </div>
-    <Modal open={confirm} title="清空检查日志？" closeLabel="关闭" tone="warning" className="spark-modal"
-      description="仅清除本页的检查记录，不影响消息和个人偏好。" onClose={() => setConfirm(false)}
-      footer={<>
-        <Button data-modal-autofocus="" onClick={() => setConfirm(false)}>取消</Button>
-        <Button variant="primary" className="spark-danger" onClick={() => {
-          inspection.clear()
-          setConfirm(false)
-        }}>确认清空</Button>
-      </>} />
-  </div>
+    {confirm && <ConfirmSettingsChange title="清空检查日志？" label="确认清空"
+      description="仅清除本页的检查记录，不影响消息和个人偏好。"
+      close={() => setConfirm(false)} confirm={inspection.clear} />}
+  </SettingsSection>
 }

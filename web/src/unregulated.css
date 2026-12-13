@@ -18,8 +18,7 @@ div:has(> [data-slot="settings.notice"] .spark-settings-shortcuts) { position: s
 
 .spark-inspection, .spark-personal {
   width: 100%;
-  gap: 24px;
-  padding: 8px 0;
+  gap: 16px;
   color: var(--dsw-alias-label-primary);
   font-size: 14px;
   line-height: 1.6;
@@ -48,8 +47,9 @@ div:has(> [data-slot="settings.notice"] .spark-settings-shortcuts) { position: s
 .spark-inspection [role="alert"], .spark-personal [role="alert"] { color: var(--dsw-alias-state-error-primary); }
 .spark-personal-actions { flex-wrap: wrap; justify-content: flex-end; }
 .spark-personal-actions > :first-child { margin-right: auto; }
+.spark-personal-actions button { white-space: nowrap; }
 
-.spark-inspection { gap: 20px; font-variant-numeric: tabular-nums; }
+.spark-inspection { font-variant-numeric: tabular-nums; }
 .spark-inspection h3 { margin: 0; font-size: 15px; font-weight: 500; }
 .spark-inspection-context {
   gap: 12px;
@@ -57,6 +57,7 @@ div:has(> [data-slot="settings.notice"] .spark-settings-shortcuts) { position: s
 }
 .spark-inspection-context > svg { flex: none; color: var(--dsw-alias-state-warn-primary); }
 .spark-inspection-context .spark-row { font-weight: 500; margin-bottom: 2px; }
+.spark-inspection-context .spark-subtle { display: block; }
 .spark-inspection-details { margin: 0; padding-block: 0; }
 .spark-inspection-details > div, .spark-inspection-details dt, .spark-inspection-log li {
   display: flex;
@@ -86,12 +87,33 @@ div:has(> [data-slot="settings.notice"] .spark-settings-shortcuts) { position: s
 .spark-inspection-empty { padding-block: 16px; text-align: center; }
 .spark-inspection-log li { padding-block: 7px; gap: 16px; }
 .spark-inspection-log time { font-size: 12px; }
-.spark-inspection button:focus-visible, .spark-settings-shortcuts > button:focus-visible {
+.spark-inspection button:focus-visible, .spark-personal button:focus-visible, .spark-settings-shortcuts > button:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary);
   outline-offset: 2px;
 }
 
-@media (pointer: coarse) {
+@media (max-width: 600px), (max-height: 480px) {
+  .spark-inspection, .spark-personal { gap: 10px; }
+  .spark-inspection > div.spark-stack, .spark-personal > div.spark-stack { gap: 8px; }
+  .spark-personal section, .spark-inspection-context { padding: 10px 12px; }
+  .spark-personal textarea {
+    height: clamp(96px, 22dvh, 184px);
+    min-height: 96px;
+    padding: 10px;
+  }
+  .spark-personal-actions { gap: 6px; }
+  .spark-personal-actions button { padding-inline: 9px; }
+  .spark-inspection-details, .spark-inspection-log { padding-inline: 12px; }
+  .spark-inspection-details > div { padding-block: 6px; }
+  .spark-inspection-log li { padding-block: 4px; gap: 12px; }
+  .spark-inspection-empty { padding-block: 10px; }
+  .spark-modal.spark-settings-confirm { gap: 12px; padding-bottom: 16px; }
+}
+@media (max-width: 600px), (pointer: coarse) {
   .spark-personal textarea { font-size: 16px; }
-  .spark-inspection button, .spark-settings-shortcuts > button { min-height: 38px; }
+  .spark-personal button:not([role="switch"]), .spark-inspection button, .spark-settings-confirm button { min-height: 40px; }
+  .spark-settings-confirm button { min-width: 40px; }
+}
+@media (pointer: coarse) {
+  .spark-settings-shortcuts > button { min-height: 38px; }
 }

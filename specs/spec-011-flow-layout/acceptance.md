@@ -46,3 +46,8 @@
 - Spec Coverage：订阅与多地址编辑、清除确认、异常恢复和取消回焦。保留密钥与跨窗口保护。
 - Validation：S2 独立审阅 diff、构建、3/3 定向用例和 e-screen。320、1440 长地址横溢均为 0；320×300 正文可滚、确认完整。
 - Issues / Regression Risks / Required Rework：无阻断。隔离 Chromium、临时凭据与受控上游。
+
+## F · PASS
+- Spec Coverage：两个分区切换时显示完整起点；确认默认取消，保留草稿与冲突反馈。
+- Validation：S2 独立审阅新组件、diff、构建和定向结果，复核 f-screen、f2-comparison。320×260 确认与检查操作可见。
+- Issues / Regression Risks / Required Rework：无阻断。初跑 5/6，跨窗口冲突单项 3.8s 复验通过，首次 150s 超时原因未确定。
