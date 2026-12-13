@@ -16,3 +16,8 @@
 - Validation：S2 独立审阅构建、4/4 定向用例、l-phone 与 l-window 桌面、截图及宿主焦点规则，未重跑。
 - Issues / Regression Risks：失败后焦点暂回 BODY，宿主 Tab 会收回；568×320 报错后底部按钮暂裁切 14px，滚动可达。均未阻断操作，留作表单短高优化依据。
 - Required Rework：无。
+
+## N1 · PASS
+- Spec Coverage：默认只展示找人和聊天入口。申请分收发、添加、账号与退出确认均独立。
+- Validation：S2，独立验收审阅 diff、定向 4/4、窗口边界和截图，未重复执行；320×568 首屏完整可见 0→5，管理操作不变更未读。
+- Issues / Regression Risks / Required Rework：无阻断，N2 另验。

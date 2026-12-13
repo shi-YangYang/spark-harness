@@ -1,11 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
-  Button, IconChevronRightOutlineRegular, Input, Modal, StateDot, Tag,
+  Button, IconChevronRightOutlineRegular, IconMailReadOutlineRegular, IconMailUnreadOutlineRegular,
+  IconPlusOutlineRegular, IconUserOutlineRegular, IconUsersOutlineRegular, Input, Modal, SegmentedControl, StateDot, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend, User } from '../../src/shared/team.ts'
 import { MessageTime } from './MessageParts.tsx'
-import { api, useAction, type Team } from './team.ts'
+import { api, describe, useAction, type Team } from './team.ts'
 
 export function Identity({ user }: { user: User }) {
   return <span className="spark-grow spark-identity">
@@ -14,21 +15,106 @@ export function Identity({ user }: { user: User }) {
   </span>
 }
 
-function Requests({ users, incoming, client }: { users: User[]; incoming: boolean; client: Team }) {
-  const { busy, run } = useAction(client)
-  if (!users.length) return null
-  return <section className="spark-stack">
-    <h2>{incoming ? '好友申请' : '已发送的申请'}</h2>
-    {users.map(user => <div className="spark-row" key={user.handle}>
-      <Identity user={user} />
-      {incoming && <Button size="sm" disabled={busy}
-        onClick={() => void run(() => api('friend', { action: 'reject', handle: user.handle }))}>拒绝</Button>}
-      <Button size="sm" variant={incoming ? 'primary' : 'outline'} disabled={busy}
-        onClick={() => void run(() => api('friend', { action: incoming ? 'accept' : 'cancel', handle: user.handle }))}>
-        {incoming ? '同意' : '撤回'}
+const directions = [{ value: 'incoming', label: '收到的' }, { value: 'outgoing', label: '已发送' }] as const
+type Direction = typeof directions[number]['value']
+type RequestPage = 'add' | Direction
+const receipts = { request: '已发送好友申请', accept: '已添加好友', reject: '已拒绝申请', cancel: '已撤回申请' }
+
+function Requests({ initial, team, close }: { initial: RequestPage; team: TeamState; close: () => void }) {
+  const [page, setPage] = useState<RequestPage>(initial)
+  const [input, setInput] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<{ text: string; error?: boolean }>()
+  const receipt = useRef<HTMLDivElement>(null)
+  const id = useId()
+  const handle = input.trim().replace(/^@/, '').toLowerCase()
+  const adding = page === 'add'
+  const incoming = page === 'incoming'
+  const users = !adding && team.snapshot?.[page]
+
+  useEffect(() => { receipt.current?.scrollIntoView({ block: 'nearest' }) }, [notice])
+
+  async function change(action: keyof typeof receipts, peer: string) {
+    if (busy) return
+    setBusy(true)
+    setNotice(undefined)
+    try {
+      await api('friend', { action, handle: peer })
+      if (action === 'request') {
+        setInput('')
+        setPage('outgoing')
+      }
+      setNotice({ text: receipts[action] + ' · @' + peer })
+    } catch (error) {
+      setNotice({ text: describe(error), error: true })
+    } finally { setBusy(false) }
+  }
+
+  const feedback = notice && <div ref={receipt} role={notice.error ? 'alert' : 'status'}
+    className={notice.error ? 'spark-error' : 'spark-subtle'}>{notice.text}</div>
+  return <Modal open title={adding ? '添加好友' : '好友申请'} closeLabel="关闭" onClose={() => { if (!busy) close() }}
+    className="spark-modal spark-people-dialog" contentClassName="spark-scroll">
+    {adding ? <form className="spark-stack" onSubmit={event => {
+      event.preventDefault()
+      if (handle) void change('request', handle)
+    }}>
+      <label>好友账号<Input data-modal-autofocus value={input} placeholder="输入对方的账号或 @账号"
+        disabled={busy} required pattern="\s*@?[a-zA-Z0-9_\-]{3,32}\s*" title="3–32 位字母、数字、_ 或 -"
+        autoCapitalize="none" autoCorrect="off" autoComplete="off"
+        onChange={event => { setInput(event.target.value); setNotice(undefined) }} /></label>
+      {feedback}
+      <Button type="submit" variant="primary" disabled={busy || !handle} aria-busy={busy}>
+        {busy && <StateDot state="ongoing" />}发送申请
       </Button>
-    </div>)}
-  </section>
+    </form> : <div className="spark-stack">
+      <SegmentedControl id={id} options={directions} label="申请方向" value={page} disabled={busy}
+        onChange={next => { setNotice(undefined); setPage(next) }} />
+      {feedback}
+      <div className="spark-stack" role="tabpanel" id={id + '-' + page + '-panel'}
+        aria-labelledby={id + '-' + page} aria-busy={busy}>
+        {!users ? <StateDot state="ongoing" /> : !users.length
+          ? <span className="spark-subtle">{incoming ? '暂无收到的申请' : '暂无已发送的申请'}</span>
+          : users.map(user => <div key={user.handle} className="spark-row spark-request">
+            <Identity user={user} />
+            <div className="spark-row">
+              {incoming && <Button disabled={busy} onClick={() => void change('reject', user.handle)}>拒绝</Button>}
+              <Button variant={incoming ? 'primary' : 'outline'} disabled={busy}
+                onClick={() => void change(incoming ? 'accept' : 'cancel', user.handle)}>
+                {incoming ? '同意' : '撤回'}
+              </Button>
+            </div>
+          </div>)}
+      </div>
+    </div>}
+  </Modal>
+}
+
+type Props = { client: Team; team: TeamState; user: User }
+
+function Account({ client, user, team, close }: Props & { close: () => void }) {
+  const [confirm, setConfirm] = useState(false)
+  const { busy, run } = useAction(client)
+  const online = team.status === 'online'
+  return <Modal open title={confirm ? '退出团队账号？' : '我的账号'} closeLabel="关闭"
+    onClose={() => { if (!busy) close() }} className="spark-modal spark-people-dialog" contentClassName="spark-scroll">
+    <div className="spark-stack">
+      <div className="spark-row">
+        <Identity user={user} />
+        <Tag tone={online ? 'success' : 'warning'}>{online ? '在线' : '离线'}</Tag>
+      </div>
+      {confirm ? <>
+        <span>将停止代答并撤销自动答复授权。个人会话和工作区不受影响。</span>
+        <div className="spark-row spark-logout">
+          <Button disabled={busy} onClick={() => setConfirm(false)}>取消</Button>
+          <Button variant="primary" className="spark-danger" disabled={busy} aria-busy={busy}
+            onClick={() => void run(() => api('logout', {}))}>确认退出</Button>
+        </div>
+      </> : <>
+        <small className="spark-subtle">团队中转 · {team.relay}</small>
+        <Button variant="outline" onClick={() => setConfirm(true)}>退出登录</Button>
+      </>}
+    </div>
+  </Modal>
 }
 
 function Contact({ client, friend, pending }: { client: Team; friend: Friend; pending: number }) {
@@ -51,50 +137,37 @@ function Contact({ client, friend, pending }: { client: Team; friend: Friend; pe
   </Button>
 }
 
-export function Contacts({ client, team, user }: { client: Team; team: TeamState; user: User }) {
-  const { snapshot, relay } = team
-  const [handle, setHandle] = useState('')
-  const [confirm, setConfirm] = useState(false)
-  const { busy, run } = useAction(client)
+export function Contacts({ client, team, user }: Props) {
+  const [view, setView] = useState<'add' | 'incoming' | 'account'>()
+  const { snapshot } = team
+  const count = snapshot?.incoming.length ?? 0
+  const Mail = count ? IconMailUnreadOutlineRegular : IconMailReadOutlineRegular
+  const close = () => setView(undefined)
   return <div className="spark-page">
     <div className="spark-contacts">
-      <header className="spark-stack">
-        <h1>好友</h1>
-        <div className="spark-row">
-          <Identity user={user} />
-          {team.status === 'online' && <Tag tone="success">在线</Tag>}
-          <Button size="sm" onClick={() => setConfirm(true)}>退出登录</Button>
-        </div>
-        <small className="spark-subtle">团队中转 · {relay}</small>
+      <header className="spark-row spark-contacts-header">
+        <h1 className="spark-grow">好友{snapshot && <small className="spark-subtle">{snapshot.friends.length}</small>}</h1>
+        <Button aria-label="好友申请" aria-description={count ? count + ' 条收到的申请' : undefined}
+          aria-haspopup="dialog" onClick={() => setView('incoming')}>
+          <Mail size={16} />好友申请{count > 0 && <span>{count > 99 ? '99+' : count}</span>}
+        </Button>
+        <Button variant="primary" aria-haspopup="dialog" onClick={() => setView('add')}>
+          <IconPlusOutlineRegular size={16} />添加好友
+        </Button>
+        <Button className="spark-account" aria-label="我的账号" title="我的账号" aria-haspopup="dialog"
+          onClick={() => setView('account')}><IconUserOutlineRegular size={20} /></Button>
       </header>
-      <form className="spark-row" onSubmit={event => {
-        event.preventDefault()
-        void run(async () => {
-          await api('friend', { action: 'request', handle: handle.trim().replace(/^@/, '').toLowerCase() })
-          setHandle('')
-        })
-      }}>
-        <Input className="spark-grow" aria-label="好友账号" placeholder="输入好友账号" autoCapitalize="none"
-          value={handle} onChange={event => setHandle(event.target.value)} minLength={3} maxLength={33}
-          required autoCorrect="off" autoComplete="off" disabled={busy} />
-        <Button type="submit" variant="primary" disabled={busy || !handle.trim()}>发送申请</Button>
-      </form>
-      {snapshot ? <>
-        <Requests client={client} users={snapshot.incoming} incoming />
-        <Requests client={client} users={snapshot.outgoing} incoming={false} />
-        <section className="spark-stack">
-          <h2>通讯录 · {snapshot.friends.length}</h2>
-          {!snapshot.friends.length && <span className="spark-subtle">暂无好友</span>}
+      {!snapshot ? <div className="spark-row"><StateDot state="ongoing" />正在同步通讯录</div>
+        : !snapshot.friends.length ? <div className="spark-stack spark-contacts-empty">
+          <IconUsersOutlineRegular size={32} />
+          <h2>暂无好友</h2>
+          <span className="spark-subtle">{count ? '打开好友申请，查看谁想添加你。' : '添加好友后，就可以和对方或对方的助手聊天。'}</span>
+        </div> : <section aria-label="通讯录" className="spark-stack">
           {snapshot.friends.map(friend => <Contact key={friend.friendshipId} client={client} friend={friend}
             pending={team.pendingByFriend[friend.friendshipId]?.length ?? 0} />)}
-        </section>
-      </> : <div className="spark-row"><StateDot state="ongoing" />正在同步通讯录</div>}
+        </section>}
     </div>
-    <Modal open={confirm} onClose={() => setConfirm(false)} closeLabel="关闭" title="退出团队账号？"
-      description="将停止代答并撤销自动答复授权。个人会话和工作区不受影响。"
-      footer={<>
-        <Button onClick={() => setConfirm(false)}>取消</Button>
-        <Button variant="primary" disabled={busy} onClick={() => void run(() => api('logout', {}))}>确认退出</Button>
-      </>} />
+    {view === 'account' ? <Account client={client} team={team} user={user} close={close} />
+      : view && <Requests team={team} initial={view} close={close} />}
   </div>
 }
