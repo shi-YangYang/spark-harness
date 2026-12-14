@@ -43,9 +43,14 @@ export function TaskProgress({ client, team, friend, id }: {
 }
 
 const date = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+const day = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' })
+const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' })
+const fullDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium' })
 
-export function MessageTime({ createdAt }: { createdAt: number }) {
-  return <time dateTime={new Date(createdAt).toISOString()}>{date.format(createdAt)}</time>
+export function MessageTime({ createdAt, compact }: { createdAt: number; compact?: boolean }) {
+  const when = new Date(createdAt)
+  const format = !compact ? date : when.toDateString() === new Date().toDateString() ? clock : day
+  return <time dateTime={when.toISOString()} title={fullDate.format(when)}>{format.format(when)}</time>
 }
 
 type TaskRef = Pick<Message, 'id' | 'from' | 'to'>

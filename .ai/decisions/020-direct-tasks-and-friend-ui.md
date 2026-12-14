@@ -15,6 +15,9 @@
 - [Microsoft Teams · Chat list](https://support.microsoft.com/en-us/teams/personal/chat/new-chat-experience-teams-personal)：按最近活动检索、支持未读筛选，不要求用户先经过通讯录管理页。
 - [Apple HIG · Split views](https://developer.apple.com/design/human-interface-guidelines/split-views)：宽屏保持选择、窄屏单列，按可用空间决定布局。
 - [Fluent 2 · Color](https://fluent2.microsoft.design/color/)：中性表面建立层次，强调色留给主要操作和有意义的选中状态。
+- [腾讯云 IM · 消息列表](https://cloud.tencent.com/document/product/269/121066)：把时间分隔和连续消息归组分开处理。采用五分钟同人归组，跨日显示日期，单条仍可查准确时间。
+- [Apple HIG · 分段控件](https://developer.apple.com/design/human-interface-guidelines/segmented-controls)：两段只切换当前会话目标，不混入打开管理页的动作。
+- [Fluent 2 · 徽标](https://fluent2.microsoft.design/components/web/react/core/badge/usage)：未读数字靠近对应对象，限制视觉宽度，同时保留精确的无障碍描述。
 
 ## Consequences
 只有可信好友应获得授权。任务可能实际改变工作区、消耗收件人模型额度，并把结果里的资料返回给对方。撤权不回滚已发生的操作。无另一个“自动答复”开关，无逐条同意的替代通道。

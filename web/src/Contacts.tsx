@@ -1,18 +1,22 @@
-import { useId, useLayoutEffect, useRef, useState, type Ref } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import {
   Button, IconCloseOutlineRegular, IconMailReadOutlineRegular, IconMailUnreadOutlineRegular,
-  IconPlusOutlineRegular, IconSearchOutlineRegular, IconUserOutlineRegular, IconUsersOutlineRegular,
-  Input, Modal, SegmentedControl, StateDot, Tag,
+  IconPlusOutlineRegular, IconQueueOutlineRegular, IconSearchOutlineRegular, IconUserOutlineRegular,
+  IconUsersOutlineRegular, Input, isBehindModal, Modal, SegmentedControl, StateDot, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend, User } from '../../src/shared/team.ts'
 import { agentLabel, MessageTime } from './MessageParts.tsx'
 import { api, describe, useAction, type Team } from './team.ts'
 
-export function Identity({ user }: { user: User }) {
-  return <span className="spark-grow spark-identity">
-    <span>{user.displayName}</span>
-    <small className="spark-subtle">@{user.handle}</small>
+export function Identity({ user, compact }: { user: User; compact?: boolean }) {
+  const { displayName, handle } = user
+  // Keep the distinguishing suffix of long accounts even when their prefixes match.
+  return <span className="spark-grow spark-identity" title={displayName + ' @' + handle}>
+    <span dir="auto">{displayName}</span>
+    {compact && handle.length > 8
+      ? <small className="spark-subtle spark-handle"><span>@{handle.slice(0, -5)}</span>{handle.slice(-5)}</small>
+      : <small className="spark-subtle">@{handle}</small>}
   </span>
 }
 
@@ -20,7 +24,9 @@ const initials = new Intl.Segmenter()
 
 export function FriendAvatar({ user }: { user: User }) {
   const initial = initials.segment(user.displayName).containing(0)?.segment
-  return <span className="spark-avatar" aria-hidden="true" data-tint={user.handle.charCodeAt(0) % 4}>{initial}</span>
+  let tint = 0
+  for (const char of user.handle) tint = (tint * 31 + char.charCodeAt(0)) % 4
+  return <span className="spark-avatar" aria-hidden="true" data-tint={tint}>{initial}</span>
 }
 
 const directions = [{ value: 'incoming', label: '收到的' }, { value: 'outgoing', label: '已发送' }] as const
@@ -143,90 +149,142 @@ function Account({ client, user, team, close }: Props & { close: () => void }) {
   </Modal>
 }
 
-function Contact({ friend, pending, open, restore }: {
-  friend: Friend; pending: number; open: () => void; restore?: Ref<HTMLButtonElement>
+const shortCount = (count: number) => count > 99 ? '99+' : count
+
+function Contact({ friend, pending, current, open }: {
+  friend: Friend; pending: number; current: boolean; open: () => void
 }) {
-  const { handle, friendshipId, last, unread } = friend
-  const status = 'spark-contact-' + friendshipId
-  return <Button ref={restore} className="spark-contact" aria-label={'与 @' + handle + ' 聊天'}
-    aria-describedby={status} onClick={open}>
+  const { handle, displayName, friendshipId, last, unread } = friend
+  const taskLabel = pending ? '任务队列 ' + pending : ''
+  const unreadLabel = unread ? unread + ' 条未读' : ''
+  return <Button className="spark-contact" data-contact={friendshipId} aria-current={current || undefined}
+    title={displayName + ' @' + handle} aria-label={'与 @' + handle + ' 聊天'}
+    aria-description={[displayName, unreadLabel, taskLabel].filter(Boolean).join('，')} onClick={open}>
     <FriendAvatar user={friend} />
     <span className="spark-grow spark-contact-copy">
-      <Identity user={friend} />
-      {last && <span className="spark-subtle spark-preview" dir="auto">
-        {last.kind !== 'text' && <span>{agentLabel(last, friend)}：</span>}{last.text}
-      </span>}
-    </span>
-    <span className="spark-contact-status spark-subtle" id={status}>
-      {last && <MessageTime createdAt={last.createdAt} />}
-      {(unread > 0 || pending > 0) && <span className="spark-row">
-        {unread > 0 && <Tag tone="info">{unread} 条未读</Tag>}
-        {pending > 0 && <Tag tone="warning">任务队列 {pending}</Tag>}
+      <span className="spark-row">
+        <Identity user={friend} compact />
+        {last && <MessageTime createdAt={last.createdAt} compact />}
+      </span>
+      {last && <span className="spark-row spark-contact-detail">
+        <span className="spark-grow spark-preview" dir="auto">
+          {last.kind !== 'text' && <span>{agentLabel(last, friend)}：</span>}{last.text}
+        </span>
+        {pending > 0 && <span className="spark-queued" title={taskLabel}>
+          <IconQueueOutlineRegular size={14} />{shortCount(pending)}
+        </span>}
+        {unread > 0 && <span className="spark-count" title={unreadLabel}>{shortCount(unread)}</span>}
       </span>}
     </span>
   </Button>
 }
 
-export type ContactPosition = { friendshipId: string; query: string }
+type DirectoryProps = { client: Team; team: TeamState; selected?: string; friends: Friend[] }
 
-export function Contacts({ client, team, user, position, onOpen }: Props & {
-  position?: ContactPosition; onOpen: (friend: Friend, query: string) => void
-}) {
-  const [view, setView] = useState<'add' | 'incoming' | 'account'>()
-  const { snapshot } = team
-  const restore = useRef<HTMLButtonElement>(null)
+function Directory({ client, team, selected, friends }: DirectoryProps) {
+  const [query, setQuery] = useState('')
+  const [unreadOnly, setUnreadOnly] = useState(false)
   const search = useRef<HTMLInputElement>(null)
-  const [query, setQuery] = useState(() => position && snapshot?.friends.some(f => f.friendshipId === position.friendshipId)
-    ? position.query : '')
+  const filter = useRef<HTMLButtonElement>(null)
+  const rows = useRef<HTMLDivElement>(null)
+  const previous = useRef(selected)
+  const unread = friends.reduce((total, friend) => total + friend.unread, 0)
   const term = query.trim().toLowerCase()
-  const matches = snapshot?.friends.filter(({ handle, displayName }) => term.startsWith('@')
-    ? handle.includes(term.slice(1)) : handle.includes(term) || displayName.toLowerCase().includes(term))
-  useLayoutEffect(() => { restore.current?.focus() }, [])
+  // Filtering preserves the relay's latest-activity order and never selects a conversation.
+  const matches = friends.filter(({ handle, displayName, unread }) => (!unreadOnly || unread > 0) &&
+    (term.startsWith('@') ? handle.includes(term.slice(1)) : handle.includes(term) || displayName.toLowerCase().includes(term)))
+
+  useLayoutEffect(() => {
+    const id = previous.current
+    previous.current = selected
+    if (!id || selected) return
+    const friend = friends.find(f => f.friendshipId === id)
+    if (!friend) {
+      setQuery('')
+      setUnreadOnly(false)
+    }
+    // The previous row can disappear after reading its last unread message, or after a search.
+    const target = rows.current?.querySelector<HTMLButtonElement>('[data-contact="' + id + '"]')
+      ?? (friend && unreadOnly && !friend.unread ? filter.current : search.current)
+    if (target && !isBehindModal(target)) {
+      target.focus({ preventScroll: true })
+      target.scrollIntoView({ block: 'nearest' })
+    }
+  }, [friends, selected, unreadOnly])
+
   const clear = () => {
     setQuery('')
     search.current?.focus()
   }
+  return <section aria-label="通讯录" className="spark-stack spark-directory">
+    <div className="spark-row spark-contact-controls">
+      <div className="spark-grow spark-contact-search">
+        <Input ref={search} icon={<IconSearchOutlineRegular size={16} />} aria-label="搜索好友"
+          autoCapitalize="none" autoCorrect="off" autoComplete="off" placeholder="搜索好友"
+          value={query} onChange={event => setQuery(event.target.value)}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return
+            if (event.key === 'Escape' && query) {
+              event.preventDefault()
+              clear()
+            } else if (event.key === 'ArrowDown') {
+              event.preventDefault()
+              rows.current?.querySelector('button')?.focus()
+            }
+          }} />
+        {query && <Button aria-label="清空搜索" title="清空搜索" onClick={clear}><IconCloseOutlineRegular size={16} /></Button>}
+      </div>
+      <Button ref={filter} aria-pressed={unreadOnly} aria-label="未读" aria-description={unread + ' 条未读'}
+        title={unreadOnly ? '显示全部好友' : '只看未读'} className="spark-unread-filter"
+        onClick={() => setUnreadOnly(!unreadOnly)}>
+        未读{unread > 0 && <span>{shortCount(unread)}</span>}
+      </Button>
+    </div>
+    <div ref={rows} className="spark-stack spark-scroll spark-contact-list" onKeyDown={event => {
+      const row = event.target
+      if (!(row instanceof HTMLButtonElement) || !['ArrowDown', 'ArrowUp'].includes(event.key)) return
+      event.preventDefault()
+      const next = event.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling ?? search.current
+      if (next instanceof HTMLElement) next.focus()
+    }}>
+      {!matches.length && <span className="spark-subtle" role="status">
+        {unreadOnly ? term ? '没有匹配的未读会话' : '暂无未读消息' : '没有找到好友'}
+      </span>}
+      {matches.map(friend => <Contact key={friend.friendshipId} friend={friend}
+        current={selected === friend.friendshipId} pending={team.pendingByFriend[friend.friendshipId]?.length ?? 0}
+        open={() => { if (selected !== friend.friendshipId) client.open(friend) }} />)}
+    </div>
+  </section>
+}
+
+export function Contacts({ client, team, user, selected }: Props & { selected?: string }) {
+  const [view, setView] = useState<'add' | 'incoming' | 'account'>()
+  const { snapshot } = team
   const count = snapshot?.incoming.length ?? 0
   const Mail = count ? IconMailUnreadOutlineRegular : IconMailReadOutlineRegular
   const close = () => setView(undefined)
-  return <div className="spark-page">
-    <div className="spark-contacts">
-      <header className="spark-row spark-contacts-header">
-        <h1 className="spark-grow">好友{snapshot && <small className="spark-subtle">{snapshot.friends.length}</small>}</h1>
-        <Button aria-label="好友申请" aria-description={count ? count + ' 条收到的申请' : undefined}
-          aria-haspopup="dialog" onClick={() => setView('incoming')}>
-          <Mail size={16} />好友申请{count > 0 && <span>{count > 99 ? '99+' : count}</span>}
-        </Button>
-        <Button variant="primary" aria-haspopup="dialog" onClick={() => setView('add')}>
-          <IconPlusOutlineRegular size={16} />添加好友
-        </Button>
-        <Button className="spark-account" aria-label="我的账号" title="我的账号" aria-haspopup="dialog"
-          onClick={() => setView('account')}><IconUserOutlineRegular size={20} /></Button>
-      </header>
-      {!snapshot ? <div className="spark-row"><StateDot state="ongoing" />正在同步通讯录</div>
-        : !snapshot.friends.length ? <div className="spark-stack spark-contacts-empty">
-          <IconUsersOutlineRegular size={32} />
-          <h2>暂无好友</h2>
-          <span className="spark-subtle">{count ? '打开好友申请，查看谁想添加你。' : '添加好友后，就可以发送消息了。'}</span>
-        </div> : <section aria-label="通讯录" className="spark-stack spark-directory">
-          <div className="spark-contact-search">
-            <Input ref={search} icon={<IconSearchOutlineRegular size={16} />} aria-label="搜索好友"
-              autoCapitalize="none" autoCorrect="off" autoComplete="off" placeholder="搜索昵称或 @账号"
-              value={query} onChange={event => setQuery(event.target.value)}
-              onKeyDown={event => {
-                if (event.key === 'Escape' && !event.nativeEvent.isComposing && query) {
-                  event.preventDefault()
-                  clear()
-                }
-              }} />
-            {query && <Button aria-label="清空搜索" onClick={clear}><IconCloseOutlineRegular size={16} /></Button>}
-          </div>
-          {!matches?.length && <span className="spark-subtle" role="status">没有找到好友</span>}
-          {matches?.map(friend => <Contact key={friend.friendshipId} friend={friend}
-            restore={position?.friendshipId === friend.friendshipId ? restore : undefined}
-            open={() => onOpen(friend, query)} pending={team.pendingByFriend[friend.friendshipId]?.length ?? 0} />)}
-        </section>}
-    </div>
+  const empty = snapshot?.friends.length === 0
+  return <div className="spark-contacts">
+    <header className="spark-row spark-contacts-header">
+      <h1 className="spark-grow">好友{snapshot && !empty && <small className="spark-subtle">{snapshot.friends.length}</small>}</h1>
+      <Button aria-label="我的账号" title="我的账号" aria-haspopup="dialog" onClick={() => setView('account')}>
+        <IconUserOutlineRegular size={20} />
+      </Button>
+      <Button aria-label="好友申请" title="好友申请" aria-description={count ? count + ' 条收到的申请' : undefined}
+        aria-haspopup="dialog" onClick={() => setView('incoming')}>
+        <Mail size={20} />{count > 0 && <span className="spark-count">{shortCount(count)}</span>}
+      </Button>
+      <Button aria-label="添加好友" title="添加好友" aria-haspopup="dialog" className="spark-add"
+        variant={empty ? 'primary' : 'ghost'} onClick={() => setView('add')}>
+        <IconPlusOutlineRegular size={20} />{empty && '添加好友'}
+      </Button>
+    </header>
+    {!snapshot ? <div className="spark-row spark-contacts-empty"><StateDot state="ongoing" />正在同步通讯录</div>
+      : empty ? <div className="spark-stack spark-contacts-empty">
+        <IconUsersOutlineRegular size={36} />
+        <h2>暂无好友</h2>
+        <span className="spark-subtle">{count ? '你有 ' + count + ' 条好友申请' : '用账号添加好友，开始聊天。'}</span>
+      </div> : <Directory client={client} team={team} selected={selected} friends={snapshot.friends} />}
     {view === 'account' ? <Account client={client} team={team} user={user} close={close} />
       : view && <Requests team={team} initial={view} close={close} />}
   </div>

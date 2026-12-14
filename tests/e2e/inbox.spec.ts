@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { TeamClient } from '../../src/shared/team.ts'
 import type { StudioApi } from '../../src/shared/studio.ts'
 import { presetTurn, selectPreset } from './preset-chat.ts'
@@ -12,6 +12,14 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 
 const chatTab = (page: Page) => page.getByRole('tab', { name: /^聊天(?: |$)/ })
 const agentTab = (page: Page) => page.getByRole('tab', { name: /^Agent 聊天(?: |$)/ })
+
+async function contactCount(contact: Locator, count: number, kind: 'unread' | 'pending' = 'unread') {
+  const label = kind === 'unread' ? count + ' 条未读' : '任务队列 ' + count
+  const badge = contact.getByTitle(label, { exact: true })
+  await expect(badge).toBeVisible()
+  await expect(badge).toHaveText(count > 99 ? '99+' : String(count))
+  await expect(contact).toHaveAccessibleDescription(new RegExp('，' + label + '(，|$)'))
+}
 
 async function capture(page: Page, file: string) {
   if (process.env.SPARK_SHOTS) {
@@ -284,7 +292,7 @@ test('friend search restores the selected row but not a removed friendship', asy
   await search.fill('@未知')
   await expect(alice.getByText('没有找到好友')).toBeVisible()
   await button(alice, '清空搜索').click()
-  await expect(other).toContainText('1 条未读')
+  await contactCount(other, 1)
   await search.fill('@BETA')
   await contact.click()
   await button(alice, '返回好友列表').click()
@@ -299,6 +307,55 @@ test('friend search restores the selected row but not a removed friendship', asy
   await expect(search).toHaveValue('')
   await expect(other).toBeVisible()
   await expect(contact).toHaveCount(0)
+})
+
+test('split directory keeps selection, drafts and unread channels across filters and narrow navigation', async ({ pair }) => {
+  const { alice, errors } = pair
+  const requests: string[] = []
+  alice.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (path === '/spark/history' || path === '/spark/read') requests.push(path + ':' + request.postDataJSON().channel)
+  })
+  const { beta } = await inbox(alice)
+  await beta.allow(true)
+  await beta.reply((await beta.ask('几点见面？')).id, '九点见。')
+  const selected = button(alice, '与 @beta 聊天')
+  const other = button(alice, '与 @coco 聊天')
+  const filter = button(alice, '未读')
+  const search = alice.getByLabel('搜索好友', { exact: true })
+  await contactCount(selected, 1)
+  await expect(other).toBeVisible()
+  await expect(alice.getByRole('log')).toHaveCount(0)
+  await filter.click()
+  await expect(other).toHaveCount(0)
+  await search.fill('@be')
+  await search.press('ArrowDown')
+  await expect(selected).toBeFocused()
+  expect(requests).toEqual([])
+  await selected.press('Enter')
+  await expect(selected).toHaveAttribute('aria-current', 'true')
+  await expect(chatTab(alice)).toHaveAttribute('aria-selected', 'true')
+  await expect(alice.getByRole('log')).toContainText('消息只发给对方本人')
+  await agentTab(alice).click()
+  await expect.poll(beta.unread).toBe(0)
+  await expect(selected).toHaveCount(0)
+  const draft = alice.getByLabel('任务', { exact: true })
+  await draft.fill('别忘了带海报')
+  await beta.receive('会场位置变了。')
+  await contactCount(selected, 1)
+  await selected.click()
+  await expect(agentTab(alice)).toHaveAttribute('aria-selected', 'true')
+  await capture(alice, 'split-selected')
+  await alice.setViewportSize({ width: 360, height: 660 })
+  await expect(alice.getByRole('region', { name: '通讯录' })).toHaveCount(0)
+  await expect(draft).toHaveValue('别忘了带海报')
+  await button(alice, '返回好友列表').click()
+  await expect(selected).toBeFocused()
+  await expect(search).toHaveValue('@be')
+  await expect(filter).toHaveAttribute('aria-pressed', 'true')
+  expect(requests).toEqual(['/spark/history:chat', '/spark/history:agent', '/spark/read:agent'])
+  expect(await beta.unread()).toBe(1)
+  expect(errors).toEqual([])
 })
 
 test('native draft undo stays in its channel and arrow navigation keeps focus on the tabs', async ({ pair }) => {
@@ -414,7 +471,7 @@ test('manual snapshot retry catches up without leaving the chat or sending its d
   await alice.setViewportSize({ width: 390, height: 844 })
   const initial = 18
   for (let i = 1; i <= initial; i++) await beta.receive('已确认的活动 ' + i)
-  await expect(alice.getByText(initial + ' 条未读', { exact: true })).toBeVisible()
+  await contactCount(button(alice, '与 @beta 聊天'), initial)
   await button(alice, '与 @beta 聊天').click()
   const log = alice.getByRole('log')
   await expect.poll(beta.unread).toBe(0)
@@ -530,7 +587,7 @@ test('history does not silently acknowledge a gap or apply a read cursor to anot
   await beta.allow(false)
   await coco.receive('明早八点半见。')
   for (let n = 1; n <= 55; n++) await beta.receive('本次迭代的第 ' + n + ' 条讨论')
-  await expect(alice.getByText('56 条未读', { exact: true })).toBeVisible()
+  await contactCount(button(alice, '与 @beta 聊天'), 56)
   await button(alice, '与 @beta 聊天').click()
   await expect(alice.getByRole('log').getByRole('article')).toHaveCount(50)
   await expect(chatTab(alice)).toHaveAccessibleName('聊天 55 条未读')
@@ -557,7 +614,7 @@ test('narrow chat counts only incoming rows and goes to the first older unread b
   const { beta } = await inbox(bob)
   for (let n = 1; n <= 48; n++) await beta.receive('讨论 ' + n)
   for (let n = 1; n <= 5; n++) await beta.send('补充 ' + n)
-  await expect(bob.getByText('48 条未读', { exact: true })).toBeVisible()
+  await contactCount(button(bob, '与 @beta 聊天'), 48)
   await button(bob, '与 @beta 聊天').click()
   await expect(bob.getByText('还有 3 条更早的未读消息')).toBeVisible()
   expect(await beta.unread()).toBe(48)
@@ -747,9 +804,9 @@ test('the live task queue survives pagination and reads but never crosses friend
   for (let i = 1; i <= 54; i++) await beta.ask('交给对方的任务 ' + i)
   const contact = button(alice, '与 @beta 聊天')
   await expect(contact).toContainText('发给对方的 Agent：交给对方的任务 54')
-  await expect(contact).toContainText('任务队列 2')
+  await contactCount(contact, 2, 'pending')
   await expect(button(alice, '与 @coco 聊天')).toContainText('发给我的 Agent')
-  await expect(button(alice, '与 @coco 聊天')).toContainText('任务队列 1')
+  await contactCount(button(alice, '与 @coco 聊天'), 1, 'pending')
   await expect(contact).not.toContainText(other.text)
   const latest = await beta.receive('那就周五见，地点不变。')
   await expect(contact).toContainText(latest.text)
@@ -808,7 +865,8 @@ test('the live task queue survives pagination and reads but never crosses friend
     await expect(requests.getByRole('status')).toContainText('已添加好友')
     await requests.getByRole('button', { name: '关闭' }).click()
     await expect(contact).toBeVisible()
-    await expect(contact).not.toContainText('任务队列')
+    await expect(contact).not.toHaveAccessibleDescription(/任务队列/)
+    await expect(contact.getByTitle(/任务队列/)).toHaveCount(0)
     await contact.click()
     await expect(chatTab(alice)).toHaveAttribute('aria-selected', 'true')
     await agentTab(alice).click()
@@ -875,7 +933,7 @@ test('tail stays visible across a resize without stealing the reader’s positio
   const { beta } = await inbox(alice)
   await beta.receive('请帮我确认会议日期。')
   for (let i = 1; i <= 55; i++) await beta.receive('议程第 ' + i + ' 项已确认。')
-  await expect(alice.getByText('56 条未读', { exact: true })).toBeVisible()
+  await contactCount(button(alice, '与 @beta 聊天'), 56)
   await button(alice, '与 @beta 聊天').click()
   const log = alice.getByRole('log')
   await button(alice, '全部标为已读').click()
@@ -926,7 +984,7 @@ test('a same-page reply opens the full task by keyboard without another lookup o
   const ask = await beta.ask('请核对安排：' + '交通指引、会场布局和时间。'.repeat(12) + '\n下午三点见。')
   const answer = await beta.reply(ask.id, '已核对。')
   for (let i = 1; i <= 12; i++) await beta.reply((await beta.ask('其他任务 ' + i)).id, '后续结果 ' + i)
-  await expect(alice.getByText('13 条未读', { exact: true })).toBeVisible()
+  await contactCount(button(alice, '与 @beta 聊天'), 13)
   await button(alice, '与 @beta 聊天').click()
   await agentTab(alice).click()
   await expect.poll(beta.unread).toBe(0)
@@ -969,7 +1027,7 @@ test('a reply to an older task resolves only that task without reading through a
   await coco.receive('这是另外一位好友发来的消息。')
   for (let i = 1; i <= 55; i++) await beta.reply((await beta.ask('任务 ' + i)).id, '其他结果 ' + i)
   const answer = await beta.reply(ask.id, '是的，改到三点。')
-  await expect(bob.getByText('56 条未读', { exact: true })).toBeVisible()
+  await contactCount(button(bob, '与 @beta 聊天'), 56)
   const cursors: Pick<StudioApi['history'][0], 'before' | 'channel'>[] = []
   bob.on('request', request => {
     if (new URL(request.url()).pathname !== '/spark/history') return

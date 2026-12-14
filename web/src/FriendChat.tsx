@@ -125,7 +125,7 @@ export function FriendChat(props: Props) {
         <IconChevronLeftOutlineRegular size={16} />
       </Button>
       <FriendAvatar user={friend} />
-      <Identity user={friend} />
+      <Identity user={friend} compact />
       {channel === 'agent' && pending.length > 0 && <span className="spark-row spark-chat-status">
         <Button size="sm" variant="outline" className="spark-pending" aria-haspopup="dialog"
           onClick={() => setShowPending(true)}>任务队列 {pending.length}</Button>
