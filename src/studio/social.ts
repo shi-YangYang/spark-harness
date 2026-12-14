@@ -4,7 +4,7 @@ import { transaction } from '../shared/database.ts'
 import type { StudioApi, TeamState } from '../shared/studio.ts'
 import {
   TeamClient, TeamError, accessChanged, accessUnsupported, askDenied, taskVersion,
-  type Credentials, type Message, type PendingMessage, type Registration, type Session,
+  type Credentials, type Friend, type Message, type PendingMessage, type Registration, type Session,
   type Snapshot, type User,
 } from '../shared/team.ts'
 import { startAnswer, type UnfinishedAnswer } from './answer-job.ts'
@@ -37,6 +37,7 @@ type Account = {
   unfinished: Map<number, UnfinishedAnswer>
   changingAccess: Map<string, symbol>
   chatAccess: AbortController
+  replyWaiters: Set<(friends: ReadonlyMap<string, Friend>) => void>
   summaries: { revision: string; consent?: AbortController }
   retry?: NodeJS.Timeout
   retryDelay: number
@@ -177,7 +178,7 @@ export class Social {
       user, client: new TeamClient(this.#relay, token), connection: { status: 'offline', dirty: false }, snapshot: null,
       grants: new TaskGrants(this.#db, this.#relay, user.handle), taskAccessSupported: false,
       pending: new Map(), unfinished: new Map(), changingAccess: new Map(),
-      chatAccess: new AbortController(), summaries: { revision: randomUUID() },
+      chatAccess: new AbortController(), replyWaiters: new Set(), summaries: { revision: randomUUID() },
       attempts: [], retryDelay: 1000, error: null, stop: () => {}
     }
     this.#account = s
@@ -371,6 +372,7 @@ export class Social {
         if (connection.status === 'syncing') connection.status = 'online'
         s.error = null
         s.retryDelay = 1000
+        for (const check of s.replyWaiters) check(friends)
         this.#notify()
       } while (connection.dirty && current())
     } catch (error) {
@@ -416,6 +418,35 @@ export class Social {
     const page = await s.client.history(peer, input.before, undefined, friendshipId, undefined, channel)
     this.#check(s, input)
     return page
+  }
+
+  /** A snapshot can wake one lookup early, never supply the result. */
+  async waitForReplyHint(input: Peer & { id: number }, timeoutMs: number, signal: AbortSignal) {
+    signal.throwIfAborted()
+    const s = this.#active()
+    const matches = (friend?: Friend) => {
+      if (friend?.handle !== input.peer) return false
+      const last = friend.channels ? friend.channels.agent.last : friend.last
+      return last?.kind === 'reply' && last.replyTo === input.id &&
+        last.from === input.peer && last.to === s.user.handle
+    }
+    // The refresh inside send() may already have seen this reply.
+    if (matches(this.#friend(s, input))) return
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const wake = () => resolve()
+    const check = (friends: ReadonlyMap<string, Friend>) => {
+      if (matches(friends.get(input.friendshipId))) wake()
+    }
+    s.replyWaiters.add(check)
+    signal.addEventListener('abort', wake, { once: true })
+    const timer = setTimeout(wake, timeoutMs)
+    try {
+      await promise
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', wake)
+      s.replyWaiters.delete(check)
+    }
   }
 
   async agentReply(input: Peer & { clientId: string }, signal?: AbortSignal) {

@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { setTimeout as delay } from 'node:timers/promises'
 import { transaction } from '../shared/database.ts'
 import type { FriendRecipient } from '../shared/studio.ts'
 import { accessChanged, handleSchema, idSchema, messageText, TeamError, type Friend } from '../shared/team.ts'
@@ -150,8 +149,14 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
   async function lookup(ref: Address, ask: Ask, signal: AbortSignal) {
     try {
       const result = await social.agentReply({ ...ref, clientId: ask.clientId }, signal)
+      signal.throwIfAborted()
+      if (ask.questionId !== null && result.id !== ask.questionId) {
+        throw new TeamError(502, 'protocol', '中转返回的任务与请求不符。')
+      }
       if (ask.questionId === null) remember.run(result.id, ask.clientId)
-      return result
+      return result.status === 'pending'
+        ? { ...result, message: '任务已提交，还没收到回复，无法确认是否完成。可在本会话点「查看 Agent 聊天」，或稍后再查收。' }
+        : result
     } catch (error) {
       signal.throwIfAborted()
       if (error instanceof TeamError && error.code === 'unknown_request' && ask.questionId === null) return unknown
@@ -222,15 +227,22 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
       return unknown
     }
 
-    // A receipt confirms submission only. Longer tasks remain queryable through the same thread.
+    // A newer message can hide the reply in a coalesced snapshot. Even without a hint,
+    // look up this exact receipt once at the deadline. Never poll or resubmit.
+    let timer: NodeJS.Timeout | undefined
     try {
-      await delay(2200, undefined, { signal: live })
+      await social.waitForReplyHint({ ...ref, id }, 7000, live)
+      live.throwIfAborted()
       check()
-      return await lookup(ref, { clientId, questionId: id }, AbortSignal.any([live, AbortSignal.timeout(1000)]))
+      const deadline = new AbortController()
+      timer = setTimeout(() => deadline.abort(), 1000)
+      return await lookup(ref, { clientId, questionId: id }, AbortSignal.any([live, deadline.signal]))
     } catch {
       signal.throwIfAborted()
       // Losing permission to read a reply cannot undo the relay's confirmed delivery.
-      return { status: 'sent', id, message: '任务已提交，执行结果尚未确认。请稍后查收。' }
+      return { status: 'sent', id, message: '任务已提交，暂时无法确认是否完成。请稍后再查收。' }
+    } finally {
+      clearTimeout(timer)
     }
   }
 

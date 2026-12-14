@@ -17,7 +17,7 @@ const password = 'fixture-password'
 const alice = { handle: 'alice', displayName: '阿莉', password }
 const bob = { handle: 'bob', displayName: '鲍勃', password }
 
-async function pair(t: TestContext, respond: Responder) {
+async function pair(t: TestContext, respond: Responder, ownerRespond: Responder = async () => '本机助手') {
   const server = createRelay({ database: ':memory:' })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -30,7 +30,7 @@ async function pair(t: TestContext, respond: Responder) {
   }
   const aliceDb = new DatabaseSync(':memory:')
   const bobDb = new DatabaseSync(':memory:')
-  const owner = new Social({ relay, db: aliceDb, notify, respond: async () => '本机助手' })
+  const owner = new Social({ relay, db: aliceDb, notify, respond: ownerRespond })
   const open = () => new Social({ relay, db: bobDb, notify, respond })
   let peer = open()
   t.after(async () => {
@@ -361,32 +361,77 @@ test('friend tools: signing out during delivery preserves the receipt lookup for
   assert.deepEqual(await tools.reply(ownerTurn(tools)), { id, status: 'answered', text: '本机助手' })
 })
 
-for (const change of ['logout', 'remove friend']) {
-  test('friend tools: confirmed delivery stays sent after ' + change + ' before lookup', async t => {
+for (const channels of [true, false]) {
+  const timing = channels ? 'immediately from an existing hint' : 'at the deadline with no channel hint'
+  test('friend tools: a reply then chat in one refresh wakes one authoritative lookup ' + timing, async t => {
     const p = await pair(t, async () => '不应触发')
+    await p.ownerAccess()
+    await p.peer.close()
+    const { client } = restartWithManualStream(t, p)
+    await p.until(() => p.peer.status === 'online')
+    const tools = friendConversations(p.bobDb, p.peer, () => false)
+    const send = client.send.bind(client)
+    t.mock.method(client, 'send', async (...args: Parameters<typeof send>) => {
+      const receipt = await send(...args)
+      await p.replied(receipt.id)
+      await p.send('后来的普通消息', 'text')
+      return receipt
+    })
+    const snapshot = client.snapshot.bind(client)
+    t.mock.method(client, 'snapshot', async (...args: Parameters<typeof snapshot>) => {
+      const state = await snapshot(...args)
+      const friend = state.friends[0]
+      if (channels) friend.channels!.agent.last!.text = '不能用预览代替答复'
+      else delete friend.channels
+      return state
+    })
+    const lookup = t.mock.method(p.peer, 'agentReply')
+    const signal = AbortSignal.timeout(channels ? 5000 : 10000)
+    const result = await tools.ask({ ...ownerTurn(tools), signal }, 'a', 'alice', '委托一次')
+    const [task] = (await p.owner.history(p.toBob)).messages
+    assert.deepEqual(result, { id: task.id, status: 'answered', text: '本机助手' })
+    assert.equal(lookup.mock.callCount(), 1)
+    assert.deepEqual(lookup.mock.calls[0].arguments[0], { ...p.toAlice, clientId: task.clientId })
+    const friend = p.peer.state().snapshot!.friends[0]
+    assert.equal(friend.last?.kind, 'text')
+    assert.equal(friend.unread, 2)
+  })
+}
+
+for (const change of ['logout', 'remove friend', 'revoke']) {
+  test('friend tools: confirmed delivery stays sent after ' + change + ' before lookup', async t => {
+    // Hold generation until the account or grant changes, even on a very fast relay.
+    const gate = Promise.withResolvers<string>()
+    const p = await pair(t, async () => '不应触发', () => gate.promise)
     await p.ownerAccess()
     const tools = friendConversations(p.bobDb, p.peer, () => false)
     const lookup = t.mock.method(p.peer, 'agentReply')
     const receipt = p.bobDb.prepare('SELECT questionId FROM local_friend_asks')
     await p.until(() => p.peer.status === 'online')
     const sending = tools.ask(ownerTurn(tools), 'a', 'alice', '已收到回执')
-    const id = await t.waitFor(() => {
-      const value = receipt.get()?.questionId
-      assert.ok(typeof value === 'number')
-      return value
-    })
-    if (change === 'logout') await p.peer.logout()
-    else await p.peer.friend({ action: 'remove', handle: 'alice', friendshipId: p.toAlice.friendshipId })
+    let id: number
+    try {
+      id = await t.waitFor(() => {
+        const value = receipt.get()?.questionId
+        assert.ok(typeof value === 'number')
+        return value
+      })
+      if (change === 'logout') await p.peer.logout()
+      else if (change === 'revoke') await p.ownerAccess(false)
+      else await p.peer.friend({ action: 'remove', handle: 'alice', friendshipId: p.toAlice.friendshipId })
+    } finally { gate.resolve('本机助手') }
     const result = await sending
     assert.equal(result.status, 'sent')
     assert.ok('id' in result && result.id === id)
     assert.equal('text' in result, false)
+    assert.equal(lookup.mock.callCount(), 0)
     if (change === 'logout') {
-      assert.equal(lookup.mock.callCount(), 0)
       await p.peer.login({ handle: bob.handle, password })
       await p.until(() => p.peer.status === 'online')
       await p.until(() => p.owner.state().snapshot?.friends[0].last?.replyTo === id)
       assert.deepEqual(await tools.reply(ownerTurn(tools)), { id, status: 'answered', text: '本机助手' })
+    } else if (change === 'revoke') {
+      assert.deepEqual(await tools.reply(ownerTurn(tools)), { id, status: 'revoked' })
     } else {
       await p.owner.friend({ action: 'request', handle: 'bob' })
       await p.peer.friend({ action: 'accept', handle: 'alice' })
@@ -398,6 +443,36 @@ for (const change of ['logout', 'remove friend']) {
       await assert.rejects(tools.ask(ownerTurn(tools), 'b', 'alice', '不应投递'), { code: 'friendship_changed' })
       assert.deepEqual((await p.owner.history({ peer: 'bob', friendshipId })).messages, [])
     }
+  })
+}
+
+for (const issue of ['cancel', 'revoke', 'wrong id', 'timeout']) {
+  test('friend tools: discard a result racing ' + issue + ' during lookup, keep the original receipt', async t => {
+    const p = await pair(t, async () => '不应触发')
+    await p.ownerAccess()
+    const tools = friendConversations(p.bobDb, p.peer, () => false)
+    const stop = new AbortController()
+    const lookup = p.peer.agentReply.bind(p.peer)
+    t.mock.method(p.peer, 'agentReply', async (...args: Parameters<typeof lookup>) => {
+      const reply = await lookup(...args)
+      if (issue === 'cancel') stop.abort()
+      if (issue === 'revoke') await p.ownerAccess(false)
+      if (issue === 'wrong id') return { ...reply, id: reply.id + 1 }
+      if (issue === 'timeout') await once(args[1]!, 'abort')
+      return reply
+    }, { times: 1 })
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(5000)])
+    const sending = tools.ask({ ...ownerTurn(tools), signal }, 'a', 'alice', '只执行一次')
+    if (issue === 'cancel') await assert.rejects(sending, { name: 'AbortError' })
+    else {
+      const result = await sending
+      assert.equal(result.status, 'sent')
+      assert.ok('message' in result && result.message.includes('稍后再查收'))
+      assert.equal('text' in result, false)
+    }
+    const { messages } = await p.owner.history(p.toBob)
+    assert.deepEqual(messages.map(m => m.kind), ['ask', 'reply'])
+    assert.deepEqual(await tools.reply(ownerTurn(tools)), { id: messages[0].id, status: 'answered', text: '本机助手' })
   })
 }
 

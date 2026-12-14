@@ -523,6 +523,7 @@ test('friend mode sends the named task directly once, cannot relay a reply or us
   await expect(alice.getByRole('radio', { name: '确认发送' })).toHaveCount(0)
   expect(lastResult(-2)).toContain('何知夏')
   expect(lastResult()).toContain('pending')
+  expect(lastResult()).toContain('查看 Agent 聊天')
   await capture(alice, 'friend-direct')
   const sent = (await beta.history()).messages.at(-1)!
   expect(sent.kind).toBe('ask')
