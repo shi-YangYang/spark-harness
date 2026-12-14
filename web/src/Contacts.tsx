@@ -1,8 +1,9 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import {
-  Button, IconCloseOutlineRegular, IconMailReadOutlineRegular, IconMailUnreadOutlineRegular,
-  IconPlusOutlineRegular, IconQueueOutlineRegular, IconSearchOutlineRegular, IconUserOutlineRegular,
-  IconUsersOutlineRegular, Input, isBehindModal, Modal, SegmentedControl, StateDot, Tag,
+  Button, IconCheckOutlineRegular, IconCloseOutlineRegular, IconCopyOutlineRegular, IconMailReadOutlineRegular,
+  IconMailUnreadOutlineRegular, IconPlusOutlineRegular, IconQueueOutlineRegular, IconSearchOutlineRegular,
+  IconUserOutlineRegular, IconUsersOutlineRegular, Input, isBehindModal, Modal, SegmentedControl, StateDot, Tag,
+  writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend, TeamChannel, User } from '../../src/shared/team.ts'
@@ -29,16 +30,47 @@ export function FriendAvatar({ user }: { user: User }) {
   return <span className="spark-avatar" aria-hidden="true" data-tint={tint}>{initial}</span>
 }
 
+function MyHandle({ handle }: { handle: string }) {
+  const [result, setResult] = useState<'copying' | 'copied' | 'failed'>()
+  const account = '@' + handle
+  const copied = result === 'copied'
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setResult(undefined), 2000)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+
+  async function copy() {
+    if (result === 'copying' || copied) return
+    setResult('copying')
+    setResult(await writeClipboard(account) ? 'copied' : 'failed')
+  }
+
+  return <div className="spark-stack spark-my-handle">
+    <div className="spark-row">
+      <bdi>{account}</bdi>
+      <Button size="sm" aria-busy={result === 'copying'} onClick={() => void copy()}>
+        {copied ? <IconCheckOutlineRegular size={16} /> : <IconCopyOutlineRegular size={16} />}
+        <span aria-live="polite">{copied ? '已复制' : '复制账号'}</span>
+      </Button>
+    </div>
+    {result === 'failed' && <small role="alert" className="spark-error">复制失败，请选中账号手动复制。</small>}
+  </div>
+}
+
 const directions = [{ value: 'incoming', label: '收到的' }, { value: 'outgoing', label: '已发送' }] as const
 type Direction = typeof directions[number]['value']
 type RequestPage = 'add' | Direction
 const receipts = { request: '已发送好友申请', accept: '已添加好友', reject: '已拒绝申请', cancel: '已撤回申请' }
 
-function Requests({ initial, team, close }: { initial: RequestPage; team: TeamState; close: () => void }) {
+function Requests({ initial, team, close, onOpen }: {
+  initial: RequestPage; team: TeamState; close: () => void; onOpen: Navigation['onOpen']
+}) {
   const [page, setPage] = useState<RequestPage>(initial)
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<{ text: string; error?: boolean; anchor?: string }>()
+  const [accepted, setAccepted] = useState<{ handle: string; friendshipId?: string | null }>()
   const account = useRef<HTMLInputElement>(null)
   const receipt = useRef<HTMLDivElement>(null)
   const nearby = useRef<HTMLDivElement>(null)
@@ -47,6 +79,17 @@ function Requests({ initial, team, close }: { initial: RequestPage; team: TeamSt
   const adding = page === 'add'
   const incoming = page === 'incoming'
   const users = !adding && team.snapshot?.[page]
+  const match = accepted && team.snapshot?.friends.find(f => f.handle === accepted.handle)
+  const added = match && match.friendshipId === accepted?.friendshipId ? match : undefined
+
+  // The receipt and the directory update can arrive in either order. Bind only
+  // the first resolved relationship, never a later re-add of the same account.
+  useLayoutEffect(() => {
+    if (!team.snapshot || !accepted || accepted.friendshipId !== undefined) return
+    if (!team.snapshot.incoming.some(user => user.handle === accepted.handle)) {
+      setAccepted({ ...accepted, friendshipId: match?.friendshipId ?? null })
+    }
+  }, [accepted, match, team.snapshot])
 
   useLayoutEffect(() => {
     if (!notice) return
@@ -61,6 +104,7 @@ function Requests({ initial, team, close }: { initial: RequestPage; team: TeamSt
     if (busy) return
     setBusy(true)
     setNotice(undefined)
+    setAccepted(action === 'accept' ? { handle: peer } : undefined)
     try {
       await api('friend', { action, handle: peer })
       if (action === 'request') {
@@ -69,12 +113,19 @@ function Requests({ initial, team, close }: { initial: RequestPage; team: TeamSt
       }
       setNotice({ text: receipts[action] + ' · @' + peer, anchor })
     } catch (error) {
+      setAccepted(undefined)
       setNotice({ text: describe(error), error: true, anchor: peer })
     } finally { setBusy(false) }
   }
 
-  const feedback = notice && <div ref={receipt} tabIndex={0} role={notice.error ? 'alert' : 'status'}
-    className={notice.error ? 'spark-error' : 'spark-subtle'}>{notice.text}</div>
+  const feedback = notice && <div className="spark-row spark-request-result">
+    <div ref={receipt} tabIndex={0} role={notice.error ? 'alert' : 'status'}
+      className={notice.error ? 'spark-error' : added ? undefined : 'spark-subtle'}>
+      {accepted?.friendshipId !== undefined && !added ? '好友关系已变化' : notice.text}
+    </div>
+    {added && <Button variant="outline" aria-description={'与 @' + added.handle + ' 聊天'}
+      onClick={() => { close(); onOpen(added, 'chat') }}>发消息</Button>}
+  </div>
   const title = adding ? '添加好友' : '好友申请'
   return <Modal open headless title={title} onClose={() => { if (!busy) close() }}
     className="spark-modal spark-people-dialog spark-requests">
@@ -96,7 +147,7 @@ function Requests({ initial, team, close }: { initial: RequestPage; team: TeamSt
       </Button>
     </form> : <>
       <SegmentedControl id={id} options={directions} label="申请方向" value={page} disabled={busy}
-        onChange={next => { setNotice(undefined); setPage(next) }} />
+        onChange={next => { setNotice(undefined); setAccepted(undefined); setPage(next) }} />
       {feedback}
       <div key={page} className="spark-stack spark-scroll" role="tabpanel" id={id + '-' + page + '-panel'}
         aria-labelledby={id + '-' + page} aria-busy={busy}>
@@ -130,9 +181,12 @@ function Account({ client, user, team, close }: Props & { close: () => void }) {
   return <Modal open title={confirm ? '退出团队账号？' : '我的账号'} closeLabel="关闭"
     onClose={() => { if (!busy) close() }} className="spark-modal spark-people-dialog" contentClassName="spark-scroll">
     <div className="spark-stack">
-      <div className="spark-row">
-        <Identity user={user} />
-        <Tag tone={online ? 'success' : 'warning'}>{online ? '在线' : '离线'}</Tag>
+      <div className="spark-stack spark-account-profile">
+        <div className="spark-row">
+          <span dir="auto" className="spark-grow">{user.displayName}</span>
+          <Tag tone={online ? 'success' : 'warning'}>{online ? '在线' : '离线'}</Tag>
+        </div>
+        {confirm ? <small className="spark-subtle">@{user.handle}</small> : <MyHandle handle={user.handle} />}
       </div>
       {confirm ? <>
         <span>将停止本机的好友任务，并撤销绑定到本次登录的授权。已发生的操作不会撤销。</span>
@@ -289,6 +343,10 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
   const Mail = count ? IconMailUnreadOutlineRegular : IconMailReadOutlineRegular
   const close = () => setView(undefined)
   const empty = snapshot?.friends.length === 0
+  const add = <Button aria-label="添加好友" title="添加好友" aria-haspopup="dialog" className="spark-add"
+    variant={empty ? 'primary' : 'ghost'} onClick={() => setView('add')}>
+    <IconPlusOutlineRegular size={20} />{empty && '添加好友'}
+  </Button>
   return <div className="spark-contacts">
     <header className="spark-row spark-contacts-header">
       <h1 className="spark-grow">好友{snapshot && !empty && <small className="spark-subtle">{snapshot.friends.length}</small>}</h1>
@@ -296,21 +354,21 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
         <IconUserOutlineRegular size={20} />
       </Button>
       <Button aria-label="好友申请" title="好友申请" aria-description={count ? count + ' 条收到的申请' : undefined}
-        aria-haspopup="dialog" onClick={() => setView('incoming')}>
-        <Mail size={20} />{count > 0 && <span className="spark-count">{shortCount(count)}</span>}
+        aria-haspopup="dialog" className={empty && count ? 'spark-incoming' : undefined} onClick={() => setView('incoming')}>
+        <Mail size={20} />{empty && count > 0 && '好友申请'}
+        {count > 0 && <span className="spark-count">{shortCount(count)}</span>}
       </Button>
-      <Button aria-label="添加好友" title="添加好友" aria-haspopup="dialog" className="spark-add"
-        variant={empty ? 'primary' : 'ghost'} onClick={() => setView('add')}>
-        <IconPlusOutlineRegular size={20} />{empty && '添加好友'}
-      </Button>
+      {!empty && add}
     </header>
     {!snapshot ? <div className="spark-row spark-contacts-empty"><StateDot state="ongoing" />正在同步通讯录</div>
-      : empty ? <div className="spark-stack spark-contacts-empty">
+      : empty ? <div className="spark-stack spark-scroll spark-contacts-empty">
         <IconUsersOutlineRegular size={36} />
         <h2>暂无好友</h2>
-        <span className="spark-subtle">{count ? '你有 ' + count + ' 条好友申请' : '用账号添加好友，开始聊天。'}</span>
+        <span>把你的账号发给朋友，或输入对方的账号。</span>
+        <MyHandle handle={user.handle} />
+        {add}
       </div> : <Directory {...navigation} team={team} friends={snapshot.friends} />}
     {view === 'account' ? <Account client={client} team={team} user={user} close={close} />
-      : view && <Requests team={team} initial={view} close={close} />}
+      : view && <Requests team={team} initial={view} close={close} onOpen={navigation.onOpen} />}
   </div>
 }

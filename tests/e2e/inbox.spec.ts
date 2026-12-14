@@ -29,7 +29,7 @@ async function capture(page: Page, file: string, animations: 'disabled' | 'allow
 }
 
 // Senders use the exported team client, not the UI of the receiving browser.
-async function inbox(page: Page, open = true) {
+async function contacts(page: Page) {
   const origin = new URL(page.url()).origin
   async function post<K extends keyof StudioApi>(method: K, data: StudioApi[K][0]): Promise<StudioApi[K][1]> {
     const response = await page.request.post(origin + '/spark/' + method, {
@@ -41,10 +41,18 @@ async function inbox(page: Page, open = true) {
   const state = async () => (await post('state', {})).team
   const relay = (await state()).relay
   const guest = new TeamClient(relay)
+  async function register(handle: string, displayName: string) {
+    const account = await guest.register({ handle, displayName, password: randomUUID() })
+    return new TeamClient(relay, account.token)
+  }
+  return { post, state, register }
+}
+
+async function inbox(page: Page, open = true) {
+  const { post, state, register } = await contacts(page)
   await post('register', { handle: 'alpha', displayName: '阿青', password: randomUUID() })
   async function add(handle: string, displayName: string) {
-    const account = await guest.register({ handle, displayName, password: randomUUID() })
-    const remote = new TeamClient(relay, account.token)
+    const remote = await register(handle, displayName)
     await remote.friend('request', 'alpha')
     await post('friend', { handle, action: 'accept' })
     const current = async () => (await state()).snapshot?.friends.find(f => f.handle === handle)
@@ -89,6 +97,110 @@ async function inbox(page: Page, open = true) {
   }
   return { beta, coco, state, add }
 }
+
+test('first contact: copy only my account, recover from a blocked write and add a friend', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { register } = await contacts(alice)
+  const beta = await register('beta', '小林')
+  const writes: string[] = []
+  await alice.exposeFunction('recordCopy', (value: string) => {
+    writes.push(value)
+    if (writes.length > 1) throw new Error('Clipboard unavailable')
+  })
+  await alice.evaluate(() => {
+    // Intercept both paths in the host primitive, including its legacy fallback.
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: Reflect.get(window, 'recordCopy') } })
+    document.execCommand = () => false
+  })
+  const handle = 'design_team_and_qa_members_v2001'
+  await button(alice, '好友').click()
+  await button(alice, '注册账号').click()
+  await alice.getByLabel('账号', { exact: true }).fill(handle)
+  await alice.getByLabel('昵称', { exact: true }).fill('林雪')
+  await alice.getByLabel('密码', { exact: true }).fill('fixture-password')
+  await button(alice, '注册并登录').click()
+  await expect(alice.getByText('@' + handle, { exact: true })).toBeVisible()
+  const add = button(alice, '添加好友')
+  await expect(add).toHaveCount(1)
+  expect(writes).toEqual([])
+  await button(alice, '复制账号').press('Enter')
+  await expect(button(alice, '已复制')).toBeVisible()
+  expect(writes).toEqual(['@' + handle])
+  await button(alice, '我的账号').click()
+  const profile = alice.getByRole('dialog', { name: '我的账号' })
+  await profile.getByRole('button', { name: '复制账号' }).click()
+  await expect(profile.getByRole('alert')).toContainText('手动复制')
+  await profile.getByText('@' + handle, { exact: true }).click()
+  expect(await alice.evaluate(() => window.getSelection()?.toString())).toBe('@' + handle)
+  await alice.keyboard.press('Escape')
+
+  await add.click()
+  const input = alice.getByLabel('好友账号', { exact: true })
+  await expect(input).toBeFocused()
+  await input.fill('@BETA')
+  await input.press('Enter')
+  const requests = alice.getByRole('dialog', { name: '好友申请' })
+  await expect(requests.getByRole('status')).toBeFocused()
+  await alice.keyboard.press('Enter')
+  await expect(requests.getByRole('tabpanel')).toContainText('@beta')
+  await expect(requests.getByRole('button', { name: '发消息' })).toHaveCount(0)
+  await alice.keyboard.press('Escape')
+  await expect(add).toBeFocused()
+  await beta.friend('accept', handle)
+  await expect(button(alice, '与 @beta 聊天')).toBeVisible()
+  await expect(add).toBeVisible()
+  await expect(chatTab(alice)).toHaveCount(0)
+  expect(writes).toEqual(['@' + handle, '@' + handle])
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
+test('accepted requests: only an explicit action opens chat for the same friendship', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { register, post, state } = await contacts(alice)
+  await post('register', { handle: 'alpha', displayName: '小林', password: randomUUID() })
+  const beta = await register('beta', '小夏')
+  const coco = await register('coco', '小夏')
+  await beta.friend('request', 'alpha')
+  await coco.friend('request', 'alpha')
+  await button(alice, '好友').click()
+  await button(alice, '好友申请').click()
+  const requests = alice.getByRole('dialog', { name: '好友申请' })
+  const row = (handle: string) => requests.getByRole('group', { name: '@' + handle })
+  const accept = (handle: string) => row(handle).getByRole('button', { name: '同意' })
+  const open = requests.getByRole('button', { name: '发消息' })
+  await expect(row('coco')).toBeVisible()
+  await accept('beta').press('Enter')
+  await expect(open).toHaveAccessibleDescription('与 @beta 聊天')
+  await expect(row('coco')).toBeFocused()
+  await alice.keyboard.press('Enter')
+  await expect(accept('coco')).toBeEnabled()
+  await beta.friend('remove', 'alpha')
+  await expect(open).toHaveCount(0)
+  await beta.friend('request', 'alpha')
+  await post('friend', { action: 'accept', handle: 'beta' })
+  await expect(button(alice, '与 @beta 聊天')).toBeVisible()
+  await expect(open).toHaveCount(0)
+
+  await accept('coco').press('Enter')
+  await expect(open).toHaveAccessibleDescription('与 @coco 聊天')
+  await expect(requests.getByRole('status')).toBeFocused()
+  await alice.keyboard.press('Enter')
+  await coco.send({ to: 'alpha', kind: 'text', text: '你好', clientId: randomUUID() })
+  await contactCount(button(alice, '与 @coco 聊天'), 1)
+  await expect(chatTab(alice)).toHaveCount(0)
+  await alice.keyboard.press('Tab')
+  await expect(open).toBeFocused()
+  await alice.keyboard.press('Enter')
+  await expect(requests).toHaveCount(0)
+  await expect(chatTab(alice)).toHaveAttribute('aria-selected', 'true')
+  await expect(alice.getByLabel('消息', { exact: true })).toBeFocused()
+  await expect(alice.getByRole('log')).toContainText('你好')
+  expect((await state()).localTaskAccess).toEqual([])
+  expect((await coco.history('alpha')).messages).toHaveLength(1)
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
 
 test('share recipients show complete accounts for namesakes in the picker and draft', async ({ pair }) => {
   const { alice, replies } = pair

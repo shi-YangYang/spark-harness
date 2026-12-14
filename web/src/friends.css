@@ -147,12 +147,7 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   color: var(--dsw-alias-label-primary);
 }
 .spark-contacts-header .spark-add:hover { background: var(--dsw-alias-interactive-bg-active); }
-.spark-contacts:not(:has(.spark-directory)) .spark-add {
-  width: auto;
-  padding-inline: 10px;
-  color: var(--dsw-alias-label-primary-foreground);
-  background: var(--dsw-alias-button-primary-fill);
-}
+.spark-contacts-header .spark-incoming { width: auto; gap: 6px; padding-inline: 10px; }
 .spark-count {
   flex: none;
   box-sizing: border-box;
@@ -172,8 +167,31 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   inset: -2px 0 auto auto;
   box-shadow: 0 0 0 2px var(--dsw-alias-bg-base);
 }
-.spark-contacts-empty { align-items: center; text-align: center; gap: 6px; margin: auto; }
+.spark-incoming .spark-count { position: static; }
+.spark-contacts-empty {
+  box-sizing: border-box;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  margin: auto;
+  max-width: 100%;
+  padding: 20px;
+}
+.spark-contacts-empty > * { flex: none; }
 .spark-contacts-empty > svg { margin-bottom: 6px; color: var(--dsw-alias-label-tertiary); }
+.spark-contacts-empty h2 { font-size: 18px; }
+.spark-contacts-empty > span { color: var(--dsw-alias-label-secondary); }
+.spark-contacts-empty .spark-add { margin-top: 8px; min-width: 132px; min-height: var(--control); }
+.spark-account-profile, .spark-my-handle { gap: 4px; max-width: 100%; }
+.spark-account-profile > .spark-row > span:first-child { font-weight: 500; user-select: text; }
+.spark-my-handle bdi { min-width: 0; overflow-wrap: anywhere; user-select: all; }
+.spark-my-handle button {
+  flex: none;
+  min-width: 88px;
+  padding-inline: 8px;
+  color: var(--dsw-alias-label-secondary);
+}
+.spark-my-handle button:is(:hover, :focus-visible) { color: var(--dsw-alias-label-primary); }
 .spark-modal.spark-people-dialog { width: min(420px, 100%); font-size: 14px; line-height: 1.5; }
 .spark-people-dialog label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .spark-people-dialog label > span { box-sizing: border-box; height: 36px; }
@@ -182,11 +200,13 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 .spark-requests header, .spark-requests [role="tablist"] { flex: none; }
 .spark-requests header h2 { margin: 0; font-size: 16px; font-weight: 500; }
 .spark-requests header button { width: 36px; height: 36px; padding: 0; }
-.spark-requests > :is([role="status"], [role="alert"]) {
+.spark-requests > .spark-request-result {
   flex: none;
   max-height: 16dvh;
   overflow: auto;
+  justify-content: space-between;
 }
+.spark-request-result button { flex: none; }
 .spark-request { flex: none; justify-content: space-between; flex-wrap: wrap; }
 .spark-request:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary);
