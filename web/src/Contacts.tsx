@@ -5,7 +5,7 @@ import {
   IconUsersOutlineRegular, Input, isBehindModal, Modal, SegmentedControl, StateDot, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
-import type { Friend, User } from '../../src/shared/team.ts'
+import type { Friend, TeamChannel, User } from '../../src/shared/team.ts'
 import { agentLabel, MessageTime } from './MessageParts.tsx'
 import { api, describe, useAction, type Team } from './team.ts'
 
@@ -151,43 +151,60 @@ function Account({ client, user, team, close }: Props & { close: () => void }) {
 
 const shortCount = (count: number) => count > 99 ? '99+' : count
 
-function Contact({ friend, pending, current, open }: {
-  friend: Friend; pending: number; current: boolean; open: () => void
-}) {
-  const { handle, displayName, friendshipId, last, unread } = friend
-  const taskLabel = pending ? '任务队列 ' + pending : ''
-  const unreadLabel = unread ? unread + ' 条未读' : ''
-  return <Button className="spark-contact" data-contact={friendshipId} aria-current={current || undefined}
-    title={displayName + ' @' + handle} aria-label={'与 @' + handle + ' 聊天'}
-    aria-description={[displayName, unreadLabel, taskLabel].filter(Boolean).join('，')} onClick={open}>
-    <FriendAvatar user={friend} />
-    <span className="spark-grow spark-contact-copy">
-      <span className="spark-row">
-        <Identity user={friend} compact />
-        {last && <MessageTime createdAt={last.createdAt} compact />}
-      </span>
-      {last && <span className="spark-row spark-contact-detail">
-        <span className="spark-grow spark-preview" dir="auto">
-          {last.kind !== 'text' && <span>{agentLabel(last, friend)}：</span>}{last.text}
-        </span>
-        {pending > 0 && <span className="spark-queued" title={taskLabel}>
-          <IconQueueOutlineRegular size={14} />{shortCount(pending)}
-        </span>}
-        {unread > 0 && <span className="spark-count" title={unreadLabel}>{shortCount(unread)}</span>}
-      </span>}
-    </span>
-  </Button>
+type Navigation = {
+  selected?: string
+  channel: TeamChannel
+  onOpen: (friend: Friend, channel: TeamChannel) => void
 }
 
-type DirectoryProps = { client: Team; team: TeamState; selected?: string; friends: Friend[] }
+function Contact({ friend, pending, current, onOpen }: {
+  friend: Friend; pending: number; current?: TeamChannel; onOpen: Navigation['onOpen']
+}) {
+  const { handle, displayName, friendshipId, last, channels } = friend
+  const unread = channels?.chat.unread ?? friend.unread
+  const agentUnread = channels?.agent.unread ?? 0
+  const taskLabel = pending ? '任务队列 ' + pending : ''
+  const unreadLabel = unread ? (channels ? '' : '共 ') + unread + ' 条未读' : ''
+  const agentUnreadLabel = agentUnread ? agentUnread + ' 条未读' : ''
+  const agentLabelText = '打开 @' + handle + ' 的 Agent 聊天'
+  return <div className="spark-row spark-contact-row" data-contact={friendshipId}>
+    <Button className="spark-contact" data-channel="chat" aria-current={current === 'chat' || undefined}
+      title={displayName + ' @' + handle} aria-label={'与 @' + handle + ' 聊天'}
+      aria-description={[displayName, unreadLabel].filter(Boolean).join('，')} onClick={() => onOpen(friend, 'chat')}>
+      <span className="spark-contact-avatar">
+        <FriendAvatar user={friend} />
+        {unread > 0 && <span className="spark-count" title={unreadLabel}>{shortCount(unread)}</span>}
+      </span>
+      <span className="spark-grow spark-contact-copy">
+        <span className="spark-row">
+          <Identity user={friend} compact />
+          {last && <MessageTime createdAt={last.createdAt} compact />}
+        </span>
+        {last && <span className="spark-preview" dir="auto">
+          {last.kind !== 'text' && <span>{agentLabel(last, friend)}：</span>}{last.text}
+        </span>}
+      </span>
+    </Button>
+    <Button size="sm" className="spark-agent-entry" data-channel="agent"
+      variant={current === 'agent' ? 'primary' : 'ghost'} aria-current={current === 'agent' || undefined}
+      title={agentLabelText} aria-label={agentLabelText}
+      aria-description={[displayName, agentUnreadLabel, taskLabel].filter(Boolean).join('，')} onClick={() => onOpen(friend, 'agent')}>
+      Agent
+      {agentUnread > 0 && <span className="spark-count" title={agentUnreadLabel}>{shortCount(agentUnread)}</span>}
+      {pending > 0 && <span className="spark-queued" title={taskLabel}>
+        <IconQueueOutlineRegular size={14} />{shortCount(pending)}
+      </span>}
+    </Button>
+  </div>
+}
 
-function Directory({ client, team, selected, friends }: DirectoryProps) {
+function Directory({ team, selected, channel, onOpen, friends }: Navigation & { team: TeamState; friends: Friend[] }) {
   const [query, setQuery] = useState('')
   const [unreadOnly, setUnreadOnly] = useState(false)
   const search = useRef<HTMLInputElement>(null)
   const filter = useRef<HTMLButtonElement>(null)
   const rows = useRef<HTMLDivElement>(null)
-  const previous = useRef(selected)
+  const previous = useRef({ selected, channel })
   const unread = friends.reduce((total, friend) => total + friend.unread, 0)
   const term = query.trim().toLowerCase()
   // Filtering preserves the relay's latest-activity order and never selects a conversation.
@@ -195,8 +212,8 @@ function Directory({ client, team, selected, friends }: DirectoryProps) {
     (term.startsWith('@') ? handle.includes(term.slice(1)) : handle.includes(term) || displayName.toLowerCase().includes(term)))
 
   useLayoutEffect(() => {
-    const id = previous.current
-    previous.current = selected
+    const { selected: id, channel: lastChannel } = previous.current
+    previous.current = { selected, channel }
     if (!id || selected) return
     const friend = friends.find(f => f.friendshipId === id)
     if (!friend) {
@@ -204,13 +221,13 @@ function Directory({ client, team, selected, friends }: DirectoryProps) {
       setUnreadOnly(false)
     }
     // The previous row can disappear after reading its last unread message, or after a search.
-    const target = rows.current?.querySelector<HTMLButtonElement>('[data-contact="' + id + '"]')
+    const target = rows.current?.querySelector<HTMLButtonElement>(`[data-contact="${id}"] [data-channel="${lastChannel}"]`)
       ?? (friend && unreadOnly && !friend.unread ? filter.current : search.current)
     if (target && !isBehindModal(target)) {
       target.focus({ preventScroll: true })
       target.scrollIntoView({ block: 'nearest' })
     }
-  }, [friends, selected, unreadOnly])
+  }, [friends, selected, channel, unreadOnly])
 
   const clear = () => {
     setQuery('')
@@ -241,23 +258,31 @@ function Directory({ client, team, selected, friends }: DirectoryProps) {
       </Button>
     </div>
     <div ref={rows} className="spark-stack spark-scroll spark-contact-list" onKeyDown={event => {
-      const row = event.target
-      if (!(row instanceof HTMLButtonElement) || !['ArrowDown', 'ArrowUp'].includes(event.key)) return
+      const button = event.target
+      if (!(button instanceof HTMLButtonElement) || !['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return
+      const row = button.closest('[data-contact]')
+      if (!row) return
       event.preventDefault()
-      const next = event.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling ?? search.current
-      if (next instanceof HTMLElement) next.focus()
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        const next = event.key === 'ArrowRight' ? 'agent' : 'chat'
+        row.querySelector<HTMLButtonElement>(`[data-channel="${next}"]`)?.focus()
+      } else {
+        const next = event.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling
+        if (!next && event.key === 'ArrowUp') search.current?.focus()
+        next?.querySelector<HTMLButtonElement>(`[data-channel="${button.dataset.channel}"]`)?.focus()
+      }
     }}>
       {!matches.length && <span className="spark-subtle" role="status">
         {unreadOnly ? term ? '没有匹配的未读会话' : '暂无未读消息' : '没有找到好友'}
       </span>}
       {matches.map(friend => <Contact key={friend.friendshipId} friend={friend}
-        current={selected === friend.friendshipId} pending={team.pendingByFriend[friend.friendshipId]?.length ?? 0}
-        open={() => { if (selected !== friend.friendshipId) client.open(friend) }} />)}
+        current={selected === friend.friendshipId ? channel : undefined}
+        pending={team.pendingByFriend[friend.friendshipId]?.length ?? 0} onOpen={onOpen} />)}
     </div>
   </section>
 }
 
-export function Contacts({ client, team, user, selected }: Props & { selected?: string }) {
+export function Contacts({ client, team, user, ...navigation }: Props & Navigation) {
   const [view, setView] = useState<'add' | 'incoming' | 'account'>()
   const { snapshot } = team
   const count = snapshot?.incoming.length ?? 0
@@ -284,7 +309,7 @@ export function Contacts({ client, team, user, selected }: Props & { selected?: 
         <IconUsersOutlineRegular size={36} />
         <h2>暂无好友</h2>
         <span className="spark-subtle">{count ? '你有 ' + count + ' 条好友申请' : '用账号添加好友，开始聊天。'}</span>
-      </div> : <Directory client={client} team={team} selected={selected} friends={snapshot.friends} />}
+      </div> : <Directory {...navigation} team={team} friends={snapshot.friends} />}
     {view === 'account' ? <Account client={client} team={team} user={user} close={close} />
       : view && <Requests team={team} initial={view} close={close} />}
   </div>

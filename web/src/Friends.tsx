@@ -1,4 +1,6 @@
-import { Button, IconNewChatOutlineRegular, StateDot, Tag, Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { useRef } from 'react'
+import { Button, IconNewChatOutlineRegular, isBehindModal, StateDot, Tag, Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { Friend, TeamChannel } from '../../src/shared/team.ts'
 import { Contacts } from './Contacts.tsx'
 import { SignIn } from './SignIn.tsx'
 import { FriendChat } from './FriendChat.tsx'
@@ -13,9 +15,22 @@ export function Unread({ client, wide }: { client: Team; wide: boolean }) {
 }
 
 export function Friends({ client }: { client: Team }) {
-  const { state, issue, retry, selected, alert } = client.useView()
+  const { state, issue, retry, selected, channel, alert } = client.useView()
+  const pages = useRef<HTMLDivElement>(null)
   const team = state?.team
   const friend = team?.snapshot?.friends.find(f => f.friendshipId === selected)
+  function enter(target: Friend, next: TeamChannel) {
+    client.open(target, next)
+    // A tab switch temporarily makes the editor inert. Only a directory action
+    // moves focus into the conversation after that layout update.
+    queueMicrotask(() => {
+      const chat = pages.current?.querySelector<HTMLElement>('.spark-chat')
+      if (!chat || isBehindModal(chat)) return
+      const control = chat.querySelector<HTMLTextAreaElement>('textarea:enabled')
+        ?? chat.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')
+      control?.focus()
+    })
+  }
   const warning = issue || team?.error || (team?.status === 'offline' && '团队中转已离线，正在重连')
   const connection = warning && <div role="alert" className="spark-error">
     {warning} {retry && <Button size="sm" variant="outline" onClick={retry}>立即重试</Button>}
@@ -25,12 +40,13 @@ export function Friends({ client }: { client: Team }) {
     {(!team || team.user) && connection}
     {!team ? !issue && <StateDot state="ongoing" />
       : !team.user ? <SignIn relay={team.relay} connection={connection} />
-        : <div key={team.relay + '#' + team.user.handle} className="spark-friend-pages" data-chat={!!friend}>
-          <Contacts client={client} user={team.user} team={team} selected={friend?.friendshipId} />
+        : <div ref={pages} key={team.relay + '#' + team.user.handle} className="spark-friend-pages" data-chat={!!friend}>
+          <Contacts client={client} user={team.user} team={team} selected={friend?.friendshipId} channel={channel} onOpen={enter} />
           {friend ? <FriendChat key={friend.friendshipId} client={client} team={team} friend={friend} />
             : !!team.snapshot?.friends.length && <div className="spark-chat-placeholder">
               <IconNewChatOutlineRegular size={40} />
-              选择一位好友，开始聊天
+              <h2>想和谁聊聊？</h2>
+              <span>选好友发消息，点名字旁的 Agent 交办任务。</span>
             </div>}
         </div>}
   </section>

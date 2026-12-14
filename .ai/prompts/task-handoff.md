@@ -1,3 +1,7 @@
+# Spec 013 · 桌面好友协作
+EXISTING / dev，基线 5bd01ce。用户要求本轮再迭代五小时，暂不做手机端；桌面向 Apple 式质感打磨，以非技术用户能否直接让自己的 Agent 找好友的 Agent 办事为主线。2026-12-14 04:05:50 UTC 开始。读 specs/spec-013-friend-experience、Decision 021，保留 002/007/008/009/014/017/018/019/020 的有效边界。聊天是人际消息；Agent 聊天用明确单向授权、收件人本机同一内核和自身上下文与工具，无逐次确认；个人好友模式只转交本人指定的单个目标。不要改本机 DSH、原依赖、真实账号或服务。
+按计划分轮串行，实施与独立验收分开，子 Agent 不再分派；协调者维护文档、Git 与归档。仅授权逐轮本地提交，不推送、合并、部署。证据 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round013；沿用 round008 隔离 Node 24 与 Chromium、临时工作台和受控模型。过往时长不计作本轮。
+
 # Spec 012 · 聊天和 Agent 聊天
 EXISTING / dev，基线 2d68f53，未推送。执行 specs/spec-012-agent-delegation 与 Decision 019/020，参考 007/008/009/010/014/015/016/018。用户明确纠正旧“代答”含义：聊天是服务器保存的人对人消息；Agent 聊天是在对方逐好友同意后交给其自己的 Agent，使用接收端上下文和原生工具完成任务。两种会话的历史、草稿、未读与发送不能混用。先升级中转再升级工作台，旧聊天授权不能升级。阶段 A–E 串行，协调者维护文档、Git、交付归档，实施及独立验收分开。只按分工处理，不另派 Agent。用户已授权本轮逐次本地提交，未授权推送或部署。临时工作台、回环模型、合成数据，禁止修改本机 DSH、原依赖、真实权限或调用外部模型。证据与工具环境 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round012，复用 round008 Node 24.24.0 和隔离 Chromium。
 

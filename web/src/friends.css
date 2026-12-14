@@ -113,10 +113,12 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
     flex: 1;
     align-items: center;
     justify-content: center;
-    gap: 14px;
+    gap: 6px;
+    text-align: center;
     color: var(--dsw-alias-label-secondary);
   }
-  .spark-chat-placeholder svg { color: var(--dsw-alias-label-tertiary); }
+  .spark-chat-placeholder svg { margin-bottom: 8px; color: var(--dsw-alias-label-tertiary); }
+  .spark-chat-placeholder h2 { color: var(--dsw-alias-label-primary); font-size: 18px; }
 }
 @container spark-friends (width < 760px) {
   .spark-friend-pages[data-chat="true"] .spark-contacts { display: none; }
@@ -233,16 +235,46 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-button-ghost-active-fill);
 }
-.spark-contact-list { padding-inline: 8px; gap: 2px; }
+.spark-contact-list { container: spark-list / inline-size; padding-inline: 8px; gap: 2px; }
 .spark-contact-list > [role="status"] { text-align: center; padding-block: 24px; }
-.spark-contact-list .spark-contact { min-height: 64px; padding-block: 10px; line-height: 20px; }
-.spark-contact-list button.spark-contact[aria-current="true"] {
+.spark-contact-row {
+  flex: none;
+  gap: 4px;
+  padding-inline-end: 8px;
+  border-radius: var(--dsw-radius-md);
+}
+.spark-contact-row .spark-contact { flex: 1; min-width: 0; min-height: 64px; padding-block: 10px; line-height: 20px; }
+.spark-contact-row:has([aria-current="true"]) {
   background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, var(--dsw-alias-bg-base));
 }
-.spark-contact-list .spark-contact:focus-visible {
+.spark-contact-avatar, .spark-agent-entry { position: relative; flex: none; }
+.spark-contact-row .spark-count {
+  position: absolute;
+  inset: -8px -5px auto auto;
+  box-shadow: 0 0 0 2px var(--dsw-alias-bg-base);
+}
+.spark-contact-row .spark-agent-entry {
+  flex-direction: column;
+  gap: 2px;
+  height: auto;
+  min-height: 32px;
+  min-width: 52px;
+  padding: 5px 8px;
+  font-weight: 500;
+}
+.spark-contact-row .spark-agent-entry:not([aria-current]) {
+  color: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.spark-contact-row .spark-agent-entry:not([aria-current]):hover {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-active);
+}
+.spark-contact-row button:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
 }
+.spark-contact-row .spark-agent-entry:focus-visible { outline-offset: 2px; }
 .spark-avatar {
   --tint: var(--dsw-alias-state-business-primary);
   flex: none;
@@ -270,12 +302,20 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 }
 .spark-contact-list .spark-identity small { flex: none; max-width: 56%; }
 .spark-contact-list .spark-contact-copy > :only-child .spark-identity small { max-width: 100%; }
+@container spark-list (width < 288px) {
+  .spark-contact-list .spark-contact-copy > :not(:only-child) .spark-identity {
+    flex-direction: column;
+    gap: 0;
+    align-items: stretch;
+  }
+  .spark-contact-list .spark-identity small { max-width: 100%; }
+}
 .spark-contact-list time {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-secondary);
 }
-.spark-contact-detail { gap: 6px; font-size: 13px; color: var(--dsw-alias-label-secondary); }
+.spark-preview { font-size: 13px; color: var(--dsw-alias-label-secondary); }
 .spark-queued { flex: none; display: inline-flex; gap: 2px; align-items: center; font-size: 12px; }
 .spark-preview > span { color: var(--dsw-alias-label-primary); }
 .spark-people-dialog .spark-contact:disabled { opacity: 1; color: var(--dsw-alias-label-secondary); }
