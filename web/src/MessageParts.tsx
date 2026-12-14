@@ -46,6 +46,21 @@ const date = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric'
 const day = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' })
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' })
 const fullDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium' })
+const datedClock = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
+
+// Group by adjacent messages, not clock buckets. A task and a result have
+// different authors even when they came from the same side of the conversation.
+export function messageStamp(message: Message, previous?: Message) {
+  const when = new Date(message.createdAt)
+  const newDay = !previous || new Date(previous.createdAt).toDateString() !== when.toDateString()
+  const separate = newDay || message.createdAt - previous.createdAt >= 5 * 60_000
+  const showDate = newDay && (previous || when.toDateString() !== new Date().toDateString())
+  return {
+    joined: !separate && message.from === previous.from && message.kind === previous.kind,
+    iso: when.toISOString(), exact: fullDate.format(when),
+    divider: separate ? (showDate ? datedClock : clock).format(when) : undefined,
+  }
+}
 
 export function MessageTime({ createdAt, compact }: { createdAt: number; compact?: boolean }) {
   const when = new Date(createdAt)

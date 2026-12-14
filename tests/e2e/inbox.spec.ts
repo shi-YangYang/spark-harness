@@ -21,9 +21,9 @@ async function contactCount(contact: Locator, count: number, kind: 'unread' | 'p
   await expect(contact).toHaveAccessibleDescription(new RegExp('，' + label + '(，|$)'))
 }
 
-async function capture(page: Page, file: string) {
+async function capture(page: Page, file: string, animations: 'disabled' | 'allow' = 'disabled') {
   if (process.env.SPARK_SHOTS) {
-    await page.screenshot({ path: join(process.env.SPARK_SHOTS, file + '.png'), animations: 'disabled' })
+    await page.screenshot({ path: join(process.env.SPARK_SHOTS, file + '.png'), animations })
   }
 }
 
@@ -383,6 +383,8 @@ test('native draft undo stays in its channel and arrow navigation keeps focus on
   await expect(button(alice, '发送任务')).toBeDisabled()
 
   await task.fill('只给 Agent 的任务')
+  await task.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+  await expect(task).toHaveValue('只给 Agent 的任务')
   await task.press('Shift+Enter')
   await agentTab(alice).press('ArrowLeft')
   await expect(chatTab(alice)).toBeFocused()
@@ -577,6 +579,124 @@ test('a closed stream still shows a valid snapshot and stops retrying on an auth
   expect({ streams, reads }).toEqual({ streams: 2, reads: 2 })
   expect(calls).toHaveLength(0)
   expect(errors).toEqual([])
+})
+
+test('chat groups adjacent senders, breaks at midnight and five minutes, and keeps each timestamp', async ({ pair }) => {
+  const { alice, relayDatabase } = pair
+  const { beta } = await inbox(alice)
+  const messages = [
+    await beta.receive('先试一版。'), await beta.receive('有空吗？'), await beta.send('好。'),
+    await beta.send('换一张底图吧。'), await beta.send('试了蓝色。'), await beta.send('文件名：' + 'A'.repeat(180)),
+  ]
+  const start = await alice.evaluate(() => new Date(2025, 11, 31, 23, 58, 30).getTime())
+  const times = [0, 20, 30, 91, 390, 690].map(seconds => start + seconds * 1000)
+  const db = new DatabaseSync(relayDatabase)
+  try {
+    const update = db.prepare('UPDATE messages SET createdAt = ? WHERE id = ?')
+    messages.forEach(({ id }, i) => update.run(times[i], id))
+  } finally { db.close() }
+  await button(alice, '与 @beta 聊天').click()
+  const log = alice.getByRole('log')
+  const rows = log.getByRole('article')
+  await expect(rows).toHaveCount(messages.length)
+  const stamps = await rows.evaluateAll(items => items.map((row, i) => {
+    const time = row.querySelector('time')!
+    return {
+      iso: time.dateTime, title: row.getAttribute('title'), accessible: time.getAttribute('aria-label'),
+      divider: time.offsetWidth > 1 ? time.textContent : null,
+      gap: i && row.getBoundingClientRect().top - items[i - 1].getBoundingClientRect().bottom,
+    }
+  }))
+  expect(stamps.map(s => s.iso)).toEqual(times.map(time => new Date(time).toISOString()))
+  for (const stamp of stamps) {
+    expect(stamp.title).toMatch(/\d{2}:\d{2}:\d{2}/)
+    expect(stamp.accessible).toBe(stamp.title)
+  }
+  expect(stamps.map(s => s.divider)).toEqual([
+    expect.stringMatching(/2025.*23:58/), null, null, expect.stringMatching(/2026.*00:00/), null, '00:10',
+  ])
+  expect(stamps[1].gap).toBeLessThan(stamps[2].gap)
+  expect(stamps[4].gap).toBeLessThan(stamps[5].gap)
+  await alice.setViewportSize({ width: 1080, height: 658 })
+  const name = alice.locator('.spark-chat header').getByText('何知夏', { exact: true })
+  expect(await name.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await alice.setViewportSize({ width: 320, height: 310 })
+  await expect(log.getByText(messages.at(-1)!.text, { exact: true })).toBeInViewport()
+  expect(await log.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  expect(pair.calls).toHaveLength(0)
+  expect(pair.errors).toEqual([])
+})
+
+test.describe('message timestamps', () => {
+  test.use({ hasTouch: true })
+
+  test('touch and keyboard reveal a single exact time without sending or moving the reader', async ({ pair }) => {
+    const { alice, relayDatabase } = pair
+    const { beta } = await inbox(alice)
+    const start = await alice.evaluate(() => new Date(2026, 2, 14, 15, 9).getTime())
+    const db = new DatabaseSync(relayDatabase)
+    try {
+      const update = db.prepare('UPDATE messages SET createdAt = ? WHERE id = ?')
+      for (let i = 0; i < 12; i++) {
+        const row = await beta.receive('周会议程 ' + i)
+        update.run(start + i * 1000, row.id)
+      }
+    } finally { db.close() }
+    await alice.setViewportSize({ width: 390, height: 620 })
+    await button(alice, '与 @beta 聊天').click()
+    await expect.poll(beta.unread).toBe(0)
+    const log = alice.getByRole('log')
+    const editor = alice.getByLabel('消息', { exact: true })
+    const stamp = alice.getByRole('alert').filter({ hasText: /15:09:\d\d/ })
+    await editor.fill('保留草稿')
+    await editor.press('Shift+Tab')
+    await expect(stamp).toHaveText(/15:09:11/)
+    await alice.keyboard.press('ArrowUp')
+    await expect(stamp).toHaveText(/15:09:10/)
+    // Finishing all animations would fast-forward the native toast through its fade-out.
+    await expect(stamp).toHaveCSS('opacity', '1')
+    await capture(alice, 'time-keyboard', 'allow')
+    await alice.keyboard.press('Escape')
+    await expect(stamp).toHaveCount(0)
+    await alice.keyboard.press('Enter')
+    await expect(stamp).toBeInViewport()
+    await alice.keyboard.press('Tab')
+    await expect(editor).toBeFocused()
+    await expect(stamp).toHaveCount(0)
+
+    await alice.setViewportSize({ width: 320, height: 310 })
+    const line = log.getByText('周会议程 3', { exact: true })
+    await line.scrollIntoViewIfNeeded()
+    await expect(button(alice, '回到最新消息')).toBeVisible()
+    await line.scrollIntoViewIfNeeded()
+    const top = await log.evaluate(node => node.scrollTop)
+    await line.tap()
+    await expect(stamp).toHaveText(/15:09:03/)
+    await expect(stamp).toBeInViewport()
+    await expect(stamp).toHaveCSS('opacity', '1')
+    expect(await stamp.evaluate(node => node.getBoundingClientRect().bottom))
+      .toBeLessThanOrEqual(await log.evaluate(node => node.getBoundingClientRect().top))
+    await capture(alice, 'time-touch', 'allow')
+    await line.tap()
+    await expect(stamp).toHaveCount(0)
+    await line.tap()
+    await expect(stamp).toBeVisible()
+    await agentTab(alice).tap()
+    await expect(stamp).toHaveCount(0)
+    await chatTab(alice).tap()
+    expect(await log.evaluate(node => node.scrollTop)).toBe(top)
+    await expect(editor).toHaveValue('保留草稿')
+    const box = (await line.boundingBox())!
+    await alice.mouse.move(box.x + 1, box.y + box.height / 2)
+    await alice.mouse.down()
+    await alice.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 5 })
+    await alice.mouse.up()
+    expect(await alice.evaluate(() => window.getSelection()?.toString())).toContain('周会')
+    await expect(stamp).toHaveCount(0)
+    expect((await beta.history()).messages).toHaveLength(12)
+    expect(pair.calls).toHaveLength(0)
+    expect(pair.errors).toEqual([])
+  })
 })
 
 test('history does not silently acknowledge a gap or apply a read cursor to another friendship', async ({ pair }) => {
@@ -1045,7 +1165,8 @@ test('a same-page reply opens the full task by keyboard without another lookup o
   const lookup = article.getByRole('button', { name: '查看原任务' })
   await lookup.scrollIntoViewIfNeeded()
   await expect(button(alice, '回到最新消息')).toBeVisible()
-  await expect(article.locator('[data-quote-preview-text]')).toHaveText(ask.text)
+  await expect(lookup.locator('[data-quote-preview-text]')).toHaveText(ask.text)
+  await expect(article.getByRole('button')).toHaveCount(1)
   const top = await log.evaluate(node => node.scrollTop)
   let lookups = 0
   alice.on('request', request => {

@@ -77,28 +77,34 @@ function MessageDraft({ client, friend, team, channel }: Props & { channel: Team
   const { text, sending } = draft
   const task = channel === 'agent'
   const revision = taskRevision(friend)
-  const blocked = task && (!team.taskAccessSupported || team.status !== 'online' || !!issue || !!team.error || revision === undefined)
+  const unavailable = !task ? undefined
+    : !team.taskAccessSupported ? upgrade
+      : issue || team.status !== 'online' || team.error ? '连接恢复后才能发送任务。'
+        : revision === undefined ? '对方尚未授权访问其 Agent。' : undefined
+  const blocked = !!unavailable
   const stale = task && text && draft.taskRevision !== revision
   const tooLong = text.length > 16384
   const canSend = !sending && !blocked && !stale && !tooLong && text.trim().length > 0
+  const note = useId()
   function send() {
     if (canSend) void client.drafts.send(friend, channel, draft)
   }
-  return <fieldset disabled={sending || blocked} className="spark-editor">
+  return <fieldset disabled={sending || blocked} className="spark-editor" aria-describedby={task ? note : undefined}>
     <div className="spark-stack spark-draft-notes">
       {tooLong && <small role="alert" className="spark-error">消息不能超过 16,384 个字符。</small>}
       {draft.error && <small role="alert" className="spark-error">{draft.error}</small>}
-      {task && <small role="status" className="spark-subtle">
-        {!team.taskAccessSupported ? upgrade
-          : issue || team.status !== 'online' || team.error ? '连接恢复后才能发送任务。'
-            : blocked ? '对方尚未授权，你仍可查看 Agent 聊天记录。'
-              : stale ? '对方的授权已变化，请修改草稿后再发送。'
-                : <>发给 <bdi>@{friend.handle}</bdi> 的 Agent</>}
+      {task && (!blocked || text) && <small id={note} role="status" className="spark-subtle">
+        {unavailable ?? (stale ? '对方的授权已变化，请修改草稿后再发送。'
+          : <>发给 <bdi>@{friend.handle}</bdi> 的 Agent</>)}
       </small>}
     </div>
     <div className="spark-row spark-compose-line" inert={mountedChannel !== channel}>
-      <InlineEditor key={channel} label={task ? '任务' : '消息'} value={text} onChange={text => client.drafts.edit(friend, channel, text)}
-        onSave={send} onCancel={() => client.open()} />
+      <div className="spark-compose-field">
+        <InlineEditor key={channel} label={task ? '任务' : '消息'} value={text} onChange={text => client.drafts.edit(friend, channel, text)}
+          onSave={send} onCancel={() => client.open()} />
+        {!text && (blocked ? <small id={note} role="status" className="spark-subtle">{unavailable}</small>
+          : <span aria-hidden="true">{task ? '输入任务' : '输入消息'}</span>)}
+      </div>
       <Button variant="primary" disabled={!canSend} aria-busy={sending} onClick={send}>
         {sending && <StateDot state="ongoing" />}{task ? '发送任务' : '发送'}
       </Button>
@@ -117,7 +123,8 @@ export function FriendChat(props: Props) {
   const options = channels.map(value => {
     const unread = friend.channels?.[value].unread
     const name = value === 'chat' ? '聊天' : 'Agent 聊天'
-    return { value, label: unread ? name + ' ' + unread + ' 条未读' : name }
+    const title = unread ? name + ' ' + unread + ' 条未读' : undefined
+    return { value, label: title ?? name, title }
   })
   return <div className="spark-chat">
     <header className="spark-row">
@@ -131,9 +138,11 @@ export function FriendChat(props: Props) {
           onClick={() => setShowPending(true)}>任务队列 {pending.length}</Button>
       </span>}
       <ChatSettings {...props} />
+      <div className="spark-channels">
+        <SegmentedControl id={id} options={options} label="会话类型" value={channel}
+          onChange={next => client.open(friend, next)} />
+      </div>
     </header>
-    <SegmentedControl id={id} options={options} label="会话类型" value={channel}
-      onChange={next => client.open(friend, next)} />
     <div className="spark-chat-panel" role="tabpanel" id={id + '-' + channel + '-panel'} aria-labelledby={id + '-' + channel}>
       {channels.map(value => <History key={value} {...props} channel={value}
         active={value === channel} obscured={showPending} />)}

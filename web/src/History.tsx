@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import {
-  Button, IconChevronDownOutlineRegular, isBehindModal, Modal, QuotePreview, StateDot, Tag, UserMessageBubble,
+  Button, IconAgentPresetOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, isBehindModal,
+  Modal, QuotePreview, StateDot, Toast, UserMessageBubble,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend, HistoryPage, Message, TeamChannel } from '../../src/shared/team.ts'
-import { agentLabel, matchesTask, MessageTime, TaskContent, TaskProgress, type TaskLookup } from './MessageParts.tsx'
+import { agentLabel, matchesTask, messageStamp, TaskContent, TaskProgress, type TaskLookup } from './MessageParts.tsx'
 import { api, describe, useAction, type Team } from './team.ts'
 
 // After reconnect the latest page may no longer overlap. Do not imply continuity.
@@ -23,25 +24,68 @@ function awayFromTail(node: HTMLElement) {
 type Props = { client: Team; team: TeamState; friend: Friend }
 type Pin = { top: number; bottom: number } | null
 
-function Entry({ message, quote, hasResult, onLookup, ...props }: Props & {
-  message: Message; quote?: Message; hasResult: boolean; onLookup: (lookup: TaskLookup) => void
+function Entry({ message, previous, original, hasResult, onLookup, tabStop, onFocusMessage, ...props }: Props & {
+  message: Message; previous?: Message; original?: TaskLookup; hasResult: boolean; onLookup: (lookup: TaskLookup) => void
+  tabStop: boolean; onFocusMessage: (id: number) => void
 }) {
-  const { kind, text, createdAt, from, to, replyTo } = message
+  const { kind, text, from } = message
   const own = from !== props.friend.handle
-  const target = kind === 'reply' && replyTo ? { id: replyTo, from: to, to: from } : undefined
-  const cached = target && quote && matchesTask(quote, target) ? quote : undefined
-  return <article className="spark-entry" data-own={own} data-message-id={message.id}>
-    <small className="spark-row spark-subtle spark-entry-meta">
-      {kind !== 'text' && <Tag tone={kind === 'ask' ? 'info' : undefined}>{agentLabel(message, props.friend)}</Tag>}
+  const { joined, iso, exact, divider } = messageStamp(message, previous)
+  const [timeAnchor, setTimeAnchor] = useState<HTMLElement | null>(null)
+  function showTime(bubble: HTMLElement) {
+    setTimeAnchor(bubble.closest<HTMLElement>('.spark-log'))
+  }
+  return <article className="spark-entry" data-own={own} data-message-id={message.id} data-joined={joined}
+    title={exact} aria-label={kind === 'reply' ? agentLabel(message, props.friend) : own ? '我' : '@' + from}>
+    <time className={divider ? 'spark-divider spark-subtle' : 'spark-exact-time'} dateTime={iso}
+      title={exact} aria-label={exact}>{divider ?? exact}</time>
+    {kind !== 'text' && <small className="spark-row spark-subtle spark-entry-meta">
+      <span className="spark-row spark-task-author">
+        {kind === 'reply' && <IconAgentPresetOutlineRegular size={15} />}
+        {agentLabel(message, props.friend)}
+      </span>
       {kind === 'ask' && own && <span>{hasResult ? '已收到结果' : '暂未收到结果'}</span>}
-      <MessageTime createdAt={createdAt} />
-      {target && <Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => onLookup({ target, cached })}>
-        查看原任务
+      {original && <Button size="sm" className="spark-reference" aria-label="查看原任务" title="查看原任务"
+        aria-haspopup="dialog" onClick={() => onLookup(original)}>
+        {original.cached ? <QuotePreview text={original.cached.text} /> : '查看原任务'}
+        <IconChevronRightOutlineRegular size={14} />
       </Button>}
-    </small>
-    {cached && <QuotePreview text={cached.text} />}
-    {/* Team content is plain text: no local file links, tools or embedded remote images. */}
-    {own ? <UserMessageBubble>{text}</UserMessageBubble> : <div className="spark-message">{text}</div>}
+    </small>}
+    {/* Only incoming plain text is a receipt target. Padding and actions don't count as readable lines. */}
+    <UserMessageBubble className="spark-bubble" tabIndex={tabStop ? 0 : -1}
+      aria-description="按上下方向键切换消息，按回车查看发送时间"
+      onFocus={({ currentTarget }) => {
+        onFocusMessage(message.id)
+        if (currentTarget.matches(':focus-visible')) showTime(currentTarget)
+      }}
+      onBlur={() => setTimeAnchor(null)}
+      onClick={({ currentTarget }) => {
+        // A drag or double-click belongs to native text selection.
+        if (timeAnchor || !window.getSelection()?.isCollapsed) setTimeAnchor(null)
+        else showTime(currentTarget)
+      }}
+      onKeyDown={event => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return
+        const { key, currentTarget } = event
+        if (key === 'Enter' || key === ' ') {
+          event.preventDefault()
+          showTime(currentTarget)
+        } else if (key === 'Escape' && timeAnchor) {
+          event.stopPropagation()
+          setTimeAnchor(null)
+        } else if (key === 'ArrowUp' || key === 'ArrowDown') {
+          const row = currentTarget.closest('article')!
+          const next = key === 'ArrowUp' ? row.previousElementSibling : row.nextElementSibling
+          const bubble = next?.querySelector<HTMLElement>('.spark-bubble')
+          if (!bubble) return
+          event.preventDefault()
+          bubble.focus({ preventScroll: true })
+          bubble.scrollIntoView({ block: 'nearest' })
+        }
+      }}>
+      <div className={own ? undefined : 'spark-message'} dir="auto">{text}</div>
+    </UserMessageBubble>
+    {timeAnchor && <Toast text={exact} anchor={timeAnchor} onDone={() => setTimeAnchor(null)} />}
     {!own && kind === 'ask' && !hasResult && <TaskProgress {...props} id={message.id} />}
   </article>
 }
@@ -155,9 +199,21 @@ export function History(props: Props & { channel: TeamChannel; active: boolean; 
   const { busy, run } = useAction(client)
   const messages = page?.messages ?? []
   const index = new Map(messages.map(item => [item.id, item]))
-  const answered = new Set(messages.map(item => item.replyTo))
+  const answered = new Set<number>()
+  const originals = new Map<number, TaskLookup>()
+  for (const { kind, id, from, to, replyTo } of messages) {
+    if (kind !== 'reply' || !replyTo) continue
+    const target = { id: replyTo, from: to, to: from }
+    const item = index.get(replyTo)
+    const cached = item && matchesTask(item, target) ? item : undefined
+    if (cached) answered.add(cached.id)
+    originals.set(id, { target, cached })
+  }
   const first = messages[0]?.id
   const last = messages.at(-1)?.id
+  // Keep one Tab stop for the bubbles, even after loading many earlier pages.
+  const [focusId, setFocusId] = useState<number>()
+  const tabStop = focusId && index.has(focusId) ? focusId : last
   const through = active && summary && !error && !issue && !team.error && team.status === 'online' && last === newest ? last : undefined
   // The relay counts incoming messages only. Its read cursor covers the entire prefix.
   const incoming = (message: Message) => message.from === peer
@@ -264,11 +320,12 @@ export function History(props: Props & { channel: TeamChannel; active: boolean; 
           <Button size="sm" onClick={() => setCycle(n => n + 1)}>重试</Button>
         </div> : !page && <StateDot state="ongoing" />}
         {page?.hasMore && <Button size="sm" disabled={busy} onClick={() => more()}>加载更早消息</Button>}
-        {page && !messages.length && <span className="spark-subtle">
+        {page && !messages.length && <span className="spark-subtle spark-empty-log">
           {channel === 'chat' ? '消息只发给对方本人，由团队服务器保存。' : '暂无 Agent 聊天记录'}
         </span>}
-        {messages.map(message => <Entry key={message.id} {...props} message={message} hasResult={answered.has(message.id)} onLookup={setLookup}
-          quote={message.replyTo ? index.get(message.replyTo) : undefined} />)}
+        {messages.map((message, i) => <Entry key={message.id} {...props} message={message} previous={messages[i - 1]}
+          tabStop={message.id === tabStop} onFocusMessage={setFocusId}
+          hasResult={answered.has(message.id)} onLookup={setLookup} original={originals.get(message.id)} />)}
       </div>
     </div>
     {receipt && <ReadReceipt key={receipt} friend={friend} channel={channel} through={receipt}
