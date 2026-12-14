@@ -4,3 +4,159 @@
 a[href="#spark-no-vendor-guide"] {
   display: none;
 }
+
+/* Match the Web Profile's desktop layout, not the width of its resizable
+   columns. Spark dialogs are portalled outside the main panel. */
+@media (min-width: 768px) {
+  :where([data-slot="sidebar"], [data-conversation-variant="main"] [data-composer-seat], .spark-team, .spark-modal) {
+    --spark-nav: #f0f3f8;
+    --spark-surface: var(--dsw-specific-input-major);
+    --spark-accent: #0859b5;
+    --spark-fill: #0966d0;
+    --spark-fill-hover: #0759b9;
+    --spark-on-fill: var(--dsw-alias-label-on-color);
+    --spark-ink: color-mix(in srgb, var(--dsw-alias-label-primary) 94%, var(--spark-accent));
+    --spark-secondary: color-mix(in srgb, var(--dsw-alias-label-secondary) 90%, var(--spark-accent));
+    --spark-rule: color-mix(in srgb, var(--spark-ink) 12%, transparent);
+    --spark-control: color-mix(in srgb, var(--spark-ink) 5%, var(--dsw-alias-bg-base));
+    --spark-selection: #d9e8fc;
+    --spark-gap: 8px;
+    --spark-input-radius: calc(var(--dsw-radius-xl) + 4px);
+    --spark-input-shadow: 0 0 0 var(--dsh-hairline-width, 1px) var(--spark-rule),
+      0 2px 4px rgb(23 42 76 / 4%), 0 10px 28px rgb(23 42 76 / 7%);
+    --spark-focus-shadow: 0 0 0 1px var(--spark-accent),
+      0 0 0 4px color-mix(in srgb, var(--spark-accent) 11%, transparent), var(--spark-input-shadow);
+  }
+  body[data-ds-dark-theme] :where([data-slot="sidebar"], [data-conversation-variant="main"] [data-composer-seat], .spark-team, .spark-modal) {
+    --spark-nav: #1d2229;
+    --spark-surface: #292f38;
+    --spark-accent: #91c3ff;
+    --spark-selection: #293f5e;
+    --spark-input-shadow: 0 0 0 var(--dsh-hairline-width, 1px) var(--spark-rule), 0 6px 24px rgb(0 0 0 / 18%);
+  }
+
+  /* Keep the host in charge of the rail, pin controls and virtualized rows. */
+  [data-slot="sidebar"] {
+    --dsw-specific-sidebar-fill: var(--spark-nav);
+  }
+  [data-slot="sidebar"] > :has([data-sidebar-scrollport]) {
+    --dsh-sidebar-label-gap: calc(var(--spark-gap) + 1px);
+  }
+  [data-slot="sidebar.brand.name"] {
+    color: var(--spark-ink);
+    letter-spacing: -.02em;
+    font-weight: 650;
+  }
+  [data-slot="sidebar"]:has([data-sidebar-scrollport]) .spark-brand-mark { margin-inline-end: 2px; }
+  [data-slot="sidebar"]:has([data-sidebar-scrollport]) [data-slot="sidebar.session.action"] > button {
+    --dsw-alias-button-elevated-fill: var(--spark-surface);
+    --dsw-alias-button-floating-hover: color-mix(in srgb, var(--spark-accent) 6%, var(--spark-surface));
+    color: var(--spark-accent);
+    border-color: var(--spark-rule);
+    box-shadow: 0 1px 3px rgb(25 44 68 / 6%);
+  }
+  [data-sidebar-scrollport] > nav {
+    gap: 5px;
+    margin-block-end: 14px;
+    --dsw-alias-label-primary: var(--spark-ink);
+  }
+  [data-sidebar-workspace-header] > span {
+    color: var(--spark-secondary);
+    font-size: 13px;
+    font-weight: 500;
+  }
+  [data-slot="sidebar"] nav > div:has(> button[aria-describedby][aria-current="page"]),
+  [data-slot="sidebar.workspaces"] [role="treeitem"][aria-selected="true"] {
+    background-color: var(--spark-selection);
+    color: var(--spark-ink);
+    font-weight: 500;
+  }
+  [data-slot="sidebar"] nav button[aria-describedby][aria-current="page"] { color: var(--spark-accent); }
+  [data-sidebar-workspace-header] {
+    --dsw-alias-label-tertiary: var(--spark-secondary);
+  }
+  [data-slot="sidebar"] :is([data-slot="settings.launcher"], [data-slot="sidebar.session.action"]) > button:focus-visible {
+    outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--spark-accent));
+    outline-offset: -2px;
+  }
+
+  /* Only the main occurrence gets the home treatment. Keep the preview
+     badge in the title's wrap group and leave the native pickers in flow. */
+  [data-conversation-variant="main"] span:has(> [data-slot="conversation.hero.brand.mark"]) + span {
+    color: var(--spark-ink);
+    text-align: center;
+    text-wrap: balance;
+    font-size: calc(28px + var(--dsh-content-font-delta, 0px));
+    line-height: 1.25;
+    font-weight: 600;
+    letter-spacing: -.02em;
+  }
+  [data-conversation-variant="main"] span:has(> [data-slot="conversation.hero.brand.mark"]) + span > span + span {
+    background: var(--spark-control);
+    color: var(--spark-secondary);
+    font-family: var(--dsw-font-family);
+    letter-spacing: normal;
+  }
+  [data-conversation-variant="main"] div:has(> [data-slot="conversation.hero.agentPreset"]) {
+    padding-inline: var(--dsh-composer-side-clearance);
+    gap: var(--spark-gap);
+    margin-block-end: 4px;
+  }
+  [data-conversation-variant="main"] div:has(> [data-slot="conversation.hero.agentPreset"]) > button[aria-haspopup="menu"],
+  [data-conversation-variant="main"] [data-slot="conversation.hero.agentPreset"] button[aria-haspopup="menu"] {
+    min-height: 32px;
+    border-radius: var(--dsw-radius-md);
+    background: var(--spark-control);
+  }
+  [data-conversation-variant="main"] div:has(> [data-slot="conversation.hero.agentPreset"]) button[aria-haspopup="menu"]:is(:hover, [aria-expanded="true"]):enabled {
+    background: var(--spark-selection);
+  }
+
+  /* Shared by the home and docked editor. Don't paint over the no-workspace
+     picker's dashed outline or change the editor's own text metrics. */
+  [data-conversation-variant="main"] [data-composer-card]:not(:has([data-composer-input][aria-haspopup])) {
+    --dsw-alias-button-info-fill: var(--spark-fill);
+    --dsw-alias-button-info-hover: var(--spark-fill-hover);
+    --dsw-alias-label-on-color: var(--spark-on-fill);
+    border-radius: var(--spark-input-radius);
+    background: var(--spark-surface);
+    box-shadow: var(--spark-input-shadow);
+    padding-block: 12px 4px;
+  }
+  [data-conversation-variant="main"] [data-composer-card]:has([data-composer-input][contenteditable="true"]:focus) {
+    box-shadow: var(--spark-focus-shadow);
+  }
+  [data-conversation-variant="main"] [data-composer-card]:has([data-composer-input][aria-haspopup]:focus-visible) {
+    outline: var(--dsw-focus-ring-width) solid var(--spark-accent);
+    outline-offset: 2px;
+  }
+  [data-conversation-variant="main"] [data-composer-placeholder] { color: var(--spark-secondary); }
+  [data-conversation-variant="main"] [data-composer-card] > [data-input-scroll] + div {
+    padding-inline: 12px;
+  }
+}
+
+@media (min-width: 768px) and (min-height: 660px) {
+  [data-conversation-variant="main"] span:has(> [data-slot="conversation.hero.brand.mark"]) {
+    flex-basis: 100%;
+  }
+  [data-conversation-variant="main"] [data-slot="conversation.hero.brand.mark"] .spark-brand-mark {
+    width: 48px;
+    height: 48px;
+  }
+}
+
+@media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
+  [data-conversation-variant="main"] [data-composer-card] { transition: box-shadow 140ms ease; }
+}
+
+@media (min-width: 768px) and (forced-colors: active) {
+  [data-slot="sidebar"] :is(button[aria-describedby][aria-current="page"], [role="treeitem"][aria-selected="true"]):not(:focus-visible) {
+    outline: 1px solid Highlight;
+    outline-offset: -3px;
+  }
+  [data-conversation-variant="main"] [data-composer-card] { outline: 1px solid CanvasText; }
+  [data-conversation-variant="main"] [data-composer-card]:has([data-composer-input]:focus) {
+    outline: 2px solid Highlight;
+  }
+}

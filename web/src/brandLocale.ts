@@ -8,7 +8,7 @@ const productKeys = new Map<string, string[]>([
   ['common', ['brand.localBuild']],
   ['sidebar', ['brand.localBuild']],
   ['chat', ['chat.deepDiving', 'chat.deepDivingFor', 'message.failure.interrupted']],
-  ['conversation', ['error.sessionInUse']],
+  ['conversation', ['error.sessionInUse', 'hero.headline']],
   ['model', ['error.sessionInUse']],
   ['remoteConnection', ['addressDescription']],
   ['entryCustomization', ['install', 'createPrompt.sidebar', 'createPrompt.conversation', 'createPrompt.rightbar']],
@@ -69,6 +69,12 @@ export function brandLocale(ctx: Context, brand: string) {
       if (key === 'searchGuideUrl' || key === 'settings.guideUrl') return '#spark-no-vendor-guide'
       if (key === 'searchGuide' || key === 'settings.guide') return ''
       const template = native(key)
+      if (key === 'hero.headline') {
+        const locale = ctx.locale.getLocale().active
+        if ((locale === 'zh' && template === '探索未至之境') ||
+          (locale === 'en' && template === 'Into the Unknown')) return status(key)
+        return native(key, params)
+      }
       if (namespace === 'chat' && template.startsWith('深度求索中')) return status(key, params)
       const text = productText(template, key, brand)
       if (!params) return text
@@ -91,6 +97,7 @@ export function brandLocale(ctx: Context, brand: string) {
   // The normal dictionary lifecycle also refreshes the renderer's cached
   // translators on install/unload, without ever changing the language choice.
   ctx.effect(() => ctx.locale.register('spark-harness', 'zh', {
+    'hero.headline': '今天想完成什么？',
     'chat.deepDiving': brand + ' 正在思考',
     'chat.deepDivingFor': brand + ' 正在思考，用时 {duration} ···',
     install: '管理插件',
@@ -103,6 +110,7 @@ export function brandLocale(ctx: Context, brand: string) {
     'settings.languages': '可用的语言与音色取决于当前语音服务。',
   }), 'spark-harness: local copy (zh)')
   ctx.effect(() => ctx.locale.register('spark-harness', 'en', {
+    'hero.headline': 'What would you like to do?',
     install: 'Manage plugins',
     infoDescription: 'Manage local plugins and settings, or install a trusted third-party plugin.',
     installUpgradeNotice: 'Managing local plugins here does not automatically update the workbench.',

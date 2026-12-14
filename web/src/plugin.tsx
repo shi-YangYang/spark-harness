@@ -37,13 +37,14 @@ const personalSection = 'spark-personal'
 const apiSection = 'spark-api'
 
 function BrandMark({ size }: SidebarBrandMarkOwnerProps) {
-  return <img src={size >= 32 ? '/spark.png' : '/spark.svg'} width={size} height={size} alt="" />
+  return <img className="spark-brand-mark" src={size >= 32 ? '/spark.png' : '/spark.svg'} width={size} height={size} alt="" />
 }
 
 function ApiShortcut({ open }: { open: () => void }) {
-  return <Button className="spark-api-shortcut" aria-label="配置 API" aria-haspopup="dialog"
+  const hint = '默认模型未配置'
+  return <Button className="spark-api-shortcut" aria-label="配置 API" aria-description={hint} aria-haspopup="dialog"
     icon={<IconApiOutlineRegular size={16} />} onClick={open}>
-    配置 API <span className="spark-subtle">默认模型未配置</span>
+    配置 API <span className="spark-subtle">{hint}</span>
   </Button>
 }
 

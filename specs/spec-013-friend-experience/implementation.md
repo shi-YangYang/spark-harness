@@ -59,3 +59,8 @@ rework_013_pick（局部 S1）。根因是手写称呼保护一次剥离所有�
 实施 implement_013_progress，S3（已锁定的 UI Tool 0.3.0-rc.1 声明为客户端直接依赖）。仅在三个好友工具的公开 tool.call.toolview 插槽内使用原生 DisclosureRow、useDisclosure 与 InspectButton。区分准备、联系、等待、收到回复、未知、未受理、撤权、中止和失败；不让正文冒充状态，保留原参数、原结果和轨迹，不改工具运行或宿主汇总。
 - 对照 d1-progress-study / d3-roles：同一模拟场景从“工具调用 · ask_friend_agent · beta”变为“正在联系 @beta 的 Agent”。查看好友、向指定账号交办和主动查收三次操作只投递一条任务，键盘展开与折叠，重开后深色窄桌面可回看。日志中的 inspectionAvailable 在折叠后取值。
 - d3-impl-denied-1：深色未获授权、长文本及键盘滚动；展开后 Tab 选中检查轨迹，回车实际进入轨迹页，投递 0，检查未增加模型调用。d3-impl-progress-1 四项状态测试、类型、清单与 Web 构建通过。
+
+## E1 · 桌面工作台
+实施 implement_013_shell，S2。限定原生插槽，保留宿主字号、折叠侧栏、预览标签与自定义文案。中英文出厂首页换为具体问题，导航、模式、输入、当前项和 API/运行检查快捷操作有共同的明暗语义色与层次。其他语言不替换。
+- e1-impl-build-1/2、限定类型、diff、shortcuts-1、locale-1、ink-1、rail-2。未配置使用隔离状态替身；展开与收起只出现一个可见配置入口，键盘可用，原草稿保留。浅色发送对比 5.49:1。rail-1 直接比较 color-mix 与解析值不成立，改为实际 RGBA 检查，日文、明暗、收起居中通过。
+- e1-study-probe-desktop-shell、e1-study-design-workspace：1060–1512 桌面空闲和运行、普通问题、选好友只填草稿、明暗和强制色。没有横向溢出，选人器与输入区外宽一致。原有“选择好友 Agent”文字估计浅 3.64、深 4.12，E3 调整。
