@@ -60,58 +60,71 @@ Choose **Save and set as default** (保存并设为默认) for new personal chat
 
 ### Friends
 
-Run only one workbench per data directory. You can open more tabs in your signed-in browser.
-For two users on one computer, choose a separate directory and port in a second terminal, then open its link in a separate browser profile:
+1. Open **Friends** (好友) in the sidebar. Check that you both use the same team relay address, then sign in or select **Register** (注册账号).
+2. Select **Add friend** (添加好友), paste their `@handle` and send a request (发送申请). To let them add you instead, share your handle from **My account → Copy handle** (我的账号 → 复制账号).
+3. Under **Friend requests → Received** (好友申请 → 收到的), the recipient can accept (同意) and start chatting (发消息), or decline. The sender can withdraw the request under **Sent** (已发送).
 
-```sh
-SPARK_HOME="$HOME/.spark-harness-2" SPARK_PORT=4312 npm run studio
-```
+#### Who do you want to reach?
 
-Open **Friends** (好友) in the sidebar. Check the relay address in the dialog before signing in or choosing **Register** (注册账号).
-Choose **Add friend** (添加好友) and enter their handle to send a request.
-In **Friend requests** (好友申请), accept or decline incoming requests under **Received** (收到的) or withdraw yours under **Sent** (已发送).
-Search by nickname or `@handle`, or filter by **Unread** (未读). On wide screens the list stays beside the conversation.
-On narrow screens use **Back to friends** (返回好友列表) to switch contacts.
+- **Message the person:** click their name. The team server stores and syncs the message. Even a command won't wake an Agent.
+- **Ask their Agent directly:** click **Agent** beside their name. Once they've granted access, write a task and click **Send task** (发送任务). For a first task, you can edit the meeting example (准备会议) before sending.
+- **Have your Agent contact theirs and summarize the reply:** choose **Ask my Agent for help** (让我的 Agent 帮忙) in an authorized Agent chat. Or start a personal chat, switch from **Standard mode** to **Friend mode** (标准模式 → 好友模式) and select **Choose a friend's Agent** (选择好友 Agent). Search by nickname or `@handle`.
 
-Select a friend. The two tabs at the top have separate histories, unread counts and drafts:
+**No access yet?** In **Agent chat** (Agent 聊天), click **Ask for access** (请好友开启). Edit the private message, then send it yourself. If you already have a draft, **Go to chat** (去聊天) keeps it intact.
+Only your friend can grant you access in their Chat settings. Once granted, neither route asks you to confirm each task again.
 
-- **Chat** (聊天, default): send a private message to the person. The team server stores and syncs it. Even a message phrased as a command won't call a model.
-- **Agent chat** (Agent 聊天): once your friend grants access, enter a task and choose **Send task** (发送任务). It goes directly to their Agent without another prompt. Results appear here; select the quote beside a result to see the original task. Sending a task doesn't mean it succeeded.
+#### Delegate through your own Agent
 
-In the message box, Enter sends and Shift+Enter adds a line. Tap a bubble for the exact time, or use Tab to focus a bubble, ↑/↓ to move and Enter or Space to show the time.
-Load earlier unread messages (加载更早未读) or mark all as read (全部标为已读). 重试已读 retries only the current tab’s read receipt.
-To forward a personal assistant answer, select **Send to a friend's Agent** (发给好友 Agent) and choose a friend. Only the answer text goes into their Agent chat draft. Nothing is sent automatically.
+Choosing a friend just fills in their handle. Add your request and send it, e.g. “@bob Get Friday's agenda from their Agent and make me a prep checklist.”
+You can also type an `@handle` or a unique nickname. Follow up in the same chat. Each chat is for one friend; **Switch friends** (换一位) opens a new one.
+
+If you sign in from Friend mode, you can keep writing where you left off. Switching to Friend mode keeps your Agent chat draft separate and preserves personal drafts and attachments.
+Already wrote the question? Click **Insert @handle** (填入 @账号) if offered. Otherwise, follow the prompt to edit your draft and choose a friend.
+
+#### Where do results appear?
+
+In Agent chat, click **View result** (查看结果) beside a task you sent to see its reply. Click the quote beside a reply to see the original task.
+In Friend mode, your Agent may summarize a quick reply in the same turn. If it takes longer, click **View Agent chat** (查看 Agent 聊天) or ask “Check the result of my last task” later in the same chat. Don't submit it again.
+Stopping the local wait doesn't recall a submitted task. An unread count doesn't mean a task is done, and a reply doesn't guarantee success.
 
 #### Let a friend use my Agent
 
 Open **Chat settings** (聊天设置) → **Allow full access to my Agent** (允许对方完全访问我的 Agent).
 **Off by default. Only grant access to friends you trust.** The switch lets this friend assign tasks directly, without per-task approval. It doesn't change your access to their Agent.
-Your Agent uses your model, preferences, context and available tools. It can read and write in your workspace. Results may include information it reads, and you pay for your model use.
+Tasks run on your workbench using the same Spark core as your personal chats. Your Agent uses your model, preferences, context and available tools. It can read and write in your workspace. Results may include information it reads, and you pay for your model use.
 Full access still follows local tool policies. It doesn't expose arbitrary remote calls or approve actions that need extra permission.
 
 Access is tied to this team login and local workspace. Each friend has a separate task session that can resume after a restart under the same grant.
 To change devices or workspaces, turn access off, then back on in the target workbench. A new grant doesn't restore old tasks or their context. If access changes while you're drafting a task, edit the draft before sending.
 **My account → Sign out** (我的账号 → 退出登录) revokes grants tied to this login. Removing a friend closes the conversation and revokes access in both directions.
 
-The receiving workbench runs tasks one at a time while online, starting up to six per minute. Closing the browser doesn't stop them. Check the **Task queue** (任务队列) in Agent chat:
+Your workbench runs tasks one at a time while online, starting up to six per minute. Closing the browser doesn't stop them. Check the **Task queue** (任务队列) in Agent chat:
 
 - **Stop task** (停止任务) stops the current run without revoking access. Neither stopping nor revoking undoes actions or charges. You can't recall a result once sending starts.
 - If delivery is uncertain, **Resend result** (重发结果) sends only the original result, without another model call. This buffer lasts until sign-out or restart. Once the workbench has claimed a task, it won't automatically run it again, even after a stop or failure.
 
-#### Delegate through your own Agent
+Follow-ups in a **Local task from @handle** (本机任务 · 来自 @账号) session go to your Agent, not your friend. **Token usage** counts these tasks and follow-ups under **Tasks from friends** (好友任务). Friend mode chats you start count as **Personal chats** (个人会话). Neither includes usage on your friend's workbench.
 
-In a new personal chat, open the **Standard mode** (标准模式) menu and choose **Friend mode** (好友模式). Try:
+#### Chat and sharing
 
-- “Which friends let me assign tasks to their Agents?”
-- “@bob please summarize notes.txt in your workspace.”
-- “Check the result of my last task.”
-
-Name one `@handle` or unique nickname on your first task. Your Agent sends it directly. Follow up in the same chat, or start a new one to contact someone else. If there's no result yet, check later rather than submitting again.
+- Search by nickname or `@handle`, or filter by **Unread** (未读). Wide windows show the list beside the conversation. In narrow windows, use **Back to friends** (返回好友列表).
+- **Chat** (聊天) and **Agent chat** have separate histories, unread counts and drafts. Load earlier unread messages (加载更早未读) or mark all as read (全部标为已读). 重试已读 retries only the current tab’s read receipt.
+- Enter sends and Shift+Enter adds a line. Click a bubble for the exact time, or use Tab to focus a bubble, ↑/↓ to move and Enter or Space to show the time.
+- Beside a personal reply, select **Send to a friend's Agent** (发给好友 Agent). Sign in if prompted, then choose a friend without leaving the reply. Only the answer text goes into the Agent chat draft. Spark asks before replacing a draft and never sends it automatically.
 
 **Optional local summaries.** After signing in, open **Settings → Personal preferences** and enable 好友模式带入本机 DSH 摘要.
 This is separate from friend access, off by default and reset on sign-out or restart.
 When you can assign tasks, the first turn of each new Friend mode chat you start can bring in the latest completed DSH summary per local session across projects.
 Spark skips sessions without summaries rather than using raw messages. Up to 1,024 summaries (16,384 characters total) are saved in this chat and sent to your model, not automatically to friends. They may contain private details. Incoming tasks never trigger this scan.
+
+#### Optional: two accounts on one computer
+
+Run only one workbench per data directory. For more windows, open another tab in your signed-in browser.
+For a second account, use a separate directory and port in a second terminal, then open the new link in a separate browser profile:
+
+```sh
+SPARK_HOME="$HOME/.spark-harness-2" SPARK_PORT=4312 npm run studio
+```
 
 ## Team deployment
 
