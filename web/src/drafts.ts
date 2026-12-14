@@ -72,6 +72,10 @@ export function createDrafts(sendMessage: (input: Send) => Promise<unknown>, des
     useDraft(id: string | undefined, channel: TeamChannel) {
       return useSyncExternalStore(subscribe, () => id ? drafts.get(id)?.[channel] ?? empty : empty)
     },
+    prepare(friend: Friend, channel: TeamChannel, text: string) {
+      // A suggestion can start a draft, never replace one (including a pending or failed send).
+      if (!drafts.get(friend.friendshipId)?.[channel]) edit(friend, channel, text)
+    },
     prune(valid?: ReadonlySet<string>) {
       let changed = false
       for (const id of drafts.keys()) if (!valid?.has(id)) {

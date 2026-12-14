@@ -21,8 +21,8 @@ export function Friends({ client }: { client: Team }) {
   const friend = team?.snapshot?.friends.find(f => f.friendshipId === selected)
   function enter(target: Friend, next: TeamChannel) {
     client.open(target, next)
-    // A tab switch temporarily makes the editor inert. Only a directory action
-    // moves focus into the conversation after that layout update.
+    // A tab switch temporarily makes the editor inert. Only an explicit
+    // directory or draft action moves focus after that layout update.
     queueMicrotask(() => {
       const chat = pages.current?.querySelector<HTMLElement>('.spark-chat')
       if (!chat || isBehindModal(chat)) return
@@ -42,7 +42,7 @@ export function Friends({ client }: { client: Team }) {
       : !team.user ? <SignIn relay={team.relay} connection={connection} />
         : <div ref={pages} key={team.relay + '#' + team.user.handle} className="spark-friend-pages" data-chat={!!friend}>
           <Contacts client={client} user={team.user} team={team} selected={friend?.friendshipId} channel={channel} onOpen={enter} />
-          {friend ? <FriendChat key={friend.friendshipId} client={client} team={team} friend={friend} />
+          {friend ? <FriendChat key={friend.friendshipId} client={client} team={team} friend={friend} onOpen={enter} />
             : !!team.snapshot?.friends.length && <div className="spark-chat-placeholder">
               <IconNewChatOutlineRegular size={40} />
               <h2>想和谁聊聊？</h2>

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
   Button, IconAgentPresetOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, isBehindModal,
   Modal, QuotePreview, StateDot, Toast, UserMessageBubble,
@@ -183,7 +183,7 @@ function ReadReceipt({ friend, channel, through, ready, scroller, content, pinne
 
 // Keep each visited channel's page and reading position. Inactive channels have
 // no scroller, read observer or outstanding latest-page request.
-export function History(props: Props & { channel: TeamChannel; active: boolean; obscured: boolean }) {
+export function History(props: Props & { channel: TeamChannel; active: boolean; obscured: boolean; empty?: ReactNode }) {
   const { client, friend, team, channel, active } = props
   const [lookup, setLookup] = useState<TaskLookup>()
   const obscured = props.obscured || !!lookup
@@ -320,9 +320,9 @@ export function History(props: Props & { channel: TeamChannel; active: boolean; 
           <Button size="sm" onClick={() => setCycle(n => n + 1)}>重试</Button>
         </div> : !page && <StateDot state="ongoing" />}
         {page?.hasMore && <Button size="sm" disabled={busy} onClick={() => more()}>加载更早消息</Button>}
-        {page && !messages.length && <span className="spark-subtle spark-empty-log">
+        {page && !messages.length && !error && (props.empty ?? <span className="spark-subtle spark-empty-log">
           {channel === 'chat' ? '消息只发给对方本人，由团队服务器保存。' : '暂无 Agent 聊天记录'}
-        </span>}
+        </span>)}
         {messages.map((message, i) => <Entry key={message.id} {...props} message={message} previous={messages[i - 1]}
           tabStop={message.id === tabStop} onFocusMessage={setFocusId}
           hasResult={answered.has(message.id)} onLookup={setLookup} original={originals.get(message.id)} />)}

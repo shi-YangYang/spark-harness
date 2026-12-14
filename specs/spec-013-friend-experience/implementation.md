@@ -11,3 +11,8 @@
 ## B0 · 相识
 实施 implement_013_meet，S2。Contacts、friends.css、inbox.spec：空页与「我的账号」共用本人账号复制控件，只有点击才通过原生 writeClipboard 写入 @账号；拒绝后可手动选择。空页只保留一处居中添加。申请同意回执绑定首次观测到的关系 ID，主动点「发消息」才进普通会话；按钮不自动获焦，不触发任务或转移权限。
 - b0-impl-diff-initial、b0-impl-build-first-contact、b0-impl-e2e-first-contact 2/2、b0-real-onboarding 皆 exit 0。32 位账号、复制成功与拒绝、同名与删除重加、键盘、未读；剪贴板使用替身，未读写系统剪贴板。桌面注册到两个好友建立期间，0 条消息、0 份授权、0 次推理。实拍 screens/b0。
+
+## B1 · 第一次交办
+实施 implement_013_first_task，S2。FriendChat、Friends、History、drafts、friends.css、inbox.spec：可见的「聊天设置」与双向说明。未授权只准备普通私信，有草稿可去聊天，不覆盖原文；已授权首次交办提供可修改的示例。草稿层 prepare 只填空白目标，继续使用原生输入与既有单开关、授权版本校验。未改协议及授权机制。
+- b1-first-contact：真实桌面双账号从保留本人草稿、准备询问到主动开关、编辑示例、收到答案及撤权，服务器仅一条私信、任务问答两条，发送工作台模型调用 0，接收方 1，撤权后任务草稿仍在。实拍 screens/b1。
+- 首次实拍后将第二个示例改为「准备会议」，强调反向授权。b1-impl-build-examples、b1-impl-changes、b1-impl-e2e-starters（7/7）通过，覆盖离线、旧中转、草稿、双向授权与已读。
