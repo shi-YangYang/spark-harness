@@ -2,32 +2,33 @@ import { join } from 'node:path'
 import type { Locator } from '@playwright/test'
 import { test, expect } from './team-fixture.ts'
 
-// DSH 0.3.0-rc.1 design-platform.css. Compare the painted controls, not two
-// variables that a theme override could change together.
+// Spark desktop surfaces over the native DSH editor. Compare painted colors,
+// not two variables a theme override could change together.
 const white = 'rgb(255, 255, 255)'
-const ink = 'rgb(15, 17, 21)'
-const paper = 'rgb(249, 250, 251)'
-const native = {
+const desktop = {
   light: {
-    canvas: white, sidebar: paper, card: white, stroke: 'rgba(0, 0, 0, 0.1)',
-    primary: ink, onPrimary: white, accent: 'rgb(65, 118, 230)',
+    canvas: white, sidebar: 'rgb(240, 243, 248)', selection: 'rgb(217, 232, 252)', card: white,
+    text: 'rgb(15, 17, 21)', caret: 'rgb(65, 118, 230)', accent: 'rgb(8, 89, 181)',
+    fill: 'rgb(9, 102, 208)', hover: 'rgb(7, 89, 185)',
   },
   dark: {
-    canvas: 'rgb(21, 21, 23)', sidebar: 'rgb(27, 27, 28)', card: 'rgb(44, 44, 46)',
-    stroke: 'rgba(255, 255, 255, 0.12)', primary: paper, onPrimary: ink, accent: 'rgb(122, 170, 255)',
+    canvas: 'rgb(21, 21, 23)', sidebar: 'rgb(29, 34, 41)', selection: 'rgb(41, 63, 94)', card: 'rgb(35, 42, 50)',
+    text: 'rgb(249, 250, 251)', caret: 'rgb(122, 170, 255)', accent: 'rgb(145, 195, 255)',
+    fill: 'rgb(24, 116, 220)', hover: 'rgb(34, 110, 242)',
   },
 }
+type Scheme = keyof typeof desktop
 
 async function paint(control: Locator) {
   return control.evaluate(node => {
-    // The editor and the sidebar scrollport inherit their visible surface from a parent.
+    // The arrow, editor and sidebar scrollport have transparent backgrounds.
     let surface = node
     while (surface.parentElement && getComputedStyle(surface).backgroundColor === 'rgba(0, 0, 0, 0)') {
       surface = surface.parentElement
     }
     return {
       dark: document.body.hasAttribute('data-ds-dark-theme'),
-      color: getComputedStyle(node).color,
+      color: node instanceof SVGElement ? getComputedStyle(node).fill : getComputedStyle(node).color,
       fill: getComputedStyle(surface).backgroundColor,
     }
   })
@@ -54,30 +55,49 @@ test('native theme follows saved preferences and system changes on the composer 
   const input = alice.locator('[data-composer-input="true"]')
   const card = alice.locator('[data-composer-card]')
   const send = button('发送消息')
-  const expectSend = (scheme: keyof typeof native) => expect.poll(() => paint(send)).toEqual({
-    dark: scheme === 'dark', color: white, fill: native[scheme].accent,
+  const arrow = send.locator('svg > path')
+  const expectSend = (scheme: Scheme) => expect.poll(() => paint(arrow)).toEqual({
+    dark: scheme === 'dark', color: white, fill: desktop[scheme].fill,
   })
-  async function checkComposer(scheme: keyof typeof native) {
-    const theme = native[scheme]
+  async function checkAction(control: Locator, scheme: Scheme, surface: string, foreground = control) {
+    const theme = desktop[scheme]
+    const name = await control.getAttribute('aria-label') || await control.innerText()
+    async function check(state: string, fill: string) {
+      await expect(control).toHaveCSS('background-color', fill)
+      const action = await paint(foreground)
+      expect(action).toEqual({ dark: scheme === 'dark', color: white, fill })
+      const label = contrast(action.color, action.fill)
+      const boundary = contrast(action.fill, surface)
+      expect(label).toBeGreaterThanOrEqual(4.5)
+      expect(boundary).toBeGreaterThanOrEqual(3)
+      console.log(scheme, name, state, 'label/fill', label, 'button/surface', boundary)
+    }
+    await check('enabled', theme.fill)
+    await control.hover()
+    await check('hover', theme.hover)
+    await alice.mouse.down()
+    await check('pressed', theme.hover)
+    // Release away from the button: this test must not send a message or submit credentials.
+    await alice.mouse.move(0, 0)
+    await alice.mouse.up()
+  }
+  async function checkComposer(scheme: Scheme) {
+    const theme = desktop[scheme]
     await input.focus()
     await expect(input).toBeFocused()
     await expect(send).toBeEnabled()
-    await expectSend(scheme)
     await expect(alice.locator('[data-phase="hero"]')).toHaveCSS('background-color', theme.canvas)
     await expect.poll(() => paint(alice.locator('[data-sidebar-scrollport]'))).toMatchObject({ fill: theme.sidebar })
-    await expect(input).toHaveCSS('caret-color', theme.accent)
+    await expect(input).toHaveCSS('caret-color', theme.caret)
+    await expect(input).toHaveCSS('font-size', '14px')
     // Chromium on macOS serializes BlinkMacSystemFont as "system-ui".
     await expect(input).toHaveCSS('font-family', /^-apple-system, (?:BlinkMacSystemFont|"system-ui"), "Segoe UI", "PingFang SC",/)
-    await expect.poll(() => card.evaluate(el => getComputedStyle(el).boxShadow)).toContain(theme.stroke)
+    await expect.poll(() => card.evaluate(el => getComputedStyle(el).boxShadow)).toContain(theme.accent + ' 0px 0px 0px 1px')
     const editor = await paint(input)
-    const action = await paint(send)
-    expect(editor).toMatchObject({ color: theme.primary, fill: theme.card })
+    expect(editor).toMatchObject({ color: theme.text, fill: theme.card })
     expect(contrast(editor.color, editor.fill)).toBeGreaterThanOrEqual(4.5)
-    const boundary = contrast(action.fill, editor.fill)
-    expect(boundary).toBeGreaterThanOrEqual(3)
-    // The native arrow stays white on the lighter blue in dark mode.
-    console.log(scheme, 'arrow/fill', contrast(action.color, action.fill), 'button/card', boundary)
     await shot('native-' + scheme)
+    await checkAction(send, scheme, editor.fill, arrow)
   }
   await alice.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
   await input.click()
@@ -113,13 +133,15 @@ test('native theme follows saved preferences and system changes on the composer 
   await expect(account).toBeFocused()
   for (const scheme of ['dark', 'light'] as const) {
     await alice.emulateMedia({ colorScheme: scheme })
-    const theme = native[scheme]
-    await expect.poll(() => paint(login)).toEqual({ dark: scheme === 'dark', color: theme.onPrimary, fill: theme.primary })
+    const theme = desktop[scheme]
+    await expect(account).toBeFocused()
     await expect(account.locator('..')).toHaveCSS('border-color', theme.accent)
-    await expect(alice.locator('[data-sidebar-scrollport] nav button[aria-current="page"]')).toHaveCSS('color', theme.primary)
-    const action = await paint(login)
-    expect(contrast(action.color, action.fill)).toBeGreaterThanOrEqual(4.5)
+    const selected = alice.locator('[data-sidebar-scrollport] nav button[aria-current="page"]')
+    await expect.poll(() => paint(selected)).toMatchObject({ color: theme.accent, fill: theme.selection })
     await shot('team-' + scheme)
+    await checkAction(login, scheme, (await paint(dialog)).fill)
+    await account.focus()
   }
+  expect(pair.calls).toEqual([])
   expect(errors).toEqual([])
 })

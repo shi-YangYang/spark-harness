@@ -250,11 +250,14 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   margin-inline: auto;
 }
 @media (min-width: 768px) {
-  .spark-chat {
-    --dsw-alias-label-secondary: var(--spark-secondary);
+  .spark-chat, .spark-signin-dialog {
     --dsw-alias-button-primary-fill: var(--spark-fill);
     --dsw-alias-button-primary-hover: var(--spark-fill-hover);
     --dsw-alias-label-primary-foreground: var(--spark-on-fill);
+  }
+  .spark-signin-dialog { --dsw-alias-state-business-primary: var(--spark-accent); }
+  .spark-chat {
+    --dsw-alias-label-secondary: var(--spark-secondary);
     color: var(--spark-ink);
     padding-inline: clamp(14px, 2cqi, 24px);
     gap: var(--spark-gap);

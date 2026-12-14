@@ -29,8 +29,11 @@ a[href="#spark-no-vendor-guide"] {
   }
   body[data-ds-dark-theme] :where([data-slot="sidebar"], [data-conversation-variant="main"] [data-composer-seat], .spark-team, .spark-modal) {
     --spark-nav: #1d2229;
-    --spark-surface: #292f38;
+    --spark-surface: #232a32;
     --spark-accent: #91c3ff;
+    /* Shift the hue on hover: darkening loses the edge against the card and dialog. */
+    --spark-fill: #1874dc;
+    --spark-fill-hover: #226ef2;
     --spark-selection: #293f5e;
     --spark-input-shadow: 0 0 0 var(--dsh-hairline-width, 1px) var(--spark-rule), 0 6px 24px rgb(0 0 0 / 18%);
   }
