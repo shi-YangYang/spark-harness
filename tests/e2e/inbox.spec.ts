@@ -915,6 +915,50 @@ test('a quick return through chat and a brief dialog never count as continuous r
   expect(errors).toEqual([])
 })
 
+test('a failed access change stays visible and retrying preserves keyboard focus in a short dialog', async ({ pair }) => {
+  const { alice } = pair
+  await inbox(alice)
+  await button(alice, '与 @beta 聊天').click()
+  await alice.setViewportSize({ width: 320, height: 310 })
+  await button(alice, '聊天设置').click()
+  const dialog = alice.getByRole('dialog', { name: '聊天设置' })
+  const access = dialog.getByRole('switch', { name: '允许对方完全访问我的 Agent' })
+  const release = Promise.withResolvers<void>()
+  await alice.route('**/spark/taskAccess', async route => {
+    await release.promise
+    await route.fulfill({ status: 503, json: { message: '暂时无法保存授权' } })
+  }, { times: 1 })
+  try {
+    await access.click()
+    await expect(access).toBeDisabled()
+    await expect(dialog.getByRole('status')).toContainText('正在保存')
+  } finally { release.resolve() }
+  const alert = dialog.getByRole('alert')
+  await expect(alert).toHaveText('暂时无法保存授权')
+  await expect(alert).toBeFocused()
+  await expect(alert).toBeInViewport({ ratio: 1 })
+  await expect(access).not.toBeChecked()
+  await access.press('Space')
+  await expect(dialog.getByRole('status')).toContainText('已在本机开启')
+  await expect(alert).toHaveCount(0)
+  await expect(access).toBeFocused({ timeout: 1500 })
+
+  // A slow save must not reclaim focus after the user has moved elsewhere.
+  const close = dialog.getByRole('button', { name: '关闭' })
+  const revoke = Promise.withResolvers<void>()
+  await alice.route('**/spark/taskAccess', async route => {
+    await revoke.promise
+    await route.continue()
+  }, { times: 1 })
+  try {
+    await access.press('Space')
+    await expect(access).toBeDisabled()
+    await close.focus()
+  } finally { revoke.resolve() }
+  await expect(dialog.getByRole('status')).toContainText('未开启')
+  await expect(close).toBeFocused()
+})
+
 test('covered chat reads only the latest visible tail after dialogs and the drawer close', async ({ pair }) => {
   const bob = await pair.openBob()
   const { beta, coco } = await inbox(bob)

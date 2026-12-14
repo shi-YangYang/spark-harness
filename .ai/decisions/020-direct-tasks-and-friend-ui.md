@@ -19,6 +19,8 @@
 - [Apple HIG · 分段控件](https://developer.apple.com/design/human-interface-guidelines/segmented-controls)：两段只切换当前会话目标，不混入打开管理页的动作。
 - [Fluent 2 · 徽标](https://fluent2.microsoft.design/components/web/react/core/badge/usage)：未读数字靠近对应对象，限制视觉宽度，同时保留精确的无障碍描述。
 - [Apple 信息 · 时间戳](https://support.apple.com/zh-cn/guide/iphone/iph82fb73ba3/ios)：将精确时间留给主动查询。Web 不依赖鼠标悬停或私有手势，触屏和键盘都能查看。
+- [Fluent 2 · Dialog](https://fluent2.microsoft.design/components/web/react/core/dialog/usage)、[Switch](https://fluent2.microsoft.design/components/web/react/core/switch/usage)：每个窗口聚焦一个任务。开关标签紧邻操作，改变即保存，明确交代当前状态。
+- [web.dev · 登录表单](https://web.dev/articles/sign-in-form-best-practices)：登录和注册有各自清楚的提交动作，保留密码管理器可识别的字段和焦点顺序，短屏能滚动完成。
 
 ## Consequences
 只有可信好友应获得授权。任务可能实际改变工作区、消耗收件人模型额度，并把结果里的资料返回给对方。撤权不回滚已发生的操作。无另一个“自动答复”开关，无逐条同意的替代通道。

@@ -42,24 +42,22 @@ export function SignIn({ relay, connection }: { relay: string; connection: React
     } finally { setBusy(false) }
   }
 
-  if (mode === 'closed') return <div className="spark-page">
-    <div className="spark-signin-entry spark-stack">
-      <IconUsersOutlineRegular size={32} />
-      <h1>好友</h1>
-      <span className="spark-subtle">登录后，与好友和他们的助手聊天。</span>
-      {connection}
-      <Button variant="primary" onClick={() => setMode('login')}>登录团队</Button>
-    </div>
+  if (mode === 'closed') return <div className="spark-signin-entry spark-stack spark-scroll">
+    <IconUsersOutlineRegular size={32} />
+    <h1>好友</h1>
+    <span className="spark-subtle">与好友聊天，或向已授权的 Agent 交办任务。</span>
+    {connection}
+    <Button variant="primary" onClick={() => setMode('login')}>登录团队</Button>
   </div>
 
   return <Modal open headless title={title} onClose={close} className="spark-modal spark-signin-dialog">
     <header className="spark-row">
-      <img src="/spark.svg" width={26} height={26} alt="" />
-      <h2 className="spark-grow">{title}</h2>
+      <img src="/spark.svg" width={44} height={44} alt="" />
+      <h2>{title}</h2>
       <Button aria-label="关闭" disabled={busy} onClick={close}><IconCloseOutlineRegular size={16} /></Button>
     </header>
     <form className="spark-signin spark-stack spark-scroll" onSubmit={submit} onInput={() => setError('')}>
-      <small className="spark-subtle">团队中转 · {relay}</small>
+      <small className="spark-subtle">团队中转 · <bdi dir="ltr">{relay}</bdi></small>
       {connection}
       <label>账号<Input name="handle" ref={account} data-modal-autofocus required disabled={busy}
         minLength={3} maxLength={32} pattern="[a-zA-Z0-9_\-]{3,32}" autoCapitalize="none" autoCorrect="off"
@@ -72,15 +70,18 @@ export function SignIn({ relay, connection }: { relay: string; connection: React
       {register && <label>邀请码<Input name="invite" type="password" maxLength={256} autoComplete="off"
         disabled={busy} placeholder="未设置时可留空" /></label>}
       {error && <div ref={feedback} tabIndex={-1} role="alert" className="spark-error">{error}</div>}
-      <div className="spark-row spark-signin-actions">
-        <Button disabled={busy} onClick={() => {
-          setError('')
-          setMode(register ? 'login' : 'register')
-          account.current?.focus()
-        }}>{register ? '返回登录' : '注册账号'}</Button>
+      <div className="spark-stack spark-signin-actions">
         <Button type="submit" variant="primary" disabled={busy} aria-busy={busy}>
           {busy && <StateDot state="ongoing" />}{register ? '注册并登录' : '登录'}
         </Button>
+        <div className="spark-row">
+          <span>{register ? '已有账号？' : '还没有账号？'}</span>
+          <Button disabled={busy} onClick={() => {
+            setError('')
+            setMode(register ? 'login' : 'register')
+            account.current?.focus()
+          }}>{register ? '返回登录' : '注册账号'}</Button>
+        </div>
       </div>
     </form>
   </Modal>
