@@ -1823,6 +1823,51 @@ test('tail stays visible across a resize without stealing the reader’s positio
   expect(errors).toEqual([])
 })
 
+test('a sent task opens only its own loaded result, even for identical tasks answered out of order', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { add } = await inbox(alice)
+  const handle = 'w'.repeat(32)
+  const peer = await add(handle, '何知夏')
+  await peer.allow(true)
+  const first = await peer.ask('入口开了吗？')
+  const second = await peer.ask(first.text)
+  const pending = await peer.ask(first.text)
+  const later = await peer.reply(second.id, '十点开放。')
+  const answer = await peer.reply(first.id, '<em>未开放</em>\n' + '请从东门绕行。'.repeat(160))
+  await peer.send(first.text)
+  await button(alice, '与 @' + handle + ' 聊天').click()
+  const log = alice.getByRole('log')
+  await expect(log).toContainText(first.text)
+  await expect(log.getByRole('button', { name: '查看结果' })).toHaveCount(0)
+  await agentTab(alice).click()
+  const row = (id: number) => log.locator('[data-message-id="' + id + '"]')
+  const result = (id: number) => row(id).getByRole('button', { name: '查看结果' })
+  await expect(row(pending.id)).toContainText('暂未收到结果')
+  await expect(result(pending.id)).toHaveCount(0)
+  await expect(log.getByRole('button', { name: '查看结果' })).toHaveCount(2)
+  const requests: string[] = []
+  alice.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (path === '/spark/history' || path === '/spark/send') requests.push(path)
+  })
+  await result(first.id).press('Enter')
+  const dialog = alice.getByRole('dialog', { name: '任务结果' })
+  await expect(dialog).toContainText('@' + handle + ' 的 Agent')
+  await expect(dialog.locator('time')).toHaveAttribute('datetime', new Date(answer.createdAt).toISOString())
+  const body = dialog.getByText(answer.text, { exact: true })
+  await expect(body).toBeInViewport()
+  expect(await body.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth)).toBe(true)
+  await alice.keyboard.press('Escape')
+  await expect(result(first.id)).toBeFocused()
+  await result(second.id).click()
+  await expect(dialog.getByText(later.text, { exact: true })).toBeInViewport()
+  expect(requests).toEqual([])
+  await peer.remove()
+  await expect(dialog).toHaveCount(0)
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
 test('a same-page reply opens the full task by keyboard without another lookup or losing the reading position', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const { beta } = await inbox(alice)

@@ -5,7 +5,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend, HistoryPage, Message, TeamChannel } from '../../src/shared/team.ts'
-import { agentLabel, matchesTask, messageStamp, TaskContent, TaskProgress, type TaskLookup } from './MessageParts.tsx'
+import { agentLabel, matchesTask, messageStamp, TaskContent, TaskDetail, TaskProgress, type TaskLookup } from './MessageParts.tsx'
 import { api, describe, useAction, type Team } from './team.ts'
 
 // After reconnect the latest page may no longer overlap. Do not imply continuity.
@@ -23,13 +23,16 @@ function awayFromTail(node: HTMLElement) {
 
 type Props = { client: Team; team: TeamState; friend: Friend }
 type Pin = { top: number; bottom: number } | null
+type Preview = TaskLookup | { result: Message }
 
-function Entry({ message, previous, original, hasResult, onLookup, tabStop, onFocusMessage, ...props }: Props & {
-  message: Message; previous?: Message; original?: TaskLookup; hasResult: boolean; onLookup: (lookup: TaskLookup) => void
+function Entry({ message, previous, original, result, onLookup, tabStop, onFocusMessage, ...props }: Props & {
+  message: Message; previous?: Message; original?: TaskLookup; result?: Message; onLookup: (lookup: Preview) => void
   tabStop: boolean; onFocusMessage: (id: number) => void
 }) {
   const { kind, text, from } = message
   const own = from !== props.friend.handle
+  const preview = original ?? (own && result ? { result } : undefined)
+  const label = original ? '查看原任务' : '查看结果'
   const { joined, iso, exact, divider } = messageStamp(message, previous)
   const [timeAnchor, setTimeAnchor] = useState<HTMLElement | null>(null)
   function showTime(bubble: HTMLElement) {
@@ -44,10 +47,10 @@ function Entry({ message, previous, original, hasResult, onLookup, tabStop, onFo
         {kind === 'reply' && <IconAgentPresetOutlineRegular size={15} />}
         {agentLabel(message, props.friend)}
       </span>
-      {kind === 'ask' && own && <span>{hasResult ? '已收到结果' : '暂未收到结果'}</span>}
-      {original && <Button size="sm" className="spark-reference" aria-label="查看原任务" title="查看原任务"
-        aria-haspopup="dialog" onClick={() => onLookup(original)}>
-        {original.cached ? <QuotePreview text={original.cached.text} /> : '查看原任务'}
+      {kind === 'ask' && own && !result && <span>暂未收到结果</span>}
+      {preview && <Button size="sm" className="spark-reference" aria-label={label} title={label}
+        aria-haspopup="dialog" onClick={() => onLookup(preview)}>
+        {original?.cached ? <QuotePreview text={original.cached.text} /> : label}
         <IconChevronRightOutlineRegular size={14} />
       </Button>}
     </small>}
@@ -86,7 +89,7 @@ function Entry({ message, previous, original, hasResult, onLookup, tabStop, onFo
       <div className={own ? undefined : 'spark-message'} dir="auto">{text}</div>
     </UserMessageBubble>
     {timeAnchor && <Toast text={exact} anchor={timeAnchor} onDone={() => setTimeAnchor(null)} />}
-    {!own && kind === 'ask' && !hasResult && <TaskProgress {...props} id={message.id} />}
+    {!own && kind === 'ask' && !result && <TaskProgress {...props} id={message.id} />}
   </article>
 }
 
@@ -185,7 +188,7 @@ function ReadReceipt({ friend, channel, through, ready, scroller, content, pinne
 // no scroller, read observer or outstanding latest-page request.
 export function History(props: Props & { channel: TeamChannel; active: boolean; obscured: boolean; empty?: ReactNode }) {
   const { client, friend, team, channel, active } = props
-  const [lookup, setLookup] = useState<TaskLookup>()
+  const [lookup, setLookup] = useState<Preview>()
   const obscured = props.obscured || !!lookup
   const { issue } = client.useView()
   const { handle: peer, friendshipId } = friend
@@ -199,14 +202,17 @@ export function History(props: Props & { channel: TeamChannel; active: boolean; 
   const { busy, run } = useAction(client)
   const messages = page?.messages ?? []
   const index = new Map(messages.map(item => [item.id, item]))
-  const answered = new Set<number>()
+  const me = team.user?.handle
+  const results = new Map<number, Message>()
   const originals = new Map<number, TaskLookup>()
-  for (const { kind, id, from, to, replyTo } of messages) {
-    if (kind !== 'reply' || !replyTo) continue
+  for (const reply of messages) {
+    const { kind, id, from, to, replyTo } = reply
+    if (channel !== 'agent' || kind !== 'reply' || !replyTo) continue
+    if (!((from === peer && to === me) || (from === me && to === peer))) continue
     const target = { id: replyTo, from: to, to: from }
     const item = index.get(replyTo)
     const cached = item && matchesTask(item, target) ? item : undefined
-    if (cached) answered.add(cached.id)
+    if (cached) results.set(cached.id, reply)
     originals.set(id, { target, cached })
   }
   const first = messages[0]?.id
@@ -325,7 +331,7 @@ export function History(props: Props & { channel: TeamChannel; active: boolean; 
         </span>)}
         {messages.map((message, i) => <Entry key={message.id} {...props} message={message} previous={messages[i - 1]}
           tabStop={message.id === tabStop} onFocusMessage={setFocusId}
-          hasResult={answered.has(message.id)} onLookup={setLookup} original={originals.get(message.id)} />)}
+          result={results.get(message.id)} onLookup={setLookup} original={originals.get(message.id)} />)}
       </div>
     </div>
     {receipt && <ReadReceipt key={receipt} friend={friend} channel={channel} through={receipt}
@@ -339,9 +345,11 @@ export function History(props: Props & { channel: TeamChannel; active: boolean; 
     </div>}
     {away && <Button size="sm" icon={<IconChevronDownOutlineRegular />}
       onClick={() => toLatest(scroller.current!)}>回到最新消息</Button>}
-    {lookup && <Modal open title="原任务" closeLabel="关闭" onClose={() => setLookup(undefined)}
+    {lookup && <Modal open title={'result' in lookup ? '任务结果' : '原任务'} closeLabel="关闭" onClose={() => setLookup(undefined)}
       className="spark-modal" contentClassName="spark-scroll">
-      <TaskContent key={lookup.target.id} source="original" friend={friend} {...lookup} />
+      {'result' in lookup
+        ? <TaskDetail author={'@' + lookup.result.from + ' 的 Agent'} message={lookup.result} />
+        : <TaskContent key={lookup.target.id} source="original" friend={friend} {...lookup} />}
     </Modal>}
   </>
 }

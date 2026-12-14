@@ -109,12 +109,18 @@ export function TaskContent(props: TaskSource & { friend: Friend }) {
     <Button size="sm" onClick={() => { setError(''); setAttempt(n => n + 1) }}>重试</Button>
   </div>
   if (!question) return <div className="spark-row" role="status"><StateDot state="ongoing" />正在加载任务</div>
+  return <TaskDetail author={'@' + (target?.from ?? peer)} message={question}>{props.children}</TaskDetail>
+}
+
+export function TaskDetail({ author, message, children }: {
+  author: string; message: Pick<Message, 'text' | 'createdAt'>; children?: ReactNode
+}) {
   return <div className="spark-stack">
     <div className="spark-row spark-subtle">
-      <span className="spark-grow">@{target?.from ?? peer}</span>
-      <MessageTime createdAt={question.createdAt} />
+      <span className="spark-grow">{author}</span>
+      <MessageTime createdAt={message.createdAt} />
     </div>
-    <div className="spark-question spark-message spark-scroll" dir="auto" tabIndex={0}>{question.text}</div>
-    {props.children}
+    <div className="spark-question spark-message spark-scroll" dir="auto" tabIndex={0}>{message.text}</div>
+    {children}
   </div>
 }
