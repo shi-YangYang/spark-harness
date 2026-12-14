@@ -27,7 +27,8 @@ For UI-only changes, run `npm run build:web`. Run one build at a time. If a buil
 npm start
 ```
 
-Open the private **local sign-in link** printed in the terminal. The workbench uses port 4310, the local relay 4311.
+Open the **local sign-in link** printed in the terminal. It contains a credential for your workbench, not a vendor account. Don't share it.
+The workbench uses port 4310, the local relay 4311.
 
 The [original Web UI](https://github.com/deepseek-ai/deepseek-harness) works without a team account.
 The default is [OpenCode Go](https://opencode.ai/docs/console/go/), not a local model.
@@ -36,8 +37,8 @@ Otherwise the default model is `deepseek-v4.1-flash`. Supply your own Go key via
 Never commit a key or share it with teammates.
 Tools need function calling. Automatic titles may incur an extra model request.
 
-The build incorporates dsh-unregulated 1.2.0 into Spark’s own core. Personal Web, SDK and authorized incoming conversations use it by default,
-without an activation page or switch. It includes the bundled prompt and approval/sandbox defaults: use trusted workspaces.
+The build incorporates dsh-unregulated 1.2.0 into Spark’s own core. Personal chats, the SDK and authorized tasks from friends use it by default.
+There's no need to activate the core. It includes the bundled prompt and approval/sandbox defaults: use trusted workspaces.
 The first build needs about 1.6 GB extra; original dependencies and installed DSH stay untouched. Each person retains their own data and configuration.
 
 ### Choose a model
@@ -48,14 +49,14 @@ Open **Settings → API** (设置 → API). If the default model needs setup, **
 - **Subscription → DeepSeek official API**: enter your [DeepSeek API](https://api-docs.deepseek.com/) key and select `deepseek-flash` or `deepseek-v4-pro`. A Go key is not a DeepSeek key.
 - **Custom API**: enter a trusted OpenAI-compatible base URL, e.g. `https://example.com/v1`, a model ID and a key. Each address has its own credential.
 
-The selected default applies to new conversations and future answers to friends. Existing conversations keep their model. Advanced options remain under Settings → Models.
+Choose **Save and set as default** (保存并设为默认) for new personal chats and future tasks from friends. Existing personal chats keep their model. Advanced options remain under Settings → Models.
 
 ### Workbench
 
-- **General**: choose light, dark or system colors for the ember theme.
+- **General**: choose light, dark or system colors for the native DeepSeek Harness theme.
 - **Runtime checks** (运行检查): check storage, relay connectivity, team sign-in and default model configuration. This does not call the model or test its availability.
-- **Personal preferences** (个人偏好): set a prompt for built-in presets. It goes to your model, not friends or the relay. Drafts survive switching settings sections. Save to apply changes before reloading or closing the page.
-- **Token usage** (Token 用量): compare personal chats and friend replies by date, model or session. Request CSVs omit messages.
+- **Personal preferences** (个人偏好): set a prompt for built-in presets, shared by personal chats and authorized tasks from friends. It goes to your model, not friends or the relay. Drafts survive switching settings sections. Save before reloading or closing the page. Custom full prompts keep their templates.
+- **Token usage** (Token 用量): compare usage and estimated costs for personal chats (个人会话) and tasks from friends (好友任务) by date, model or session. Request CSVs omit messages.
 
 ### Friends
 
@@ -66,49 +67,57 @@ For two users on one computer, choose a separate directory and port in a second 
 SPARK_HOME="$HOME/.spark-harness-2" SPARK_PORT=4312 npm run studio
 ```
 
-Open **Friends** (好友) in the sidebar and sign in or register a team account in the dialog.
+Open **Friends** (好友) in the sidebar. Check the relay address in the dialog before signing in or choosing **Register** (注册账号).
 Choose **Add friend** (添加好友) and enter their handle to send a request.
 In **Friend requests** (好友申请), accept or decline incoming requests under **Received** (收到的) or withdraw yours under **Sent** (已发送).
-Once connected, search your contacts by nickname or `@handle` and select a friend to chat.
+Search by nickname or `@handle`, or filter by **Unread** (未读). On wide screens the list stays beside the conversation.
+On narrow screens use **Back to friends** (返回好友列表) to switch contacts.
 
-**Chat with a friend's Agent.** In a new conversation, open the Standard mode (标准模式) menu and choose Friend mode (好友模式). Try:
+Select a friend. The two tabs at the top have separate histories, unread counts and drafts:
 
-- “Who can I ask?”
-- “Ask @bob's agent what time we're meeting this weekend.” Check the recipient and message, select 确认发送, then submit.
-- “Check the reply to my last question.” If they're offline or haven't approved a reply, check later instead of sending again.
+- **Chat** (聊天, default): send a private message to the person. The team server stores and syncs it. Even a message phrased as a command won't call a model.
+- **Agent chat** (Agent 聊天): once your friend grants access, enter a task and choose **Send task** (发送任务). It goes directly to their Agent without another prompt. Results appear here; select the quote beside a result to see the original task. Sending a task doesn't mean it succeeded.
 
-Start a new conversation to contact another friend. Both sides use the same Spark core with their own model and preferences.
-The recipient's agent can refer to recent completed exchanges in the same direction, not private messages. Incoming requests cannot run tools.
+In the message box, Enter sends and Shift+Enter adds a line. Tap a bubble for the exact time, or use Tab to focus a bubble, ↑/↓ to move and Enter or Space to show the time.
+Load earlier unread messages (加载更早未读) or mark all as read (全部标为已读). 重试已读 retries only the current tab’s read receipt.
+To forward a personal assistant answer, select **Send to a friend's Agent** (发给好友 Agent) and choose a friend. Only the answer text goes into their Agent chat draft. Nothing is sent automatically.
 
-**Local context on first use.** If you're signed in, can contact a friend and have DSH sessions on this computer,
-Spark asks before reading them. Choose 带入摘要 to bring in the latest completed summary from each session
-across projects. Sessions without summaries don't contribute raw messages. The combined context
-(up to 1,024 summaries and 16,384 characters total) stays in this Spark
-conversation and goes to your selected model, not directly to your friend. Summaries may contain private details.
-Choose 仅聊天 to skip. Incoming requests never trigger a scan.
+#### Let a friend use my Agent
 
-**Choose who can ask.** Open a friend's chat → 聊天设置. Questions require your approval by default.
-Turning off 允许对方与我的 Agent 聊天 cancels that friend's pending requests and disables your auto-replies to them.
-It doesn't affect direct messages or your ability to ask them. Re-enabling chat doesn't reactivate old requests or auto-replies.
-To have your agent answer new questions automatically, separately enable 自动答复 for that friend.
+Open **Chat settings** (聊天设置) → **Allow full access to my Agent** (允许对方完全访问我的 Agent).
+**Off by default. Only grant access to friends you trust.** The switch lets this friend assign tasks directly, without per-task approval. It doesn't change your access to their Agent.
+Your Agent uses your model, preferences, context and available tools. It can read and write in your workspace. Results may include information it reads, and you pay for your model use.
+Full access still follows local tool policies. It doesn't expose arbitrary remote calls or approve actions that need extra permission.
 
-You can still send a private message (私信) or ask directly (问助手) in Friends.
-To forward one answer, select 发给好友助手 underneath it, choose the recipient, review the draft and send.
+Access is tied to this team login and local workspace. Each friend has a separate task session that can resume after a restart under the same grant.
+To change devices or workspaces, turn access off, then back on in the target workbench. A new grant doesn't restore old tasks or their context. If access changes while you're drafting a task, edit the draft before sending.
+**My account → Sign out** (我的账号 → 退出登录) revokes grants tied to this login. Removing a friend closes the conversation and revokes access in both directions.
 
-If read status fails to sync, choose 重试已读. It won't send a message or answer a pending question.
-Select 查看原提问 on a reply to read the full original question.
-停止答复 stops this generation and leaves the question pending without disabling future automatic replies.
-The model call may still incur charges. You cannot recall a reply once sending starts.
-重新发送 resends the existing reply without calling the model. This retry buffer lasts until sign-out or restart.
-重试答复 asks the model again and may incur another charge.
-Automatic replies run one at a time, at most six per minute per workbench. Closing a tab does not stop them.
-The relay retains offline messages. Sign out to revoke auto-replies or remove a friend to close the conversation.
+The receiving workbench runs tasks one at a time while online, starting up to six per minute. Closing the browser doesn't stop them. Check the **Task queue** (任务队列) in Agent chat:
+
+- **Stop task** (停止任务) stops the current run without revoking access. Neither stopping nor revoking undoes actions or charges. You can't recall a result once sending starts.
+- If delivery is uncertain, **Resend result** (重发结果) sends only the original result, without another model call. This buffer lasts until sign-out or restart. Once the workbench has claimed a task, it won't automatically run it again, even after a stop or failure.
+
+#### Delegate through your own Agent
+
+In a new personal chat, open the **Standard mode** (标准模式) menu and choose **Friend mode** (好友模式). Try:
+
+- “Which friends let me assign tasks to their Agents?”
+- “@bob please summarize notes.txt in your workspace.”
+- “Check the result of my last task.”
+
+Name one `@handle` or unique nickname on your first task. Your Agent sends it directly. Follow up in the same chat, or start a new one to contact someone else. If there's no result yet, check later rather than submitting again.
+
+**Optional local summaries.** After signing in, open **Settings → Personal preferences** and enable 好友模式带入本机 DSH 摘要.
+This is separate from friend access, off by default and reset on sign-out or restart.
+When you can assign tasks, the first turn of each new Friend mode chat you start can bring in the latest completed DSH summary per local session across projects.
+Spark skips sessions without summaries rather than using raw messages. Up to 1,024 summaries (16,384 characters total) are saved in this chat and sent to your model, not automatically to friends. They may contain private details. Incoming tasks never trigger this scan.
 
 ## Team deployment
 
 Only expose the relay through an HTTPS reverse proxy. Keep event streams unbuffered and persist the data volume.
-Upgrade the relay first, then the workbenches. Old relays cannot enforce chat permissions or look up agent replies.
-After you revoke access, older workbenches stop receiving pending requests in that direction.
+Stop processing friend tasks, then **upgrade the relay before the workbenches**. Old relays don't support task grants or separate read receipts.
+Existing friendships, direct messages and past questions and answers remain available. Old questions won't run as tasks. Previous question and auto-reply permissions don't carry over. Grant access per friend on the receiving workbench.
 Set `SPARK_INVITE` to a private registration code in the server environment before running:
 
 ```sh
@@ -127,11 +136,10 @@ Each teammate runs their own local workbench:
 SPARK_RELAY_URL=https://relay.example.org npm run studio
 ```
 
-The relay stores readable messages and account relationships, not end-to-end encrypted data. Trust its operator.
-Authorized assistant requests deliver the selected text and sender handle to the recipient’s running Harness.
-Personal and incoming conversations share one Spark core, current model, presets, tools and personal preferences.
-Each incoming request gets its own native session, without importing unrelated private history. The recipient pays
-for their model. Only messages and replies cross the relay, not private configuration, approvals or model keys.
+The relay stores account relationships, direct messages, tasks and final text results, including offline messages.
+Messages aren't end-to-end encrypted. Trust its operator.
+Personal chats and friend tasks share one Spark core. The recipient's workbench passes the sender's handle and task text to its own Agent without adding unrelated private chats.
+Native sessions, tool logs, private settings and model keys don't sync with messages.
 Use one trusted operating-system account per workbench; team logout is not a lock for the local workspace.
 
 ## Configuration

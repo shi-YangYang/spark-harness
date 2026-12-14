@@ -16,7 +16,7 @@
 
 浏览器入口和工作台来自锁定的开源版本。品牌、好友、个人提示和用量通过原生插槽接入，不另建一套界面。
 个人偏好与用量通过原生扩展接入。内核默认采用已适配的补丁及提示，无需单独安装或启用；不改已安装的 DSH、原依赖或全局命令。同一内核处理本人和获授权的好友请求，审批与沙箱默认行为已改变，仅使用可信工作区并谨慎授权好友。
-统计基于本机能读到的会话用量和代答记录；标题等未记入会话的额外请求不包含在内，费用以模型服务商账单为准。
+统计基于本机能读到的个人会话和好友任务用量；标题等未记入会话的额外请求不包含在内，费用以模型服务商账单为准。
 
 Local plugins remain available without a marketplace. Web fetching works directly; search needs a compatible
 provider. Optional dictation needs a local speech model. Read-aloud uses system voices on macOS; other platforms
