@@ -484,6 +484,52 @@ test('friend picker: ignore stale lookups, protect ambiguous drafts and route lo
   expect(errors).toEqual([])
 })
 
+test('friend handoff: keep the question until an explicit edit, never overwrite a recipient', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { beta, add } = await inbox(alice, false)
+  const handle = 'design_team_and_qa_members_v2001'
+  const other = await add(handle, '何知夏')
+  await other.allow(true)
+  await beta.allow(true)
+  await selectPreset(alice, '好友模式', 'spark-demo')
+  const editor = alice.locator('[data-composer-input="true"]')
+  const dock = alice.locator('.spark-friend-dock')
+  const question = '请帮我问问展览几点开门。'
+  await editor.focus()
+  await alice.keyboard.insertText(question)
+  async function handoff(peer: string) {
+    await button(alice, '好友').click()
+    await agentEntry(alice, peer).click()
+    await button(alice, '让我的 Agent 帮忙').click()
+  }
+
+  await handoff(handle)
+  const fill = button(alice, '填入 @' + handle)
+  await expect(fill).toHaveText('填入 @' + handle)
+  await expect(button(alice, '选择好友 Agent')).toBeVisible()
+  await expect(editor).toHaveText(question)
+  await fill.press('Enter')
+  const addressed = '@' + handle + ' ' + question
+  await expect(editor).toHaveText(addressed)
+  await expect(editor).toBeFocused()
+  await expect(fill).toHaveCount(0)
+  await expect(button(alice, '改选好友 Agent')).toBeVisible()
+  await expect(button(alice, '查看 Agent 聊天')).toHaveCount(0)
+
+  await handoff(handle)
+  await expect(button(alice, '改选好友 Agent')).toBeVisible()
+  await expect(dock).not.toContainText('未填入')
+  await expect(fill).toHaveCount(0)
+  await handoff('beta')
+  await expect(dock).toContainText('@' + handle)
+  await expect(button(alice, '填入 @beta')).toHaveCount(0)
+  await expect(editor).toHaveText(addressed)
+  expect((await beta.history()).messages).toEqual([])
+  expect((await other.history()).messages).toEqual([])
+  expect(calls).toEqual([])
+  expect(errors).toEqual([])
+})
+
 test('friend handoff: revocation keeps the current history and removes an open choice without editing the draft', async ({ pair }) => {
   const { alice, calls, replies, errors } = pair
   const { beta, coco } = await inbox(alice, false)

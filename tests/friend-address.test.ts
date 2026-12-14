@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { friendAddressSpan, friendDraftAddress } from '../web/src/friend-address.ts'
+import { friendAddressSpan, friendDraftAddress, keptAddressSpan } from '../web/src/friend-address.ts'
 
 const friends = ['beta', 'coco'].map(handle => ({ handle, displayName: '林夏' }))
 const input = { draftRev: 7, occurrences: [], phase: 'plain' } as const
@@ -23,6 +23,16 @@ test('friend address only targets a plain opening, never a reference or the body
   assert.deepEqual(span('请整理资料'), { start: 0, end: 0, draftRev: 7 })
   assert.deepEqual(span(' @beta 请看 @资料', [{ offset: 10, length: 3 }]), { start: 1, end: 7, draftRev: 7 })
   assert.deepEqual(span('@beta 提要', [{ offset: 0, length: 5 }]), { start: 0, end: 0, draftRev: 7 })
+})
+
+test('a kept draft shortcut can only prepend to an unaddressed plain question', () => {
+  const kept = { ...input, attachmentIds: [] }
+  const span = (draft: string) => keptAddressSpan({ ...kept, draft }, friends)
+  assert.deepEqual(span('  帮我问一下开门时间？'), { start: 0, end: 0, draftRev: 7 })
+  for (const draft of ['', '   ', '@beta 时间？', '@coco 时间？', '让林夏问问', '/help', '参考> 原文']) {
+    assert.equal(span(draft), undefined, draft)
+  }
+  assert.equal(keptAddressSpan({ ...kept, draft: '参考文件', occurrences: [{ offset: 2, length: 2 }] }, friends), undefined)
 })
 
 test('ambiguous manual addresses, commands and in-flight prompts stay untouched', () => {

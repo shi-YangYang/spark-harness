@@ -21,7 +21,15 @@
   background: var(--dsw-alias-button-ghost-active-fill);
 }
 .spark-friend-dock .spark-choose:hover { background: var(--dsw-alias-button-ghost-active-hover); }
-.spark-kept-draft, .spark-draft-hint { flex: 1 1 240px; }
+.spark-draft-hint { flex: 1 1 240px; }
+.spark-kept-draft { flex: 1 1 auto; min-width: 0; }
+.spark-friend-dock .spark-fill-address {
+  max-width: 100%;
+  height: auto;
+  padding-block: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .spark-recipient { flex: 1 1 160px; }
 .spark-recipient .spark-avatar { width: 32px; height: 32px; font-size: 14px; }
 .spark-recipient .spark-identity > span { font-weight: 500; }

@@ -1,15 +1,17 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { InputActions, InputState, SessionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { Friend } from '../../src/shared/team.ts'
 import { taskRevision } from './drafts.ts'
+import { keptAddressSpan } from './friend-address.ts'
 import { useAction, type Team } from './team.ts'
 
 type SessionId = SessionSummary['id']
-type KeptDraft = Pick<InputState, 'draftRev' | 'attachmentIds'> & {
-  sessionId: SessionId; friendshipId: string; login?: string
+type KeptDraft = {
+  sessionId: SessionId; editor: SessionInput; input: InputState; plain: boolean
+  selection: () => { friend: Friend; friends: Friend[] } | undefined
 }
 
 // openWorkspace, unlike startSession, exposes a guard before navigation commits.
@@ -36,29 +38,62 @@ function workspace(ctx: Context, source?: SessionId) {
 }
 
 export function createFriendHandoff(ctx: Context, client: Team) {
-  // A notice for this editor generation only, never a second draft or binding.
+  // The next active dock takes this once. Leaving it (including changing
+  // presets) drops the suggestion even if the editor keeps its draft.
   let kept: KeptDraft | undefined
-  function preserved(sessionId: SessionId, input: InputState) {
-    const team = client.snapshot().state?.team
-    if (!kept || kept.sessionId !== sessionId || kept.login !== team?.friendSummaries?.revision ||
-      kept.draftRev !== input.draftRev || kept.attachmentIds !== input.attachmentIds) return
-    const target = team?.snapshot?.friends.find(f => f.friendshipId === kept?.friendshipId)
-    if (!target) return
-    const content = input.attachmentIds.length ? input.draft ? '草稿和附件' : '附件' : '草稿'
-    return '已保留原' + content + '，未填入 @' + target.handle + '。请先整理，再点「选择好友 Agent」。'
+  function usePreserved(sessionId: SessionId, editor: () => SessionInput | undefined, actions: InputActions) {
+    const [saved, setSaved] = useState(() => kept)
+    function current() {
+      if (!saved || saved.sessionId !== sessionId) return
+      const target = editor()
+      const summary = ctx.sessions.list.getSnapshot().byId[sessionId]
+      const session = ctx.sessions.binding(sessionId)?.session.getSnapshot()
+      if (target !== saved.editor || !target.canInsertReferences() || !summary?.blank || summary.running ||
+        !session?.blank || session.subagent || session.promptAttempted) return
+      const input = target.state.getSnapshot()
+      if (input.phase !== 'plain' || input.draftRev !== saved.input.draftRev || input.draft !== saved.input.draft ||
+        input.attachmentIds !== saved.input.attachmentIds) return
+      const selected = saved.selection()
+      if (!selected) return
+      const span = saved.plain && keptAddressSpan(input, selected.friends)
+      if (saved.plain && !span) return
+      return { target, friend: selected.friend, span }
+    }
+    const match = current()
+    const valid = !!match
+    useLayoutEffect(() => {
+      if (saved === kept) kept = undefined
+      if (saved && !valid) setSaved(undefined)
+    }, [saved, valid])
+    if (!match) return
+    function fill() {
+      const live = current()
+      setSaved(undefined)
+      if (live?.span && actions.insertText('@' + live.friend.handle + ' ', live.span)) live.target.focus()
+    }
+    return { friend: match.friend, fill: match.span ? fill : undefined }
   }
 
   async function start(friend: Friend, signal: AbortSignal, source?: SessionId) {
     const { friendshipId, handle } = friend
     const revision = taskRevision(friend)
-    const login = client.snapshot().state?.team.friendSummaries?.revision
-    function current() {
-      const { issue, state, selected, channel } = client.snapshot()
+    const originTeam = client.snapshot().state?.team
+    const login = originTeam?.friendSummaries?.revision
+    const owner = originTeam?.user?.handle
+    const relay = originTeam?.relay
+    function selection() {
+      const { issue, state } = client.snapshot()
       const team = state?.team
-      if (signal.aborted || issue || !team?.user || team.error || team.status !== 'online' || !team.taskAccessSupported ||
-        team.friendSummaries?.revision !== login || revision === undefined) return false
-      const peer = team.snapshot?.friends.find(f => f.friendshipId === friendshipId)
-      if (!peer || peer.handle !== handle || taskRevision(peer) !== revision) return false
+      if (issue || !team?.user || team.error || team.status !== 'online' || !team.taskAccessSupported ||
+        team.relay !== relay || team.user.handle !== owner || team.friendSummaries?.revision !== login ||
+        revision === undefined || !team.snapshot) return
+      const { friends } = team.snapshot
+      const peer = friends.find(f => f.friendshipId === friendshipId)
+      if (peer && peer.handle === handle && taskRevision(peer) === revision) return { friend: peer, friends }
+    }
+    function current() {
+      if (signal.aborted || !selection()) return false
+      const { selected, channel } = client.snapshot()
       if (!source) return selected === friendshipId && channel === 'agent'
       const origin = ctx.sessions.list.getSnapshot().byId[source]
       return origin?.retainedBy.mainView && origin.projectionValues?.agentPreset === 'spark-friends'
@@ -78,9 +113,11 @@ export function createFriendHandoff(ctx: Context, client: Team) {
         const result = input.requestDraftInitialization(binding, { prompt: '@' + handle + ' ', whenDraftExists: 'keep' })
         if (result === 'blocked') throw new Error()
         kept = undefined
-        if (result === 'preserved') {
-          const { draftRev, attachmentIds } = input.for(binding.ctx).state.getSnapshot()
-          kept = { sessionId, friendshipId, login, draftRev, attachmentIds }
+        if (result === 'preserved' && login) {
+          const editor = input.for(binding.ctx)
+          const draft = editor.state.getSnapshot()
+          const selected = selection()
+          if (selected) kept = { sessionId, editor, input: draft, selection, plain: !!keptAddressSpan(draft, selected.friends) }
         }
       }, { agentPreset: 'spark-friends' })
     } catch {
@@ -101,7 +138,7 @@ export function createFriendHandoff(ctx: Context, client: Team) {
     }
     return { choose, busy, warning }
   }
-  return { preserved, useStart }
+  return { usePreserved, useStart }
 }
 
 export type FriendHandoff = ReturnType<typeof createFriendHandoff>

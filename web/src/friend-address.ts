@@ -47,3 +47,11 @@ export function friendDraftAddress<T extends User>(input: Draft, friends: T[]) {
   const friend = friends.find(f => '@' + f.handle === address)
   if (friend) return { friend, hasBody: !!input.draft.slice(span.end).trim() }
 }
+
+/** A handoff may only offer to prepend an address to untouched, plain text. */
+export function keptAddressSpan(input: Draft & Pick<InputState, 'attachmentIds'>, friends: User[]) {
+  // Native quote chips project as "> " in the clipboard text, not as occurrences.
+  if (input.attachmentIds.length || input.occurrences.length || !input.draft.trim() || input.draft.includes('> ')) return
+  const span = friendAddressSpan(input, friends)
+  if (span?.start === 0 && span.end === 0) return span
+}

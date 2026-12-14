@@ -24,7 +24,8 @@ type Dock = Pick<PropsRuntime<'conversation.input.dock'>, 'useSessions' | 'usePa
   ctx: Context; inputActions: InputActions; client: Team; handoff: FriendHandoff; showFriends: () => void
 }
 type Editor = Pick<Dock, 'input' | 'inputActions'> & {
-  friends: Friend[]; openAgent: (friend?: Friend) => void; editor: () => SessionInput | undefined; preserved: boolean
+  friends: Friend[]; openAgent: (friend?: Friend) => void; editor: () => SessionInput | undefined
+  preserved: ReturnType<FriendHandoff['usePreserved']>
 }
 
 function personal(summary?: SessionSummary) {
@@ -83,9 +84,21 @@ function ChooseFriend({ friends, openAgent, input, inputActions, editor, preserv
   const changed = draft && (draft.draftRev !== input.draftRev || draft.attachmentIds !== input.attachmentIds)
   const warning = failed || changed ? '草稿或会话已变化，请关闭后重新选择。'
     : !span ? '草稿中可能已有称呼或指令，请先手动整理。' : undefined
-  const address = !preserved && friendDraftAddress(input, friends)
-  const hint = !address ? '我的 Agent 会联系对方的 Agent' : taskRevision(address.friend) === undefined ? noAccess
-    : address.hasBody ? '已填入好友账号' : '已填入账号，接着写想请对方办的事'
+  const address = friendDraftAddress(input, friends)
+  const fill = preserved?.fill
+  function hint() {
+    if (address) {
+      if (preserved && address.friend.friendshipId !== preserved.friend.friendshipId) {
+        return '草稿中是 @' + address.friend.handle + '，未改为 @' + preserved.friend.handle
+      }
+      if (taskRevision(address.friend) === undefined) return noAccess
+      return address.hasBody ? '已填入好友账号' : '已填入账号，接着写想请对方办的事'
+    }
+    if (!preserved) return '我的 Agent 会联系对方的 Agent'
+    if (fill) return '原草稿已保留'
+    const content = input.attachmentIds.length ? input.draft ? '草稿和附件' : '附件' : '草稿'
+    return '已保留原' + content + '，请整理后手动选人'
+  }
   function choose(friend: Friend) {
     const target = editor()
     if (warning || !span || !target || !target.canInsertReferences() || taskRevision(friend) === undefined ||
@@ -98,11 +111,15 @@ function ChooseFriend({ friends, openAgent, input, inputActions, editor, preserv
     setDraft(undefined)
   }
   return <>
-    <Button size="sm" className="spark-choose" icon={<IconUsersOutlineRegular size={16} aria-hidden="true" />}
+    {fill && <Button size="sm" className="spark-choose spark-fill-address" onClick={fill}>
+      填入 @{preserved.friend.handle}
+    </Button>}
+    <Button size="sm" className={fill ? undefined : 'spark-choose'} variant={fill ? 'outline' : 'ghost'}
+      icon={<IconUsersOutlineRegular size={16} aria-hidden="true" />}
       aria-haspopup="dialog" aria-expanded={!!draft} onClick={() => { setFailed(false); setDraft(input) }}>
       {address ? '改选好友 Agent' : label}<IconChevronDownOutlineRegular size={12} aria-hidden="true" />
     </Button>
-    {!preserved && <span role="status" className="spark-subtle spark-draft-hint">{hint}</span>}
+    <span role="status" className={preserved ? 'spark-subtle spark-kept-draft' : 'spark-subtle spark-draft-hint'}>{hint()}</span>
     {draft && <Picker friends={friends} openAgent={openAgent} choose={choose}
       close={() => setDraft(undefined)} warning={warning} />}
   </>
@@ -184,6 +201,7 @@ function TeamRecipient({ client, showFriends, session, input, inputActions, ctx,
     client.open(friend, friend ? 'agent' : 'chat')
     showFriends()
   }
+  const preserved = handoff.usePreserved(sessionId, editor, inputActions)
   const connection = issue && <>
     <span role="alert">{issue}</span>
     {retry && <Button size="sm" onClick={retry}>立即重试</Button>}
@@ -209,13 +227,9 @@ function TeamRecipient({ client, showFriends, session, input, inputActions, ctx,
     if (current.removed || current.openState !== 'open' || processing({ session: current, input: target.state.getSnapshot() })) return
     return target
   }
-  const preserved = handoff.preserved(sessionId, input)
-  return <>
-    <Recipient key={JSON.stringify([sessionId, team.relay, team.user.handle, team.friendSummaries?.revision])}
-      session={session} input={input} inputActions={inputActions} editor={editor} friends={friends} openAgent={open}
-      handoff={handoff} preserved={!!preserved} />
-    {preserved && <span role="status" className="spark-kept-draft">{preserved}</span>}
-  </>
+  return <Recipient key={JSON.stringify([sessionId, team.relay, team.user.handle, team.friendSummaries?.revision])}
+    session={session} input={input} inputActions={inputActions} editor={editor} friends={friends} openAgent={open}
+    handoff={handoff} preserved={preserved} />
 }
 
 export function FriendDock(props: Dock) {
