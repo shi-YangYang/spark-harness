@@ -529,6 +529,20 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 .spark-draft-notes small { font-size: 12px; }
 .spark-draft-notes bdi { color: var(--dsw-alias-label-primary); font-weight: 500; }
 .spark-draft-notes:empty { display: none; }
+.spark-task-route { flex-wrap: wrap; gap: 2px 8px; }
+.spark-task-route > [role="alert"] { flex-basis: 100%; }
+.spark-task-route .spark-agent-help {
+  margin-inline: auto -6px;
+  padding-inline: 8px;
+  gap: 4px;
+  color: var(--dsw-alias-state-business-primary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.spark-task-route .spark-agent-help:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
 .spark-compose-line { align-items: end; }
 .spark-compose-line button { flex: none; height: var(--control); white-space: nowrap; }
 .spark-compose-line button:disabled {

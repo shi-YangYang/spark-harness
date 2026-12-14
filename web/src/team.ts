@@ -184,6 +184,7 @@ export function createTeam() {
 
   return {
     connect,
+    snapshot: () => view,
     useView() { return useSyncExternalStore(subscribe, () => view) },
     alert(message?: string) { publish({ alert: message }) },
     open(friend?: Friend, channel: TeamChannel = 'chat') { publish({ selected: friend?.friendshipId, channel }) },

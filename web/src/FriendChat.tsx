@@ -1,12 +1,13 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Button, IconAgentPresetOutlineRegular, IconChevronLeftOutlineRegular, IconEditOutlineRegular, IconSettingsOutlineRegular,
-  InlineEditor, isBehindModal, Modal, SegmentedControl, StateDot, Switch,
+  IconRightUpOutlineRegular, InlineEditor, isBehindModal, Modal, SegmentedControl, StateDot, Switch, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend, TeamChannel } from '../../src/shared/team.ts'
 import { FriendAvatar, Identity } from './Contacts.tsx'
 import { taskRevision } from './drafts.ts'
+import type { FriendHandoff } from './friend-handoff.ts'
 import { History } from './History.tsx'
 import { TaskQueue } from './PendingQuestions.tsx'
 import { api, useAction, type Team } from './team.ts'
@@ -149,8 +150,22 @@ function TaskExamples({ client, friend, compose }: StarterProps) {
   </div>
 }
 
-function MessageDraft({ client, friend, channel, restriction, action }: Pick<Props, 'client' | 'friend'> & {
-  channel: TeamChannel; restriction?: Restriction; action?: ReactNode
+function AgentHelp({ friend, handoff }: { friend: Friend; handoff: FriendHandoff }) {
+  const { choose, busy, warning } = handoff.useStart()
+  const hint = '打开好友模式，让我的 Agent 联系对方、整理答复。这里的草稿不会带过去。'
+  return <>
+    <Tooltip label={hint} side="top" align="end" portal maxWidth={260}>
+      <Button size="sm" className="spark-agent-help" aria-label="让我的 Agent 帮忙" aria-description={hint}
+        disabled={busy} aria-busy={busy} onClick={() => choose(friend)}>
+        让我的 Agent 帮忙{busy ? <StateDot state="ongoing" /> : <IconRightUpOutlineRegular size={14} />}
+      </Button>
+    </Tooltip>
+    {warning && <small role="alert" className="spark-error">{warning}</small>}
+  </>
+}
+
+function MessageDraft({ client, friend, handoff, channel, restriction, action }: Pick<Props, 'client' | 'friend'> & {
+  handoff: FriendHandoff; channel: TeamChannel; restriction?: Restriction; action?: ReactNode
 }) {
   const draft = client.drafts.useDraft(friend.friendshipId, channel)
   // Remount for a fresh undo stack, but suppress InlineEditor's autoFocus during tab switches.
@@ -172,10 +187,13 @@ function MessageDraft({ client, friend, channel, restriction, action }: Pick<Pro
     <div className="spark-stack spark-draft-notes">
       {tooLong && <small role="alert" className="spark-error">消息不能超过 16,384 个字符。</small>}
       {draft.error && <small role="alert" className="spark-error">{draft.error}</small>}
-      {task && (!blocked || text) && <small id={note} role="status" className="spark-subtle">
-        {unavailable ?? (stale ? '对方的授权已变化，请修改草稿后再发送。'
-          : <>发给 <bdi>@{friend.handle}</bdi> 的 Agent</>)}
-      </small>}
+      {task && (!blocked || text) && <div className="spark-row spark-task-route">
+        <small id={note} role="status" className="spark-subtle">
+          {unavailable ?? (stale ? '对方的授权已变化，请修改草稿后再发送。'
+            : <>直接发给 <bdi>@{friend.handle}</bdi> 的 Agent</>)}
+        </small>
+        {!blocked && <AgentHelp key={revision} friend={friend} handoff={handoff} />}
+      </div>}
     </div>
     <div className="spark-row spark-compose-line" inert={mountedChannel !== channel}>
       <fieldset className="spark-compose-field" disabled={sending || blocked} aria-describedby={task ? note : undefined}>
@@ -194,7 +212,9 @@ function MessageDraft({ client, friend, channel, restriction, action }: Pick<Pro
 
 const channels = ['chat', 'agent'] as const
 
-export function FriendChat({ onOpen, ...props }: Props & { onOpen: (friend: Friend, channel: TeamChannel) => void }) {
+export function FriendChat({ onOpen, handoff, ...props }: Props & {
+  onOpen: (friend: Friend, channel: TeamChannel) => void; handoff: FriendHandoff
+}) {
   const { client, friend, team } = props
   const { channel, issue } = client.useView()
   const restriction = issue || team.status !== 'online' || team.error ? 'waiting'
@@ -238,7 +258,7 @@ export function FriendChat({ onOpen, ...props }: Props & { onOpen: (friend: Frie
     <div className="spark-chat-panel" role="tabpanel" id={id + '-' + channel + '-panel'} aria-labelledby={id + '-' + channel}>
       {channels.map(value => <History key={value} {...props} channel={value}
         active={value === channel} obscured={showPending} empty={value === 'agent' && !started ? empty : undefined} />)}
-      <MessageDraft client={client} friend={friend} channel={channel} restriction={restriction}
+      <MessageDraft client={client} friend={friend} channel={channel} restriction={restriction} handoff={handoff}
         action={channel === 'agent' && restriction === 'locked' && started &&
           <RequestAccess client={client} friend={friend} compose={compose} compact />} />
     </div>

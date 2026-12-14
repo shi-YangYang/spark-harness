@@ -333,6 +333,64 @@ test('friend picker: ignore stale lookups, protect ambiguous drafts and route lo
   expect(errors).toEqual([])
 })
 
+test('friend handoff: revocation keeps the current history and removes an open choice without editing the draft', async ({ pair }) => {
+  const { alice, calls, replies, errors } = pair
+  const { beta, coco } = await inbox(alice, false)
+  await beta.allow(true)
+  await coco.allow(true)
+  await selectPreset(alice, '好友模式', 'spark-demo')
+  const text = '明天在哪里集合？'
+  replies.push({ tool: 'ask_friend_agent', args: { handle: 'beta', text } }, '已向好友询问。')
+  await presetTurn(alice, '@beta ' + text, '已向好友询问。')
+  const change = button(alice, '换一位')
+  const editor = alice.locator('[data-composer-input="true"]')
+  await expect(change).toBeVisible()
+  await editor.focus()
+  await alice.keyboard.insertText('还要带什么？')
+  await beta.allow(false)
+  await expect(alice.locator('.spark-friend-dock')).toContainText('对方未授权')
+  await change.press('Enter')
+  await expect(button(alice, '选择 @beta 的 Agent')).toHaveCount(0)
+  const other = button(alice, '选择 @coco 的 Agent')
+  await expect(other).toBeEnabled()
+  await coco.allow(false)
+  await expect(agentEntry(alice, 'coco')).toBeVisible()
+  await expect(other).toHaveCount(0)
+  await alice.keyboard.press('Escape')
+  await expect(editor).toHaveText('还要带什么？')
+  await button(alice, '查看 Agent 聊天').click()
+  await expect(alice.getByRole('log')).toContainText(text)
+  await expect(button(alice, '让我的 Agent 帮忙')).toHaveCount(0)
+  expect((await beta.history()).messages.map(m => m.text)).toEqual([text])
+  expect((await coco.history()).messages).toEqual([])
+  expect(calls).toHaveLength(2)
+  expect(errors).toEqual([])
+})
+
+test('friend handoff: a stale blank cannot be its own replacement and the picker stays usable', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { state, coco } = await inbox(alice, false)
+  await coco.allow(true)
+  // Simulate a bound thread while the native catalog still considers it reusable.
+  const beta = (await state()).snapshot!.friends.find(f => f.handle === 'beta')!
+  await alice.route('**/spark/friendRecipient', route =>
+    route.fulfill({ json: { status: 'bound', friendshipId: beta.friendshipId } }))
+  await selectPreset(alice, '好友模式', 'spark-demo')
+  const editor = alice.locator('[data-composer-input="true"]')
+  await editor.focus()
+  await alice.keyboard.insertText('原会话的草稿')
+  await button(alice, '换一位').click()
+  const choice = button(alice, '选择 @coco 的 Agent')
+  await choice.click()
+  await expect(alice.getByRole('dialog', { name: '选择好友 Agent' }).getByRole('alert')).toContainText('重试')
+  await expect(choice).toBeEnabled()
+  await alice.keyboard.press('Escape')
+  await expect(editor).toHaveText('原会话的草稿')
+  expect((await coco.history()).messages).toEqual([])
+  expect(calls).toEqual([])
+  expect(errors).toEqual([])
+})
+
 test('friend context: no first-turn prompt, no import by default, after revocation or into existing chats', async ({ pair }) => {
   const { alice, calls, desktopHome, replies, errors } = pair
   const { beta, state } = await inbox(alice, false)

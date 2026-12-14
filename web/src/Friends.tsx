@@ -4,6 +4,7 @@ import type { Friend, TeamChannel } from '../../src/shared/team.ts'
 import { Contacts } from './Contacts.tsx'
 import { SignIn } from './SignIn.tsx'
 import { FriendChat } from './FriendChat.tsx'
+import type { FriendHandoff } from './friend-handoff.ts'
 import type { Team } from './team.ts'
 
 export function Unread({ client, wide }: { client: Team; wide: boolean }) {
@@ -14,7 +15,7 @@ export function Unread({ client, wide }: { client: Team; wide: boolean }) {
   return wide ? <Tag tone="info">{count}</Tag> : <StateDot state="warning" size={7} />
 }
 
-export function Friends({ client }: { client: Team }) {
+export function Friends({ client, handoff }: { client: Team; handoff: FriendHandoff }) {
   const { state, issue, retry, selected, channel, alert } = client.useView()
   const pages = useRef<HTMLDivElement>(null)
   const team = state?.team
@@ -42,7 +43,7 @@ export function Friends({ client }: { client: Team }) {
       : !team.user ? <SignIn relay={team.relay} connection={connection} />
         : <div ref={pages} key={team.relay + '#' + team.user.handle} className="spark-friend-pages" data-chat={!!friend}>
           <Contacts client={client} user={team.user} team={team} selected={friend?.friendshipId} channel={channel} onOpen={enter} />
-          {friend ? <FriendChat key={friend.friendshipId} client={client} team={team} friend={friend} onOpen={enter} />
+          {friend ? <FriendChat key={friend.friendshipId} client={client} team={team} friend={friend} onOpen={enter} handoff={handoff} />
             : !!team.snapshot?.friends.length && <div className="spark-chat-placeholder">
               <IconNewChatOutlineRegular size={40} />
               <h2>想和谁聊聊？</h2>

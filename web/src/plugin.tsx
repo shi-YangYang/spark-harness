@@ -10,6 +10,7 @@ import {
   IconUsersOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createTeam } from './team.ts'
+import { createFriendHandoff } from './friend-handoff.ts'
 import { Friends, Unread } from './Friends.tsx'
 import { FriendDock } from './FriendDock.tsx'
 import { Share } from './Share.tsx'
@@ -59,7 +60,7 @@ function brandTitle() {
   return () => observer.disconnect()
 }
 
-export const inject = ['slots', 'layout', 'locale', 'sessions', 'conversation']
+export const inject = ['slots', 'layout', 'locale', 'sessions', 'conversation', 'workspaces', 'uiWorkspace']
 
 export function apply(ctx: Context) {
   ctx.effect(brandTitle, 'spark-harness: document title')
@@ -72,6 +73,7 @@ export function apply(ctx: Context) {
     ctx.slots.register({ name: 'conversation.hero.brand.mark' }, BrandMark))
 
   const client = createTeam()
+  const handoff = createFriendHandoff(ctx, client)
   const inspection = createInspection()
   const preferences = createPreferences()
   ctx.effect(client.connect, 'spark-harness: team events')
@@ -120,10 +122,11 @@ export function apply(ctx: Context) {
   }, ({ size }) => <IconPersonalizationOutlineRegular size={size} />))
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: panel,
-  }, () => <Friends client={client} />))
+  }, () => <Friends client={client} handoff={handoff} />))
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock', id: 'spark-friend-recipient', order: 15,
-  }, props => <FriendDock {...props} ctx={ctx} client={client} showFriends={() => ctx.layout.selectPanel(panel)} />))
+  }, props => <FriendDock {...props} ctx={ctx} client={client} handoff={handoff}
+    showFriends={() => ctx.layout.selectPanel(panel)} />))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist', id: panel, order: 5, label: '好友',
   }, ({ size }) => <IconUsersOutlineRegular size={size} />))

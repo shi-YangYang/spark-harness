@@ -13,11 +13,12 @@ import type { Friend } from '../../src/shared/team.ts'
 import { FriendAvatar, Identity } from './Contacts.tsx'
 import { taskRevision } from './drafts.ts'
 import { friendAddressSpan } from './friend-address.ts'
+import type { FriendHandoff } from './friend-handoff.ts'
 import { api, type Team } from './team.ts'
 
 const label = '选择好友 Agent'
 type Dock = Pick<PropsRuntime<'conversation.input.dock'>, 'useSessions' | 'usePanelInfo'> & InputZone & {
-  ctx: Context; inputActions: InputActions; client: Team; showFriends: () => void
+  ctx: Context; inputActions: InputActions; client: Team; handoff: FriendHandoff; showFriends: () => void
 }
 type Editor = Pick<Dock, 'input' | 'inputActions'> & {
   friends: Friend[]; openAgent: (friend?: Friend) => void; editor: () => SessionInput | undefined
@@ -32,8 +33,10 @@ function processing({ session, input }: InputZone) {
   return session.running || session.awaitingFirstTurn || session.pendingSubmissions.length > 0 || input.queue.length > 0
 }
 
-function Picker({ friends, openAgent, choose, close, warning }: Pick<Editor, 'friends' | 'openAgent'> & {
-  choose: (friend: Friend) => void; close: () => void; warning?: string
+type Directory = Pick<Editor, 'friends' | 'openAgent'> & { close: () => void }
+
+function Picker({ friends, openAgent, choose, close, warning, busy, changing }: Directory & {
+  choose: (friend: Friend) => void; warning?: string; busy?: boolean; changing?: boolean
 }) {
   const [query, setQuery] = useState('')
   const search = useRef<HTMLInputElement>(null)
@@ -43,7 +46,7 @@ function Picker({ friends, openAgent, choose, close, warning }: Pick<Editor, 'fr
     : handle.includes(term) || displayName.toLowerCase().includes(term))
   return <Modal open title={label} closeLabel="关闭" onClose={close}
     className="spark-modal spark-people-dialog" contentClassName="spark-scroll"
-    description="选择后只填入账号，写好任务再发送。">
+    description={changing ? '选择后打开新的好友模式会话，原对话和草稿都会保留。' : '选择后只填入账号，写好任务再发送。'}>
     <div className="spark-stack spark-picker">
       <Input ref={search} data-modal-autofocus icon={<IconSearchOutlineRegular size={16} />}
         aria-label="搜索好友" placeholder="搜索昵称或 @账号" autoComplete="off" autoCapitalize="none" autoCorrect="off"
@@ -62,7 +65,10 @@ function Picker({ friends, openAgent, choose, close, warning }: Pick<Editor, 'fr
         if (event.key === 'ArrowUp' && at === 0) search.current?.focus()
         else buttons[at + (event.key === 'ArrowDown' ? 1 : -1)]?.focus()
       }}>
-        {!matches.length && <span role="status" className="spark-subtle">没有找到好友，试试其他昵称或账号。</span>}
+        {!friends.length ? <div className="spark-row">
+          <span className="spark-subtle">还没有其他好友</span>
+          <Button size="sm" onClick={() => openAgent()}>前往好友列表</Button>
+        </div> : !matches.length && <span role="status" className="spark-subtle">没有找到好友，试试其他昵称或账号。</span>}
         {matches.map(friend => {
           const revision = taskRevision(friend)
           const locked = revision === undefined
@@ -70,7 +76,7 @@ function Picker({ friends, openAgent, choose, close, warning }: Pick<Editor, 'fr
           const action = locked ? '打开 @' + friend.handle + ' 的 Agent 聊天' : '选择 @' + friend.handle + ' 的 Agent'
           return <Button key={friend.friendshipId + ':' + revision} className="spark-contact"
             aria-label={action} aria-description={locked ? friend.displayName + '，' + reason : friend.displayName}
-            disabled={!locked && !!warning} onClick={() => locked ? openAgent(friend) : choose(friend)}>
+            disabled={busy || (!changing && !locked && !!warning)} onClick={() => locked ? openAgent(friend) : choose(friend)}>
             <FriendAvatar user={friend} />
             <Identity user={friend} />
             {locked ? <span className="spark-subtle">{reason} · 去查看</span> : <span>选择</span>}
@@ -79,6 +85,13 @@ function Picker({ friends, openAgent, choose, close, warning }: Pick<Editor, 'fr
       </div>
     </div>
   </Modal>
+}
+
+function SwitchPicker({ handoff, sessionId, ...directory }: Directory & Pick<Dock, 'handoff'> & {
+  sessionId: SessionSummary['id']
+}) {
+  const action = handoff.useStart(sessionId)
+  return <Picker {...directory} {...action} changing />
 }
 
 function ChooseFriend({ friends, openAgent, input, inputActions, editor }: Editor) {
@@ -112,15 +125,15 @@ function ChooseFriend({ friends, openAgent, input, inputActions, editor }: Edito
       aria-haspopup="dialog" aria-expanded={!!draft} onClick={() => { setFailed(false); setDraft(input) }}>
       {label}<IconChevronDownOutlineRegular size={12} />
     </Button>
-    <span className="spark-subtle">我的 Agent 会联系对方的 Agent</span>
     {draft && <Picker friends={friends} openAgent={openAgent} choose={choose}
       close={() => setDraft(undefined)} warning={warning} />}
   </>
 }
 
-function Recipient({ session, ...props }: Editor & Pick<Dock, 'session'>) {
+function Recipient({ session, handoff, preserved, ...props }: Editor & Pick<Dock, 'session' | 'handoff'> & { preserved: boolean }) {
   const [recipient, setRecipient] = useState<FriendRecipient | 'failed'>()
   const [attempt, retry] = useState(0)
+  const [changing, setChanging] = useState(false)
   const { sessionId } = session
   const busy = processing({ session, input: props.input })
   // A binding is established by the actual tool dispatch, not by a draft,
@@ -146,9 +159,13 @@ function Recipient({ session, ...props }: Editor & Pick<Dock, 'session'>) {
         <FriendAvatar user={friend} />
         <Identity user={friend} />
       </span>
-      <span className="spark-subtle" role="status">{taskRevision(friend) === undefined
-        ? '对方未授权，暂时无法交办' : '本会话只联系这位好友的 Agent，换人请新建会话'}</span>
+      {taskRevision(friend) === undefined && <span className="spark-subtle" role="status">对方未授权，暂时无法交办</span>}
       <Button size="sm" variant="outline" onClick={() => props.openAgent(friend)}>查看 Agent 聊天</Button>
+      <Button size="sm" aria-haspopup="dialog" aria-expanded={changing} onClick={() => setChanging(true)}>
+        换一位<IconChevronDownOutlineRegular size={12} />
+      </Button>
+      {changing && <SwitchPicker handoff={handoff} sessionId={sessionId} close={() => setChanging(false)}
+        friends={props.friends.filter(f => f.friendshipId !== friend.friendshipId)} openAgent={props.openAgent} />}
     </>
   }
   if (busy) return <span className="spark-subtle">我的 Agent 正在处理…</span>
@@ -162,10 +179,13 @@ function Recipient({ session, ...props }: Editor & Pick<Dock, 'session'>) {
     <span className="spark-subtle">添加好友后，就能在这里选人</span>
   </>
   if (props.input.phase !== 'plain') return null
-  return <ChooseFriend {...props} />
+  return <>
+    <ChooseFriend {...props} />
+    {!preserved && <span className="spark-subtle">我的 Agent 会联系对方的 Agent</span>}
+  </>
 }
 
-function TeamRecipient({ client, showFriends, session, input, inputActions, ctx }: Dock) {
+function TeamRecipient({ client, showFriends, session, input, inputActions, ctx, handoff }: Dock) {
   const { state, issue, retry } = client.useView()
   const team = state?.team
   function open(friend?: Friend) {
@@ -194,8 +214,13 @@ function TeamRecipient({ client, showFriends, session, input, inputActions, ctx 
     if (current.removed || current.openState !== 'open' || processing({ session: current, input: target.state.getSnapshot() })) return
     return target
   }
-  return <Recipient key={JSON.stringify([sessionId, team.relay, team.user.handle, team.friendSummaries?.revision])}
-    session={session} input={input} inputActions={inputActions} editor={editor} friends={friends} openAgent={open} />
+  const preserved = handoff.preserved(sessionId, input)
+  return <>
+    <Recipient key={JSON.stringify([sessionId, team.relay, team.user.handle, team.friendSummaries?.revision])}
+      session={session} input={input} inputActions={inputActions} editor={editor} friends={friends} openAgent={open}
+      handoff={handoff} preserved={!!preserved} />
+    {preserved && <span role="status" className="spark-kept-draft">{preserved}</span>}
+  </>
 }
 
 export function FriendDock(props: Dock) {
