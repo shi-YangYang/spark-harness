@@ -3,6 +3,7 @@ import { Button, IconShareOutlineRegular, Modal, StateDot, Tooltip } from '@deep
 import type { AssistantActionOwnerProps, ChatSnapshot, UseChat } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { Friend } from '../../src/shared/team.ts'
 import { FriendChoices } from './FriendChoices.tsx'
+import { SignInDialog } from './SignIn.tsx'
 import { taskRevision } from './drafts.ts'
 import type { Team } from './team.ts'
 
@@ -23,20 +24,25 @@ function prose({ timeline }: ChatSnapshot, messageId: Props['messageId']) {
 
 function Picker({ client, messageId, useChat, showFriends, close }: Props & { close: () => void }) {
   const text: string = useChat((snapshot: ChatSnapshot) => prose(snapshot, messageId))
-  const { state, issue } = client.useView()
+  const { state, issue, retry } = client.useView()
   const team = state?.team
   const friends = team?.snapshot?.friends
+  const [loginRelay, setLoginRelay] = useState<string>()
+  const signingIn = team && !team.user && loginRelay === team.relay && !!text.trim()
   const [query, setQuery] = useState('')
   const [replace, setReplace] = useState<ReturnType<typeof client.drafts.share>>()
   const draft = client.drafts.useDraft(replace?.id, 'agent')
   const target = replace?.clientId === draft.clientId && friends?.find(friend => friend.friendshipId === replace.id)
   const replacing = !!target
   const step = useRef<HTMLDivElement>(null)
-  // The native dialog stays open while its body changes. Start on Cancel,
-  // then return to the same search instead of losing focus on the page.
+  // The team stream determines when to resume this answer, not the form response.
+  useLayoutEffect(() => {
+    if (loginRelay !== undefined && !signingIn) setLoginRelay(undefined)
+  }, [loginRelay, signingIn])
+  // Recover focus only if the previous step (sync, search or conflict) disappeared.
   useLayoutEffect(() => {
     if (document.activeElement === document.body) step.current?.querySelector<HTMLElement>('[data-modal-autofocus]')?.focus()
-  }, [replacing])
+  }, [replacing, team?.status, !!friends])
 
   function choose(friend?: Friend) {
     if (friend) {
@@ -48,19 +54,30 @@ function Picker({ client, messageId, useChat, showFriends, close }: Props & { cl
     showFriends()
   }
 
+  const warning = issue || team?.error
+  const connection = warning && <div role="alert" className="spark-error">
+    {warning} {retry && <Button size="sm" variant="outline" onClick={retry}>立即重试</Button>}
+  </div>
+  if (signingIn) return <SignInDialog relay={team.relay} connection={connection}
+    onClose={() => setLoginRelay(undefined)} />
+
   function content() {
-    if (issue || !text.trim()) return <span role="alert">{issue || '这条消息已不可用。'}</span>
+    if (issue) return connection
+    if (!text.trim()) return <span role="alert">这条消息已不可用。</span>
     if (team && !team.user) return <>
-      <span>{team.error || '登录团队后，回到这条答复选择好友。'}</span>
-      <Button variant="primary" onClick={() => choose()}>登录团队</Button>
+      {connection || <span>登录后在这里选好友，不会自动发送。</span>}
+      <Button variant="primary" data-modal-autofocus aria-haspopup="dialog"
+        onClick={() => setLoginRelay(team.relay)}>登录团队</Button>
     </>
-    if (!friends) return team?.error ? <span role="alert">{team.error}</span>
-      : <span className="spark-row" role="status"><StateDot state="ongoing" />正在同步通讯录</span>
+    if (!friends) return connection ||
+      <span className="spark-row" role="status" data-modal-autofocus tabIndex={-1}><StateDot state="ongoing" />正在同步通讯录</span>
     if (!friends.length) return <>
       <span>暂无好友。添加好友后，再回来分享这条答复。</span>
       <Button variant="primary" onClick={() => choose()}>前往好友列表</Button>
     </>
-    if (team.error || team.status !== 'online') return <span role="alert">{team.error || '团队中转已离线，请稍后再试。'}</span>
+    if (team.error || team.status !== 'online') return <span role="alert" data-modal-autofocus tabIndex={-1}>
+      {team.error || '团队中转已离线，请稍后再试。'}
+    </span>
     if (!team.taskAccessSupported) return <span role="alert">请升级中转服务后再使用 Agent 聊天。</span>
     if (target) {
       const changed = taskRevision(target) !== replace?.revision

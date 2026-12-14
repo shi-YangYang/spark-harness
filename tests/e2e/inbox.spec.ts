@@ -41,8 +41,8 @@ async function contacts(page: Page) {
   const state = async () => (await post('state', {})).team
   const relay = (await state()).relay
   const guest = new TeamClient(relay)
-  async function register(handle: string, displayName: string) {
-    const account = await guest.register({ handle, displayName, password: randomUUID() })
+  async function register(handle: string, displayName: string, password: string = randomUUID()) {
+    const account = await guest.register({ handle, displayName, password })
     return new TeamClient(relay, account.token)
   }
   return { post, state, register }
@@ -213,6 +213,58 @@ test('accepted requests: only an explicit action opens chat for the same friends
   expect((await state()).localTaskAccess).toEqual([])
   expect((await coco.history('alpha')).messages).toHaveLength(1)
   expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
+test('share sign-in: cancel, retry and choose a friend without leaving the answer or reading messages', async ({ pair }) => {
+  const { alice, replies, calls, errors } = pair
+  const { register, state } = await contacts(alice)
+  const secret = randomUUID()
+  const alpha = await register('alpha', '小林', secret)
+  const beta = await register('beta', '小夏')
+  await beta.friend('request', 'alpha')
+  await alpha.friend('accept', 'beta')
+  const { friendshipId } = (await alpha.snapshot()).friends[0]
+  await beta.taskAccess('alpha', friendshipId, true, 0)
+  await beta.send({ to: 'alpha', friendshipId, text: '未读私信', kind: 'text', clientId: randomUUID() })
+
+  const text = '预留三把椅子。'
+  replies.push(text)
+  await presetTurn(alice, '明天会场怎么布置？', text)
+  const share = button(alice, '发给好友 Agent')
+  const picker = alice.getByRole('dialog', { name: '发给好友 Agent' })
+  const trigger = picker.getByRole('button', { name: '登录团队' })
+  const login = alice.getByRole('dialog', { name: '登录团队' })
+  const account = login.getByLabel('账号', { exact: true })
+  const password = login.getByLabel('密码', { exact: true })
+  await share.press('Enter')
+  await trigger.press('Enter')
+  await expect(account).toBeFocused()
+  await password.fill('temporary-input')
+  await alice.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  await trigger.click()
+  await expect(password).toHaveValue('')
+  await account.fill('alpha')
+  await password.fill('temporary-input')
+  await password.press('Enter')
+  await expect(login.getByRole('alert')).toBeFocused()
+  await login.getByRole('button', { name: '关闭' }).click()
+  await expect(trigger).toBeFocused()
+  await trigger.press('Enter')
+  await expect(password).toHaveValue('')
+  await account.fill('alpha')
+  await password.fill(secret)
+  await password.press('Enter')
+  await expect(picker.getByRole('textbox', { name: '搜索好友' })).toBeFocused()
+  await expect(alice.getByText(text, { exact: true }).first()).toBeVisible()
+  await expect(button(alice, '与 @beta 聊天')).toHaveCount(0)
+  await expect(agentTab(alice)).toHaveCount(0)
+  expect((await state()).snapshot?.friends[0].channels?.chat.unread).toBe(1)
+  await button(alice, '选择 @beta').click()
+  await expect(alice.getByLabel('任务', { exact: true })).toHaveValue(text)
+  expect((await beta.history('alpha')).messages).toHaveLength(1)
+  expect(calls).toHaveLength(1)
   expect(errors).toEqual([])
 })
 

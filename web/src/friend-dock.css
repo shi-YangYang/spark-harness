@@ -97,7 +97,14 @@
   .spark-choice-dialog [role="alert"] {
     color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 73%, var(--spark-ink));
   }
-  .spark-choice-dialog .spark-replace-actions { justify-content: end; }
+  .spark-choice-dialog .spark-replace-actions {
+    justify-content: end;
+    padding-bottom: calc(var(--dsw-focus-ring-width) + 2px);
+  }
+  .spark-choice-dialog .spark-stack > button[aria-haspopup="dialog"]:focus-visible {
+    outline-offset: -4px;
+    outline-color: var(--spark-on-fill);
+  }
   .spark-picker > span:first-child {
     --dsw-alias-label-tertiary: var(--spark-secondary);
     padding-inline: 12px;
