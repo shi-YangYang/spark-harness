@@ -1,0 +1,38 @@
+.spark-row.spark-friend-dock {
+  align-self: center;
+  box-sizing: border-box;
+  width: calc(100% - 2 * var(--dsh-composer-side-clearance));
+  max-width: var(--dsh-composer-card-max-width);
+  padding-inline: 6px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.spark-friend-dock:empty { display: none; }
+.spark-friend-dock button { flex: none; }
+.spark-friend-dock .spark-choose {
+  min-height: 32px;
+  padding-inline: 10px;
+  border-radius: var(--dsw-radius-xl);
+  color: var(--dsw-alias-state-business-primary);
+  background: var(--dsw-alias-button-ghost-active-fill);
+}
+.spark-friend-dock .spark-choose:hover { background: var(--dsw-alias-button-ghost-active-hover); }
+.spark-recipient { flex: 1 1 160px; }
+.spark-recipient .spark-avatar { width: 32px; height: 32px; font-size: 14px; }
+.spark-recipient .spark-identity > span { font-weight: 500; }
+.spark-recipient .spark-identity small { white-space: normal; overflow-wrap: anywhere; }
+.spark-picker > span:first-child { box-sizing: border-box; height: 36px; }
+.spark-picker .spark-directory { max-height: 42dvh; overscroll-behavior: contain; }
+.spark-picker .spark-contact > span:last-child { flex: none; }
+.spark-picker .spark-contact > span:last-child:not(.spark-subtle) {
+  color: var(--dsw-alias-state-business-primary);
+  font-size: 13px;
+}
+.spark-friend-dock button:focus-visible, .spark-picker .spark-contact:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}

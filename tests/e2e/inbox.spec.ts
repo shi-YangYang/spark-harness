@@ -273,6 +273,66 @@ async function firstFriendTurn(page: Page, answer: string) {
   await expect(page.getByRole('heading', { name: /带入本机 DSH 的会话摘要/ })).toHaveCount(0)
 }
 
+test('friend picker: ignore stale lookups, protect ambiguous drafts and route locked agents without sending', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const select = button(alice, '选择好友 Agent')
+  const editor = alice.locator('[data-composer-input="true"]')
+  const placeholder = alice.locator('[data-composer-placeholder]')
+  const queries: string[][] = []
+  const delayed = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const settled = Promise.withResolvers<void>()
+  await alice.route('**/spark/friendRecipient', async route => {
+    queries.push(Object.keys(route.request().postDataJSON()))
+    if (queries.length === 1) return route.fulfill({ status: 503, json: { message: '查询失败', code: 'offline' } })
+    if (queries.length === 2) {
+      delayed.resolve()
+      await release.promise
+      await route.fulfill({ json: { status: 'unavailable' } })
+      settled.resolve()
+      return
+    }
+    await route.continue()
+  })
+  await selectPreset(alice, '好友模式', 'spark-demo')
+  await expect(button(alice, '登录团队')).toBeVisible()
+  await selectPreset(alice, '标准模式', 'spark-demo')
+  const { beta, coco } = await inbox(alice, false)
+  await beta.allow(true)
+  expect(queries).toEqual([])
+
+  await selectPreset(alice, '好友模式', 'spark-demo')
+  await expect(select).toHaveCount(0)
+  await button(alice, '重试').click()
+  await delayed.promise
+  await selectPreset(alice, '标准模式', 'spark-demo')
+  await expect(placeholder).not.toContainText('我的 Agent')
+  await selectPreset(alice, '好友模式', 'spark-demo')
+  await expect(select).toBeVisible()
+  release.resolve()
+  await settled.promise
+  await expect(placeholder).toContainText('我的 Agent')
+  await editor.focus()
+  await alice.keyboard.type('@beta @coco ')
+  await select.click()
+  await expect(button(alice, '选择 @beta 的 Agent')).toBeDisabled()
+  await expect(alice.getByRole('dialog', { name: '选择好友 Agent' }).getByRole('alert')).toContainText('草稿')
+  await beta.allow(false)
+  const locked = agentEntry(alice, 'beta')
+  await expect(locked).toContainText('对方未开启')
+  expect(queries).toEqual([['sessionId'], ['sessionId'], ['sessionId']])
+  await expect(editor).toContainText('@beta @coco')
+  await locked.click()
+  await expect(agentTab(alice)).toHaveAttribute('aria-selected', 'true')
+  await expect(button(alice, '请好友开启')).toBeVisible()
+  await chatTab(alice).click()
+  await expect(alice.getByLabel('消息', { exact: true })).toHaveValue('')
+  expect((await beta.history()).messages).toEqual([])
+  expect((await coco.history()).messages).toEqual([])
+  expect(calls).toEqual([])
+  expect(errors).toEqual([])
+})
+
 test('friend context: no first-turn prompt, no import by default, after revocation or into existing chats', async ({ pair }) => {
   const { alice, calls, desktopHome, replies, errors } = pair
   const { beta, state } = await inbox(alice, false)

@@ -11,6 +11,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createTeam } from './team.ts'
 import { Friends, Unread } from './Friends.tsx'
+import { FriendDock } from './FriendDock.tsx'
 import { Share } from './Share.tsx'
 import { PersonalPreferences } from './PersonalPreferences.tsx'
 import { ModelApiSettings } from './ModelApiSettings.tsx'
@@ -20,6 +21,7 @@ import { Usage } from './Usage.tsx'
 import { brandLocale } from './brandLocale.ts'
 import branding from './brand.css'
 import styles from './friends.css'
+import dockStyles from './friend-dock.css'
 import settingsStyles from './unregulated.css'
 import apiStyles from './model-api.css'
 import usageStyles from './usage.css'
@@ -57,7 +59,7 @@ function brandTitle() {
   return () => observer.disconnect()
 }
 
-export const inject = ['slots', 'layout', 'locale']
+export const inject = ['slots', 'layout', 'locale', 'sessions', 'conversation']
 
 export function apply(ctx: Context) {
   ctx.effect(brandTitle, 'spark-harness: document title')
@@ -75,7 +77,7 @@ export function apply(ctx: Context) {
   ctx.effect(client.connect, 'spark-harness: team events')
   ctx.effect(() => {
     const style = document.createElement('style')
-    style.textContent = [branding, styles, settingsStyles, apiStyles, usageStyles].join('\n')
+    style.textContent = [branding, styles, dockStyles, settingsStyles, apiStyles, usageStyles].join('\n')
     document.head.append(style)
     return () => style.remove()
   }, 'spark-harness: client styles')
@@ -119,6 +121,9 @@ export function apply(ctx: Context) {
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: panel,
   }, () => <Friends client={client} />))
+  ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock', id: 'spark-friend-recipient', order: 15,
+  }, props => <FriendDock {...props} ctx={ctx} client={client} showFriends={() => ctx.layout.selectPanel(panel)} />))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist', id: panel, order: 5, label: '好友',
   }, ({ size }) => <IconUsersOutlineRegular size={size} />))
