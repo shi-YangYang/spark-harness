@@ -4,8 +4,22 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { api, describe } from './team.ts'
 
-export function SignIn({ relay, connection }: { relay: string; connection: ReactNode }) {
-  const [mode, setMode] = useState<'login' | 'register' | 'closed'>('login')
+type SignInProps = { relay: string; connection: ReactNode }
+
+export function SignIn(props: SignInProps) {
+  const [open, setOpen] = useState(true)
+  if (open) return <SignInDialog {...props} onClose={() => setOpen(false)} />
+  return <div className="spark-signin-entry spark-stack spark-scroll">
+    <IconUsersOutlineRegular size={32} />
+    <h1>好友</h1>
+    <span className="spark-subtle">与好友聊天，或向已授权的 Agent 交办任务。</span>
+    {props.connection}
+    <Button variant="primary" onClick={() => setOpen(true)}>登录团队</Button>
+  </div>
+}
+
+export function SignInDialog({ relay, connection, onClose }: SignInProps & { onClose: () => void }) {
+  const [mode, setMode] = useState<'login' | 'register'>('login')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const account = useRef<HTMLInputElement>(null)
@@ -19,9 +33,7 @@ export function SignIn({ relay, connection }: { relay: string; connection: React
     feedback.current?.scrollIntoView({ block: 'start' })
   }, [error])
   function close() {
-    if (busy) return
-    setError('')
-    setMode('closed')
+    if (!busy) onClose()
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -41,14 +53,6 @@ export function SignIn({ relay, connection }: { relay: string; connection: React
       setError(describe(error))
     } finally { setBusy(false) }
   }
-
-  if (mode === 'closed') return <div className="spark-signin-entry spark-stack spark-scroll">
-    <IconUsersOutlineRegular size={32} />
-    <h1>好友</h1>
-    <span className="spark-subtle">与好友聊天，或向已授权的 Agent 交办任务。</span>
-    {connection}
-    <Button variant="primary" onClick={() => setMode('login')}>登录团队</Button>
-  </div>
 
   return <Modal open headless title={title} onClose={close} className="spark-modal spark-signin-dialog">
     <header className="spark-row">

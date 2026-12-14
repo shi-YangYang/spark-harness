@@ -273,6 +273,58 @@ async function firstFriendTurn(page: Page, answer: string) {
   await expect(page.getByRole('heading', { name: /带入本机 DSH 的会话摘要/ })).toHaveCount(0)
 }
 
+test('friend sign-in: cancel and register in the composer, then sign in separately from Friends', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const trigger = button(alice, '登录团队')
+  const login = alice.getByRole('dialog', { name: '登录团队' })
+  const account = alice.getByLabel('账号', { exact: true })
+  const password = alice.getByLabel('密码', { exact: true })
+  const secret = randomUUID()
+  const editor = alice.locator('[data-composer-input="true"]')
+  const draft = '帮我问问展览几点开始？'
+  const file = button(alice, '移除文件 notes.txt')
+  await selectPreset(alice, '好友模式', 'spark-demo')
+  await editor.focus()
+  await alice.keyboard.insertText(draft)
+  await alice.locator('[data-conversation-region=composer] input[type=file]').first().setInputFiles({
+    name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('展览'),
+  })
+  await expect(file).toBeVisible()
+  await trigger.press('Enter')
+  await expect(account).toBeFocused()
+  await password.fill('temporary-input')
+  await alice.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  await expect(editor).toHaveText(draft)
+  await trigger.click()
+  await expect(password).toHaveValue('')
+  await button(alice, '注册账号').click()
+  await account.fill('alpha')
+  await alice.getByLabel('昵称', { exact: true }).fill('叶青')
+  await password.fill(secret)
+  await password.press('Enter')
+  const directory = button(alice, '前往好友列表')
+  await expect(directory).toBeVisible()
+  await expect(editor).toBeFocused()
+  await expect(editor).toHaveText(draft)
+  await expect(file).toBeVisible()
+
+  await directory.click()
+  await button(alice, '我的账号').click()
+  await button(alice, '退出登录').click()
+  await button(alice, '确认退出').click()
+  await expect(login).toBeVisible()
+  await login.getByRole('button', { name: '关闭' }).click()
+  await trigger.click()
+  await expect(account).toBeFocused()
+  await account.fill('alpha')
+  await password.fill(secret)
+  await button(alice, '登录').click()
+  await expect(button(alice, '添加好友')).toBeVisible()
+  expect(calls).toEqual([])
+  expect(errors).toEqual([])
+})
+
 test('friend picker: ignore stale lookups, protect ambiguous drafts and route locked agents without sending', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const select = button(alice, '选择好友 Agent')

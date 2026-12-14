@@ -6,11 +6,12 @@ import type { InputActions, InputZone, SessionInput } from '@deepseek-ai/dsh-cli
 import type { PanelInfo } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
-  Button, IconChevronDownOutlineRegular, IconSearchOutlineRegular, IconUsersOutlineRegular, Input, Modal, StateDot,
+  Button, IconChevronDownOutlineRegular, IconSearchOutlineRegular, IconUsersOutlineRegular, Input, isBehindModal, Modal, StateDot,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { FriendRecipient } from '../../src/shared/studio.ts'
 import type { Friend } from '../../src/shared/team.ts'
 import { FriendAvatar, Identity } from './Contacts.tsx'
+import { SignInDialog } from './SignIn.tsx'
 import { taskRevision } from './drafts.ts'
 import { friendAddressSpan } from './friend-address.ts'
 import type { FriendHandoff } from './friend-handoff.ts'
@@ -188,23 +189,36 @@ function Recipient({ session, handoff, preserved, ...props }: Editor & Pick<Dock
 function TeamRecipient({ client, showFriends, session, input, inputActions, ctx, handoff }: Dock) {
   const { state, issue, retry } = client.useView()
   const team = state?.team
+  const { sessionId } = session
+  const [loginRelay, setLoginRelay] = useState<string>()
+  const signingIn = team && !team.user && loginRelay === team.relay
+  // The team stream, not a late form response, determines when login is complete.
+  // Cancel leaves focus restoration to Modal; success removes its trigger.
+  useLayoutEffect(() => {
+    if (loginRelay === undefined || signingIn) return
+    setLoginRelay(undefined)
+    if (team?.relay === loginRelay && !isBehindModal(document.body)) editor()?.focus()
+  }, [loginRelay, signingIn, team?.relay])
   function open(friend?: Friend) {
     client.open(friend, friend ? 'agent' : 'chat')
     showFriends()
   }
-  if (issue) return <>
+  const connection = issue && <>
     <span role="alert">{issue}</span>
     {retry && <Button size="sm" onClick={retry}>立即重试</Button>}
   </>
+  if (issue && !signingIn) return connection
   if (team && !team.user) return <>
-    <Button size="sm" className="spark-choose" onClick={() => open()}>登录团队</Button>
+    <Button size="sm" className="spark-choose" aria-haspopup="dialog" aria-expanded={signingIn}
+      onClick={event => { event.currentTarget.focus(); setLoginRelay(team.relay) }}>登录团队</Button>
     <span className="spark-subtle">登录后可以请好友的 Agent 做事</span>
+    {signingIn && <SignInDialog relay={team.relay} onClose={() => setLoginRelay(undefined)}
+      connection={connection || (team.error && <span role="alert" className="spark-error">{team.error}</span>)} />}
   </>
   if (team?.error || team?.status === 'offline') return <span role="alert">{team.error || '团队中转已离线，正在重连'}</span>
   if (!team?.snapshot || !team.user || team.status !== 'online') return <span role="status">正在同步通讯录…</span>
   if (!team.taskAccessSupported) return <span role="status">请先升级团队中转服务，再使用好友的 Agent。</span>
   const { friends } = team.snapshot
-  const { sessionId } = session
   function editor() {
     const binding = ctx.sessions.binding(sessionId)
     if (!binding || ctx.layout.panelInfo.getSnapshot().activePanelId !== null ||
@@ -235,5 +249,5 @@ export function FriendDock(props: Dock) {
       name: 'conversation.input.placeholder', select: owner => owner.sessionId === sessionId ? true : null,
     }, () => '想让我的 Agent 请对方做什么？'))
   }, [active, sessionId, ctx])
-  return active ? <div className="spark-row spark-friend-dock"><TeamRecipient {...props} /></div> : null
+  return active ? <div className="spark-row spark-friend-dock"><TeamRecipient key={sessionId} {...props} /></div> : null
 }
