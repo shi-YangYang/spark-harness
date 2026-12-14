@@ -74,6 +74,88 @@
 .spark-usage-timing { display: flex; flex-wrap: wrap; grid-column: 1 / -1; gap: 4px 16px; margin-top: 6px; }
 .spark-usage-pages { justify-content: flex-end; margin-top: 12px; }
 
+.spark-usage-source, .spark-usage-empty > svg { display: none; }
+@media (min-width: 768px) {
+  .spark-usage-body {
+    --dsw-alias-label-primary: var(--spark-ink);
+    --dsw-alias-label-secondary: var(--spark-secondary);
+    --dsh-button-outline-color: var(--spark-rule);
+    color: var(--spark-ink);
+    font-size: var(--dsh-content-font-size, 14px);
+    padding-top: 24px;
+  }
+  .spark-usage h1 {
+    font-size: calc(24px + var(--dsh-content-font-delta, 0px));
+    font-weight: 600;
+    letter-spacing: -.02em;
+  }
+  .spark-usage header button:enabled:is(:hover, :focus-visible) { color: var(--spark-accent); }
+  .spark-usage [role="tablist"] {
+    --dsw-alias-interactive-bg-hover: var(--spark-control);
+    --dsw-alias-bg-layer-1: var(--spark-surface);
+    --dsw-elevation-soft: 0 0 0 var(--dsh-hairline-width, 1px) var(--spark-rule), 0 1px 3px rgb(0 0 0 / 10%);
+  }
+  .spark-usage [role="tab"][aria-selected="true"] { color: var(--spark-ink); font-weight: 600; }
+  .spark-usage-filters [role="group"] { gap: 4px; }
+  .spark-usage-filters button[aria-pressed] { min-height: 30px; font-size: 13px; }
+  .spark-usage-filters [aria-pressed="false"]:hover { color: var(--spark-ink); }
+  .spark-usage .spark-usage-filters button[aria-pressed="true"] {
+    background: var(--spark-selection);
+    color: var(--spark-accent);
+    font-weight: 600;
+  }
+  .spark-usage button:focus-visible {
+    outline: var(--dsw-focus-ring-width) solid var(--spark-accent);
+    outline-offset: 2px;
+  }
+  .spark-usage [role="tab"]:focus-visible { outline-offset: -2px; }
+  .spark-usage .spark-usage-source { display: block; text-align: start; padding: 0 0 var(--usage-gap); }
+  .spark-usage [role="alert"] {
+    color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 73%, var(--spark-ink));
+    overflow-wrap: anywhere;
+  }
+  .spark-usage .spark-usage-empty {
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 12px;
+    min-height: min(40dvh, 360px);
+    color: var(--spark-ink);
+    font-size: calc(16px + var(--dsh-content-font-delta, 0px));
+    font-weight: 500;
+  }
+  .spark-usage-empty > svg {
+    display: block;
+    padding: 14px;
+    border-radius: 50%;
+    color: var(--spark-accent);
+    background: color-mix(in srgb, var(--spark-selection) 60%, var(--dsw-alias-bg-base));
+  }
+  .spark-usage-summary {
+    border-color: var(--spark-rule);
+    background: color-mix(in srgb, var(--spark-nav) 65%, var(--dsw-alias-bg-base));
+    padding: 20px 24px;
+  }
+  .spark-usage .spark-subtle, .spark-usage-stats span, .spark-usage-measures dt {
+    font-size: var(--dsh-content-font-size-secondary, 13px);
+  }
+  .spark-usage-stats strong { font-weight: 600; margin-top: 2px; }
+  .spark-usage-strip { height: 7px; }
+  .spark-usage [data-measure="uncachedInputTokens"], .spark-usage-label i { background: var(--spark-fill); }
+  .spark-usage-breakdown { margin-top: calc(var(--usage-gap) + var(--spark-gap)); }
+  .spark-usage-head, .spark-usage-line { border-color: var(--spark-rule); }
+  .spark-usage-head { padding-block: 16px 10px; }
+  .spark-usage-label b, .spark-usage-line > span:first-of-type { font-weight: 600; }
+  .spark-usage-label div { background: var(--spark-control); }
+}
+@media (min-width: 768px) and (forced-colors: active) {
+  .spark-usage :is([aria-selected="true"], [aria-pressed="true"]) {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .spark-usage button:focus-visible { outline-color: Highlight; }
+}
+
 @container (max-width: 760px) {
   .spark-usage-body { --usage-gap: 12px; width: calc(100% - 32px); padding-top: 8px; }
   .spark-usage-summary { padding: 12px; }

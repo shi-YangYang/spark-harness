@@ -98,7 +98,7 @@ export function taskSessions(ctx: Context, usage: UsageLedger, db: DatabaseSync)
     signal.throwIfAborted()
     const { sessionId } = await ctx.sessionController.create({ agentPreset: 'standard', workspaceId: workspace.id })
     usage.markPeerSession(sessionId)
-    await ctx.sessionController.rename({ sessionId, title: 'Agent 聊天 · @' + from })
+    await ctx.sessionController.rename({ sessionId, title: '本机任务 · 来自 @' + from })
     const agent = ctx.agents.get(sessionId)!
     const end = agent.session.seq
     if ((await agent.session.readEvents(undefined, end)).some(event =>

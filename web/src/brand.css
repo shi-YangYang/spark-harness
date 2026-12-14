@@ -8,7 +8,7 @@ a[href="#spark-no-vendor-guide"] {
 /* Match the Web Profile's desktop layout, not the width of its resizable
    columns. Spark dialogs are portalled outside the main panel. */
 @media (min-width: 768px) {
-  :where([data-slot="sidebar"], [data-conversation-variant="main"] [data-composer-seat], .spark-team, .spark-modal) {
+  :where([data-slot="sidebar"], [data-conversation-variant="main"] [data-composer-seat], .spark-team, .spark-modal, .spark-usage) {
     --spark-nav: #f0f3f8;
     --spark-surface: var(--dsw-specific-input-major);
     --spark-accent: #0859b5;
@@ -27,7 +27,7 @@ a[href="#spark-no-vendor-guide"] {
     --spark-focus-shadow: 0 0 0 1px var(--spark-accent),
       0 0 0 4px color-mix(in srgb, var(--spark-accent) 11%, transparent), var(--spark-input-shadow);
   }
-  body[data-ds-dark-theme] :where([data-slot="sidebar"], [data-conversation-variant="main"] [data-composer-seat], .spark-team, .spark-modal) {
+  body[data-ds-dark-theme] :where([data-slot="sidebar"], [data-conversation-variant="main"] [data-composer-seat], .spark-team, .spark-modal, .spark-usage) {
     --spark-nav: #1d2229;
     --spark-surface: #232a32;
     --spark-accent: #91c3ff;

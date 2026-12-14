@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import {
-  Button, IconDownloadOutlineRegular, IconRefreshOutlineRegular, SegmentedControl,
+  Button, IconDataOutlineRegular, IconDownloadOutlineRegular, IconRefreshOutlineRegular, SegmentedControl,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { UsageQuery, UsageReport, UsageRequest, UsageRow } from '../../src/shared/studio.ts'
 import { cacheHitRate, inputTokens, totalTokens } from '../../src/plugins/vendor/token/shared/model.ts'
@@ -166,12 +166,19 @@ export function Usage() {
         </div>
       </div>
       <div role="tabpanel" aria-labelledby={id + '-' + channel} id={id + '-' + channel + '-panel'}>
+        <p className="spark-usage-source">
+          {channel === 'peer'
+            ? '好友交给本机的任务，以及你在同一会话里的追问，都计入好友任务。'
+            : '你发起的「好友模式」会话计入个人用量，不含对方工作台的用量。'}
+        </p>
         {!current && <p role="status">正在统计用量…</p>}
         {current?.error && <p role="alert">{current.error}</p>}
         {report && <>
           {report.partial > 0 && <p role="alert">{report.partial} 个会话未能更新，统计可能不完整。</p>}
-          {report.totals.requests ? <Summary report={report} />
-            : <p role="status">此期间暂无{channel === 'peer' ? '好友任务' : '个人会话'}用量</p>}
+          {report.totals.requests ? <Summary report={report} /> : <p className="spark-usage-empty" role="status">
+            <IconDataOutlineRegular size={28} />
+            此期间暂无{channel === 'peer' ? '好友任务' : '个人会话'}用量
+          </p>}
         </>}
         <Breakdown channel={channel} days={days} report={report} />
       </div>
