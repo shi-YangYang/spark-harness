@@ -28,55 +28,6 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   --dsw-alias-button-primary-fill: var(--dsw-alias-state-error-primary);
   --dsw-alias-button-primary-hover: var(--dsw-alias-state-error-secondary);
 }
-.spark-signin-entry {
-  align-items: center;
-  text-align: center;
-  margin: auto;
-  padding: 24px;
-}
-.spark-signin-entry > svg { color: var(--dsw-alias-state-business-primary); }
-.spark-signin-entry > button { min-width: 144px; min-height: 40px; margin-top: 4px; }
-.spark-modal.spark-signin-dialog {
-  --signin-inset: 32px;
-  --signin-control: 42px;
-  width: min(400px, 100%);
-  padding: 0;
-  gap: 0;
-  color: var(--dsw-alias-label-primary);
-  font-size: 14px;
-  line-height: 1.5;
-}
-.spark-signin-dialog header {
-  flex: none;
-  flex-direction: column;
-  padding: 28px var(--signin-inset) 0;
-}
-.spark-signin-dialog h2 { margin: 0; font-size: 22px; font-weight: 500; }
-.spark-signin-dialog header button {
-  position: absolute;
-  inset: 12px 12px auto auto;
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  color: var(--dsw-alias-label-secondary);
-}
-.spark-signin { padding: 4px var(--signin-inset) 16px; gap: 16px; scroll-padding-block: 8px; }
-.spark-signin > small { text-align: center; font-size: 13px; margin-bottom: 8px; user-select: text; }
-.spark-signin label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
-.spark-signin label > span { box-sizing: border-box; height: var(--signin-control); padding-inline: 12px; }
-.spark-signin .spark-error { font-size: 13px; }
-.spark-signin-actions { margin-top: 6px; gap: 8px; }
-.spark-signin-actions button[type="submit"] { min-height: var(--signin-control); font-weight: 500; }
-.spark-signin-actions .spark-row {
-  justify-content: center;
-  gap: 0;
-  color: var(--dsw-alias-label-secondary);
-}
-.spark-signin-actions .spark-row button {
-  height: 40px;
-  padding-inline: 6px;
-  color: var(--dsw-alias-state-business-primary);
-}
 .spark-signin input, .spark-people-dialog input { box-sizing: border-box; height: 100%; }
 
 /* The native workspace sidebar changes the usable width independently of the viewport.
@@ -122,42 +73,10 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   line-height: 18px;
   text-align: center;
 }
-.spark-account-profile, .spark-my-handle { gap: 4px; max-width: 100%; }
-.spark-account-profile > .spark-row > span:first-child { font-weight: 500; user-select: text; }
-.spark-my-handle bdi { min-width: 0; overflow-wrap: anywhere; user-select: all; }
-.spark-my-handle button {
-  flex: none;
-  min-width: 88px;
-  padding-inline: 8px;
-  color: var(--dsw-alias-label-secondary);
-}
-.spark-my-handle button:is(:hover, :focus-visible) { color: var(--dsw-alias-label-primary); }
 .spark-modal.spark-people-dialog { width: min(420px, 100%); font-size: 14px; line-height: 1.5; }
 .spark-people-dialog label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .spark-people-dialog label > span { box-sizing: border-box; height: 36px; }
 .spark-people-dialog .spark-identity, .spark-people-dialog small { user-select: text; }
-.spark-modal.spark-requests { gap: 12px; padding: 16px 24px 24px; overflow-wrap: anywhere; }
-.spark-requests header, .spark-requests [role="tablist"] { flex: none; }
-.spark-requests header h2 { margin: 0; font-size: 16px; font-weight: 500; }
-.spark-requests header button { width: 36px; height: 36px; padding: 0; }
-.spark-requests > .spark-request-result {
-  flex: none;
-  max-height: 16dvh;
-  overflow: auto;
-  justify-content: space-between;
-}
-.spark-request-result button { flex: none; }
-.spark-request { flex: none; justify-content: space-between; flex-wrap: wrap; }
-.spark-request:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-business-primary);
-  outline-offset: -2px;
-  border-radius: var(--dsw-radius-md);
-}
-.spark-request .spark-identity { flex: 1 1 128px; }
-.spark-request .spark-row, .spark-logout { justify-content: end; gap: 4px; margin-inline-start: auto; }
-.spark-request button { padding-inline: 10px; }
-.spark-request + .spark-request { padding-top: 12px; border-top: 1px solid var(--dsw-alias-border-l2); }
-
 .spark-stack .spark-contact { flex: none; height: auto; min-height: 56px; padding: 8px; gap: 10px; }
 .spark-directory { min-height: 0; gap: 2px; }
 .spark-avatar {
@@ -250,13 +169,10 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   margin-inline: auto;
 }
 @media (min-width: 768px) {
-  .spark-chat, .spark-signin-dialog {
+  .spark-chat {
     --dsw-alias-button-primary-fill: var(--spark-fill);
     --dsw-alias-button-primary-hover: var(--spark-fill-hover);
     --dsw-alias-label-primary-foreground: var(--spark-on-fill);
-  }
-  .spark-signin-dialog { --dsw-alias-state-business-primary: var(--spark-accent); }
-  .spark-chat {
     --dsw-alias-label-secondary: var(--spark-secondary);
     color: var(--spark-ink);
     padding-inline: clamp(14px, 2cqi, 24px);
@@ -582,30 +498,18 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 }
 
 @media (max-height: 560px) {
-  .spark-signin-dialog header { flex-direction: row; padding-block: 8px 0; }
-  .spark-signin-dialog header img { width: 28px; height: 28px; }
-  .spark-signin-dialog header button { position: static; margin-inline: auto -8px; }
-  .spark-signin-dialog h2 { font-size: 18px; }
-  .spark-signin { gap: 10px; padding-bottom: 8px; }
-  .spark-signin > small { text-align: start; margin-bottom: 0; }
-  .spark-signin-actions { gap: 4px; margin-top: 2px; }
   /* In a short window the consequences should be seen before the switch scrolls into view. */
   .spark-access { flex-direction: column-reverse; }
 }
 
 @media (max-width: 600px), (max-height: 480px) {
-  .spark-modal.spark-signin-dialog { --signin-inset: 20px; }
   .spark-friend-pages { --inset: 8px; }
-  .spark-modal.spark-requests { padding: 8px 16px 16px; gap: 8px; }
 }
 
 @media (max-width: 600px), (pointer: coarse) {
-  .spark-modal.spark-signin-dialog { --signin-control: 44px; }
   .spark-signin .spark-error button, .spark-contacts-header button, .spark-people-dialog .spark-stack button,
   .spark-people-dialog label > span { min-height: 40px; }
   .spark-friend-pages { --control: 40px; }
-  .spark-requests header button { width: 40px; height: 40px; }
-  .spark-requests [role="tab"] { min-height: 40px; }
   .spark-signin input, .spark-people-dialog input { font-size: 16px; }
   .spark-compose-field { font-size: max(16px, var(--dsh-content-font-size, 14px)); }
   .spark-chat .spark-pending, .spark-log button { min-height: 36px; }
@@ -624,10 +528,6 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 }
 
 @media (max-height: 360px) {
-  .spark-modal.spark-requests { padding: 4px 12px 8px; gap: 4px; }
-  .spark-requests .spark-stack { gap: 6px; }
-  .spark-request + .spark-request { padding-top: 6px; }
-  .spark-request .spark-identity { flex-basis: 112px; }
   .spark-chat { gap: 4px; padding-top: 2px; }
   .spark-chat > header { padding-bottom: 4px; row-gap: 4px; }
   .spark-log { padding-block: 2px; }

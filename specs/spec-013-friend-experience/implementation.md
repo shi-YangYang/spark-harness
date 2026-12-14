@@ -78,3 +78,8 @@ rework_013_pick（局部 S1）。根因是手写称呼保护一次剥离所有�
 ## E1-R · 深色主操作
 新实施 implement_013_contrast，S2。输入底 #232a32，深色主操作 #1874dc，悬停 #226ef2（先前建议的 #1873da 与登录底面仅 2.99）。登录主操作复用相同颜色，保留原生光标及字号。appearance.spec.ts 按实际 SVG、按钮及所在表面检查，不改低对比门槛；保留偏好、系统主题、重载、清空口令、侧栏与焦点检查。
 - e1r-impl-build-1、changes-1、appearance-1 通过 1/1。三种状态下深色白字/箭头最小 4.58、发送按钮边界最小 3.15、登录主操作边界最小 3.03。e1r-ui-probe-dark-action 实测 Agent 发送边界 3.15/3.16/3.16，入口文字 4.59，代办提示 7.91，移出松开后 0 投递、0 推理。
+
+## E3a · 账号与申请
+实施 implement_013_forms，S3（登录表单）。复制出的 @ + 32 位账号原本被 maxlength 截短且不符合模式。表单层共用 HandleInput、accountHandle、RelayAddress，完整验证一个可选 @、账号及外侧空白，小写标准账号才提交；不改服务端、凭据或权限。桌面登录与申请沿用原生控件，账号确认优先聚焦取消，退出失败时显示弹窗内反馈，取消回原动作。
+- e3a-account-before / e3a-ui-probe-my-id：原 33 字符只保留 32、登录须改写；新界面可直接登录同一账号，多 @、过短、过长不通过。注册入口对比 4.23 → 6.76。e3a-ui-probe-forms、e3a-ui-onboarding：明暗、强制色、1040×493 矮窗错误、真实注册/添加/同意，入口焦点和凭据清空，无模型调用。
+- e3a-impl-web-1、web-types-1、forms-1（4/4 含模拟退出失败与外观）、changes-2 通过。changes-1 由于 git diff --no-index 将存在差异视作 1 中止，区分后通过。

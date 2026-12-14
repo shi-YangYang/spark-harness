@@ -23,6 +23,7 @@ import { Usage } from './Usage.tsx'
 import { brandLocale } from './brandLocale.ts'
 import branding from './brand.css'
 import styles from './friends.css'
+import formStyles from './friend-forms.css'
 import directoryStyles from './friend-directory.css'
 import dockStyles from './friend-dock.css'
 import toolStyles from './friend-tool.css'
@@ -83,7 +84,8 @@ export function apply(ctx: Context) {
   ctx.effect(client.connect, 'spark-harness: team events')
   ctx.effect(() => {
     const style = document.createElement('style')
-    style.textContent = [branding, styles, directoryStyles, dockStyles, toolStyles, settingsStyles, apiStyles, usageStyles].join('\n')
+    style.textContent = [branding, styles, formStyles, directoryStyles, dockStyles, toolStyles,
+      settingsStyles, apiStyles, usageStyles].join('\n')
     document.head.append(style)
     return () => style.remove()
   }, 'spark-harness: client styles')

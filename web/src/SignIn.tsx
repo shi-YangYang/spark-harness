@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import {
   Button, IconCloseOutlineRegular, IconUsersOutlineRegular, Input, Modal, StateDot,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { accountHandle, HandleInput, RelayAddress } from './AccountFields.tsx'
 import { api, describe } from './team.ts'
 
 type SignInProps = { relay: string; connection: ReactNode }
@@ -40,7 +41,7 @@ export function SignInDialog({ relay, connection, onClose }: SignInProps & { onC
     event.preventDefault()
     if (busy) return
     const data = new FormData(event.currentTarget)
-    const handle = String(data.get('handle')).trim().toLowerCase()
+    const handle = accountHandle(String(data.get('handle')))
     const password = String(data.get('password'))
     setBusy(true)
     setError('')
@@ -61,11 +62,10 @@ export function SignInDialog({ relay, connection, onClose }: SignInProps & { onC
       <Button aria-label="关闭" disabled={busy} onClick={close}><IconCloseOutlineRegular size={16} /></Button>
     </header>
     <form className="spark-signin spark-stack spark-scroll" onSubmit={submit} onInput={() => setError('')}>
-      <small className="spark-subtle">团队中转 · <bdi dir="ltr">{relay}</bdi></small>
+      <RelayAddress relay={relay} />
       {connection}
-      <label>账号<Input name="handle" ref={account} data-modal-autofocus required disabled={busy}
-        minLength={3} maxLength={32} pattern="[a-zA-Z0-9_\-]{3,32}" autoCapitalize="none" autoCorrect="off"
-        autoComplete="username" placeholder={register ? '3–32 位字母、数字、_ 或 -' : '输入团队账号'} /></label>
+      <label>账号<HandleInput name="handle" ref={account} disabled={busy} autoComplete="username"
+        placeholder={register ? '3–32 位英文字母、数字、_ 或 -' : '输入账号，如 @lin'} /></label>
       {register && <label>昵称<Input name="displayName" required disabled={busy} maxLength={48}
         autoComplete="nickname" placeholder="好友看到的名字" /></label>}
       <label key={mode}>密码<Input name="password" type="password" minLength={8} maxLength={256} required
