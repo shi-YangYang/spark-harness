@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  Button, IconAgentPresetOutlineRegular, IconChevronLeftOutlineRegular, IconEditOutlineRegular, IconSettingsOutlineRegular,
-  IconRightUpOutlineRegular, InlineEditor, isBehindModal, Modal, SegmentedControl, StateDot, Switch, Tooltip,
+  Button, IconAgentPresetOutlineRegular, IconChevronLeftOutlineRegular, IconEditOutlineRegular,
+  IconRightUpOutlineRegular, IconSendOutlineMedium, IconSettingsOutlineRegular, InlineEditor, isBehindModal,
+  Modal, SegmentedControl, StateDot, Switch, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend, TeamChannel } from '../../src/shared/team.ts'
@@ -17,7 +18,7 @@ const accessLabel = '允许对方完全访问我的 Agent'
 const reasons = {
   upgrade: '请升级中转服务，才能使用 Agent 任务和分开的已读状态。',
   waiting: '授权状态待同步，暂时无法发送任务。',
-  locked: '给对方的 Agent 发任务，需对方先开启。',
+  locked: '对方还没允许你向 Agent 发送任务。',
 }
 type Restriction = keyof typeof reasons
 
@@ -116,7 +117,7 @@ function RequestAccess({ client, friend, compose, compact }: StarterProps & { co
     : draft.error ? '上条私信发送未确认，已保留原文。'
       : draft.text ? '聊天里已有草稿，已为你保留。' : '先准备一条私信，编辑后再发送。'
   const request = '想请你的 Agent 帮个忙。如果你信任我，可以在「聊天设置」里开启「' + accessLabel + '」吗？'
-  const action = <Button variant={compact ? 'outline' : 'primary'} size={compact ? 'sm' : 'md'}
+  const action = <Button className="spark-ask-access" variant={compact ? 'outline' : 'primary'} size={compact ? 'sm' : 'md'}
     title={compact ? hint : undefined} aria-description={hint}
     onClick={() => compose('chat', draft.text ? undefined : request)}>
     {draft.text ? '去聊天' : '请好友开启'}
@@ -124,7 +125,7 @@ function RequestAccess({ client, friend, compose, compact }: StarterProps & { co
   if (compact) return action
   return <div className="spark-stack spark-task-start">
     <IconAgentPresetOutlineRegular size={36} />
-    <h2>使用 <bdi>@{friend.handle}</bdi> 的 Agent 需要对方同意</h2>
+    <h2><bdi>@{friend.handle}</bdi> 的 Agent 暂未向你开放</h2>
     <span>{hint}</span>
     {action}
   </div>
@@ -139,8 +140,8 @@ function TaskExamples({ client, friend, compose }: StarterProps) {
   const draft = client.drafts.useDraft(friend.friendshipId, 'agent')
   return <div className="spark-stack spark-task-start">
     <IconAgentPresetOutlineRegular size={36} />
-    <h2>交给 <bdi>@{friend.handle}</bdi> 的 Agent 处理</h2>
-    <span>结果会发回这里。可以从一个例子开始，改好再发送。</span>
+    <h2>想请 Agent 做什么？</h2>
+    <span>{!draft.text && '写下任务，或选个例子改一改。'}结果会发回这里。</span>
     <div className="spark-row">
       {examples.map(({ label, text }) => <Button key={label} variant="outline" disabled={!!draft.text}
         title={draft.text ? '清空任务后可以使用示例' : text} onClick={() => compose('agent', text)}>
@@ -179,6 +180,7 @@ function MessageDraft({ client, friend, handoff, channel, restriction, action }:
   const stale = task && text && draft.taskRevision !== revision
   const tooLong = text.length > 16384
   const canSend = !sending && !blocked && !stale && !tooLong && text.trim().length > 0
+  const sendLabel = task ? '发送任务' : '发送'
   const note = useId()
   function send() {
     if (canSend) void client.drafts.send(friend, channel, draft)
@@ -189,8 +191,10 @@ function MessageDraft({ client, friend, handoff, channel, restriction, action }:
       {draft.error && <small role="alert" className="spark-error">{draft.error}</small>}
       {task && (!blocked || text) && <div className="spark-row spark-task-route">
         <small id={note} role="status" className="spark-subtle">
-          {unavailable ?? (stale ? '对方的授权已变化，请修改草稿后再发送。'
-            : <>直接发给 <bdi>@{friend.handle}</bdi> 的 Agent</>)}
+          {unavailable ?? <>
+            直接发给 <bdi>@{friend.handle}</bdi> 的 Agent
+            {stale && <><br />对方的授权已变化，请修改草稿后再发送。</>}
+          </>}
         </small>
         {!blocked && <AgentHelp key={revision} friend={friend} handoff={handoff} />}
       </div>}
@@ -199,12 +203,16 @@ function MessageDraft({ client, friend, handoff, channel, restriction, action }:
       <fieldset className="spark-compose-field" disabled={sending || blocked} aria-describedby={task ? note : undefined}>
         <InlineEditor key={channel} label={task ? '任务' : '消息'} value={text} onChange={text => client.drafts.edit(friend, channel, text)}
           onSave={send} onCancel={() => client.open()} />
-        {!text && (blocked ? <small id={note} role="status" className="spark-subtle">{unavailable}</small>
+        {!text && (blocked ? <small id={note} role="status" className="spark-subtle">
+          {restriction === 'locked' && !action ? '任务暂不可用' : unavailable}
+        </small>
           : <span aria-hidden="true">{task ? '输入任务' : '输入消息'}</span>)}
       </fieldset>
       {action}
-      <Button variant="primary" disabled={!canSend} aria-busy={sending} onClick={send}>
-        {sending && <StateDot state="ongoing" />}{task ? '发送任务' : '发送'}
+      <Button className="spark-send" variant="primary" disabled={!canSend} aria-busy={sending}
+        aria-label={sendLabel} title={sendLabel} onClick={send}>
+        {sending ? <StateDot state="ongoing" /> : <IconSendOutlineMedium size={20} />}
+        <span className="spark-send-label">{sendLabel}</span>
       </Button>
     </div>
   </div>
