@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Button, IconShareOutlineRegular, Modal, StateDot, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AssistantActionOwnerProps, ChatSnapshot, UseChat } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { Friend } from '../../src/shared/team.ts'
-import { FriendAvatar, Identity } from './Contacts.tsx'
+import { FriendChoices } from './FriendChoices.tsx'
 import { taskRevision } from './drafts.ts'
 import type { Team } from './team.ts'
 
@@ -26,9 +26,17 @@ function Picker({ client, messageId, useChat, showFriends, close }: Props & { cl
   const { state, issue } = client.useView()
   const team = state?.team
   const friends = team?.snapshot?.friends
+  const [query, setQuery] = useState('')
   const [replace, setReplace] = useState<ReturnType<typeof client.drafts.share>>()
   const draft = client.drafts.useDraft(replace?.id, 'agent')
   const target = replace?.clientId === draft.clientId && friends?.find(friend => friend.friendshipId === replace.id)
+  const replacing = !!target
+  const step = useRef<HTMLDivElement>(null)
+  // The native dialog stays open while its body changes. Start on Cancel,
+  // then return to the same search instead of losing focus on the page.
+  useLayoutEffect(() => {
+    if (document.activeElement === document.body) step.current?.querySelector<HTMLElement>('[data-modal-autofocus]')?.focus()
+  }, [replacing])
 
   function choose(friend?: Friend) {
     if (friend) {
@@ -59,33 +67,26 @@ function Picker({ client, messageId, useChat, showFriends, close }: Props & { cl
       return <>
         {changed ? <span role="status">@{target.handle} 的授权已变化，原草稿已保留。</span>
           : <span>@{target.handle} 的 Agent 聊天已有草稿，要替换吗？{draft.sending && '替换不会撤回正在发送的任务。'}</span>}
-        <div className="spark-row">
-          <Button onClick={() => setReplace(undefined)}>取消</Button>
+        <div className="spark-row spark-replace-actions">
+          <Button data-modal-autofocus onClick={() => setReplace(undefined)}>取消</Button>
           <Button variant="primary" disabled={changed} onClick={() => choose(target)}>替换草稿</Button>
         </div>
       </>
     }
-    return <div className="spark-stack spark-directory">
-      {friends.map(friend => {
-        const reason = taskRevision(friend) !== undefined ? undefined : '对方尚未授权'
-        return <Button key={friend.friendshipId} className="spark-contact"
-          aria-description={reason} aria-label={'选择 @' + friend.handle}
-          disabled={!!reason} onClick={() => choose(friend)}>
-          <FriendAvatar user={friend} />
-          <span className="spark-grow spark-contact-copy">
-            <Identity user={friend} />
-            {reason && <small className="spark-subtle">{reason}</small>}
-          </span>
-        </Button>
-      })}
-    </div>
+    return <FriendChoices friends={friends} query={query} onQuery={setQuery}
+      choice={(friend, locked) => ({
+        label: '选择 @' + friend.handle,
+        action: locked ? undefined : '选择',
+        reason: locked ? '对方尚未授权' : undefined,
+        onPick: locked ? undefined : () => choose(friend),
+      })} />
   }
 
   return <Modal open title={label} closeLabel="关闭" onClose={close}
-    className="spark-modal spark-people-dialog" contentClassName="spark-scroll"
+    className="spark-modal spark-people-dialog spark-choice-dialog" contentClassName="spark-scroll"
     description={!issue && text.trim() && friends?.length && !target
       ? '将这条答复放入所选好友的 Agent 聊天草稿，不会自动发送。' : undefined}>
-    <div className="spark-stack">{content()}</div>
+    <div className="spark-stack" ref={step}>{content()}</div>
   </Modal>
 }
 

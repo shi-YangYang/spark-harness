@@ -42,12 +42,102 @@
 }
 .spark-picker > span:first-child { box-sizing: border-box; height: 36px; }
 .spark-picker .spark-directory { max-height: 42dvh; overscroll-behavior: contain; }
-.spark-picker .spark-contact > span:last-child { flex: none; }
-.spark-picker .spark-contact > span:last-child:not(.spark-subtle) {
+.spark-choice-action {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: end;
   color: var(--dsw-alias-state-business-primary);
   font-size: 13px;
 }
 .spark-friend-dock button:focus-visible, .spark-picker .spark-contact:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
+}
+
+@media (min-width: 768px) {
+  /* The host already applies the same side clearance as the workspace row. */
+  .spark-row.spark-friend-dock {
+    padding-inline: 0;
+    row-gap: var(--spark-gap);
+    color: var(--spark-ink);
+    --dsw-alias-label-secondary: var(--spark-secondary);
+    --dsh-button-outline-color: color-mix(in srgb, var(--spark-secondary) 34%, transparent);
+  }
+  .spark-friend-dock button {
+    min-height: 32px;
+    border-radius: var(--dsw-radius-md);
+    font-weight: 500;
+  }
+  .spark-friend-dock .spark-choose {
+    --dsw-alias-interactive-bg-hover: var(--spark-selection);
+    --dsw-alias-interactive-bg-active: var(--spark-selection);
+    gap: 6px;
+    border-radius: var(--dsw-radius-md);
+    color: var(--spark-accent);
+    background: color-mix(in srgb, var(--spark-selection) 58%, var(--dsw-alias-bg-base));
+  }
+  .spark-friend-dock .spark-choose:is(:hover, [aria-expanded="true"]) { background: var(--spark-selection); }
+  .spark-friend-dock .spark-count { background: var(--spark-fill); color: var(--spark-on-fill); }
+  .spark-friend-dock .spark-recipient { gap: 10px; }
+  .spark-recipient .spark-identity > span { font-weight: 600; }
+  .spark-friend-dock :is(.spark-draft-hint, .spark-kept-draft) { font-size: 13px; }
+  button.spark-share { color: var(--dsw-alias-label-secondary); }
+
+  .spark-modal.spark-choice-dialog {
+    width: min(464px, 100%);
+    color: var(--spark-ink);
+    --dsw-alias-button-primary-fill: var(--spark-fill);
+    --dsw-alias-button-primary-hover: var(--spark-fill-hover);
+    --dsw-alias-label-primary-foreground: var(--spark-on-fill);
+  }
+  .spark-choice-dialog > * { --dsw-alias-label-secondary: var(--spark-secondary); }
+  .spark-choice-dialog h2 { font-size: 18px; font-weight: 600; color: var(--spark-ink); }
+  .spark-choice-dialog p { color: var(--spark-secondary); text-wrap: pretty; }
+  .spark-choice-dialog [role="alert"] {
+    color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 73%, var(--spark-ink));
+  }
+  .spark-choice-dialog .spark-replace-actions { justify-content: end; }
+  .spark-picker > span:first-child {
+    --dsw-alias-label-tertiary: var(--spark-secondary);
+    padding-inline: 12px;
+    background: var(--spark-control);
+    border-color: transparent;
+  }
+  .spark-picker > span:first-child:focus-within {
+    background: var(--spark-surface);
+    border-color: var(--spark-accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--spark-accent) 12%, transparent);
+  }
+  .spark-picker .spark-directory {
+    --list-height: min(54dvh, 400px);
+    max-height: var(--list-height);
+  }
+  /* Keep the search field still while narrowing a scrollable directory. */
+  .spark-picker .spark-directory[data-long] { height: var(--list-height); }
+  .spark-picker .spark-directory > [role="status"] { padding-block: 20px; text-align: center; }
+  .spark-picker .spark-contact {
+    --dsw-alias-interactive-bg-hover: var(--spark-control);
+    --dsw-alias-interactive-bg-active: var(--spark-selection);
+    min-height: 60px;
+    line-height: 20px;
+    color: var(--spark-ink);
+  }
+  .spark-picker .spark-contact:active:enabled {
+    --dsw-alias-label-secondary: color-mix(in srgb, var(--spark-secondary) 88%, var(--spark-ink));
+  }
+  .spark-picker .spark-identity > span { font-weight: 600; font-size: 15px; }
+  .spark-picker .spark-subtle { font-size: 13px; }
+  .spark-picker .spark-choice-action { color: var(--spark-accent); font-weight: 500; }
+  .spark-friend-dock button:focus-visible, .spark-choice-dialog button:focus-visible {
+    outline: var(--dsw-focus-ring-width) solid var(--spark-accent);
+    outline-offset: 2px;
+  }
+  .spark-picker .spark-contact:focus-visible { outline-offset: -2px; }
+}
+
+@media (min-width: 768px) and (forced-colors: active) {
+  .spark-picker > span:first-child:focus-within { outline: 2px solid Highlight; }
+  .spark-friend-dock :is(button, .spark-count), .spark-choice-dialog button { border: 1px solid ButtonText; }
+  .spark-picker .spark-contact:disabled { border-color: GrayText; }
 }

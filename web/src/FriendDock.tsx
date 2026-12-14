@@ -6,11 +6,12 @@ import type { InputActions, InputZone, SessionInput } from '@deepseek-ai/dsh-cli
 import type { PanelInfo } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
-  Button, IconChevronDownOutlineRegular, IconSearchOutlineRegular, IconUsersOutlineRegular, Input, isBehindModal, Modal, StateDot,
+  Button, IconChevronDownOutlineRegular, IconUsersOutlineRegular, isBehindModal, Modal, StateDot,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { FriendRecipient } from '../../src/shared/studio.ts'
 import type { Friend } from '../../src/shared/team.ts'
 import { FriendAvatar, Identity } from './Contacts.tsx'
+import { FriendChoices } from './FriendChoices.tsx'
 import { SignInDialog } from './SignIn.tsx'
 import { taskRevision } from './drafts.ts'
 import { friendAddressSpan, friendDraftAddress } from './friend-address.ts'
@@ -41,51 +42,22 @@ function Picker({ friends, openAgent, choose, close, warning, busy, changing }: 
   choose: (friend: Friend) => void; warning?: string; busy?: boolean; changing?: boolean
 }) {
   const [query, setQuery] = useState('')
-  const search = useRef<HTMLInputElement>(null)
-  const list = useRef<HTMLDivElement>(null)
-  const term = query.trim().toLowerCase()
-  const matches = friends.filter(({ handle, displayName }) => term.startsWith('@') ? handle.includes(term.slice(1))
-    : handle.includes(term) || displayName.toLowerCase().includes(term))
   return <Modal open title={label} closeLabel="关闭" onClose={close}
-    className="spark-modal spark-people-dialog" contentClassName="spark-scroll"
+    className="spark-modal spark-people-dialog spark-choice-dialog" contentClassName="spark-scroll"
     description={changing ? '选择后打开新的好友模式会话，原对话和草稿都会保留。' : '选择后只填入账号，写好任务再发送。'}>
-    <div className="spark-stack spark-picker">
-      <Input ref={search} data-modal-autofocus icon={<IconSearchOutlineRegular size={16} />}
-        aria-label="搜索好友" placeholder="搜索昵称或 @账号" autoComplete="off" autoCapitalize="none" autoCorrect="off"
-        value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => {
-          if (!event.nativeEvent.isComposing && event.key === 'ArrowDown') {
-            event.preventDefault()
-            list.current?.querySelector<HTMLButtonElement>('button:enabled')?.focus()
-          }
-        }} />
-      {warning && <span className="spark-error" role="alert">{warning}</span>}
-      <div className="spark-stack spark-directory spark-scroll" ref={list} onKeyDown={event => {
-        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-        event.preventDefault()
-        const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')]
-        const at = buttons.indexOf(event.target as HTMLButtonElement)
-        if (event.key === 'ArrowUp' && at === 0) search.current?.focus()
-        else buttons[at + (event.key === 'ArrowDown' ? 1 : -1)]?.focus()
-      }}>
-        {!friends.length ? <div className="spark-row">
-          <span className="spark-subtle">还没有其他好友</span>
-          <Button size="sm" onClick={() => openAgent()}>前往好友列表</Button>
-        </div> : !matches.length && <span role="status" className="spark-subtle">没有找到好友，试试其他昵称或账号。</span>}
-        {matches.map(friend => {
-          const revision = taskRevision(friend)
-          const locked = revision === undefined
-          const reason = friend.agentAccess?.canAsk === false ? '对方未开启' : '授权待同步'
-          const action = locked ? '打开 @' + friend.handle + ' 的 Agent 聊天' : '选择 @' + friend.handle + ' 的 Agent'
-          return <Button key={friend.friendshipId + ':' + revision} className="spark-contact"
-            aria-label={action} aria-description={locked ? friend.displayName + '，' + reason : friend.displayName}
-            disabled={busy || (!changing && !locked && !!warning)} onClick={() => locked ? openAgent(friend) : choose(friend)}>
-            <FriendAvatar user={friend} />
-            <Identity user={friend} />
-            {locked ? <span className="spark-subtle">{reason} · 去查看</span> : <span>选择</span>}
-          </Button>
-        })}
-      </div>
-    </div>
+    <FriendChoices friends={friends} query={query} onQuery={setQuery} warning={warning}
+      empty={<div className="spark-row">
+        <span className="spark-subtle">还没有其他好友</span>
+        <Button size="sm" onClick={() => openAgent()}>前往好友列表</Button>
+      </div>}
+      choice={(friend, locked) => locked ? {
+        label: '打开 @' + friend.handle + ' 的 Agent 聊天', action: '去查看',
+        reason: friend.agentAccess?.canAsk === false ? '对方未开启' : '授权待同步',
+        onPick: busy ? undefined : () => openAgent(friend),
+      } : {
+        label: '选择 @' + friend.handle + ' 的 Agent', action: '选择',
+        onPick: busy || (!changing && warning) ? undefined : () => choose(friend),
+      }} />
   </Modal>
 }
 
@@ -126,9 +98,9 @@ function ChooseFriend({ friends, openAgent, input, inputActions, editor, preserv
     setDraft(undefined)
   }
   return <>
-    <Button size="sm" className="spark-choose" icon={<IconUsersOutlineRegular size={16} />} aria-label={label}
+    <Button size="sm" className="spark-choose" icon={<IconUsersOutlineRegular size={16} aria-hidden="true" />}
       aria-haspopup="dialog" aria-expanded={!!draft} onClick={() => { setFailed(false); setDraft(input) }}>
-      {address ? '改选好友 Agent' : label}<IconChevronDownOutlineRegular size={12} />
+      {address ? '改选好友 Agent' : label}<IconChevronDownOutlineRegular size={12} aria-hidden="true" />
     </Button>
     {!preserved && <span role="status" className="spark-subtle spark-draft-hint">{hint}</span>}
     {draft && <Picker friends={friends} openAgent={openAgent} choose={choose}

@@ -114,7 +114,6 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 .spark-contact-copy { display: flex; flex-direction: column; gap: 2px; text-align: start; }
 .spark-people-dialog .spark-contact:disabled { opacity: 1; color: var(--dsw-alias-label-secondary); }
 .spark-people-dialog .spark-contact:disabled .spark-avatar { opacity: .55; }
-.spark-people-dialog .spark-contact-copy > small { white-space: normal; color: var(--dsw-alias-state-warn-primary); }
 
 .spark-chat {
   container: spark-chat / inline-size;
