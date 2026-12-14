@@ -1,8 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Button, IconAgentPresetOutlineRegular, IconChevronLeftOutlineRegular, IconEditOutlineRegular,
-  IconRightUpOutlineRegular, IconSendOutlineMedium, IconSettingsOutlineRegular, InlineEditor, isBehindModal,
-  Modal, SegmentedControl, StateDot, Switch, Tooltip,
+  IconRightUpOutlineRegular, IconSendOutlineMedium, IconSettingsOutlineRegular, IconShieldOutlineRegular,
+  IconTrashOutlineRegular, InlineEditor, isBehindModal, Modal, SegmentedControl, StateDot, Switch, Tag, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend, TeamChannel } from '../../src/shared/team.ts'
@@ -30,6 +30,7 @@ function ChatSettings({ client, friend, team }: Props) {
   const { issue } = client.useView()
   const offline = team.status !== 'online' || issue || team.error
   const local = team.localTaskAccess.includes(friendshipId)
+  const direction = useId()
   const help = useId()
   const status = useId()
   const control = useRef<HTMLDivElement>(null)
@@ -58,11 +59,11 @@ function ChatSettings({ client, friend, team }: Props) {
       tone="warning" className="spark-modal spark-chat-dialog" contentClassName="spark-scroll"
       footer={<>
         <Button data-modal-autofocus disabled={busy} onClick={() => { setStep('settings'); setError(undefined) }}>取消</Button>
-        <Button variant="primary" className="spark-danger" disabled={busy} onClick={remove}>确认删除</Button>
+        <Button variant="primary" className="spark-danger" disabled={busy} aria-busy={busy} onClick={remove}>确认删除</Button>
       </>}>
       <div className="spark-stack" role="alert">
-        删除 @{handle} 后将无法互发消息，同时撤销双方的 Agent 授权。
-        {error && <span className="spark-error">{error}</span>}
+        <span>删除 <bdi>@{handle}</bdi> 后将无法互发消息，同时撤销双方的 Agent 授权。</span>
+        {error && <span ref={feedback} tabIndex={-1} className="spark-error">{error}</span>}
       </div>
     </Modal> : <Modal open={step === 'settings'} onClose={close} closeLabel="关闭"
       title="聊天设置" className="spark-modal spark-chat-dialog" contentClassName="spark-scroll">
@@ -71,38 +72,46 @@ function ChatSettings({ client, friend, team }: Props) {
           <FriendAvatar user={friend} />
           <Identity user={friend} />
         </div>
-        {team.taskAccessSupported && agentAccess ? <div className="spark-stack spark-access">
-          <div ref={control} className="spark-stack spark-access-control">
-            <div className="spark-row">
-              <span className="spark-grow">{accessLabel}</span>
-              <Switch label={accessLabel} checked={agentAccess.allowed} describedBy={status + ' ' + help}
-                disabled={busy || (!agentAccess.allowed && !!offline)}
-                onChange={allowed => {
-                  restore.current = control.current?.querySelector<HTMLButtonElement>('[role="switch"]:focus') ?? null
-                  void run(() => api('taskAccess', { peer: handle, friendshipId, allowed, revision: agentAccess.revision }))
-                }} />
+        {team.taskAccessSupported && agentAccess ? <>
+          <div id={direction} className="spark-row spark-access-direction" aria-live="polite" aria-atomic="true">
+            <IconAgentPresetOutlineRegular size={18} aria-hidden="true" />
+            <span className="spark-grow">我能请对方的 Agent 做事吗？</span>
+            <Tag tone={offline ? 'warning' : agentAccess.canAsk ? 'success' : 'neutral'}>
+              {offline ? '待同步' : agentAccess.canAsk ? '对方已允许' : '需对方单独开启'}
+            </Tag>
+          </div>
+          <div className="spark-stack spark-access">
+            <div ref={control} className="spark-stack spark-access-control">
+              <div className="spark-row">
+                <span className="spark-grow">{accessLabel}</span>
+                <Switch label={accessLabel} checked={agentAccess.allowed} describedBy={status + ' ' + help + ' ' + direction}
+                  disabled={busy || (!agentAccess.allowed && !!offline)}
+                  onChange={allowed => {
+                    restore.current = control.current?.querySelector<HTMLButtonElement>('[role="switch"]:focus') ?? null
+                    void run(() => api('taskAccess', { peer: handle, friendshipId, allowed, revision: agentAccess.revision }))
+                  }} />
+              </div>
+              <span id={status} role="status" className="spark-row">
+                {busy && <StateDot state="ongoing" />}
+                {busy ? '正在保存…' : offline ? '连接中断，授权状态待同步。'
+                  : !agentAccess.allowed ? '未开启'
+                    : !agentAccess.onThisDevice ? '已在其他设备开启。要改用本机，请先关闭再开启。'
+                      : local ? '已在本机开启' : '缺少本机授权，任务不会在这里执行。请先关闭再开启。'}
+              </span>
+              {problem && <span ref={feedback} tabIndex={-1} className="spark-error" role="alert">{problem}</span>}
             </div>
-            <span id={status} role="status" className="spark-row">
-              {busy && <StateDot state="ongoing" />}
-              {busy ? '正在保存…' : offline ? '连接中断，授权状态待同步。'
-                : !agentAccess.allowed ? '未开启'
-                  : !agentAccess.onThisDevice ? '已在其他设备开启。要改用本机，请先关闭再开启。'
-                    : local ? '已在本机开启' : '缺少本机授权，任务不会在这里执行。请先关闭再开启。'}
-            </span>
-            {problem && <span ref={feedback} tabIndex={-1} className="spark-error" role="alert">{problem}</span>}
+            <div id={help} className="spark-stack spark-access-help">
+              <strong className="spark-row"><IconShieldOutlineRegular size={16} aria-hidden="true" />仅向信任的好友开放单向访问。</strong>
+              <span>开启后，<bdi>@{handle}</bdi> 可直接交办任务，无需逐次确认。</span>
+              <span>任务会使用我的模型、上下文和工具，可读写本机工作区，模型费用由我承担。</span>
+              <span>结果可能包含读取的资料。关闭授权无法撤销已执行的操作。</span>
+            </div>
           </div>
-          <div id={help} className="spark-stack spark-access-help">
-            <span>仅向信任的好友开放单向访问。开启后，<bdi>@{handle}</bdi> 可直接交办任务，无需逐次确认。</span>
-            <span>任务会使用我的模型、上下文和工具，可读写本机工作区，模型费用由我承担。</span>
-            <span>结果可能包含读取的资料。关闭授权无法撤销已执行的操作。</span>
-            <span className="spark-row spark-access-direction">
-              <span className="spark-grow">我能请对方的 Agent 做事吗？</span>
-              <span>{offline ? '待同步' : agentAccess.canAsk ? '对方已允许' : '需对方单独开启'}</span>
-            </span>
-          </div>
-        </div> : <small className="spark-subtle">{offline ? reasons.waiting : reasons.upgrade}</small>}
+        </> : <small className="spark-subtle">{offline ? reasons.waiting : reasons.upgrade}</small>}
         <div className="spark-remove-friend">
-          <Button className="spark-error" disabled={busy} onClick={() => { setError(undefined); setStep('remove') }}>删除好友</Button>
+          <Button className="spark-error" disabled={busy} onClick={() => { setError(undefined); setStep('remove') }}>
+            <IconTrashOutlineRegular size={16} aria-hidden="true" />删除好友
+          </Button>
         </div>
       </div>
     </Modal>}

@@ -145,8 +145,6 @@
   .spark-account-body, .spark-requests form { gap: 16px; }
   .spark-account-profile { gap: 12px; }
   .spark-account-profile .spark-grow { font-size: 16px; font-weight: 600; }
-  .spark-account-profile [data-tone="success"] { color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 54%, var(--spark-ink)); }
-  .spark-account-profile [data-tone="warning"] { color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 54%, var(--spark-ink)); }
   .spark-account .spark-my-handle > .spark-row {
     justify-content: space-between;
     padding: 6px 6px 6px 12px;
