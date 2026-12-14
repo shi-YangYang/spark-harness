@@ -13,16 +13,17 @@ import type { Friend } from '../../src/shared/team.ts'
 import { FriendAvatar, Identity } from './Contacts.tsx'
 import { SignInDialog } from './SignIn.tsx'
 import { taskRevision } from './drafts.ts'
-import { friendAddressSpan } from './friend-address.ts'
+import { friendAddressSpan, friendDraftAddress } from './friend-address.ts'
 import type { FriendHandoff } from './friend-handoff.ts'
 import { api, type Team } from './team.ts'
 
 const label = '选择好友 Agent'
+const noAccess = '对方未授权，暂时无法交办'
 type Dock = Pick<PropsRuntime<'conversation.input.dock'>, 'useSessions' | 'usePanelInfo'> & InputZone & {
   ctx: Context; inputActions: InputActions; client: Team; handoff: FriendHandoff; showFriends: () => void
 }
 type Editor = Pick<Dock, 'input' | 'inputActions'> & {
-  friends: Friend[]; openAgent: (friend?: Friend) => void; editor: () => SessionInput | undefined
+  friends: Friend[]; openAgent: (friend?: Friend) => void; editor: () => SessionInput | undefined; preserved: boolean
 }
 
 function personal(summary?: SessionSummary) {
@@ -95,7 +96,7 @@ function SwitchPicker({ handoff, sessionId, ...directory }: Directory & Pick<Doc
   return <Picker {...directory} {...action} changing />
 }
 
-function ChooseFriend({ friends, openAgent, input, inputActions, editor }: Editor) {
+function ChooseFriend({ friends, openAgent, input, inputActions, editor, preserved }: Editor) {
   const [draft, setDraft] = useState<typeof input>()
   const [failed, setFailed] = useState(false)
   const resume = useRef<SessionInput | undefined>(undefined)
@@ -110,6 +111,9 @@ function ChooseFriend({ friends, openAgent, input, inputActions, editor }: Edito
   const changed = draft && (draft.draftRev !== input.draftRev || draft.attachmentIds !== input.attachmentIds)
   const warning = failed || changed ? '草稿或会话已变化，请关闭后重新选择。'
     : !span ? '草稿中可能已有称呼或指令，请先手动整理。' : undefined
+  const address = !preserved && friendDraftAddress(input, friends)
+  const hint = !address ? '我的 Agent 会联系对方的 Agent' : taskRevision(address.friend) === undefined ? noAccess
+    : address.hasBody ? '已填入好友账号' : '已填入账号，接着写想请对方办的事'
   function choose(friend: Friend) {
     const target = editor()
     if (warning || !span || !target || !target.canInsertReferences() || taskRevision(friend) === undefined ||
@@ -124,14 +128,15 @@ function ChooseFriend({ friends, openAgent, input, inputActions, editor }: Edito
   return <>
     <Button size="sm" className="spark-choose" icon={<IconUsersOutlineRegular size={16} />} aria-label={label}
       aria-haspopup="dialog" aria-expanded={!!draft} onClick={() => { setFailed(false); setDraft(input) }}>
-      {label}<IconChevronDownOutlineRegular size={12} />
+      {address ? '改选好友 Agent' : label}<IconChevronDownOutlineRegular size={12} />
     </Button>
+    {!preserved && <span role="status" className="spark-subtle spark-draft-hint">{hint}</span>}
     {draft && <Picker friends={friends} openAgent={openAgent} choose={choose}
       close={() => setDraft(undefined)} warning={warning} />}
   </>
 }
 
-function Recipient({ session, handoff, preserved, ...props }: Editor & Pick<Dock, 'session' | 'handoff'> & { preserved: boolean }) {
+function Recipient({ session, handoff, ...props }: Editor & Pick<Dock, 'session' | 'handoff'>) {
   const [recipient, setRecipient] = useState<FriendRecipient | 'failed'>()
   const [attempt, retry] = useState(0)
   const [changing, setChanging] = useState(false)
@@ -155,13 +160,20 @@ function Recipient({ session, handoff, preserved, ...props }: Editor & Pick<Dock
   if (recipient && recipient !== 'failed' && recipient.status !== 'unbound') {
     const friend = recipient.status === 'bound' && props.friends.find(f => f.friendshipId === recipient.friendshipId)
     if (!friend) return <span role="status">账号或好友关系已变化，请新建好友模式会话。</span>
+    const unread = friend.channels?.agent.unread ?? 0
+    const unreadLabel = unread ? unread + ' 条未读' : undefined
     return <>
       <span className="spark-row spark-recipient">
         <FriendAvatar user={friend} />
         <Identity user={friend} />
       </span>
-      {taskRevision(friend) === undefined && <span className="spark-subtle" role="status">对方未授权，暂时无法交办</span>}
-      <Button size="sm" variant="outline" onClick={() => props.openAgent(friend)}>查看 Agent 聊天</Button>
+      {taskRevision(friend) === undefined && <span className="spark-subtle" role="status">{noAccess}</span>}
+      <Button size="sm" variant="outline" className="spark-view-agent" aria-label="查看 Agent 聊天"
+        aria-description={unreadLabel} onClick={() => props.openAgent(friend)}>
+        查看 Agent 聊天
+        {unread > 0 && <span className="spark-count" title={unreadLabel} aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
+      </Button>
+      <span role="status" className="spark-agent-notice">{unreadLabel && 'Agent 聊天有 ' + unreadLabel}</span>
       <Button size="sm" aria-haspopup="dialog" aria-expanded={changing} onClick={() => setChanging(true)}>
         换一位<IconChevronDownOutlineRegular size={12} />
       </Button>
@@ -180,10 +192,7 @@ function Recipient({ session, handoff, preserved, ...props }: Editor & Pick<Dock
     <span className="spark-subtle">添加好友后，就能在这里选人</span>
   </>
   if (props.input.phase !== 'plain') return null
-  return <>
-    <ChooseFriend {...props} />
-    {!preserved && <span className="spark-subtle">我的 Agent 会联系对方的 Agent</span>}
-  </>
+  return <ChooseFriend {...props} />
 }
 
 function TeamRecipient({ client, showFriends, session, input, inputActions, ctx, handoff }: Dock) {

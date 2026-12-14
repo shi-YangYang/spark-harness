@@ -37,3 +37,13 @@ export function friendAddressSpan({ draft, draftRev, phase, occurrences }: Draft
   }
   return { start: prefix?.[1].length ?? 0, end, draftRev }
 }
+
+/** A clue for the editor only. Reuse the picker's guards on references and ambiguous names. */
+export function friendDraftAddress<T extends User>(input: Draft, friends: T[]) {
+  if (!input.draft.trimStart().startsWith('@')) return
+  const span = friendAddressSpan(input, friends)
+  if (!span || span.start === span.end) return
+  const address = input.draft.slice(span.start, span.end).trimEnd().toLowerCase()
+  const friend = friends.find(f => '@' + f.handle === address)
+  if (friend) return { friend, hasBody: !!input.draft.slice(span.end).trim() }
+}

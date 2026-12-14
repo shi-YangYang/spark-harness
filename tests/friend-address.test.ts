@@ -1,9 +1,20 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { friendAddressSpan } from '../web/src/friend-address.ts'
+import { friendAddressSpan, friendDraftAddress } from '../web/src/friend-address.ts'
 
 const friends = ['beta', 'coco'].map(handle => ({ handle, displayName: '林夏' }))
 const input = { draftRev: 7, occurrences: [], phase: 'plain' } as const
+
+test('draft hints follow a single plain @handle and disappear on conflicts or removal', () => {
+  const hint = (draft: string) => friendDraftAddress({ ...input, draft }, friends)
+  assert.deepEqual(hint(' @BETA  '), { friend: friends[0], hasBody: false })
+  assert.deepEqual(hint('@coco 请查一下时间'), { friend: friends[1], hasBody: true })
+  for (const draft of ['', '@bet', '@unknown ', '@beta @coco', '@beta 和林夏', '请联系 @beta']) {
+    assert.equal(hint(draft), undefined, draft)
+  }
+  assert.equal(friendDraftAddress({ ...input, draft: '@beta ', occurrences: [{ offset: 0, length: 5 }] }, friends), undefined)
+  assert.equal(friendDraftAddress({ ...input, draft: '@beta ' }, friends.slice(1)), undefined)
+})
 
 test('friend address only targets a plain opening, never a reference or the body', () => {
   const span = (draft: string, occurrences: { offset: number; length: number }[] = []) =>
