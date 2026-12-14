@@ -16,3 +16,8 @@
 实施 implement_013_first_task，S2。FriendChat、Friends、History、drafts、friends.css、inbox.spec：可见的「聊天设置」与双向说明。未授权只准备普通私信，有草稿可去聊天，不覆盖原文；已授权首次交办提供可修改的示例。草稿层 prepare 只填空白目标，继续使用原生输入与既有单开关、授权版本校验。未改协议及授权机制。
 - b1-first-contact：真实桌面双账号从保留本人草稿、准备询问到主动开关、编辑示例、收到答案及撤权，服务器仅一条私信、任务问答两条，发送工作台模型调用 0，接收方 1，撤权后任务草稿仍在。实拍 screens/b1。
 - 首次实拍后将第二个示例改为「准备会议」，强调反向授权。b1-impl-build-examples、b1-impl-changes、b1-impl-e2e-starters（7/7）通过，覆盖离线、旧中转、草稿、双向授权与已读。
+
+## C0 · 识别个人会话当前的好友
+实施 implement_013_recipient（S3）。`friendConversations.friendRecipient` 复用实际派发的身份和关系判断，经本机受保护的 `POST /spark/friendRecipient` 返回未选、已绑定（只给 friendshipId）或关系不可用。不改变派发、授权、数据库或远端协议；绑定不代表可交办。输入严格为 sessionId，使用现有登录和离线约束。
+- c0-impl-host-build、c0-impl-changes、c0-impl-projection 均 0，定向测试 3/3。覆盖字段、来源、身份、来信、不可用和只读。
+- c0-live-thread 双账号原生会话：一次任务后查询不增加模型调用，未读仍为 1；撤权仍识别原关系，删除和重加均不可用，旧线程不变。此次只提供本机读取，界面在 C1 接入。

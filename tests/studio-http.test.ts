@@ -95,6 +95,15 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal((await post('friend', { action: 'remove', handle: 'amy' })).status, 400)
     assert.equal((await post('friend', { action: 'remove', handle: 'amy', friendshipId: randomUUID() })).status, 401)
     const access = { peer: 'amy', friendshipId: randomUUID(), allowed: true, revision: 0 }
+    const recipient = { sessionId: 'session-' + randomUUID() }
+    assert.equal((await post('friendRecipient', recipient, { cookie: '' })).status, 401)
+    assert.equal((await post('friendRecipient', recipient, { origin: 'https://external.invalid' })).status, 403)
+    assert.equal((await post('friendRecipient', recipient, { 'x-spark-client': '' })).status, 403)
+    assert.equal((await (await post('friendRecipient', recipient)).json()).code, 'signed_out')
+    for (const invalid of [{}, { sessionId: 1 }, { sessionId: '' }, { sessionId: 'a/b' }, { sessionId: 'a'.repeat(129) },
+      { sessionId: recipient.sessionId + '\0' }, { ...recipient, peer: 'amy' }]) {
+      assert.equal((await post('friendRecipient', invalid)).status, 400)
+    }
     const summaries = { ifMatch: randomUUID(), enabled: true }
     assert.equal((await post('setFriendSummaries', summaries, { cookie: '' })).status, 401)
     assert.equal((await post('setFriendSummaries', summaries, { origin: 'https://external.invalid' })).status, 403)
@@ -200,6 +209,10 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal(initial.enabled, false)
     const change = { ...summaries, ifMatch: initial.revision }
     assert.equal((await post('setFriendSummaries', change)).status, 200)
+    const projection = await post('friendRecipient', recipient)
+    assert.equal(projection.status, 200)
+    assert.equal(projection.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(await projection.json(), { status: 'unbound' })
     assert.equal((await post('setFriendSummaries', { ...change, enabled: false })).status, 409)
     assert.deepEqual(await (await post('unregulated', {})).json(), { ...preferences, source: 'local' })
     assert.equal((await team()).friendSummaries?.enabled, true)

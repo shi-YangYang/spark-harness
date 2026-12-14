@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { transaction } from '../shared/database.ts'
+import type { FriendRecipient } from '../shared/studio.ts'
 import { accessChanged, handleSchema, idSchema, messageText, TeamError, type Friend } from '../shared/team.ts'
 import type { Social } from './social.ts'
 
@@ -95,13 +96,28 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
     return { sessionId, origin, recipient: recipient(text, origin.friends), used: false }
   }
 
+  function matches(thread: Thread, origin: Turn['origin']) {
+    return thread.owner === origin.owner && thread.relay === social.relay &&
+      (!thread.peer || origin.friends.some(f => f.handle === thread.peer && f.friendshipId === thread.friendshipId))
+  }
+
+  function friendRecipient(sessionId: string): FriendRecipient {
+    const origin = social.agentDirectory()
+    if (isPeer(sessionId)) return { status: 'unavailable' }
+    const thread = select.get(sessionId) as Thread | undefined
+    if (!thread) return { status: 'unbound' }
+    if (!matches(thread, origin)) return { status: 'unavailable' }
+    return thread.peer && thread.friendshipId
+      ? { status: 'bound', friendshipId: thread.friendshipId }
+      : { status: 'unbound' }
+  }
+
   function directory({ turn: { sessionId, origin }, signal }: Scope) {
     signal.throwIfAborted()
     origin.check()
     if (origin.accessSignal.aborted) throw accessChanged()
     const thread = select.get(sessionId) as Thread
-    if (thread.owner !== origin.owner || thread.relay !== social.relay ||
-        (thread.peer && !origin.friends.some(f => f.handle === thread.peer && f.friendshipId === thread.friendshipId))) {
+    if (!matches(thread, origin)) {
       throw new TeamError(409, 'friendship_changed', invalidThread)
     }
     return { ...origin, thread }
@@ -218,5 +234,5 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
     }
   }
 
-  return { begin, list, ask, reply, contextSignal }
+  return { begin, friendRecipient, list, ask, reply, contextSignal }
 }

@@ -154,7 +154,7 @@ export async function apply(ctx: Context, config: HostOptions) {
   }, key, () => http.notify())
   modelHeaders(ctx, { goGateway: config.goGateway, manualGoGateway: api.manualGoGateway })
   const inspect = createRuntimeInspector(db, social, api.configuredModel)
-  const handler = http.handler(studioRoutes(social, currentModel, personal, api, inspect, ({ channel, days }) =>
+  const handler = http.handler(studioRoutes(social, friends.friendRecipient, currentModel, personal, api, inspect, ({ channel, days }) =>
     channel === 'peer' ? ledger.report(days, channel) : sessionUsage(days)))
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))
   // The native Web app publishes entries only after the loader settles. Collect after all contributors.

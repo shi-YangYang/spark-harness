@@ -69,6 +69,39 @@ function ownerTurn(tools: ReturnType<typeof friendConversations>, text = '请 @a
   return { turn: tools.begin(sessionId, text), signal: new AbortController().signal }
 }
 
+test('friend recipient: only the current owner and relationship resolve, without writes or relay requests', async t => {
+  const p = await pair(t, async () => '不应触发')
+  await p.peer.close()
+  const { status } = restartWithManualStream(t, p)
+  await p.until(() => p.peer.status === 'online')
+  const { peer, bobDb, toAlice: { friendshipId } } = p
+  const tools = friendConversations(bobDb, peer, id => id === 'incoming')
+  tools.begin('draft', '请 @alice 整理便签')
+  const bind = bobDb.prepare(`
+    INSERT INTO local_friend_threads (sessionId, relay, owner, peer, friendshipId) VALUES (?, ?, ?, ?, ?)
+  `)
+  bind.run('bound', peer.relay, 'bob', 'alice', friendshipId)
+  bind.run('incoming', peer.relay, 'bob', 'alice', friendshipId)
+  bind.run('other-login', peer.relay, 'carol', 'alice', friendshipId)
+  bind.run('other-relay', 'http://127.0.0.1:1', 'bob', 'alice', friendshipId)
+  bind.run('old-relationship', peer.relay, 'bob', 'alice', 'old')
+  bind.run('wrong-peer', peer.relay, 'bob', 'carol', friendshipId)
+
+  const requests = t.mock.method(globalThis, 'fetch')
+  const changes = bobDb.prepare('SELECT total_changes()')
+  const before = changes.get()
+  assert.deepEqual(tools.friendRecipient('empty'), { status: 'unbound' })
+  assert.deepEqual(tools.friendRecipient('draft'), { status: 'unbound' })
+  assert.deepEqual(tools.friendRecipient('bound'), { status: 'bound', friendshipId })
+  for (const id of ['incoming', 'other-login', 'other-relay', 'old-relationship', 'wrong-peer']) {
+    assert.deepEqual(tools.friendRecipient(id), { status: 'unavailable' })
+  }
+  assert.deepEqual(changes.get(), before)
+  assert.equal(requests.mock.callCount(), 0)
+  status('offline')
+  assert.throws(() => tools.friendRecipient('bound'), { code: 'offline' })
+})
+
 test('friend context: explicit opt-in belongs to this login and cancels on disable, cancellation, revoke or logout', async t => {
   const p = await pair(t, async () => '不应触发')
   const tools = friendConversations(p.bobDb, p.peer, id => id === 'peer')

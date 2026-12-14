@@ -75,6 +75,12 @@ export type StudioState = {
   team: TeamState
 }
 
+/** The native thread's recipient, not a grant to send a task. */
+export type FriendRecipient =
+  | { status: 'unbound' }
+  | { status: 'bound'; friendshipId: string }
+  | { status: 'unavailable' }
+
 export type RuntimeReport = {
   time: number
   webVersion: string
@@ -156,6 +162,7 @@ export type StudioApi = {
   saveUnregulated: [Pick<UnregulatedState, 'enabled' | 'prompt'> & PreferenceChange, UnregulatedState]
   resetUnregulated: [PreferenceChange, UnregulatedState]
   setFriendSummaries: [{ enabled: boolean; ifMatch: string }, Result]
+  friendRecipient: [{ sessionId: string }, FriendRecipient]
   login: [Credentials, Result]
   register: [Registration, Result]
   logout: [Empty, Result]

@@ -3,7 +3,7 @@ import {
   TeamError, channelSchema, displayNameSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
   messageText, passwordSchema, taskAccessInput, taskUpgradeRequired,
 } from '../shared/team.ts'
-import { personalPromptLimit, type StudioApi, type UsageQuery, type UsageReport } from '../shared/studio.ts'
+import { personalPromptLimit, type FriendRecipient, type StudioApi, type UsageQuery, type UsageReport } from '../shared/studio.ts'
 import type { createRuntimeInspector } from './inspection.ts'
 import type { ModelApi } from './model-api.ts'
 import type { Social } from './social.ts'
@@ -24,6 +24,7 @@ const clearModelKey = modelChange.extend({ provider: z.string().max(96) })
 const usageQuery = z.strictObject({ channel: z.enum(['personal', 'peer']), days: z.literal([0, 1, 7, 30]) })
 const preferenceChange = z.strictObject({ ifMatch: z.string().regex(/^[a-f0-9]{64}$/).optional() })
 const friendSummaries = z.strictObject({ enabled: z.boolean(), ifMatch: z.uuid() })
+const recipientQuery = z.strictObject({ sessionId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) })
 const personalMode = preferenceChange.extend({
   enabled: z.boolean(),
   prompt: z.string().max(personalPromptLimit).refine(text => !text.includes('\0') && text.isWellFormed()),
@@ -44,7 +45,8 @@ type Methods = {
   [K in keyof StudioApi]: (input: unknown) => StudioApi[K][1] | Promise<StudioApi[K][1]>
 }
 /** Only explicitly enumerated methods are reachable; there is no generic SDK dispatch surface. */
-export function studioRoutes(social: Social, model: () => string, personal: Unregulated, api: ModelApi,
+export function studioRoutes(social: Social, friendRecipient: (sessionId: string) => FriendRecipient,
+  model: () => string, personal: Unregulated, api: ModelApi,
   inspect: ReturnType<typeof createRuntimeInspector>, usage: (query: UsageQuery) => UsageReport | Promise<UsageReport>) {
   const methods: Methods = {
     state(input) {
@@ -69,6 +71,7 @@ export function studioRoutes(social: Social, model: () => string, personal: Unre
     saveUnregulated: input => personal.save(personalMode.parse(input)),
     resetUnregulated: input => personal.reset(preferenceChange.parse(input)),
     setFriendSummaries: input => social.setFriendSummaries(friendSummaries.parse(input)),
+    friendRecipient: input => friendRecipient(recipientQuery.parse(input).sessionId),
     login: input => social.login(credentials.parse(input)),
     register: input => social.register(registration.parse(input)),
     logout(input) {
