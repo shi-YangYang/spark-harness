@@ -54,3 +54,8 @@ rework_013_pick（局部 S1）。根因是手写称呼保护一次剥离所有�
 实施 implement_013_hints，S2。friendDraftAddress 只在原生编辑中的单一明确 @ 前缀给下一步提示，不替代宿主收件人，保留歧义和冲突警告。已绑定后“查看 Agent 聊天”只显示这段关系的 Agent 频道未读，实际数量对辅助技术可见，不把未读当作下发成功。
 - d2-impl-changes-1、web-1、types-1、hint-1（1/1）与 inbox-1（2/2）通过，限定草稿、撤权、未读隔离和选人。
 - d2-story：当前好友普通/Agent 未读 1/0 → 1/1 → 1/2，焦点未移、按钮宽 111px 不跳动，960 宽深色撤权时仍可查看；主动打开才到 1/0，另一位始终 0/1。推送引发绑定查询 0。未使用真实读屏器。
+
+## D3 · 明白正在做什么
+实施 implement_013_progress，S3（已锁定的 UI Tool 0.3.0-rc.1 声明为客户端直接依赖）。仅在三个好友工具的公开 tool.call.toolview 插槽内使用原生 DisclosureRow、useDisclosure 与 InspectButton。区分准备、联系、等待、收到回复、未知、未受理、撤权、中止和失败；不让正文冒充状态，保留原参数、原结果和轨迹，不改工具运行或宿主汇总。
+- 对照 d1-progress-study / d3-roles：同一模拟场景从“工具调用 · ask_friend_agent · beta”变为“正在联系 @beta 的 Agent”。查看好友、向指定账号交办和主动查收三次操作只投递一条任务，键盘展开与折叠，重开后深色窄桌面可回看。日志中的 inspectionAvailable 在折叠后取值。
+- d3-impl-denied-1：深色未获授权、长文本及键盘滚动；展开后 Tab 选中检查轨迹，回车实际进入轨迹页，投递 0，检查未增加模型调用。d3-impl-progress-1 四项状态测试、类型、清单与 Web 构建通过。

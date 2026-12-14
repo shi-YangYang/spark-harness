@@ -1,0 +1,44 @@
+.spark-friend-tool .spark-tool-row {
+  height: auto;
+  min-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  color: var(--dsw-alias-label-secondary);
+}
+.spark-friend-tool .spark-tool-title {
+  min-width: 0;
+  flex-shrink: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.spark-friend-tool[data-tone="warning"] .spark-tool-row { color: var(--dsw-alias-state-warn-label); }
+.spark-friend-tool[data-tone="error"] .spark-tool-row { color: var(--dsw-alias-state-error-primary); }
+.spark-friend-tool .spark-tool-row[aria-expanded]:hover { color: var(--dsw-alias-label-primary); }
+.spark-friend-tool :focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+.spark-friend-tool-details {
+  max-height: min(36dvh, 20em);
+  overflow: auto;
+  margin: 4px 0;
+  padding: 10px 14px;
+  border-radius: var(--dsw-radius-lg);
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-markdown-code-block);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: 1.6;
+}
+.spark-friend-tool-details p { margin: 0 0 8px; }
+.spark-friend-tool-details dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 0;
+}
+.spark-friend-tool-details dt { color: var(--dsw-alias-label-secondary); }
+.spark-friend-tool-details dd {
+  margin: 0;
+  font-family: var(--ds-font-family-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}

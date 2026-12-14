@@ -13,6 +13,7 @@ import { createTeam } from './team.ts'
 import { createFriendHandoff } from './friend-handoff.ts'
 import { Friends, Unread } from './Friends.tsx'
 import { FriendDock } from './FriendDock.tsx'
+import { FriendTool } from './FriendTool.tsx'
 import { Share } from './Share.tsx'
 import { PersonalPreferences } from './PersonalPreferences.tsx'
 import { ModelApiSettings } from './ModelApiSettings.tsx'
@@ -23,6 +24,7 @@ import { brandLocale } from './brandLocale.ts'
 import branding from './brand.css'
 import styles from './friends.css'
 import dockStyles from './friend-dock.css'
+import toolStyles from './friend-tool.css'
 import settingsStyles from './unregulated.css'
 import apiStyles from './model-api.css'
 import usageStyles from './usage.css'
@@ -79,7 +81,7 @@ export function apply(ctx: Context) {
   ctx.effect(client.connect, 'spark-harness: team events')
   ctx.effect(() => {
     const style = document.createElement('style')
-    style.textContent = [branding, styles, dockStyles, settingsStyles, apiStyles, usageStyles].join('\n')
+    style.textContent = [branding, styles, dockStyles, toolStyles, settingsStyles, apiStyles, usageStyles].join('\n')
     document.head.append(style)
     return () => style.remove()
   }, 'spark-harness: client styles')
@@ -123,6 +125,11 @@ export function apply(ctx: Context) {
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: panel,
   }, () => <Friends client={client} handoff={handoff} />))
+  ctx.slots.inject('tool.call.toolview', function* () {
+    for (const key of ['list_friends', 'ask_friend_agent', 'get_friend_reply']) {
+      yield ctx.slots.register({ name: 'tool.call.toolview', key }, FriendTool)
+    }
+  })
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock', id: 'spark-friend-recipient', order: 15,
   }, props => <FriendDock {...props} ctx={ctx} client={client} handoff={handoff}
