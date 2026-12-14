@@ -67,24 +67,14 @@ function ReadReceipt({ friend, channel, through, ready, scroller, content, pinne
     })
   }
 
-  useEffect(() => {
+  // Revoke the timer in the same commit that changes the cursor or hides the chat.
+  useLayoutEffect(() => {
     if (!ready || failed || sent.current) return
     const node = scroller.current!
     const body = node.querySelector(`[data-message-id="${through}"] .spark-message`)!
-    const read = () => {
-      blocker.disconnect()
-      if (document.hidden || !body.isConnected || sent.current) return
-      // The drawer makes the main column inert; other host dialogs are body portals.
-      const inert = node.closest('[inert],[hidden],[aria-hidden="true"]')
-      if (inert) {
-        blocker.observe(inert, { attributeFilter: ['inert', 'hidden', 'aria-hidden'] })
-        return
-      }
-      if (isBehindModal(node)) {
-        blocker.observe(document.body, { childList: true })
-        return
-      }
-      if (!pinned.current || awayFromTail(node)) return
+    const readable = () => {
+      if (sent.current || document.hidden || !body.isConnected || !pinned.current || awayFromTail(node)) return false
+      if (node.closest('[inert],[hidden],[aria-hidden="true"]') || isBehindModal(node)) return false
       // At the bottom, a task control or our own messages may be the only
       // visible content. Wait for at least one line of the incoming text.
       const log = node.getBoundingClientRect()
@@ -93,19 +83,41 @@ function ReadReceipt({ friend, channel, through, ready, scroller, content, pinne
       const width = Math.min(text.right, log.right, innerWidth) - Math.max(text.left, log.left, 0)
       if (width <= 0 || !text.height || visible + 1 < Math.min(text.height, parseFloat(getComputedStyle(body).lineHeight))) {
         setClipped(true)
+        return false
+      }
+      return true
+    }
+    let timer: number | undefined
+    const check = () => {
+      if (!readable()) {
+        window.clearTimeout(timer)
+        timer = undefined
         return
       }
-      confirm('automatic')
+      // A glimpse while switching channels isn't a read. Unrelated resizes
+      // don't restart the interval if the incoming line stays visible.
+      timer ??= window.setTimeout(() => {
+        timer = undefined
+        if (readable()) confirm('automatic')
+      }, 300)
     }
-    const blocker = new MutationObserver(read)
-    const resize = new ResizeObserver(read)
+    // Watch both opening and closing: the drawer makes an ancestor inert,
+    // while host dialogs are portals mounted directly under the body.
+    const blocker = new MutationObserver(check)
+    for (let el: HTMLElement | null = node; el; el = el.parentElement) {
+      blocker.observe(el, { childList: el === document.body, attributeFilter: ['inert', 'hidden', 'aria-hidden'] })
+    }
+    const resize = new ResizeObserver(check)
     resize.observe(node)
     resize.observe(content.current!)
-    document.addEventListener('visibilitychange', read)
+    node.addEventListener('scroll', check)
+    document.addEventListener('visibilitychange', check)
     return () => {
+      window.clearTimeout(timer)
       blocker.disconnect()
       resize.disconnect()
-      document.removeEventListener('visibilitychange', read)
+      node.removeEventListener('scroll', check)
+      document.removeEventListener('visibilitychange', check)
     }
   }, [ready, failed, friendshipId, peer, channel, through, scroller, content, pinned])
 

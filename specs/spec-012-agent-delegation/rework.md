@@ -56,3 +56,7 @@ accept_012_recipient 在同一双授权发送桩发现：请读取 /tmp/report(@
 独立验收 accept_012_two_chats，d1-accept-draft-undo 原始 Chromium 命令、输出和退出码见证据目录。输入普通聊天标记，删除后在同频道 Cmd/Ctrl+Z 可恢复；再次全选删除，切至空白且已授权的 Agent 聊天，按 Cmd/Ctrl+Z 意外恢复私聊内容，「发送任务」启用。MessageDraft 的受控值已隔离，但切换时复用了实际 textarea。
 - 在 FriendChat.tsx 按频道隔离原生编辑器或撤销栈。保留现有草稿、发送状态、过期授权保护和原生 Shift+Enter / IME。不能通过禁用撤销或拦截键盘来掩盖问题。InlineEditor 有 autoFocus，不能抢走 SegmentedControl 键盘切换后的焦点，尤其防止暗中把 Enter 从频道导航变成发任务。
 - 补最小回归：同频道正常撤销，跨频道不能带入对方内容，能用方向键往返、仍能恢复各自草稿。仅重建 Web 与受影响定向检查。协调者复测原命令。
+
+## D2b · 从旧窗口返回时已读过早
+- 9206f54 长测 staleWindow 预期普通未读 1 条，实际 0。d2-quick-before 在 1a6acb3 的前端复现：进入后 95ms 即发 chat 回执，4ms 后已切至 Agent；旧授权草稿本身没有发出。设置确实打开后第二条消息未读，关闭后正常可读。
+- 根因：History.ReadReceipt 首次 ResizeObserver 看到未遮挡、抵达底部的消息即上报，不能区分切换过渡和持续可读。修在该处，勿改服务端协议和主动已读。验收对照同一脚本，保留长测失败记录。
