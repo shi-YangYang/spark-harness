@@ -1,11 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
-  Button, IconAgentPresetOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, isBehindModal,
-  Modal, QuotePreview, StateDot, Toast, UserMessageBubble,
+  Button, IconAgentPresetOutlineRegular, IconChevronDownOutlineRegular, isBehindModal, StateDot, Toast, UserMessageBubble,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../src/shared/studio.ts'
-import type { Friend, HistoryPage, Message, TeamChannel } from '../../src/shared/team.ts'
-import { agentLabel, matchesTask, messageStamp, TaskContent, TaskDetail, TaskProgress, type TaskLookup } from './MessageParts.tsx'
+import type { Friend, HistoryPage, Message } from '../../src/shared/team.ts'
+import { messageAuthor, messageStamp, TaskProgress } from './MessageParts.tsx'
 import { api, describe, useAction, type Team } from './team.ts'
 
 // After reconnect the latest page may no longer overlap. Do not imply continuity.
@@ -23,38 +22,31 @@ function awayFromTail(node: HTMLElement) {
 
 type Props = { client: Team; team: TeamState; friend: Friend }
 type Pin = { top: number; bottom: number } | null
-type Preview = TaskLookup | { result: Message }
 
-function Entry({ message, previous, original, result, onLookup, tabStop, onFocusMessage, ...props }: Props & {
-  message: Message; previous?: Message; original?: TaskLookup; result?: Message; onLookup: (lookup: Preview) => void
+function Entry({ message, previous, answered, tabStop, onFocusMessage, ...props }: Props & {
+  message: Message; previous?: Message; answered: boolean
   tabStop: boolean; onFocusMessage: (id: number) => void
 }) {
   const { kind, text, from } = message
   const own = from !== props.friend.handle
-  const preview = original ?? (own && result ? { result } : undefined)
-  const label = original ? '查看原任务' : '查看结果'
+  const author = messageAuthor(message, props.friend)
   const { joined, iso, exact, divider } = messageStamp(message, previous)
   const [timeAnchor, setTimeAnchor] = useState<HTMLElement | null>(null)
   function showTime(bubble: HTMLElement) {
     setTimeAnchor(bubble.closest<HTMLElement>('.spark-log'))
   }
   return <article className="spark-entry" data-own={own} data-message-id={message.id} data-joined={joined}
-    title={exact} aria-label={kind === 'reply' ? agentLabel(message, props.friend) : own ? '我' : '@' + from}>
+    data-agent={kind === 'reply'} title={exact} aria-label={author}>
     <time className={divider ? 'spark-divider spark-subtle' : 'spark-exact-time'} dateTime={iso}
       title={exact} aria-label={exact}>{divider ?? exact}</time>
-    {kind !== 'text' && <small className="spark-row spark-subtle spark-entry-meta">
+    <small className="spark-row spark-subtle spark-entry-meta">
       <span className="spark-row spark-task-author">
         {kind === 'reply' && <IconAgentPresetOutlineRegular size={15} />}
-        {agentLabel(message, props.friend)}
+        {author}
       </span>
-      {kind === 'ask' && own && !result && <span>暂未收到结果</span>}
-      {preview && <Button size="sm" className="spark-reference" aria-label={label} title={label}
-        aria-haspopup="dialog" onClick={() => onLookup(preview)}>
-        {original?.cached ? <QuotePreview text={original.cached.text} /> : label}
-        <IconChevronRightOutlineRegular size={14} />
-      </Button>}
-    </small>}
-    {/* Only incoming plain text is a receipt target. Padding and actions don't count as readable lines. */}
+      {kind === 'ask' && own && !answered && <span>未收到回复</span>}
+    </small>
+    {/* Only the incoming message body counts as read, not its label. */}
     <UserMessageBubble className="spark-bubble" tabIndex={tabStop ? 0 : -1}
       aria-description="按上下方向键切换消息，按回车查看发送时间"
       onFocus={({ currentTarget }) => {
@@ -89,14 +81,14 @@ function Entry({ message, previous, original, result, onLookup, tabStop, onFocus
       <div className={own ? undefined : 'spark-message'} dir="auto">{text}</div>
     </UserMessageBubble>
     {timeAnchor && <Toast text={exact} anchor={timeAnchor} onDone={() => setTimeAnchor(null)} />}
-    {!own && kind === 'ask' && !result && <TaskProgress {...props} id={message.id} />}
+    {!own && kind === 'ask' && !answered && <TaskProgress {...props} id={message.id} />}
   </article>
 }
 
 // Keyed by the latest incoming message inside the current friendship. A late
 // failure can't replace a newer cursor's state or surface in a different chat.
-function ReadReceipt({ friend, channel, through, ready, scroller, content, pinned }: {
-  friend: Friend; channel: TeamChannel; through: number; ready: boolean
+function ReadReceipt({ friend, through, ready, scroller, content, pinned }: {
+  friend: Friend; through: number; ready: boolean
   scroller: RefObject<HTMLDivElement | null>; content: RefObject<HTMLDivElement | null>; pinned: RefObject<Pin>
 }) {
   const { handle: peer, friendshipId } = friend
@@ -109,7 +101,7 @@ function ReadReceipt({ friend, channel, through, ready, scroller, content, pinne
     if (sent.current) return
     sent.current = true
     setClipped(false)
-    void api('read', { peer, friendshipId, channel, through }, AbortSignal.timeout(10000)).catch(() => {
+    void api('read', { peer, friendshipId, through }, AbortSignal.timeout(10000)).catch(() => {
       setFailed(intent)
     })
   }
@@ -141,7 +133,7 @@ function ReadReceipt({ friend, channel, through, ready, scroller, content, pinne
         timer = undefined
         return
       }
-      // A glimpse while switching channels isn't a read. Unrelated resizes
+      // A glimpse while navigating isn't a read. Unrelated resizes
       // don't restart the interval if the incoming line stays visible.
       timer ??= window.setTimeout(() => {
         timer = undefined
@@ -166,7 +158,7 @@ function ReadReceipt({ friend, channel, through, ready, scroller, content, pinne
       node.removeEventListener('scroll', check)
       document.removeEventListener('visibilitychange', check)
     }
-  }, [ready, failed, friendshipId, peer, channel, through, scroller, content, pinned])
+  }, [ready, failed, friendshipId, peer, through, scroller, content, pinned])
 
   if (!ready) return null
   if (failed) return <div className="spark-row spark-unread" role="alert">
@@ -178,24 +170,18 @@ function ReadReceipt({ friend, channel, through, ready, scroller, content, pinne
       if (failed === 'explicit') confirm(failed)
     }}>重试已读</Button>
   </div>
-  if (clipped && through !== friend.channels?.[channel].last?.id) return <div className="spark-row spark-unread">
+  if (clipped && through !== friend.last?.id) return <div className="spark-row spark-unread">
     <Button size="sm" onClick={() => confirm('explicit')}>全部标为已读</Button>
   </div>
   return null
 }
 
-// Keep each visited channel's page and reading position. Inactive channels have
-// no scroller, read observer or outstanding latest-page request.
-export function History(props: Props & { channel: TeamChannel; active: boolean; obscured: boolean; empty?: ReactNode }) {
-  const { client, friend, team, channel, active } = props
-  const [lookup, setLookup] = useState<Preview>()
-  const obscured = props.obscured || !!lookup
+export function History(props: Props & { obscured: boolean; empty: ReactNode }) {
+  const { client, friend, team, obscured } = props
   const { issue } = client.useView()
   const { handle: peer, friendshipId } = friend
-  const summary = friend.channels?.[channel]
-  // A legacy aggregate change invalidates the page, but cannot justify a read receipt.
-  const newest = (summary ?? friend).last?.id
-  const unread = summary?.unread ?? 0
+  const newest = friend.last?.id
+  const unread = friend.unread
   const [page, setPage] = useState<HistoryPage>()
   const [error, setError] = useState('')
   const [cycle, setCycle] = useState(0)
@@ -203,24 +189,19 @@ export function History(props: Props & { channel: TeamChannel; active: boolean; 
   const messages = page?.messages ?? []
   const index = new Map(messages.map(item => [item.id, item]))
   const me = team.user?.handle
-  const results = new Map<number, Message>()
-  const originals = new Map<number, TaskLookup>()
-  for (const reply of messages) {
-    const { kind, id, from, to, replyTo } = reply
-    if (channel !== 'agent' || kind !== 'reply' || !replyTo) continue
+  const answered = new Set<number>()
+  for (const { kind, from, to, replyTo } of messages) {
+    if (kind !== 'reply' || !replyTo) continue
     if (!((from === peer && to === me) || (from === me && to === peer))) continue
-    const target = { id: replyTo, from: to, to: from }
-    const item = index.get(replyTo)
-    const cached = item && matchesTask(item, target) ? item : undefined
-    if (cached) results.set(cached.id, reply)
-    originals.set(id, { target, cached })
+    const ask = index.get(replyTo)
+    if (ask?.kind === 'ask' && ask.from === to && ask.to === from) answered.add(replyTo)
   }
   const first = messages[0]?.id
   const last = messages.at(-1)?.id
   // Keep one Tab stop for the bubbles, even after loading many earlier pages.
   const [focusId, setFocusId] = useState<number>()
   const tabStop = focusId && index.has(focusId) ? focusId : last
-  const through = active && summary && !error && !issue && !team.error && team.status === 'online' && last === newest ? last : undefined
+  const through = !error && !issue && !team.error && team.status === 'online' && last === newest ? last : undefined
   // The relay counts incoming messages only. Its read cursor covers the entire prefix.
   const incoming = (message: Message) => message.from === peer
   const received = messages.filter(incoming)
@@ -232,23 +213,21 @@ export function History(props: Props & { channel: TeamChannel; active: boolean; 
   // Track both edges of the last pinned viewport, or null while reading history.
   const pinned = useRef<Pin>({ top: 0, bottom: 0 })
   const [away, setAway] = useState(false)
-  const offset = useRef(0)
 
   useEffect(() => {
-    if (!active) return
     const controller = new AbortController()
-    void api('history', { peer, friendshipId, channel }, controller.signal).then(data => {
+    void api('history', { peer, friendshipId }, controller.signal).then(data => {
       if (controller.signal.aborted) return
       setError('')
       setPage(p => mergeLatest(p, data))
     }).catch(e => { if (!controller.signal.aborted) setError(describe(e)) })
     return () => controller.abort()
-  }, [active, peer, friendshipId, channel, newest, cycle])
+  }, [peer, friendshipId, newest, cycle])
 
   function more(showUnread = false) {
     if (!first) return
     void run(async () => {
-      const older = await api('history', { peer, friendshipId, channel, before: first })
+      const older = await api('history', { peer, friendshipId, before: first })
       if (!scroller.current) return
       // An older page may begin with already-read messages, or contain only our own.
       const reveal = showUnread ? (older.messages.filter(incoming).slice(-missing)[0] ?? older.messages[0])?.id : undefined
@@ -260,7 +239,6 @@ export function History(props: Props & { channel: TeamChannel; active: boolean; 
 
   function rememberPosition(node: HTMLElement) {
     const reading = awayFromTail(node)
-    offset.current = node.scrollTop
     pinned.current = reading ? null : { top: node.scrollTop, bottom: node.scrollHeight }
     setAway(reading)
   }
@@ -282,17 +260,6 @@ export function History(props: Props & { channel: TeamChannel; active: boolean; 
   }
 
   useLayoutEffect(() => {
-    if (!active) return
-    const node = scroller.current!
-    if (pinned.current) toLatest(node)
-    else {
-      node.scrollTop = offset.current
-      rememberPosition(node)
-    }
-  }, [active])
-
-  useLayoutEffect(() => {
-    if (!active) return
     const node = scroller.current!
     const saved = previous.current
     if (saved && first && first < saved.first) {
@@ -303,18 +270,16 @@ export function History(props: Props & { channel: TeamChannel; active: boolean; 
       rememberPosition(node)
     } else followTail(node)
     previous.current = null
-  }, [active, first, last, obscured])
+  }, [first, last, obscured])
 
   useLayoutEffect(() => {
-    if (!active) return
     const node = scroller.current!
     const observer = new ResizeObserver(() => followTail(node))
     observer.observe(node) // viewport, including composer height changes
     observer.observe(content.current!) // wrapping and inline controls
     return () => observer.disconnect()
-  }, [active])
+  }, [])
 
-  if (!active) return null
   return <>
     <div className="spark-log" role="log" aria-label="对话内容" ref={scroller}
       onScroll={({ currentTarget: node }) => {
@@ -326,30 +291,21 @@ export function History(props: Props & { channel: TeamChannel; active: boolean; 
           <Button size="sm" onClick={() => setCycle(n => n + 1)}>重试</Button>
         </div> : !page && <StateDot state="ongoing" />}
         {page?.hasMore && <Button size="sm" disabled={busy} onClick={() => more()}>加载更早消息</Button>}
-        {page && !messages.length && !error && (props.empty ?? <span className="spark-subtle spark-empty-log">
-          {channel === 'chat' ? '消息只发给对方本人，由团队服务器保存。' : '暂无 Agent 聊天记录'}
-        </span>)}
+        {page && !messages.length && !error && props.empty}
         {messages.map((message, i) => <Entry key={message.id} {...props} message={message} previous={messages[i - 1]}
-          tabStop={message.id === tabStop} onFocusMessage={setFocusId}
-          result={results.get(message.id)} onLookup={setLookup} original={originals.get(message.id)} />)}
+          tabStop={message.id === tabStop} onFocusMessage={setFocusId} answered={answered.has(message.id)} />)}
       </div>
     </div>
-    {receipt && <ReadReceipt key={receipt} friend={friend} channel={channel} through={receipt}
+    {receipt && <ReadReceipt key={receipt} friend={friend} through={receipt}
       ready={!!through && !obscured && !away} scroller={scroller} content={content} pinned={pinned} />}
     {through && missing > 0 && <div className="spark-row spark-unread">
       <span className="spark-subtle" role="status">还有 {missing} 条更早的未读消息</span>
       {page?.hasMore && <Button size="sm" variant="outline" disabled={busy}
         onClick={() => more(true)}>加载更早未读</Button>}
       <Button size="sm" disabled={busy}
-        onClick={() => void run(() => api('read', { peer, friendshipId, channel, through }))}>全部标为已读</Button>
+        onClick={() => void run(() => api('read', { peer, friendshipId, through }))}>全部标为已读</Button>
     </div>}
     {away && <Button size="sm" icon={<IconChevronDownOutlineRegular />}
       onClick={() => toLatest(scroller.current!)}>回到最新消息</Button>}
-    {lookup && <Modal open title={'result' in lookup ? '任务结果' : '原任务'} closeLabel="关闭" onClose={() => setLookup(undefined)}
-      className="spark-modal" contentClassName="spark-scroll">
-      {'result' in lookup
-        ? <TaskDetail author={'@' + lookup.result.from + ' 的 Agent'} message={lookup.result} />
-        : <TaskContent key={lookup.target.id} source="original" friend={friend} {...lookup} />}
-    </Modal>}
   </>
 }

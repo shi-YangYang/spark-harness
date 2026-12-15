@@ -169,7 +169,7 @@ export type StudioApi = {
   friend: [FriendChange, Result]
   history: [Peer & { before?: number; channel?: TeamChannel }, HistoryPage]
   read: [Peer & { through: number; channel?: TeamChannel }, Result]
-  send: [Peer & { text: string; kind: 'ask' | 'text'; clientId: string; taskRevision?: number }, Message]
+  send: [Peer & { text: string; kind: 'ask'; clientId: string; taskRevision?: number }, Message]
   taskAccess: [TaskAccessInput, Result]
   /** @deprecated Returns task_upgrade_required. */
   agentAccess: [AgentAccessInput, Result]

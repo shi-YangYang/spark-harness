@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import type { Context } from '@deepseek-ai/cordis'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { InputActions, InputState, SessionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { Friend } from '../../src/shared/team.ts'
 import { taskRevision } from './drafts.ts'
 import { keptAddressSpan } from './friend-address.ts'
+import type { ClientContext } from './plugin.tsx'
 import { useAction, type Team } from './team.ts'
 
 type SessionId = SessionSummary['id']
@@ -17,7 +17,7 @@ type KeptDraft = {
 // openWorkspace, unlike startSession, exposes a guard before navigation commits.
 // Inherit the current workspace, falling back to the host's recency rule only
 // for the Friends panel. Changing friends stays in the source workspace.
-function workspace(ctx: Context, source?: SessionId) {
+function workspace(ctx: ClientContext, source?: SessionId) {
   const { items, phase } = ctx.workspaces.list.getSnapshot()
   const sessions = ctx.sessions.list.getSnapshot()
   if (phase !== 'ready' || sessions.phase !== 'ready') return
@@ -37,7 +37,7 @@ function workspace(ctx: Context, source?: SessionId) {
   return recent
 }
 
-export function createFriendHandoff(ctx: Context, client: Team) {
+export function createFriendHandoff(ctx: ClientContext, client: Team) {
   // The next active dock takes this once. Leaving it (including changing
   // presets) drops the suggestion even if the editor keeps its draft.
   let kept: KeptDraft | undefined
@@ -93,8 +93,7 @@ export function createFriendHandoff(ctx: Context, client: Team) {
     }
     function current() {
       if (signal.aborted || !selection()) return false
-      const { selected, channel } = client.snapshot()
-      if (!source) return selected === friendshipId && channel === 'agent'
+      if (!source) return client.snapshot().selected === friendshipId
       const origin = ctx.sessions.list.getSnapshot().byId[source]
       return origin?.retainedBy.mainView && origin.projectionValues?.agentPreset === 'spark-friends'
     }

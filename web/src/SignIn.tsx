@@ -13,7 +13,7 @@ export function SignIn(props: SignInProps) {
   return <div className="spark-signin-entry spark-stack spark-scroll">
     <IconUsersOutlineRegular size={32} />
     <h1>好友</h1>
-    <span className="spark-subtle">与好友聊天，或向已授权的 Agent 交办任务。</span>
+    <span className="spark-subtle">登录后，与已向你开放的好友 Agent 聊天。</span>
     {props.connection}
     <Button variant="primary" onClick={() => setOpen(true)}>登录团队</Button>
   </div>

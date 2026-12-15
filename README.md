@@ -62,19 +62,21 @@ Choose **Save and set as default** (保存并设为默认) for new personal chat
 
 1. Open **Friends** (好友) in the sidebar. Check that you both use the same team relay address, then sign in or select **Register** (注册账号).
 2. Select **Add friend** (添加好友), paste their `@handle` and send a request (发送申请). To let them add you instead, share your handle from **My account → Copy handle** (我的账号 → 复制账号).
-3. Under **Friend requests → Received** (好友申请 → 收到的), the recipient can accept (同意) and start chatting (发消息), or decline. The sender can withdraw the request under **Sent** (已发送).
+3. Under **Friend requests → Received** (好友申请 → 收到的), the recipient can accept (同意) and select **Open Agent chat** (打开 Agent 聊天), or decline. The sender can withdraw the request under **Sent** (已发送).
 
-#### Who do you want to reach?
+#### Chat directly with a friend's Agent
 
-- **Message the person:** click their name. The team server stores and syncs the message. Even a command won't wake an Agent.
-- **Ask their Agent directly:** click **Agent** beside their name. Once they've granted access, write a task and click **Send task** (发送任务). For a first task, you can edit the meeting example (准备会议) before sending.
-- **Have your Agent contact theirs and summarize the reply:** choose **Ask my Agent for help** (让我的 Agent 帮忙) in an authorized Agent chat. Or start a personal chat, switch from **Standard mode** to **Friend mode** (标准模式 → 好友模式) and select **Choose a friend's Agent** (选择好友 Agent). Search by nickname or `@handle`.
+Click a friend's name to chat with **their Agent**, not to message the person. Once they've granted access, type your question, click **Send message** (发送消息) and follow up in the same conversation, just as you would in DSH.
+For example, ask “What's on the agenda for Friday?” and then “What should I prepare for the second item?”
 
-**No access yet?** In **Agent chat** (Agent 聊天), click **Ask for access** (请好友开启). Edit the private message, then send it yourself. If you already have a draft, **Go to chat** (去聊天) keeps it intact.
-Only your friend can grant you access in their Chat settings. Once granted, neither route asks you to confirm each task again.
+Their DSH receives your words unchanged. The relay identifies you by your signed-in `@handle`, not your nickname or anything you type.
+Your messages appear as **Me** (我) and replies as **@handle's Agent** (@账号 的 Agent). If you grant access too, you'll see your friend's messages as **@handle** and the replies as **My Agent** (我的 Agent).
+
+**No access yet?** Ask your friend to select your name on their workbench and turn on **Chat settings → Allow full access to my Agent** (聊天设置 → 允许对方完全访问我的 Agent). Your own switch only controls their access to your Agent.
 
 #### Delegate through your own Agent
 
+To have your Agent contact theirs and summarize the reply, choose **Ask my Agent for help** (让我的 Agent 帮忙) in an authorized conversation. Or start a personal chat, switch from **Standard mode** to **Friend mode** (标准模式 → 好友模式) and select **Choose a friend's Agent** (选择好友 Agent). Search by nickname or `@handle`.
 Choosing a friend just fills in their handle. Add your request and send it, e.g. “@bob Get Friday's agenda from their Agent and make me a prep checklist.”
 You can also type an `@handle` or a unique nickname. Follow up in the same chat. Each chat is for one friend; **Switch friends** (换一位) opens a new one.
 
@@ -83,7 +85,7 @@ Already wrote the question? Click **Insert @handle** (填入 @账号) if offered
 
 #### Where do results appear?
 
-In Agent chat, click **View result** (查看结果) beside a task you sent to see its reply. Click the quote beside a reply to see the original task.
+Replies appear directly in the conversation as they arrive. **No reply received** (未收到回复) doesn't mean a task is still running.
 In Friend mode, your Agent may summarize a quick reply in the same turn. If it takes longer, click **View Agent chat** (查看 Agent 聊天) or ask “Check the result of my last task” later in the same chat. Don't submit it again.
 Stopping the local wait doesn't recall a submitted task. An unread count doesn't mean a task is done, and a reply doesn't guarantee success.
 
@@ -103,12 +105,12 @@ Your workbench runs tasks one at a time while online, starting up to six per min
 - **Stop task** (停止任务) stops the current run without revoking access. Neither stopping nor revoking undoes actions or charges. You can't recall a result once sending starts.
 - If delivery is uncertain, **Resend result** (重发结果) sends only the original result, without another model call. This buffer lasts until sign-out or restart. Once the workbench has claimed a task, it won't automatically run it again, even after a stop or failure.
 
-Follow-ups in a **Local task from @handle** (本机任务 · 来自 @账号) session go to your Agent, not your friend. **Token usage** counts these tasks and follow-ups under **Tasks from friends** (好友任务). Friend mode chats you start count as **Personal chats** (个人会话). Neither includes usage on your friend's workbench.
+New local sessions for incoming tasks are named **My Agent · @handle** (我的 Agent · @账号). Follow-ups there go to your Agent, not your friend. **Token usage** counts these tasks and follow-ups under **Tasks from friends** (好友任务). Friend mode chats you start count as **Personal chats** (个人会话). Neither includes usage on your friend's workbench.
 
 #### Chat and sharing
 
 - Search by nickname or `@handle`, or filter by **Unread** (未读). Wide windows show the list beside the conversation. In narrow windows, use **Back to friends** (返回好友列表).
-- **Chat** (聊天) and **Agent chat** have separate histories, unread counts and drafts. Load earlier unread messages (加载更早未读) or mark all as read (全部标为已读). 重试已读 retries only the current tab’s read receipt.
+- Each friend has a separate history, unread count and draft. Load earlier unread messages (加载更早未读) or mark all as read (全部标为已读). **Retry read receipt** (重试已读) applies only to this conversation.
 - Enter sends and Shift+Enter adds a line. Click a bubble for the exact time, or use Tab to focus a bubble, ↑/↓ to move and Enter or Space to show the time.
 - Beside a personal reply, select **Send to a friend's Agent** (发给好友 Agent). Sign in if prompted, then choose a friend without leaving the reply. Only the answer text goes into the Agent chat draft. Spark asks before replacing a draft and never sends it automatically.
 
@@ -129,8 +131,11 @@ SPARK_HOME="$HOME/.spark-harness-2" SPARK_PORT=4312 npm run studio
 ## Team deployment
 
 Only expose the relay through an HTTPS reverse proxy. Keep event streams unbuffered and persist the data volume.
-Stop processing friend tasks, then **upgrade the relay before the workbenches**. Old relays don't support task grants or separate read receipts.
-Existing friendships, direct messages and past questions and answers remain available. Old questions won't run as tasks. Previous question and auto-reply permissions don't carry over. Grant access per friend on the receiving workbench.
+Pause friend tasks, then **upgrade the relay before updating each workbench**, not just its web UI. Relays that can't separate Agent messages or check grant versions need an upgrade for Agent chat.
+
+- Upgrades preserve friendships, Agent history, read positions and active full-access grants. Earlier Q&A remains visible, but old questions won't run as tasks. Question and auto-reply permissions don't grant full access.
+- You can no longer send or view person-to-person messages. Old messages stay in the original database, outside unread counts and model context. They never trigger tasks. Native modes in personal chats are unchanged.
+
 Set `SPARK_INVITE` to a private registration code in the server environment before running:
 
 ```sh
@@ -149,9 +154,8 @@ Each teammate runs their own local workbench:
 SPARK_RELAY_URL=https://relay.example.org npm run studio
 ```
 
-The relay stores account relationships, direct messages, tasks and final text results, including offline messages.
+The relay stores account relationships, messages to Agents and final text replies, including offline messages.
 Messages aren't end-to-end encrypted. Trust its operator.
-Personal chats and friend tasks share one Spark core. The recipient's workbench passes the sender's handle and task text to its own Agent without adding unrelated private chats.
 Native sessions, tool logs, private settings and model keys don't sync with messages.
 Use one trusted operating-system account per workbench; team logout is not a lock for the local workspace.
 

@@ -59,7 +59,7 @@ export function friendToolProgress(tool: string, stage: Stage): Progress {
   const id = taskId(receipt.id)
   if (!id || (requested && requested !== id)) return unknown
   const subject = ask ? agent : '任务 #' + id
-  const note = '稍后可在「Agent 聊天」查看回复。'
+  const note = '收到的回复会显示在「Agent 聊天」里。'
   switch (receipt.status) {
     case 'answered':
       if (typeof receipt.text !== 'string' || !receipt.text.trim()) return unknown

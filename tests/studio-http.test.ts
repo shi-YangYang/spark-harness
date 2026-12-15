@@ -230,11 +230,36 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal((await post('send', { ...task, taskRevision: 1 })).status, 403)
     await amy.taskAccess('sam', friendshipId, true, 0)
     await t.waitFor(async () => assert.equal((await team()).snapshot?.friends[0].agentAccess?.canAskRevision, 1))
+    for (const kind of ['text', 'reply', undefined, null, 1]) {
+      assert.equal((await post('send', { ...task, kind })).status, 400)
+      assert.equal((await post('send', { ...task, taskRevision: 1, kind })).status, 400)
+    }
+    assert.equal((await post('send', { ...task, taskRevision: 1, channel: 'chat' })).status, 400)
+    assert.equal((await post('history', { ...target, channel: 'chat' })).status, 400)
+    const invalidChannels = ['channel=chat', 'channel=agent&channel=chat', 'channel=chat&channel=agent', 'channel=']
+    for (const query of invalidChannels) {
+      assert.equal((await post('send?' + query, { ...task, taskRevision: 1 })).status, 400)
+      assert.equal((await post('history?' + query, target)).status, 400)
+    }
+    assert.equal((await post('history?channel=agent', target)).status, 200)
+    assert.deepEqual(await (await post('history', target)).json(), { messages: [], hasMore: false })
+    assert.deepEqual(await amy.pending(), [])
     assert.equal((await post('send', { ...task, taskRevision: 2 })).status, 409)
     assert.equal((await post('send', { ...task, taskRevision: 1, workspace: '/tmp' })).status, 400)
     assert.equal((await post('send', { ...task, taskRevision: 1 })).status, 200)
     const pending = await amy.pending()
     assert.deepEqual(pending.map(row => [row.text, row.taskRevision]), [[task.text, 1]])
+    const reply = await amy.send({
+      to: 'sam', friendshipId, kind: 'reply', text: '回复', replyTo: pending[0].id, clientId: randomUUID(),
+    })
+    await t.waitFor(async () => assert.equal((await team()).snapshot?.friends[0].last?.id, reply.id))
+    assert.equal((await post('read', { ...target, through: reply.id, channel: 'chat' })).status, 400)
+    for (const query of invalidChannels) {
+      assert.equal((await post('read?' + query, { ...target, through: reply.id })).status, 400)
+    }
+    assert.equal((await team()).snapshot?.friends[0].unread, 1)
+    assert.equal((await post('read', { ...target, through: reply.id })).status, 200)
+    assert.equal((await team()).snapshot?.friends[0].unread, 0)
     assert.equal((await post('taskAccess', { ...target, allowed: false, revision: 1 })).status, 200)
     assert.deepEqual((await team()).localTaskAccess, [])
     assert.equal((await post('logout', {})).status, 200)

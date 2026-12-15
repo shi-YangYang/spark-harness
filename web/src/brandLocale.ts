@@ -47,7 +47,7 @@ function productText(template: string, key: string, brand: string) {
 }
 
 /** Adapt the current app's public locale face, not the prototype or any registered dictionary. */
-export function brandLocale(ctx: Context, brand: string) {
+export function brandLocale(ctx: Pick<Context, 'locale' | 'effect'>, brand: string) {
   const face: LocaleFace = ctx.locale
   const previous = Object.getOwnPropertyDescriptor(face, 'bind')
   const original = face.bind.bind(face)

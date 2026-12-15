@@ -48,9 +48,9 @@ async function pair(t: TestContext, respond: Responder, ownerRespond: Responder 
   const toBob = { peer: 'bob', friendshipId }
   const toAlice = { peer: 'alice', friendshipId }
   let index = 0
-  const send = (text: string, kind: 'ask' | 'text' = 'ask') =>
-    owner.send({ ...toBob, text, kind, clientId: 'id-' + ++index,
-      ...(kind === 'ask' && { taskRevision: owner.state().snapshot!.friends[0].agentAccess!.canAskRevision }) })
+  const send = (text: string) =>
+    owner.send({ ...toBob, text, kind: 'ask', clientId: 'id-' + ++index,
+      taskRevision: owner.state().snapshot!.friends[0].agentAccess!.canAskRevision })
   async function setAccess(recipient: Social, sender: Social, ref: typeof toAlice, allowed: boolean) {
     const current = () => recipient.state().snapshot!.friends.find(f => f.friendshipId === friendshipId)!.agentAccess!
     await recipient.taskAccess({ ...ref, allowed, revision: current().revision })
@@ -361,9 +361,9 @@ test('friend tools: signing out during delivery preserves the receipt lookup for
   assert.deepEqual(await tools.reply(ownerTurn(tools)), { id, status: 'answered', text: '本机助手' })
 })
 
-for (const channels of [true, false]) {
-  const timing = channels ? 'immediately from an existing hint' : 'at the deadline with no channel hint'
-  test('friend tools: a reply then chat in one refresh wakes one authoritative lookup ' + timing, async t => {
+for (const hint of [true, false]) {
+  const timing = hint ? 'immediately from an existing hint' : 'at the deadline after a later reply overtakes it'
+  test('friend tools: a reply wakes one authoritative lookup ' + timing, async t => {
     const p = await pair(t, async () => '不应触发')
     await p.ownerAccess()
     await p.peer.close()
@@ -374,27 +374,29 @@ for (const channels of [true, false]) {
     t.mock.method(client, 'send', async (...args: Parameters<typeof send>) => {
       const receipt = await send(...args)
       await p.replied(receipt.id)
-      await p.send('后来的普通消息', 'text')
+      if (!hint) {
+        const next = await send({ ...args[0], text: '另一条提问', clientId: 'other' })
+        await p.replied(next.id)
+      }
       return receipt
     })
     const snapshot = client.snapshot.bind(client)
     t.mock.method(client, 'snapshot', async (...args: Parameters<typeof snapshot>) => {
       const state = await snapshot(...args)
-      const friend = state.friends[0]
-      if (channels) friend.channels!.agent.last!.text = '不能用预览代替答复'
-      else delete friend.channels
+      state.friends[0].last!.text = '不能用预览代替答复'
       return state
     })
     const lookup = t.mock.method(p.peer, 'agentReply')
-    const signal = AbortSignal.timeout(channels ? 5000 : 10000)
+    const signal = AbortSignal.timeout(hint ? 5000 : 10000)
     const result = await tools.ask({ ...ownerTurn(tools), signal }, 'a', 'alice', '委托一次')
     const [task] = (await p.owner.history(p.toBob)).messages
     assert.deepEqual(result, { id: task.id, status: 'answered', text: '本机助手' })
     assert.equal(lookup.mock.callCount(), 1)
     assert.deepEqual(lookup.mock.calls[0].arguments[0], { ...p.toAlice, clientId: task.clientId })
     const friend = p.peer.state().snapshot!.friends[0]
-    assert.equal(friend.last?.kind, 'text')
-    assert.equal(friend.unread, 2)
+    assert.equal(friend.last?.kind, 'reply')
+    assert.equal(friend.last?.replyTo === task.id, hint)
+    assert.equal(friend.unread, hint ? 1 : 2)
   })
 }
 
@@ -482,7 +484,7 @@ test('studio social: only a current versioned task triggers inference, never cha
     calls.push([request.id, request.taskRevision])
     return '任务结果'
   })
-  const { owner, peer, toAlice, toBob, send, until } = p
+  const { owner, peer, toAlice, toBob, send } = p
   const token = p.bobDb.prepare('SELECT token FROM local_team').get()!.token
   assert.ok(token && !JSON.stringify(peer.state()).includes(String(token)))
   assert.equal(JSON.stringify(peer.state()).includes(process.cwd()), false)
@@ -495,22 +497,29 @@ test('studio social: only a current versioned task triggers inference, never cha
   const draft = { ...toBob, kind: 'ask', clientId: 'preview', text: '预览正文' } as const
   await assert.rejects(owner.send(draft), { code: 'task_upgrade_required' })
   await assert.rejects(owner.send({ ...draft, taskRevision: 1 }), { code: 'agent_access_denied' })
-  const before = await send('授权前的聊天', 'text')
+  // @ts-expect-error A legacy caller cannot send private messages even before a grant exists.
+  await assert.rejects(owner.send({ ...draft, kind: 'text' }), { code: 'invalid_input' })
   await p.access()
   assert.deepEqual(peer.state().localTaskAccess, [toAlice.friendshipId])
   assert.deepEqual(owner.state().localTaskAccess, [])
-  assert.equal(peer.state().snapshot!.friends[0].agentAccess?.through, before.id)
-  const chat = await send('请读便签', 'text')
-  await until(() => peer.state().snapshot?.friends[0].last?.id === chat.id)
+  assert.equal(peer.state().snapshot!.friends[0].agentAccess?.through, 0)
+  for (const kind of ['text', 'reply', undefined, null]) {
+    // @ts-expect-error Legacy JavaScript calls must not be promoted to tasks.
+    await assert.rejects(owner.send({ ...draft, kind, taskRevision: 1 }), { code: 'invalid_input' })
+  }
   assert.deepEqual(calls, [])
-  await assert.rejects(owner.send({ ...draft, kind: 'text', taskRevision: 1 }), { code: 'invalid_revision' })
+  assert.deepEqual((await owner.history(toBob)).messages, [])
   const task = await send('请读便签')
   await p.replied(task.id)
   assert.deepEqual(calls, [[task.id, 1]])
-  assert.deepEqual((await owner.history({ ...toBob, channel: 'chat' })).messages, [before, chat])
+  // @ts-expect-error Reject the removed channel instead of treating it as an Agent request.
+  await assert.rejects(owner.history({ ...toBob, channel: 'chat' }), { code: 'invalid_input' })
   assert.deepEqual((await owner.history({ ...toBob, channel: 'agent' })).messages.map(m => m.kind), ['ask', 'reply'])
-  await peer.read({ ...toAlice, through: chat.id, channel: 'chat' })
-  assert.equal(peer.state().snapshot!.friends[0].channels?.agent.unread, 1)
+  // @ts-expect-error Do not mark an Agent message read via the old channel.
+  await assert.rejects(peer.read({ ...toAlice, through: task.id, channel: 'chat' }), { code: 'invalid_input' })
+  assert.equal(peer.state().snapshot!.friends[0].unread, 1)
+  await peer.read({ ...toAlice, through: task.id })
+  assert.equal(peer.state().snapshot!.friends[0].unread, 0)
   await p.access(false)
   await p.access()
   await assert.rejects(owner.send({ ...draft, taskRevision: 1 }), { code: 'agent_access_changed' })
@@ -607,7 +616,10 @@ for (const change of ['different login', 'different workspace']) {
 test('studio social: local consent rejects wrong task revisions, senders and pre-grant IDs', async t => {
   const calls: number[] = []
   const p = await pair(t, async request => { calls.push(request.id); return '任务结果' })
-  const before = await p.send('切点', 'text')
+  await p.ownerAccess()
+  const original = await p.peer.send({ ...p.toAlice, text: '切点', kind: 'ask', clientId: 'earlier', taskRevision: 1 })
+  await p.replied(original.id)
+  const before = p.owner.state().snapshot!.friends[0].last!
   await p.access()
   await p.peer.close()
   const stale = await p.send('错误版本')
@@ -648,23 +660,18 @@ test('studio social: deletion and re-adding do not transfer a grant, even from a
   assert.deepEqual(calls, [])
 })
 
-test('studio social: an old relay still syncs chat and filters mixed history without a common read receipt', async t => {
+test('studio social: negotiated Agent history alone cannot authorize execution on an older relay', async t => {
   const p = await pair(t, async () => '已完成')
   await p.access()
   const task = await p.send('原任务')
   await p.replied(task.id)
   await p.peer.close()
-  const snapshot = TeamClient.prototype.snapshot
   t.mock.method(TeamClient.prototype, 'pending', async () => { throw accessUnsupported() })
-  t.mock.method(TeamClient.prototype, 'snapshot', async function (this: TeamClient, ...args: Parameters<typeof snapshot>) {
-    const current = await snapshot.call(this, ...args)
-    for (const f of current.friends) delete f.channels
-    return current
-  })
+  // A read refreshes only its own login. Refresh the sender under the legacy protocol too.
+  await p.owner.read({ ...p.toBob, through: p.owner.state().snapshot!.friends[0].last!.id })
+  assert.equal(p.owner.state().taskAccessSupported, false)
   p.restart()
-  await p.until(() => !!p.peer.state().snapshot)
-  const chat = await p.send('普通消息', 'text')
-  await p.until(() => p.peer.state().snapshot?.friends[0].last?.id === chat.id)
+  await p.until(() => p.peer.status === 'online' && !!p.peer.state().snapshot)
   const state = p.peer.state()
   assert.equal(state.status, 'online')
   assert.equal(state.error, null)
@@ -672,12 +679,10 @@ test('studio social: an old relay still syncs chat and filters mixed history wit
   assert.deepEqual(state.localTaskAccess, [])
   assert.deepEqual(state.pending, [])
   assert.equal(state.snapshot!.friends[0].agentAccess?.canAsk, false)
-  const messages = async (channel: 'chat' | 'agent') => (await p.peer.history({ ...p.toAlice, channel })).messages
-  assert.deepEqual(await messages('chat'), [chat])
-  assert.deepEqual((await messages('agent')).map(row => row.kind), ['ask', 'reply'])
-  assert.equal((await p.peer.history(p.toAlice)).messages.length, 3)
-  await assert.rejects(p.peer.read({ ...p.toAlice, through: chat.id, channel: 'chat' }), { code: 'channel_unsupported' })
-  assert.equal(p.peer.state().snapshot?.friends[0].unread, 2)
+  assert.deepEqual((await p.peer.history(p.toAlice)).messages.map(row => row.kind), ['ask', 'reply'])
+  assert.equal(p.peer.state().snapshot?.friends[0].unread, 1)
+  await p.peer.read({ ...p.toAlice, through: task.id })
+  assert.equal(p.peer.state().snapshot?.friends[0].unread, 0)
   await assert.rejects(p.access(), { code: 'agent_access_unsupported' })
   await assert.rejects(p.send('任务'), { code: 'agent_access_unsupported' })
   const tools = friendConversations(p.bobDb, p.peer, () => false)
@@ -685,6 +690,23 @@ test('studio social: an old relay still syncs chat and filters mixed history wit
   assert.equal(tools.contextSignal(scope), undefined)
   assert.equal(tools.list(scope).status, 'denied')
   assert.equal((await tools.ask(scope, 'a', 'alice', '不能发送')).status, 'denied')
+})
+
+test('studio social: a mixed-only relay shows the upgrade error without exposing a directory or running queued work', async t => {
+  const calls: number[] = []
+  const p = await pair(t, async request => { calls.push(request.id); return '不应执行' })
+  await p.access()
+  await p.peer.close()
+  await p.send('等待接收')
+  t.mock.method(TeamClient.prototype, 'snapshot', async () => { throw accessUnsupported() })
+  p.restart()
+  await p.until(() => !!p.peer.state().error)
+  const state = p.peer.state()
+  assert.match(state.error!, /升级中转/)
+  assert.equal(state.snapshot, null)
+  assert.deepEqual(state.localTaskAccess, [])
+  assert.deepEqual(state.pending, [])
+  assert.deepEqual(calls, [])
 })
 
 test('studio social: scoped queues are independent of reads and serial across friendships', async t => {
@@ -710,16 +732,15 @@ test('studio social: scoped queues are independent of reads and serial across fr
       to: bob.handle, friendshipId, text: '另一会话', kind: 'ask', clientId: 'other', taskRevision: 1,
     })
     const second = await send('第二条任务')
-    const latest = await send('后续聊天', 'text')
-    await until(() => peer.state().snapshot?.friends[0].last?.id === latest.id && peer.state().pending.length === 3)
-    await peer.read({ ...toAlice, through: latest.id, channel: 'chat' })
+    await until(() => peer.state().snapshot?.friends[0].last?.id === second.id && peer.state().pending.length === 3)
+    await peer.read({ ...toAlice, through: second.id, channel: 'agent' })
     const state = peer.state()
     assert.deepEqual(state.pending, [first.id, other.id, second.id])
     assert.deepEqual(state.pendingByFriend, { [toAlice.friendshipId]: [first.id, second.id], [friendshipId]: [other.id] })
     assert.doesNotMatch(JSON.stringify(state), /最早的任务/)
     const input = { ...toAlice, id: first.id }
     assert.deepEqual(peer.pendingQuestion(input), { id: first.id, text: first.text, createdAt: first.createdAt })
-    for (const id of [other.id, latest.id]) {
+    for (const id of [other.id, second.id + 1]) {
       assert.throws(() => peer.pendingQuestion({ ...toAlice, id }), { code: 'unknown_request' })
     }
     await assert.rejects(peer.answer({ ...input, resendId: 'old' }), { code: 'delivery_expired' })
@@ -890,7 +911,7 @@ for (const change of ['logout', 'remote revoke', 'remove friend', 'sync error', 
         await p.peer.friend({ action: 'remove', handle: peer, friendshipId })
       } else if (change === 'sync error') {
         t.mock.method(TeamClient.prototype, 'pending', async () => { throw new TeamError(503, 'offline', 'offline') })
-        await p.send('触发同步', 'text')
+        await p.peer.read({ ...p.toAlice, through: first.id })
         await p.until(() => !!p.peer.state().error)
       } else {
         disconnect!()
@@ -971,14 +992,18 @@ test('studio social: reconnect discards a delayed pre-disconnect snapshot before
   assert.equal(send.mock.callCount(), 0)
 })
 
-test('studio social: reconnect needs no SSE refresh to sync chat or run a valid task despite a late error', async t => {
+test('studio social: reconnect needs no SSE refresh to sync replies or run a valid task despite a late error', async t => {
   const calls: number[] = []
-  const p = await pair(t, async task => { calls.push(task.id); return '正常结果' })
+  const delayed = Promise.withResolvers<string>()
+  const p = await pair(t, async task => { calls.push(task.id); return '正常结果' }, () => delayed.promise)
   await p.access()
+  await p.ownerAccess()
+  const sent = await p.peer.send({ ...p.toAlice, text: '首帧未到', kind: 'ask', clientId: 'offline', taskRevision: 1 })
   await p.peer.close()
-  const chat = await p.send('首帧未到', 'text')
+  delayed.resolve('离线回复')
+  await p.replied(sent.id)
   const { client, refresh, status } = restartWithManualStream(t, p)
-  await p.until(() => p.peer.status === 'online' && p.peer.state().snapshot?.friends[0].last?.id === chat.id)
+  await p.until(() => p.peer.status === 'online' && p.peer.state().snapshot?.friends[0].last?.replyTo === sent.id)
   assert.deepEqual(calls, [])
   const { id } = await p.send('仍然授权的任务')
   const late = Promise.withResolvers<void>()
@@ -1078,7 +1103,7 @@ test('studio social: retry only the original result without rerunning, leaking i
     const resendId = state.resendIds[first.id]
     assert.doesNotMatch(JSON.stringify(state), /private-answer/)
     assert.ok(state.failures[first.id])
-    await p.send('其他消息不触发重发', 'text')
+    await p.peer.read({ ...p.toAlice, through: first.id })
     assert.equal(attempts.length, 1)
     await assert.rejects(p.peer.answer({ ...input, resendId: 'stale' }), { code: 'delivery_expired' })
     await p.peer.answer({ ...input, resendId })
@@ -1283,7 +1308,7 @@ test('studio social: failed task claim is visible and cannot execute before the 
   assert.deepEqual(p.peer.state().pending, [id])
   assert.equal(p.bobDb.prepare('SELECT claimedThrough FROM local_task_grants').get()!.claimedThrough, 0)
   p.bobDb.exec('DROP TRIGGER fail_claim')
-  await p.send('触发同步', 'text')
+  await p.peer.read({ ...p.toAlice, through: id })
   await p.replied(id)
   assert.deepEqual(calls, [id])
   assert.equal(p.bobDb.prepare('SELECT claimedThrough FROM local_task_grants').get()!.claimedThrough, id)

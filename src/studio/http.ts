@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { z } from 'zod'
-import { TeamError } from '../shared/team.ts'
+import { TeamError, agentOnly } from '../shared/team.ts'
 import type { studioRoutes } from './routes.ts'
 
 function json(res: ServerResponse, status: number, body: unknown) {
@@ -88,6 +88,10 @@ export class StudioHttp {
         const name = path.slice('/spark/'.length)
         const body = await readBody(req)
         if (peer!.signal.aborted) throw new TeamError(401, 'expired', '本机登录已过期')
+        if (name === 'send' || name === 'history' || name === 'read') {
+          const query = new URLSearchParams(req.url!.slice(path.length))
+          if (query.getAll('channel').some(value => value !== 'agent')) throw agentOnly()
+        }
         const result = await dispatch(name, body)
         json(res, name === 'answer' || name === 'cancelAnswer' ? 202 : 200, result)
       } catch (error) {

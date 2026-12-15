@@ -4,10 +4,10 @@ import type { TeamState } from '../../src/shared/studio.ts'
 import type { Friend, Message } from '../../src/shared/team.ts'
 import { api, describe, useAction, type Team } from './team.ts'
 
-export function agentLabel(message: Message, friend: Friend) {
+export function messageAuthor(message: Message, friend: Friend) {
   const own = message.from !== friend.handle
-  if (message.kind === 'ask') return own ? '发给对方的 Agent' : '发给我的 Agent'
-  return own ? '我的 Agent' : '对方的 Agent'
+  if (message.kind === 'ask') return own ? '我' : '@' + friend.handle
+  return own ? '我的 Agent' : '@' + friend.handle + ' 的 Agent'
 }
 
 export function TaskProgress({ client, team, friend, id }: {
@@ -68,59 +68,29 @@ export function MessageTime({ createdAt, compact }: { createdAt: number; compact
   return <time dateTime={when.toISOString()} title={fullDate.format(when)}>{format.format(when)}</time>
 }
 
-type TaskRef = Pick<Message, 'id' | 'from' | 'to'>
-export type TaskLookup = { target: TaskRef; cached?: Message }
-
-export function matchesTask(item: Message, target: TaskRef) {
-  return item.kind === 'ask' && item.id === target.id && item.from === target.from && item.to === target.to
-}
-
-type TaskSource =
-  | { source: 'pending'; id: number; children: ReactNode }
-  | ({ source: 'original'; children?: never } & TaskLookup)
-
-export function TaskContent(props: TaskSource & { friend: Friend }) {
-  const { handle: peer, friendshipId } = props.friend
-  const target = props.source === 'original' ? props.target : undefined
-  const cached = props.source === 'original' ? props.cached : undefined
-  const id = props.source === 'pending' ? props.id : props.target.id
-  const [fetched, setFetched] = useState<Pick<Message, 'text' | 'createdAt'>>()
-  const question = cached ?? fetched
+export function TaskContent({ friend, id, children }: { friend: Friend; id: number; children: ReactNode }) {
+  const { handle: peer, friendshipId } = friend
+  const [question, setQuestion] = useState<Pick<Message, 'text' | 'createdAt'>>()
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
-    if (cached) return
     const controller = new AbortController()
-    // History has an exclusive upper bound. Keep the lookup separate from the conversation's read cursor.
-    const request = target
-      ? api('history', { peer, friendshipId, channel: 'agent', before: id + 1 }, controller.signal).then(({ messages }) => {
-        const match = messages.find(item => matchesTask(item, target))
-        if (!match) throw new Error('未找到原任务')
-        return match
-      })
-      : api('pendingQuestion', { peer, friendshipId, id }, controller.signal)
-    void request.then(data => {
-      if (!controller.signal.aborted) setFetched(data)
+    void api('pendingQuestion', { peer, friendshipId, id }, controller.signal).then(data => {
+      if (!controller.signal.aborted) setQuestion(data)
     }).catch(e => { if (!controller.signal.aborted) setError(describe(e)) })
     return () => controller.abort()
-  }, [peer, friendshipId, id, target, cached, attempt])
+  }, [peer, friendshipId, id, attempt])
 
   if (error) return <div className="spark-stack spark-error" role="alert">{error}
     <Button size="sm" onClick={() => { setError(''); setAttempt(n => n + 1) }}>重试</Button>
   </div>
-  if (!question) return <div className="spark-row" role="status"><StateDot state="ongoing" />正在加载任务</div>
-  return <TaskDetail author={'@' + (target?.from ?? peer)} message={question}>{props.children}</TaskDetail>
-}
-
-export function TaskDetail({ author, message, children }: {
-  author: string; message: Pick<Message, 'text' | 'createdAt'>; children?: ReactNode
-}) {
+  if (!question) return <div className="spark-row" role="status"><StateDot state="ongoing" />正在加载消息</div>
   return <div className="spark-stack">
     <div className="spark-row spark-subtle">
-      <span className="spark-grow">{author}</span>
-      <MessageTime createdAt={message.createdAt} />
+      <span className="spark-grow">@{peer}</span>
+      <MessageTime createdAt={question.createdAt} />
     </div>
-    <div className="spark-question spark-message spark-scroll" dir="auto" tabIndex={0}>{message.text}</div>
+    <div className="spark-question spark-message spark-scroll" dir="auto" tabIndex={0}>{question.text}</div>
     {children}
   </div>
 }

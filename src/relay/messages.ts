@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { transaction } from '../shared/database.ts'
 import {
-  TeamError, taskVersion, type AgentReply, type HistoryPage, type Message, type PendingMessage, type SendMessage, type TeamChannel,
+  TeamError, taskVersion, type AgentReply, type HistoryPage, type Message, type PendingMessage, type SendMessage,
 } from '../shared/team.ts'
 import type { Principal } from './accounts.ts'
 import type { Contacts } from './contacts.ts'
@@ -52,9 +52,6 @@ export class Messages {
     const me = session.handle
     const { to, text, kind, clientId } = body
     const replyTo = body.replyTo ?? null
-    if ((kind === 'reply') !== (replyTo !== null)) {
-      throw new TeamError(400, 'invalid_reply', '只有助手答复需要关联原始请求')
-    }
     const taskRevision = taskVersion(body)
     const db = this.#db
     return transaction(db, () => {
@@ -97,13 +94,12 @@ export class Messages {
     })
   }
 
-  history(me: string, peer: string, limit: number, before?: number, expectedId?: string, channel?: TeamChannel): HistoryPage {
+  history(me: string, peer: string, limit: number, before?: number, expectedId?: string): HistoryPage {
     const friendshipId = this.#contacts.requireFriend(me, peer, expectedId)
     const rows = this.#db.prepare(`
-      SELECT ${fields} FROM channel_messages WHERE friendshipId = ? AND id < ?
-        ${channel ? 'AND channel = ?' : ''}
+      SELECT ${fields} FROM channel_messages WHERE friendshipId = ? AND channel = 'agent' AND id < ?
       ORDER BY id DESC LIMIT ?
-    `).all(friendshipId, before ?? Number.MAX_SAFE_INTEGER, ...(channel ? [channel] : []), limit + 1) as Message[]
+    `).all(friendshipId, before ?? Number.MAX_SAFE_INTEGER, limit + 1) as Message[]
     return { messages: rows.slice(0, limit).reverse(), hasMore: rows.length > limit }
   }
 
@@ -131,27 +127,22 @@ export class Messages {
     `).all(session.handle, session.hash, after, limit) as PendingMessage[]
   }
 
-  read(me: string, peer: string, through: number, expectedId?: string, channel?: TeamChannel) {
+  read(me: string, peer: string, through: number, expectedId?: string) {
     const db = this.#db
     return transaction(db, () => {
       const id = this.#contacts.requireFriend(me, peer, expectedId)
-      const message = db.prepare('SELECT channel FROM channel_messages WHERE id = ? AND friendshipId = ?').get(through, id)
-      if (!message || (channel && message.channel !== channel)) {
-        throw new TeamError(404, 'unknown_message', '会话中没有这条消息')
-      }
+      const message = db.prepare(`
+        SELECT 1 FROM channel_messages WHERE id = ? AND friendshipId = ? AND channel = 'agent'
+      `).get(through, id)
+      if (!message) throw new TeamError(404, 'unknown_message', '会话中没有这条消息')
       const column = me < peer ? 'readLo' : 'readHi'
-      // Legacy clients advance the common floor. A channel read can only move beyond it.
-      if (channel) {
-        return db.prepare(`
-          INSERT INTO channel_reads (friendshipId, recipient, channel, through)
-          SELECT id, ?, ?, ? FROM friendships WHERE id = ? AND ${column} < ?
-          ON CONFLICT (friendshipId, recipient, channel) DO UPDATE SET through = excluded.through
-            WHERE channel_reads.through < excluded.through
-        `).run(me, channel, through, id, through).changes > 0
-      }
+      // Honor the pre-channel read floor without ever advancing it or a private read cursor.
       return db.prepare(`
-        UPDATE friendships SET ${column} = ? WHERE id = ? AND ${column} < ?
-      `).run(through, id, through).changes > 0
+        INSERT INTO channel_reads (friendshipId, recipient, channel, through)
+        SELECT id, ?, 'agent', ? FROM friendships WHERE id = ? AND ${column} < ?
+        ON CONFLICT (friendshipId, recipient, channel) DO UPDATE SET through = excluded.through
+          WHERE channel_reads.through < excluded.through
+      `).run(me, through, id, through).changes > 0
     })
   }
 }

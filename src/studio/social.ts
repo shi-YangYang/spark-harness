@@ -3,8 +3,8 @@ import type { DatabaseSync } from 'node:sqlite'
 import { transaction } from '../shared/database.ts'
 import type { StudioApi, TeamState } from '../shared/studio.ts'
 import {
-  TeamClient, TeamError, accessChanged, accessUnsupported, askDenied, taskVersion,
-  type Credentials, type Friend, type Message, type PendingMessage, type Registration, type Session,
+  TeamClient, TeamError, accessChanged, accessUnsupported, agentOnly, askDenied, taskVersion,
+  type Credentials, type Friend, type PendingMessage, type Registration, type Session,
   type Snapshot, type User,
 } from '../shared/team.ts'
 import { startAnswer, type UnfinishedAnswer } from './answer-job.ts'
@@ -196,7 +196,7 @@ export class Social {
       }
       this.#notify()
     })
-    // Plain chat can load over HTTP even if the event stream has not opened yet.
+    // A directory can load over HTTP before the event stream has opened.
     if (!s.connection.refresh) void this.#refresh(s)
     return s
   }
@@ -343,7 +343,7 @@ export class Social {
         s.taskAccessSupported = !!inbox && snapshot.friends.every(f =>
           f.agentAccess?.onThisDevice !== undefined && f.agentAccess.canAskRevision !== undefined)
         if (!s.taskAccessSupported) {
-          // A legacy relay can still serve chat and history, never executable tasks or previews.
+          // Some relays support Agent history but not versioned task grants.
           for (const f of snapshot.friends) f.agentAccess = { allowed: false, canAsk: false, revision: 0, through: 0 }
         }
         const friends = new Map(snapshot.friends.map(f => [f.friendshipId, f]))
@@ -378,7 +378,8 @@ export class Social {
     } catch (error) {
       if (!current()) return
       if (error instanceof TeamError && error.status === 401) return this.#forget(s, true)
-      s.error = '暂时无法同步团队消息，正在重连'
+      s.error = error instanceof TeamError && error.code === 'agent_access_unsupported'
+        ? accessUnsupported().message : '暂时无法同步团队消息，正在重连'
       this.#interrupt(s)
       this.#notify()
       s.retry = setTimeout(() => void this.#refresh(s), s.retryDelay)
@@ -401,20 +402,6 @@ export class Social {
   async history(input: StudioApi['history'][0]) {
     const s = this.#active(input)
     const { peer, friendshipId, channel } = input
-    if (channel && !this.#friend(s, input).channels) {
-      // Legacy relays paginate a single mixed stream. Do not label old questions as chat.
-      const messages: Message[] = []
-      let before = input.before
-      for (;;) {
-        const page = await s.client.history(peer, before, 100, friendshipId)
-        this.#check(s, input)
-        messages.unshift(...page.messages.filter(m => (m.kind === 'text') === (channel === 'chat')))
-        if (messages.length > 50 || !page.hasMore) return { messages: messages.slice(-50), hasMore: messages.length > 50 }
-        const next = page.messages[0]?.id
-        if (!next || (before && next >= before)) throw new TeamError(502, 'protocol', '中转历史记录有误')
-        before = next
-      }
-    }
     const page = await s.client.history(peer, input.before, undefined, friendshipId, undefined, channel)
     this.#check(s, input)
     return page
@@ -426,7 +413,7 @@ export class Social {
     const s = this.#active()
     const matches = (friend?: Friend) => {
       if (friend?.handle !== input.peer) return false
-      const last = friend.channels ? friend.channels.agent.last : friend.last
+      const last = friend.last
       return last?.kind === 'reply' && last.replyTo === input.id &&
         last.from === input.peer && last.to === s.user.handle
     }
@@ -458,9 +445,6 @@ export class Social {
 
   async read(input: StudioApi['read'][0]) {
     const s = this.#active(input)
-    if (input.channel && !this.#friend(s, input).channels) {
-      throw new TeamError(501, 'channel_unsupported', '请先升级中转服务，再分别标记聊天和 Agent 聊天已读')
-    }
     await s.client.read(input.peer, input.through, input.friendshipId, input.channel)
     if (s.snapshot?.friends.some(f => f.friendshipId === input.friendshipId && f.unread)) await this.#refresh(s)
     this.#check(s, input)
@@ -502,13 +486,12 @@ export class Social {
     const friend = this.#friend(s, input)
     const { peer: to, ...body } = input
     // Older relays have no preview version at all. Identify the missing relay capability first.
-    if (input.kind === 'ask' && !s.taskAccessSupported) throw accessUnsupported()
+    if (input.kind !== 'ask') throw agentOnly()
+    if (!s.taskAccessSupported) throw accessUnsupported()
     const version = taskVersion({ to, ...body })
-    if (version !== null) {
-      this.#online(s)
-      if (!friend.agentAccess?.canAsk) throw askDenied()
-      if (version !== friend.agentAccess.canAskRevision) throw accessChanged()
-    }
+    this.#online(s)
+    if (!friend.agentAccess?.canAsk) throw askDenied()
+    if (version !== friend.agentAccess.canAskRevision) throw accessChanged()
     const result = await s.client.send({ to, ...body }, signal)
     this.#check(s, input)
     await this.#refresh(s)

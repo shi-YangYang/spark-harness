@@ -31,7 +31,7 @@ function Picker({ client, messageId, useChat, showFriends, close }: Props & { cl
   const signingIn = team && !team.user && loginRelay === team.relay && !!text.trim()
   const [query, setQuery] = useState('')
   const [replace, setReplace] = useState<ReturnType<typeof client.drafts.share>>()
-  const draft = client.drafts.useDraft(replace?.id, 'agent')
+  const draft = client.drafts.useDraft(replace?.id)
   const target = replace?.clientId === draft.clientId && friends?.find(friend => friend.friendshipId === replace.id)
   const replacing = !!target
   const step = useRef<HTMLDivElement>(null)
@@ -49,7 +49,7 @@ function Picker({ client, messageId, useChat, showFriends, close }: Props & { cl
       const conflict = client.drafts.share(friend, text, target ? replace?.clientId : undefined)
       if (conflict) return setReplace(conflict)
     }
-    client.open(friend, friend ? 'agent' : 'chat')
+    client.open(friend)
     close()
     showFriends()
   }
@@ -83,7 +83,7 @@ function Picker({ client, messageId, useChat, showFriends, close }: Props & { cl
       const changed = taskRevision(target) !== replace?.revision
       return <>
         {changed ? <span role="status">@{target.handle} 的授权已变化，原草稿已保留。</span>
-          : <span>@{target.handle} 的 Agent 聊天已有草稿，要替换吗？{draft.sending && '替换不会撤回正在发送的任务。'}</span>}
+          : <span>@{target.handle} 的 Agent 聊天已有草稿，要替换吗？{draft.sending && '替换不会撤回正在发送的消息。'}</span>}
         <div className="spark-row spark-replace-actions">
           <Button data-modal-autofocus onClick={() => setReplace(undefined)}>取消</Button>
           <Button variant="primary" disabled={changed} onClick={() => choose(target)}>替换草稿</Button>

@@ -4,7 +4,7 @@ export const handleSchema = z.string().regex(/^[a-z0-9_-]{3,32}$/)
 export const displayNameSchema = z.string().trim().min(1).max(48).regex(/^[^\p{Cc}]+$/u)
 export const passwordSchema = z.string().min(8).max(256)
 export const idSchema = z.int().positive()
-export const channelSchema = z.enum(['chat', 'agent'])
+export const channelSchema = z.literal('agent')
 export const messageText = z.string().max(16384).refine(s => s.trim().length > 0 && !s.includes('\0'))
 export const friendAction = z.enum(['request', 'accept', 'reject', 'cancel', 'remove'])
 export const friendRequest = z.strictObject({ handle: handleSchema, action: friendAction.exclude(['remove']) })
@@ -15,7 +15,7 @@ export const agentAccessInput = z.strictObject({
 export const taskAccessInput = agentAccessInput.required()
 const grant = z.strictObject({ revision: z.int().nonnegative(), through: z.int().nonnegative() })
 export const messageInput = z.strictObject({
-  to: handleSchema, text: messageText, kind: z.enum(['text', 'ask', 'reply']),
+  to: handleSchema, text: messageText, kind: z.enum(['ask', 'reply']),
   friendshipId: z.uuid().optional(), taskRevision: z.int().nonnegative().optional(), askRevision: z.int().nonnegative().optional(),
   replyTo: idSchema.nullish(), clientId: z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/)
 })
@@ -38,19 +38,21 @@ const agentAccess = grant.extend({
   canAskRevision: z.int().nonnegative().optional(),
 })
 const summary = z.strictObject({ unread: z.int().nonnegative(), last: message.nullable() })
-const friend = user.extend({
-  friendshipId: z.uuid(), ...summary.shape, agentAccess: agentAccess.optional(),
-  channels: z.strictObject({ chat: summary, agent: summary }).optional(),
+// A dual-channel relay also sends a mixed preview, unread count and private chat.
+// Project only the negotiated Agent summary; never fall back to the aggregate.
+const wireFriend = z.object({
+  ...user.shape, friendshipId: z.uuid(), agentAccess: agentAccess.optional(),
+  channels: z.object({ agent: summary }).optional(),
 })
 const snapshot = z.strictObject({
-  me: user, friends: z.array(friend), incoming: z.array(user), outgoing: z.array(user)
+  me: user, friends: z.array(wireFriend), incoming: z.array(user), outgoing: z.array(user)
 })
 const page = z.strictObject({ messages: z.array(message), hasMore: z.boolean() })
 const ok = z.strictObject({ ok: z.literal(true) })
 const failure = z.object({ code: z.string(), message: z.string() })
 
 export type User = z.infer<typeof user>
-export type Friend = z.infer<typeof friend>
+export type Friend = z.infer<typeof wireFriend> & z.infer<typeof summary>
 export type TeamChannel = z.infer<typeof channelSchema>
 export type FriendAction = z.infer<typeof friendAction>
 export type AgentAccessInput = z.infer<typeof agentAccessInput>
@@ -60,7 +62,7 @@ export type Session = z.infer<typeof session>
 export type Message = z.infer<typeof message>
 export type PendingMessage = z.infer<typeof pendingMessage>
 export type SendMessage = z.infer<typeof messageInput>
-export type Snapshot = z.infer<typeof snapshot>
+export type Snapshot = Omit<z.infer<typeof snapshot>, 'friends'> & { friends: Friend[] }
 export type HistoryPage = z.infer<typeof page>
 export type ConnectionState = 'online' | 'offline' | 'expired'
 export type Credentials = { handle: string; password: string }
@@ -81,10 +83,28 @@ export class TeamError extends Error {
 export const accessChanged = () => new TeamError(409, 'agent_access_changed', 'Agent 聊天权限已变化，请刷新后重试')
 export const accessUnsupported = () => new TeamError(501, 'agent_access_unsupported', '请先升级中转服务，再使用 Agent 聊天')
 export const taskUpgradeRequired = () => new TeamError(426, 'task_upgrade_required', '请升级工作台后再使用 Agent 聊天')
-export const askDenied = () => new TeamError(403, 'agent_access_denied', '对方未授权访问 Agent，仍可发送普通消息')
+export const askDenied = () => new TeamError(403, 'agent_access_denied', '对方尚未允许你访问其 Agent')
+export const agentOnly = () => new TeamError(400, 'invalid_input', '只支持 Agent 聊天')
+
+function agentChannel(channel: TeamChannel = 'agent') {
+  if (channel !== 'agent') throw agentOnly()
+  return channel
+}
+
+// Pre-channel relays reject the Agent parameter or return an incompatible page.
+// Never retry without the parameter, including for a read receipt.
+function channelError(error: unknown): never {
+  if (error instanceof TeamError && (error.code === 'invalid_input' || error.code === 'protocol')) {
+    throw new TeamError(error.status, error.code, error.message + '，请确认中转服务已升级')
+  }
+  throw error
+}
 
 /** Never downgrade a missing task version to the old question protocol. */
-export function taskVersion({ kind, friendshipId, taskRevision, askRevision }: SendMessage) {
+export function taskVersion({ kind, friendshipId, taskRevision, askRevision, replyTo }: SendMessage) {
+  if ((kind === 'reply') !== (replyTo != null)) {
+    throw new TeamError(400, 'invalid_reply', '只有助手答复需要关联原始请求')
+  }
   if (kind === 'ask' && (askRevision !== undefined || taskRevision === undefined)) throw taskUpgradeRequired()
   if (askRevision !== undefined || (taskRevision !== undefined && (kind !== 'ask' || !friendshipId))) {
     throw new TeamError(400, 'invalid_revision', '任务版本仅适用于指定好友关系的 Agent 任务')
@@ -175,16 +195,20 @@ export class TeamClient {
   }
 
   /** A legacy relay may report that questions are allowed. That is never a task grant. */
-  async snapshot(options?: { agentAccess: boolean }) {
-    const path = options?.agentAccess ? '/snapshot?agentAccess=1&taskAccess=1&channels=1' : '/snapshot'
-    const data = await this.#request(path, snapshot)
-    for (const friend of data.friends) {
+  async snapshot(options?: { agentAccess: boolean }): Promise<Snapshot> {
+    const path = options?.agentAccess ? '/snapshot?agentAccess=1&taskAccess=1&channels=1' : '/snapshot?channels=1'
+    const data = await this.#request(path, snapshot).catch(channelError)
+    const friends = data.friends.map(({ channels, ...friend }) => {
+      if (!channels) throw accessUnsupported()
       const access = friend.agentAccess
       if (access && (access.onThisDevice === undefined || access.canAskRevision === undefined)) {
         friend.agentAccess = { allowed: false, canAsk: false, revision: 0, through: 0 }
       }
-    }
-    return data
+      return { ...friend, ...channels.agent, ...(options?.agentAccess && { channels }) }
+    })
+    // A previous relay sorted by activity across both channels.
+    friends.sort((a, b) => (b.last?.id ?? 0) - (a.last?.id ?? 0) || (a.handle < b.handle ? -1 : a.handle > b.handle ? 1 : 0))
+    return { ...data, friends }
   }
 
   /** @deprecated Question permissions cannot grant or revoke task execution. */
@@ -220,21 +244,22 @@ export class TeamClient {
   }
 
   /** Ascending messages; omit before for the newest page, pass its first id to go back. */
-  history(peer: string, before?: number, limit = 50, friendshipId?: string, signal?: AbortSignal, channel?: TeamChannel) {
-    const query = new URLSearchParams({ peer, limit: String(limit) })
+  async history(peer: string, before?: number, limit = 50, friendshipId?: string, signal?: AbortSignal, channel?: TeamChannel) {
+    const query = new URLSearchParams({ peer, limit: String(limit), channel: agentChannel(channel) })
     if (before !== undefined) query.set('before', String(before))
     if (friendshipId !== undefined) query.set('friendshipId', friendshipId)
-    if (channel !== undefined) query.set('channel', channel)
-    return this.#request('/history?' + query, page, undefined, signal)
+    return this.#request('/history?' + query, page, undefined, signal).catch(channelError)
   }
 
   async read(peer: string, through: number, friendshipId?: string, channel?: TeamChannel) {
-    await this.#request('/read', ok, { peer, through, friendshipId, channel })
+    await this.#request('/read', ok, { peer, through, friendshipId, channel: agentChannel(channel) }).catch(channelError)
   }
 
   async send(body: SendMessage, signal?: AbortSignal) {
-    taskVersion(body)
-    return this.#request('/send', message, body, signal)
+    const input = messageInput.safeParse(body)
+    if (!input.success) throw new TeamError(400, 'invalid_input', '请检查 Agent 消息类型、正文和发送参数')
+    taskVersion(input.data)
+    return this.#request('/send', message, input.data, signal)
   }
 
   /** Only this login's authorized, unanswered tasks, oldest first. */

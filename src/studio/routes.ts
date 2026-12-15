@@ -39,7 +39,7 @@ const question = peer.extend({ id: idSchema })
 const answer = question.extend({ resendId: z.uuid() })
 const cancelAnswer = question.extend({ runId: z.uuid() })
 const send = peer.extend({
-  text: messageText, kind: z.enum(['text', 'ask']), clientId: messageInput.shape.clientId, taskRevision: idSchema.optional(),
+  text: messageText, kind: z.literal('ask'), clientId: messageInput.shape.clientId, taskRevision: idSchema.optional(),
 })
 type Methods = {
   [K in keyof StudioApi]: (input: unknown) => StudioApi[K][1] | Promise<StudioApi[K][1]>

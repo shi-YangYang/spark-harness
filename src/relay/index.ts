@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { openDatabase } from '../shared/database.ts'
 import {
   TeamError, displayNameSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
-  channelSchema, passwordSchema, taskAccessInput, taskUpgradeRequired,
+  agentOnly, channelSchema, passwordSchema, taskAccessInput, taskUpgradeRequired,
 } from '../shared/team.ts'
 import { Accounts } from './accounts.ts'
 import { Contacts } from './contacts.ts'
@@ -21,7 +21,7 @@ const agentReply = conversation.required().extend({ clientId: messageInput.shape
 const cursor = conversation.extend({ through: idSchema, channel: channelSchema.optional() })
 const limit = z.coerce.number().int().min(1).max(100)
 const history = conversation.extend({
-  before: z.coerce.number().int().positive().optional(), limit: limit.default(50), channel: channelSchema.optional(),
+  before: z.coerce.number().int().positive().optional(), limit: limit.default(50),
 })
 const pending = z.strictObject({ after: z.coerce.number().int().nonnegative().default(0), limit: limit.default(100) })
 
@@ -55,6 +55,8 @@ export function createRelay({ database, invite }: RelayOptions): Server {
     const session = accounts.authenticate(req.headers.authorization)
     const me = session.handle
     limits.take('user:' + me, 1200)
+    // Validate every occurrence before Object.fromEntries can discard an earlier value.
+    if (url.searchParams.getAll('channel').some(value => value !== 'agent')) throw agentOnly()
     switch (route) {
       case 'POST /v1/logout': {
         const peers = contacts.grantPeers(session)
@@ -87,8 +89,9 @@ export function createRelay({ database, invite }: RelayOptions): Server {
         return json(res, { ok: true })
       }
       case 'GET /v1/history': {
+        url.searchParams.delete('channel')
         const query = parse(history, Object.fromEntries(url.searchParams))
-        return json(res, messages.history(me, query.peer, query.limit, query.before, query.friendshipId, query.channel))
+        return json(res, messages.history(me, query.peer, query.limit, query.before, query.friendshipId))
       }
       case 'GET /v1/agent-reply': {
         const { peer, friendshipId, clientId } = parse(agentReply, Object.fromEntries(url.searchParams))
@@ -102,15 +105,15 @@ export function createRelay({ database, invite }: RelayOptions): Server {
         return conditionalJson(res, rows, session.hash, JSON.stringify([route, me, after, limit, { tasks }]))
       }
       case 'POST /v1/send': {
-        const input = parse(messageInput, body, '消息不能为空，最多 16384 个字符，请检查发送参数')
+        const input = parse(messageInput, body, '只支持 Agent 聊天，消息不能为空，最多 16384 个字符，请检查发送参数')
         limits.take('send:' + me, 240)
         const { message, created } = messages.send(session, input)
         if (created) server.refresh(me, message.to)
         return json(res, message, created ? 201 : 200)
       }
       case 'POST /v1/read': {
-        const { peer, through, friendshipId, channel } = parse(cursor, body)
-        if (messages.read(me, peer, through, friendshipId, channel)) server.refresh(me)
+        const { peer, through, friendshipId } = parse(cursor, body)
+        if (messages.read(me, peer, through, friendshipId)) server.refresh(me)
         return json(res, { ok: true })
       }
       default:

@@ -1,3 +1,18 @@
+# Spec 014 · 好友只聊 Agent
+补充 G 已验收：已删输入框内重复的「直接发给 @账号 的 Agent」，保留会话顶部身份、授权提示和委托操作。基线 BASELINE-017.tar，证据 round017。未提交、推送或部署。
+
+补充 F 已验收：桌面好友 Agent 输入框对齐 Spark Harness 主会话，保留收件人和委托按钮。仅调整 MessageDraft 与 friends.css，未改发送逻辑。基线 BASELINE-016.tar，实测及截图见 round016，旧证据见 round016/previous。未提交、推送或部署。
+
+补充 E 已验收：去掉好友消息上方的灰色原文引用条、箭头和「查看回复」，不以其他查阅按钮替换。保留回复归属、未回复提示和队列。基于上轮已验收的未提交工作区；交付增量以 BASELINE-015.tar 为基准，证据 round015。上轮记录保存在 round015/previous。本轮仍未提交或推送。
+
+EXISTING / dev，基线 08bce3a。用户最新要求砍掉普通聊天，只保留像本机直接与 DSH 交流的 Agent 聊天，区分发言人。见 specs/spec-014-agent-only、Decision 022，取代下方人际聊天、双入口及私信请求开通的设计。保留 002/007/008/009/014/017/019/020/021 中原生宿主、同一内核、按好友单向授权、本机策略和隔离原则。不要改本机 DSH、原依赖、真实账号、服务或手机端。
+
+点好友进入对方 Agent；正文直接作为原生用户输入，认证 @账号 单独标注。默认无权，聊天设置里的开关只决定对方能否使用我的 Agent。旧私信留原库，不显示、不计未读、不参与模型输入。中转和 SDK 只接受 Agent 问答，工作台只发送明确的 ask。升级时先更新中转，再完整升级各工作台。旧工作台仅换 Web 时提示升级，不接受双通道快照。
+
+协调者维护规格、Git 与外部归档；串行实施，独立验收，子 Agent 不再分派。A/B/C/D 含兼容、身份和短消息返工均已验收。合成账号、临时工作台、回环中转与受控模型。证据根目录 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round014；复用 round008 的 Node 24 与隔离 Chromium。升级实测见 upgrade-current、dual-before / dual-fixed，双向交错见 chat-matrix。结果以父目录 VERIFICATION.txt 的 ROUND014 及 TRANSACTION_RESULTS.json 为准。回退仅作用于源码包副本，保留同目录的 BASELINE-014.tar。
+
+Git 基于本地缓存：dev 包含 origin/main 89a1ab4，未见 origin/dev，未核实远端与 PR。本次工作区变更未暂存、未提交，不推送、合并、部署或沿用已结束时长任务的提交授权。以下为历史。
+
 # Spec 013 · 桌面好友协作
 EXISTING / dev，基线 5bd01ce。用户要求本轮再迭代五小时，暂不做手机端；桌面向 Apple 式质感打磨，以非技术用户能否直接让自己的 Agent 找好友的 Agent 办事为主线。2026-12-14 04:05:50 UTC 开始。读 specs/spec-013-friend-experience、Decision 021，保留 002/007/008/009/014/017/018/019/020 的有效边界。聊天是人际消息；Agent 聊天用明确单向授权、收件人本机同一内核和自身上下文与工具，无逐次确认；个人好友模式只转交本人指定的单个目标。不要改本机 DSH、原依赖、真实账号或服务。
 按计划分轮串行，实施与独立验收分开，子 Agent 不再分派；协调者维护文档、Git 与归档。仅授权逐轮本地提交，不推送、合并、部署。证据 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round013；沿用 round008 隔离 Node 24 与 Chromium、临时工作台和受控模型。过往时长不计作本轮。

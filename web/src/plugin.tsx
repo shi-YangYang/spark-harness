@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
+import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -67,7 +68,11 @@ function brandTitle() {
 
 export const inject = ['slots', 'layout', 'locale', 'sessions', 'conversation', 'workspaces', 'uiWorkspace']
 
-export function apply(ctx: Context) {
+// The host and Web Profile augment Cordis with different sessions services.
+// This entry runs only on the client, even when TypeScript loads both declarations.
+export type ClientContext = Omit<Context, 'sessions'> & { sessions: ISessions }
+
+export function apply(ctx: ClientContext) {
   ctx.effect(brandTitle, 'spark-harness: document title')
   brandLocale(ctx, brand)
   ctx.slots.inject('sidebar.brand.mark', () =>

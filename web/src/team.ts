@@ -1,11 +1,22 @@
 import { useState, useSyncExternalStore } from 'react'
-import type { StudioApi, StudioState } from '../../src/shared/studio.ts'
-import type { Friend, TeamChannel } from '../../src/shared/team.ts'
+import type { StudioApi, StudioState, TeamState } from '../../src/shared/studio.ts'
+import type { Friend, Message } from '../../src/shared/team.ts'
 import { createDrafts } from './drafts.ts'
 
 const reopen = '请从本机登录链接重新打开工作台'
 const disconnected = '实时更新中断，正在重连'
+const upgrade = '请升级工作台后再使用 Agent 聊天'
 class LoginRequired extends Error {}
+
+function agentMessage(message: Message) {
+  return message.kind === 'ask' || message.kind === 'reply'
+}
+
+// Older hosts either have no channel summaries or mix both channels into last/unread.
+function incompatible({ channels, last, unread }: Friend) {
+  return !channels?.agent || 'chat' in channels || channels.agent.unread !== unread ||
+    channels.agent.last?.id !== last?.id || (!!last && !agentMessage(last))
+}
 
 export class ApiError extends Error {
   readonly code: string
@@ -18,10 +29,12 @@ export class ApiError extends Error {
 export async function api<K extends keyof StudioApi>(
   method: K, input: StudioApi[K][0], signal?: AbortSignal,
 ): Promise<StudioApi[K][1]> {
+  // A host can change before the next snapshot. Never use its mixed default, even on a retry.
+  const body = method === 'history' || method === 'read' ? { ...input, channel: 'agent' } : input
   const response = await fetch('/spark/' + method, {
     method: 'POST', mode: 'same-origin', redirect: 'error', credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', 'X-Spark-Client': '1' },
-    body: JSON.stringify(input), signal,
+    body: JSON.stringify(body), signal,
   })
   const json = response.headers.get('content-type')?.startsWith('application/json')
   if (method === 'state' && (response.status === 401 || response.status === 403 || (response.ok && !json))) {
@@ -30,6 +43,7 @@ export async function api<K extends keyof StudioApi>(
   if (!json) throw new Error(reopen)
   const data = await response.json()
   if (!response.ok) throw new ApiError(data.message, data.code)
+  if (method === 'history' && !data.messages.every(agentMessage)) throw new Error(upgrade)
   return data
 }
 
@@ -38,11 +52,10 @@ export function describe(error: unknown) {
 }
 
 type View = {
-  state?: StudioState
+  state?: Omit<StudioState, 'team'> & { team?: TeamState }
   issue?: string
   retry?: () => void
   selected?: string
-  channel: TeamChannel
   alert?: string
 }
 
@@ -51,8 +64,8 @@ export function createTeam() {
   const listeners = new Set<() => void>()
   const drafts = createDrafts(input => api('send', input), error =>
     error instanceof ApiError && ['agent_access_denied', 'agent_access_changed'].includes(error.code)
-      ? '对方的授权已变化，任务草稿已保留。' : '发送未确认：' + describe(error))
-  let view: View = { channel: 'chat' }
+      ? '对方的授权已变化，草稿已保留。' : '发送未确认：' + describe(error))
+  let view: View = {}
 
   function publish(change: Partial<View>) {
     view = { ...view, ...change }
@@ -64,12 +77,18 @@ export function createTeam() {
   }
 
   function update(state: StudioState, issue?: string, retry?: () => void) {
+    const { team, ...local } = state
+    if (team.snapshot?.friends.some(incompatible)) {
+      drafts.prune()
+      publish({ state: local, selected: undefined, alert: undefined, issue: upgrade, retry: undefined })
+      return
+    }
     let selected = view.selected
-    if (view.state?.team.user?.handle !== state.team.user?.handle || view.state?.team.relay !== state.team.relay) {
+    if (view.state?.team?.user?.handle !== team.user?.handle || view.state?.team?.relay !== team.relay) {
       drafts.prune()
       selected = undefined
-    } else if (state.team.snapshot) {
-      const valid = new Set(state.team.snapshot.friends.map(friend => friend.friendshipId))
+    } else if (team.snapshot) {
+      const valid = new Set(team.snapshot.friends.map(friend => friend.friendshipId))
       drafts.prune(valid)
       if (selected && !valid.has(selected)) selected = undefined
     }
@@ -187,7 +206,7 @@ export function createTeam() {
     snapshot: () => view,
     useView() { return useSyncExternalStore(subscribe, () => view) },
     alert(message?: string) { publish({ alert: message }) },
-    open(friend?: Friend, channel: TeamChannel = 'chat') { publish({ selected: friend?.friendshipId, channel }) },
+    open(friend?: Friend) { publish({ selected: friend?.friendshipId }) },
     drafts,
   }
 }

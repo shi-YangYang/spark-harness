@@ -74,8 +74,13 @@ export const test = base.extend<{ pair: Pair }>({
       calls.push(call)
       if (gate) await gate.promise
       if (replies.length) return replies.shift()!
-      const task = call.messages.findLast(m => m.role === 'user' && JSON.stringify(m.content).includes('来自好友 @'))
-      if (task) return JSON.stringify(task.content).includes('会议日期') ? '周五下午见。' : '已收到好友任务。'
+      if (call.messages.some(m => m.role === 'system' && String(m.content).includes('当前发言人：好友 @'))) {
+        // DSH can append a user-role time reminder after the actual message.
+        const message = call.messages.findLast(m => m.role === 'user' && Array.isArray(m.content) &&
+          m.content[0]?.type === 'text' && !m.content[0].text.startsWith('<system-reminder>'))
+        const body = message?.content
+        return Array.isArray(body) && body[0].text.includes('会议日期') ? '周五下午见。' : '已收到好友任务。'
+      }
       if (input.includes('确认地点') && !asked) {
         asked = true
         return {

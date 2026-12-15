@@ -28,7 +28,7 @@ export function TaskQueue({ ids, onClose, ...props }: Props & { ids: number[]; o
       </>}
       <Button data-modal-autofocus aria-label="关闭" onClick={onClose}><IconCloseOutlineRegular size={16} /></Button>
     </header>
-    {id ? <TaskContent key={id} source="pending" friend={props.friend} id={id}>
+    {id ? <TaskContent key={id} friend={props.friend} id={id}>
       <TaskProgress client={props.client} team={props.team} friend={props.friend} id={id} />
     </TaskContent> : <span role="status">暂无待处理任务</span>}
   </Modal>

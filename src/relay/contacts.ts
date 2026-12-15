@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   TeamError, accessChanged, askDenied, type TaskAccessInput, type Friend, type FriendAction, type Message, type Snapshot,
-  type TeamChannel, type User,
+  type User,
 } from '../shared/team.ts'
 import { transaction } from '../shared/database.ts'
 import type { Principal } from './accounts.ts'
@@ -10,7 +10,7 @@ import type { Principal } from './accounts.ts'
 type Link = { id: string; requester: string; state: 'pending' | 'accepted' }
 type Grant = { revision: number; through: number }
 type SummaryRow = User & Omit<Link, 'id'> & Grant & {
-  friendshipId: string; channel: TeamChannel; unread: number; canAsk: number; canAskRevision: number
+  friendshipId: string; unread: number; canAsk: number; canAskRevision: number
   allowed: number; onThisDevice: number
 } & (Message | { id: null })
 
@@ -98,7 +98,8 @@ export class Contacts {
       }
       if (allowed === !!current.sessionHash) return { revision, through: current.through }
       const through = Number(db.prepare(`
-        SELECT COALESCE(MAX(id), 0) AS last FROM messages WHERE friendshipId = ? AND recipient = ?
+        SELECT COALESCE(MAX(id), 0) AS last FROM channel_messages
+        WHERE friendshipId = ? AND recipient = ? AND channel = 'agent'
       `).get(friendshipId, me)!.last)
       if (allowed) {
         db.prepare(`
@@ -154,31 +155,28 @@ export class Contacts {
     const profile = this.#db.prepare('SELECT handle, displayName FROM users WHERE handle = ?').get(me) as User
     const result: Snapshot = { me: profile, friends: [], incoming: [], outgoing: [] }
     const rows = this.#db.prepare(`
-      WITH channels(channel) AS (VALUES ('chat'), ('agent'))
-      SELECT f.id AS friendshipId, f.state, f.requester, u.handle, u.displayName, c.channel,
+      SELECT f.id AS friendshipId, f.state, f.requester, u.handle, u.displayName,
         mine.sessionHash IS NOT NULL AS allowed, mine.sessionHash IS $login AS onThisDevice,
         theirs.sessionHash IS NOT NULL AS canAsk,
         COALESCE(theirs.revision, 0) AS canAskRevision,
         COALESCE(mine.revision, 0) AS revision, COALESCE(mine.through, 0) AS through,
         (SELECT COUNT(*) FROM channel_messages t WHERE t.friendshipId = f.id AND t.recipient = $me
-           AND t.channel = c.channel
+           AND t.channel = 'agent'
            AND t.id > max(CASE WHEN f.lo = $me THEN f.readLo ELSE f.readHi END, COALESCE(r.through, 0))) AS unread,
         m.id, m.sender AS "from", m.recipient AS "to", m.kind, m.text, m.createdAt, m.clientId, m.replyTo
       FROM friendships f
       JOIN users u ON u.handle = CASE WHEN f.lo = $me THEN f.hi ELSE f.lo END
-      JOIN channels c ON f.state = 'accepted' OR c.channel = 'chat'
-      LEFT JOIN channel_reads r ON r.friendshipId = f.id AND r.recipient = $me AND r.channel = c.channel
+      LEFT JOIN channel_reads r ON r.friendshipId = f.id AND r.recipient = $me AND r.channel = 'agent'
       LEFT JOIN task_permissions mine ON mine.friendshipId = f.id AND mine.recipient = $me
       LEFT JOIN task_permissions theirs ON theirs.friendshipId = f.id AND theirs.recipient = u.handle
       LEFT JOIN messages m ON m.id = (
-        SELECT MAX(t.id) FROM channel_messages t WHERE t.friendshipId = f.id AND t.channel = c.channel
+        SELECT MAX(t.id) FROM channel_messages t WHERE t.friendshipId = f.id AND t.channel = 'agent'
       )
       WHERE f.state <> 'closed' AND (f.lo = $me OR f.hi = $me)
       ORDER BY m.id DESC, u.handle
     `).all({ me, login: session.hash }) as SummaryRow[]
-    const friends = new Map<string, Friend>()
     for (const row of rows) {
-      const { friendshipId, state, requester, handle, displayName, channel, unread, allowed, onThisDevice, canAsk,
+      const { friendshipId, state, requester, handle, displayName, unread, allowed, onThisDevice, canAsk,
         revision, canAskRevision, through, ...last } = row
       const user = { handle, displayName }
       if (state !== 'accepted') {
@@ -186,26 +184,17 @@ export class Contacts {
         requests.push(user)
         continue
       }
-      // The newest channel arrives first, preserving the aggregate preview and friend ordering.
-      const message = last.id === null ? null : last
-      let friend = friends.get(friendshipId)
-      if (!friend) {
-        friend = {
-          ...user, friendshipId, unread: 0, last: message,
-          ...(include.channels && { channels: { chat: { unread: 0, last: null }, agent: { unread: 0, last: null } } }),
-        }
-        if (include.taskAccess) {
-          friend.agentAccess = { allowed: !!allowed, onThisDevice: !!onThisDevice, canAsk: !!canAsk,
-            revision, through, canAskRevision }
-        } else if (include.agentAccess) {
-          friend.agentAccess = { allowed: false, canAsk: false, revision: 0, through: 0,
-            ...(include.askRevision && { canAskRevision: 0 }) }
-        }
-        friends.set(friendshipId, friend)
-        result.friends.push(friend)
+      const agent = { unread, last: last.id === null ? null : last }
+      const friend: Friend = { ...user, friendshipId, ...agent }
+      if (include.channels) friend.channels = { agent }
+      if (include.taskAccess) {
+        friend.agentAccess = { allowed: !!allowed, onThisDevice: !!onThisDevice, canAsk: !!canAsk,
+          revision, through, canAskRevision }
+      } else if (include.agentAccess) {
+        friend.agentAccess = { allowed: false, canAsk: false, revision: 0, through: 0,
+          ...(include.askRevision && { canAskRevision: 0 }) }
       }
-      friend.unread += unread
-      if (friend.channels) friend.channels[channel] = { unread, last: message }
+      result.friends.push(friend)
     }
     return result
   }

@@ -5,7 +5,7 @@ src/studio 组装原生 Web 宿主、个人偏好、用量与团队服务，src/
 工作台直接运行锁定的 Web Profile 和浏览器发行包。web/src 只向原生 Client 提供界面扩展，复用宿主 React、
 UI 原语与插槽，不渲染应用外壳。src/plugins 下的模板和计量代码作为库编译，不另装插件。
 本机 SQLite 保存个人偏好、好友任务用量、团队授权、认领位置和受托会话指针。会话内容使用原生持久化。
-团队中转按 chat / agent 区分消息历史与已读。任务授权绑定收件登录、好友关系和授权版本，接收工作台还须有对应工作区的本机同意。旧问答授权不迁移。tests 使用 node:test 与 Playwright。
+团队中转只提供 Agent 对话的历史与已读，旧私信不参与查询或模型输入。任务授权绑定收件登录、好友关系和授权版本，接收工作台还须有对应工作区的本机同意。旧问答授权不迁移。tests 使用 node:test 与 Playwright。
 docs 存放产品资料。
 标准命令：npm ci、npm run dev、npm run lint、npm run typecheck、npm run build、npm test、
 npm run test:e2e。使用 ESLint，沿用现有格式。npm start 同时运行中转和本机原生工作台，

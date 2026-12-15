@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry/types'
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { InputActions, InputZone, SessionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -16,12 +15,13 @@ import { SignInDialog } from './SignIn.tsx'
 import { taskRevision } from './drafts.ts'
 import { friendAddressSpan, friendDraftAddress } from './friend-address.ts'
 import type { FriendHandoff } from './friend-handoff.ts'
+import type { ClientContext } from './plugin.tsx'
 import { api, type Team } from './team.ts'
 
 const label = '选择好友 Agent'
 const noAccess = '对方未授权，暂时无法交办'
 type Dock = Pick<PropsRuntime<'conversation.input.dock'>, 'useSessions' | 'usePanelInfo'> & InputZone & {
-  ctx: Context; inputActions: InputActions; client: Team; handoff: FriendHandoff; showFriends: () => void
+  ctx: ClientContext; inputActions: InputActions; client: Team; handoff: FriendHandoff; showFriends: () => void
 }
 type Editor = Pick<Dock, 'input' | 'inputActions'> & {
   friends: Friend[]; openAgent: (friend?: Friend) => void; editor: () => SessionInput | undefined
@@ -149,7 +149,7 @@ function Recipient({ session, handoff, ...props }: Editor & Pick<Dock, 'session'
   if (recipient && recipient !== 'failed' && recipient.status !== 'unbound') {
     const friend = recipient.status === 'bound' && props.friends.find(f => f.friendshipId === recipient.friendshipId)
     if (!friend) return <span role="status">账号或好友关系已变化，请新建好友模式会话。</span>
-    const unread = friend.channels?.agent.unread ?? 0
+    const unread = friend.unread
     const unreadLabel = unread ? unread + ' 条未读' : undefined
     return <>
       <span className="spark-row spark-recipient">
@@ -198,7 +198,7 @@ function TeamRecipient({ client, showFriends, session, input, inputActions, ctx,
     if (team?.relay === loginRelay && !isBehindModal(document.body)) editor()?.focus()
   }, [loginRelay, signingIn, team?.relay])
   function open(friend?: Friend) {
-    client.open(friend, friend ? 'agent' : 'chat')
+    client.open(friend)
     showFriends()
   }
   const preserved = handoff.usePreserved(sessionId, editor, inputActions)

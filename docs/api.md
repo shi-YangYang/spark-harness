@@ -59,16 +59,16 @@ Use `dshHome` to reopen an existing profile or `dshBin` to select a specific exe
 如要继续使用已有配置，请显式传入 `dshHome`；也可用 `dshBin` 指定可执行文件。
 `spark-harness/protocol` 提供完整协议，具体接口以锁定版本为准。
 
-## Message a friend · 给好友发消息
+## Chat with a friend's Agent · 与好友的 Agent 聊天
 
-Add each other in the workbench first. A `text` message goes to the person in `chat` and never calls a model.
-An `ask` in `agent` sends a task directly to the recipient's Spark. For this example, Bob must enable
-**Allow full access to my Agent** for you on his receiving workbench. His model and tools can read or change his workspace under local policy.
-He pays for model use. The final text result may include data read during the task.
+Add each other first. On **Bob's workbench**, Bob selects your name and turns on **Chat settings → Allow full access to my Agent**.
+This only grants you access to his Agent. Each `ask` goes to his DSH as written, with your authenticated handle supplied separately.
+Follow-ups use a session specific to this friendship and grant. Bob's Agent can read or change his workspace under local policy.
+He pays for model use. Replies may include data the Agent reads. The relay stores messages and replies without end-to-end encryption.
 
-先在工作台成为好友。`text` 是 `chat` 频道的私信，不调用模型。`ask` 是 `agent` 频道的任务，直接交给收件人的 Spark。
-运行示例前，Bob 需在接收任务的工作台为你开启「允许对方完全访问我的 Agent」。他的 Agent 可按本机策略用自己的模型和工具读写工作区。
-模型费用由他承担，最终文字结果可能包含任务读取的资料。
+先成为好友。Bob 在**他的工作台**点你的名字，开启「聊天设置 → 允许对方完全访问我的 Agent」。这只允许你使用他的 Agent。
+每条 `ask` 的正文原样交给他的 DSH，另附经过认证的发件账号。同一好友在本次授权下可接着上次的对话追问。
+Bob 的 Agent 可按本机策略读写工作区，模型费用由他承担，回复可能含读取的资料。中转保存消息和回复，不提供端到端加密。
 
 ```js
 import { randomUUID } from 'node:crypto'
@@ -85,44 +85,45 @@ try {
   const bob = friends.find(f => f.handle === 'bob')
   if (!bob) throw new Error('Add bob first')
   const { handle: peer, friendshipId, agentAccess: access } = bob
-  if (!bob.channels || access?.onThisDevice === undefined || access.canAskRevision === undefined) {
+  if (access?.onThisDevice === undefined || access.canAskRevision === undefined) {
     throw new Error('Upgrade the relay first')
   }
-  if (!access.canAsk) throw new Error('Bob has not granted task access')
+  if (!access.canAsk) throw new Error('Bob has not granted access to his Agent')
   const clientId = randomUUID()
+  console.log('Reply lookup:', { peer, friendshipId, clientId })
   const task = await team.send({
     to: peer, friendshipId, kind: 'ask', clientId, taskRevision: access.canAskRevision,
     text: 'Translate “Good morning” into French.',
   })
   const result = await team.agentReply(peer, friendshipId, clientId)
   console.log(task.id, result.status)
-  const page = await team.history(peer, undefined, 50, friendshipId, undefined, 'agent')
-  console.log(page.messages.some(m => m.kind === 'reply' && m.replyTo === task.id))
+  if (result.status === 'answered') console.log(result.text)
 } finally {
   await team.logout()
 }
 ```
 
-For a direct message, use `team.send({ to: peer, friendshipId, kind: 'text', clientId: randomUUID(), text: 'Hi!' })`.
-No task grant or version is needed. Never silently substitute a direct message for a rejected task.
+The example checks once. If the reply is pending, sign in as the same sender later and call `agentReply` with the printed identifiers. Don't run the whole example again: a new `clientId` sends a new message.
 
-私信用上面的 `text` 写法，无需任务授权或版本号。任务被拒时，不要改成私信自动发送。
+示例只查收一次。若尚未收到回复，稍后用同一账号登录，用打印的三个标识调用 `agentReply`。不要重跑整个示例：新的 `clientId` 会发送新消息。
 
 ### Sending and results · 发送与查收
 
+- Only `kind: 'ask'` and `kind: 'reply'` are accepted. Use `ask` for each new message, including follow-ups, with the current `friendshipId` and `taskRevision`. The relay checks the recipient's active grant. The workbench handles replies: only the authorized receiving login can send a `reply`, with `replyTo` set to the original message ID and no `taskRevision`. Each ask can have one reply.
 - `team.send` confirms relay receipt, not execution. Save the original request before sending. For a retry of the same send, reuse its `clientId`, text, relationship and task version. On a version conflict, refresh the snapshot; don't submit the old draft under a new grant.
 - `team.agentReply(peer, friendshipId, clientId, signal?)` checks your own task, even after a lost receipt. `pending` means no result yet, not that it's running. `answered` includes `text`; read it to learn the outcome. `revoked` means the unanswered task is no longer eligible. Check later with the same identifiers instead of sending a new task.
 
+- 只接受 `kind: 'ask'` 和 `kind: 'reply'`。发消息和追问都用 `ask`，带上当前的 `friendshipId` 和 `taskRevision`，中转会核验收件人授予的权限。接收工作台只能用授权时的登录会话发送 `reply`，用 `replyTo` 关联原消息 ID，不传 `taskRevision`。每条 `ask` 只能回复一次。
 - `team.send` 成功只表示中转已接收，不代表任务已执行。发送前保留原请求，重试同一次发送时沿用原 `clientId`、正文、好友关系和任务版本。版本冲突时刷新快照，不要把旧草稿套上新授权重发。
 - 即使没收到发送回执，也可以用 `agentReply` 查收自己发出的任务。`pending` 只表示尚无结果，不代表正在执行；`answered` 的 `text` 是结果正文，是否成功需看内容；`revoked` 表示尚无结果的任务已失效。稍后用原标识再查，不要重新交办。
 
 ### Login and task access · 登录与授权
 
 `login({ handle, password })` returns `{ token, user }`. Each token identifies a separate login, even on the same machine. Keep credentials out of browser bundles. The workbench stores a revocable token, not the password.
-Use `team.snapshot({ agentAccess: true })` to request permissions and channel summaries. The two directions in `friend.agentAccess` are independent:
+Use `team.snapshot({ agentAccess: true })` to request permissions. The two directions in `friend.agentAccess` are independent:
 
 `login({ handle, password })` 返回 `{ token, user }`。即使在同一台电脑上，每次登录也有独立令牌。不要把凭据打包到前端。工作台仅保存可撤销的登录令牌，不保存密码。
-用 `team.snapshot({ agentAccess: true })` 获取授权和频道摘要。`friend.agentAccess` 的两个方向互不影响：
+用 `team.snapshot({ agentAccess: true })` 查询授权。`friend.agentAccess` 的两个方向互不影响：
 
 | Fields · 字段 | Meaning · 含义 |
 | --- | --- |
@@ -131,22 +132,27 @@ Use `team.snapshot({ agentAccess: true })` to request permissions and channel su
 
 `team.taskAccess(peer, friendshipId, allowed, revision)` changes **only your side on the relay** and returns `{ revision, through }`.
 It cannot grant local workspace consent. Enable access from the receiving workbench instead. Another login can revoke access, not take it over. Signing out revokes grants tied to that login.
-Upgrade the relay before the workbenches. Legacy question permissions can't authorize tasks.
+Upgrade the relay first, then each workbench. A dual-channel relay can supply an Agent-only summary, but a mixed summary is never a fallback. Without versioned grants, don't send tasks. Existing Agent grants remain valid; old Q&A permissions don't count.
 
 `team.taskAccess(peer, friendshipId, allowed, revision)` **只修改你在中转上授予对方的权限**，返回 `{ revision, through }`，不能代替本机工作区同意。
-请在接收任务的工作台开启授权。其他登录可以关闭，不能直接接管。退出登录会撤销绑定该登录的授权。先升级中转再升级工作台，旧提问权限不能用于执行任务。
+请在接收任务的工作台开启授权。其他登录可以关闭，不能直接接管。退出登录会撤销绑定该登录的授权。
+先升级中转，再升级各工作台。旧版双频道中转可提供独立的 Agent 摘要，SDK 不会退回混合摘要。中转不支持授权版本时不能交办。已有的有效 Agent 授权保留，旧版问答权限不能用于执行任务。
 
 ### Sync and history · 同步与历史
 
-- `team.subscribe(onRefresh, onState?)` returns an unsubscribe function. Refresh the snapshot and history after notifications and reconnects. Each of `friend.channels.chat` and `friend.channels.agent` has its own `last` and `unread`.
+- `team.subscribe(onRefresh, onState?)` returns an unsubscribe function. Refresh the snapshot and history after notifications and reconnects. `team.snapshot()` returns each friend's latest Agent message (`friend.last`, or `null`) and `friend.unread`. With `agentAccess: true`, the optional `friend.channels.agent` repeats the same summary.
 - `team.history(peer, before?, limit?, friendshipId?, signal?, channel?)` returns `{ messages, hasMore }`, oldest first within each page. Omit `before` for the latest page; pass its first ID to load older messages.
-- `team.read(peer, through, friendshipId?, channel?)` marks through a message ID in that channel. Pass `'chat'` or `'agent'` to both methods. Omitting the channel reads combined history or advances both read positions. Keep the displayed relationship ID for both calls and `team.friend('remove', peer, friendshipId)`. If it changes, reopen the conversation.
+- `team.read(peer, through, friendshipId?, channel?)` marks messages as read through an Agent message ID. Both `history` and `read` default to `'agent'`, the only valid channel. Keep the displayed relationship ID for both calls and `team.friend('remove', peer, friendshipId)`. If it changes, reopen the conversation.
 - `team.pending(after = 0, limit = 100)` lists incoming tasks without a result under this login's active grants, oldest first. It doesn't report local execution status. Pass the last ID for the next page; restart at zero after a refresh. Unchanged pages can be revalidated without retransmitting the body.
 
-- `team.subscribe` 返回取消订阅函数。收到通知或重连后刷新快照与历史。两个频道分别提供最新消息 `last` 和未读数 `unread`。
+- `team.subscribe` 返回取消订阅函数。收到通知或重连后刷新快照与历史。`team.snapshot()` 返回每位好友最近一条 Agent 对话消息 `friend.last`（无消息时为 `null`）和未读数 `friend.unread`。传 `agentAccess: true` 时，可选字段 `friend.channels.agent` 提供相同摘要。
 - `team.history` 返回 `{ messages, hasMore }`，页内从旧到新排列。省略 `before` 取最新一页，传本页首条 ID 向前翻页。
-- `team.read` 标记该频道中截至 `through` 的消息已读。查历史和标已读时都传 `'chat'` 或 `'agent'`，省略频道会查询合并历史或同时推进两个频道的已读位置。两者及删除好友时都传当前所见的 `friendshipId`，关系变化后重新打开会话。
+- `team.read` 标记截至 `through` 的消息已读，须传本对话的 Agent 消息 ID。`history` 和 `read` 默认且只支持 `'agent'`。两者及删除好友时都传当前所见的 `friendshipId`，关系变化后重新打开会话。
 - `team.pending` 只列出当前登录获授权接收、尚无结果的任务，由旧到新排列，不代表本机执行状态。下一页传上页末条 ID，刷新后从 0 开始。未变化的页可只校验，不重复传输正文。
+
+The SDK and updated relay reject `channel: 'chat'` and `kind: 'text'`. Existing direct messages stay in storage, never appear in Agent history or unread counts, and are never submitted to a model.
+
+SDK 和新版中转拒绝 `channel: 'chat'` 和 `kind: 'text'`。旧私信留在原存储，不进入 Agent 历史或未读统计，也不会发给模型。
 
 ## Optional offline fixture · 可选的离线测试
 
