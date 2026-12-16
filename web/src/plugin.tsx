@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { SettingsNoticeOwnerProps } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SidebarBrandMarkOwnerProps } from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import {
@@ -11,26 +11,26 @@ import {
   IconUsersOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createTeam } from './team.ts'
-import { createFriendHandoff } from './friend-handoff.ts'
-import { Friends, Unread } from './Friends.tsx'
-import { FriendDock } from './FriendDock.tsx'
-import { FriendTool } from './FriendTool.tsx'
-import { Share } from './Share.tsx'
-import { PersonalPreferences } from './PersonalPreferences.tsx'
-import { ModelApiSettings } from './ModelApiSettings.tsx'
-import { createPreferences } from './preferences.ts'
-import { createInspection, RuntimeInspection } from './RuntimeInspection.tsx'
-import { Usage } from './Usage.tsx'
-import { brandLocale } from './brandLocale.ts'
-import branding from './brand.css'
-import styles from './friends.css'
-import formStyles from './friend-forms.css'
-import directoryStyles from './friend-directory.css'
-import dockStyles from './friend-dock.css'
-import toolStyles from './friend-tool.css'
-import settingsStyles from './unregulated.css'
-import apiStyles from './model-api.css'
-import usageStyles from './usage.css'
+import { createFriendHandoff } from './friends/handoff/friend-handoff.ts'
+import { Friends, Unread } from './friends/Friends.tsx'
+import { FriendDock } from './friends/handoff/FriendDock.tsx'
+import { FriendTool } from './friends/handoff/FriendTool.tsx'
+import { Share } from './friends/Share.tsx'
+import { PersonalPreferences } from './settings/PersonalPreferences.tsx'
+import { ModelApiSettings } from './settings/ModelApiSettings.tsx'
+import { createPreferences } from './settings/preferences.ts'
+import { createInspection, RuntimeInspection } from './settings/RuntimeInspection.tsx'
+import { Usage } from './usage/Usage.tsx'
+import { brandLocale } from './brand/brandLocale.ts'
+import branding from './brand/brand.css'
+import styles from './friends/friends.css'
+import formStyles from './friends/friend-forms.css'
+import directoryStyles from './friends/friend-directory.css'
+import dockStyles from './friends/handoff/friend-dock.css'
+import toolStyles from './friends/handoff/friend-tool.css'
+import settingsStyles from './settings/unregulated.css'
+import apiStyles from './settings/model-api.css'
+import usageStyles from './usage/usage.css'
 
 const brand = 'spark-harness'
 const panel = 'spark-friends' as MainPanelId
@@ -94,21 +94,25 @@ export function apply(ctx: ClientContext) {
     document.head.append(style)
     return () => style.remove()
   }, 'spark-harness: client styles')
+  // Only the notice receives the host's section navigator. Share it within this
+  // client, including while the same settings dialog is already open.
+  let navigate: SettingsNoticeOwnerProps['openSettings'] | undefined
+  const openApi = () => navigate?.(apiSection)
   ctx.slots.inject('settings.notice', () => ctx.slots.register({ name: 'settings.notice' },
     function SettingsShortcuts({ openSettings }) {
       const needsSetup = client.useView().state?.modelNeedsSetup
-      // The settings slot owns navigation even when the sidebar is collapsed. Keep
-      // the dock registered only while needed, without remounting it on each render.
-      const settings = useRef(openSettings)
-      useLayoutEffect(() => { settings.current = openSettings }, [openSettings])
+      useLayoutEffect(() => {
+        navigate = openSettings
+        return () => { navigate = undefined }
+      }, [openSettings])
       useEffect(() => {
         if (!needsSetup) return
         return ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
           name: 'conversation.input.dock', id: 'spark-api-setup', order: 10,
-        }, () => <ApiShortcut open={() => settings.current(apiSection)} />))
+        }, () => <ApiShortcut open={openApi} />))
       }, [needsSetup])
       return <div className="spark-settings-shortcuts">
-        {needsSetup && <ApiShortcut open={() => openSettings(apiSection)} />}
+        {needsSetup && <ApiShortcut open={openApi} />}
         <Button aria-label="打开运行检查" aria-haspopup="dialog" icon={<IconGaugeOutlineRegular size={16} />}
           onClick={() => openSettings(inspectionSection)}>运行检查</Button>
       </div>
@@ -121,7 +125,7 @@ export function apply(ctx: ClientContext) {
   }, ({ size }) => <IconApiOutlineRegular size={size} />))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: inspectionSection, order: 32, label: '运行检查',
-  }, () => <RuntimeInspection inspection={inspection} />))
+  }, () => <RuntimeInspection inspection={inspection} client={client} openApi={openApi} />))
   ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
     name: 'settings.section.icon', id: inspectionSection,
   }, ({ size }) => <IconGaugeOutlineRegular size={size} />))
@@ -133,7 +137,7 @@ export function apply(ctx: ClientContext) {
   }, ({ size }) => <IconPersonalizationOutlineRegular size={size} />))
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: panel,
-  }, () => <Friends client={client} handoff={handoff} />))
+  }, () => <Friends client={client} openApi={openApi} />))
   ctx.slots.inject('tool.call.toolview', function* () {
     for (const key of ['list_friends', 'ask_friend_agent', 'get_friend_reply']) {
       yield ctx.slots.register({ name: 'tool.call.toolview', key }, FriendTool)

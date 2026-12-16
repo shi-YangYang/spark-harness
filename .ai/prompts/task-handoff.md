@@ -1,3 +1,14 @@
+# Spec 017 · 桌面工作台的日常使用
+EXISTING，dev f59e456。Spec 017 A–G、H1–15 和组合验收 PASS。补充 I 已通过：移除已答复后的提示与清除按钮，原文与防重发保留，增量见 round022 和 BASELINE-022.tar。补充 J 已通过：移除好友输入框左下角委托按钮；从个人会话的好友模式选人。见 round023 和 BASELINE-023.tar。好友、Agent 查找与草稿、配置和用量为桌面 Web 增量，单一 SDK、授权语义和服务端不变。见 specs/spec-017-desktop-journeys、Decision 025。证据 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round021；BASELINE-021.tar 含此前 015、016 未提交改动，不按 HEAD 回退。仅隔离账号与回环模型，未改本机 DSH，未提交、推送或部署。
+
+# Spec 016 · 开发与打包
+EXISTING，dev f59e456。Spec 016 独立验收 PASS：npm run dev 直接启动源码，npm run build 打包生产版本，npm start 运行产物。工作台脚本在 scripts/workbench，Web 组件和样式按功能归档。见 specs/spec-016-development-workflow、Decision 024 和 round020。基线 BASELINE-020.tar 含未提交的 Spec 015；本轮仍未提交、推送或部署。
+
+# Spec 015 · Spark 桌面主题
+补充 D 已验收：新会话中文标题为「探索星火」，去掉「预览版」和占位。与上轮主题一起保留在工作区，未提交或推送。基线 BASELINE-019.tar，证据 round019。
+
+EXISTING，dev f59e456。Spec 014 的 47 个文件已单独本地提交。Spec 015 主题独立验收 PASS：沿用火焰标识，完成桌面明暗配色与布局、焦点和层次调整。见 specs/spec-015-ember-desktop、Decision 023。证据与离线对比页在 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round018。本次主题未提交，未推送、部署或改动本机 DSH。
+
 # Spec 014 · 好友只聊 Agent
 补充 G 已验收：已删输入框内重复的「直接发给 @账号 的 Agent」，保留会话顶部身份、授权提示和委托操作。基线 BASELINE-017.tar，证据 round017。未提交、推送或部署。
 

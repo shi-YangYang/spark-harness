@@ -52,6 +52,30 @@ test('API setup follows the active key across tabs and opens subscriptions on mo
     await expect(go).toContainText('缺少密钥')
     await alice.keyboard.press('Escape')
     await expect(button(alice, '配置 API')).toBeVisible()
+
+    // The inspection shortcut takes the same dialog to API, even in a short window.
+    const requests: string[] = []
+    alice.on('request', request => {
+      const path = new URL(request.url()).pathname
+      if (['/spark/inspectRuntime', '/spark/modelApi', '/spark/saveModelApi'].includes(path)) requests.push(path)
+    })
+    await alice.setViewportSize({ width: 1120, height: 460 })
+    await button(alice, '打开运行检查').click()
+    const inspection = alice.locator('.spark-inspection')
+    const setup = button(alice, '去配置 API')
+    await expect(setup).toHaveCount(0)
+    await button(alice, '一键检查').click()
+    await expect(inspection.getByText('未配置', { exact: true })).toBeVisible()
+    await expect(inspection).toContainText('检查于')
+    await setup.focus()
+    await expect(setup).toBeInViewport({ ratio: 1 })
+    await alice.keyboard.press('Enter')
+    await expect(button(alice, 'API')).toHaveAttribute('aria-current', 'true')
+    await expect(tab(alice, '订阅')).toHaveAttribute('aria-selected', 'true')
+    await expect(alice.getByRole('heading', { name: 'API', exact: true })).toBeFocused()
+    await expect(alice.locator('[data-shortcut-modal="settings"]')).toHaveCount(1)
+    await button(alice, '运行检查').click()
+    await expect(setup).toBeVisible()
     const shortcut = button(mobile, '配置 API')
     await expect(shortcut).toBeInViewport({ ratio: 1 })
     await expect(editor).toContainText(draft)
@@ -77,6 +101,10 @@ test('API setup follows the active key across tabs and opens subscriptions on mo
     await mobile.keyboard.press('Escape')
     await expect(shortcut).toHaveCount(0)
     await expect(editor).toContainText(draft)
+    await expect(inspection).toContainText('配置已变，请重新检查')
+    await expect(setup).toHaveCount(0)
+    expect(requests).toEqual(['/spark/inspectRuntime', '/spark/modelApi'])
+    await alice.keyboard.press('Escape')
     await expect(button(alice, '配置 API')).toHaveCount(0)
     await expect(button(alice, '打开运行检查')).toBeVisible()
     expect(calls).toHaveLength(0)
@@ -84,6 +112,57 @@ test('API setup follows the active key across tabs and opens subscriptions on mo
   } finally {
     await mobile.close()
   }
+})
+
+test('a full custom chat endpoint needs an explicit correction and a new key', async ({ pair }) => {
+  const { alice, modelBaseUrl, calls, errors } = pair
+  await alice.setViewportSize({ width: 1120, height: 460 })
+  await openApi(alice)
+  await tab(alice, '自定义 API').click()
+  const address = alice.getByLabel('API 地址', { exact: true })
+  const model = alice.getByLabel('模型 ID', { exact: true })
+  const correct = button(alice, '使用基础地址')
+  const submit = button(alice, '保存并设为默认')
+  const editor = alice.locator('.spark-api-editor')
+  let writes = 0
+  alice.on('request', request => { if (new URL(request.url()).pathname === '/spark/saveModelApi') writes++ })
+  const suffix = '/chat/completions'
+  const base = 'https://Example.invalid/adapter/v1'
+  for (const input of ['https://chat/completions', '/v1' + suffix, 'http://example.invalid' + suffix,
+    'https://user:fixture-secret@example.invalid' + suffix, base + '?key=fixture-secret' + suffix,
+    base + '#fixture-secret' + suffix, base + suffix + '/other']) {
+    await address.fill(input)
+    await expect(correct).toHaveCount(0)
+    await expect(editor).not.toContainText('fixture-secret')
+  }
+  await address.fill(base + suffix)
+  await model.fill('custom-desktop')
+  await key(alice).fill('fixture-not-forwarded')
+  await expect(submit).toBeDisabled()
+  await key(alice).press('Enter')
+  await expect(address).toHaveValue(base + suffix)
+  await expect(key(alice)).toHaveValue('fixture-not-forwarded')
+  await correct.press('Enter')
+  await expect(address).toBeFocused()
+  await expect(address).toHaveValue(base)
+  await expect(model).toHaveValue('custom-desktop')
+  await expect(key(alice)).toHaveValue('')
+  await expect(editor).toContainText('密钥已清空')
+  await key(alice).fill('fixture-another-address')
+  await expect(editor).not.toContainText('密钥已清空')
+  await address.fill(modelBaseUrl + suffix + '/')
+  await expect(key(alice)).toHaveValue('')
+  await expect(editor).toContainText('密钥已清空')
+  await correct.click()
+  await expect(address).toHaveValue(modelBaseUrl)
+  await expect(correct).toHaveCount(0)
+  expect(writes).toBe(0)
+  await key(alice).fill('fixture-new-key')
+  await save(alice)
+  await expect(alice.getByRole('region', { name: modelBaseUrl, exact: true })).toContainText('当前默认')
+  expect(writes).toBe(1)
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
 })
 
 test('subscriptions use independent write-only credentials, detect stale edits and confirm removal', async ({ pair }) => {

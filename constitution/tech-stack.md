@@ -7,10 +7,11 @@ UI 原语与插槽，不渲染应用外壳。src/plugins 下的模板和计量�
 本机 SQLite 保存个人偏好、好友任务用量、团队授权、认领位置和受托会话指针。会话内容使用原生持久化。
 团队中转只提供 Agent 对话的历史与已读，旧私信不参与查询或模型输入。任务授权绑定收件登录、好友关系和授权版本，接收工作台还须有对应工作区的本机同意。旧问答授权不迁移。tests 使用 node:test 与 Playwright。
 docs 存放产品资料。
-标准命令：npm ci、npm run dev、npm run lint、npm run typecheck、npm run build、npm test、
-npm run test:e2e。使用 ESLint，沿用现有格式。npm start 同时运行中转和本机原生工作台，
-npm run relay 与 npm run studio 支持独立启动。远程中转必须使用 TLS 反代。
-
+web/src/plugin.tsx 是原生扩展入口。brand、friends、settings、usage 按功能归档界面与配套样式，team.ts 维护共享连接。
+scripts/workbench 负责开发准备、工作台打包和分阶段发布。根目录 npm ci 安装依赖；npm run dev 准备运行资源与内核后直接运行 src/main.ts，不生成 dist/src。
+npm run build 编译工作台和 SDK 到 dist/，npm start 运行编译版。两种启动方式默认同时启动中转和本机工作台，设置 SPARK_RELAY_URL 后连接外部中转。
+npm run build:web 只更新扩展和图标，npm run build:relay 单独打包中转到 dist/relay。生产构建后 npm run relay 和 npm run studio 支持独立启动。远程中转必须使用 TLS 反代。
+检查入口：npm run lint（ESLint）、npm run typecheck、npm test、npm run test:e2e。
 
 dsh-unregulated 1.2.0 原源码在 vendor/dsh-unregulated，SOURCE.json 固定来源及哈希。
 scripts/build-kernel.mjs 在构建时复制锁定依赖并用限定权限的 patch-kernel.mjs 生成 dist/kernel；提示直接写入内核注册器。

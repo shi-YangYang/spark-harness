@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { RawSessionEvent } from '../src/plugins/vendor/token/host/types.ts'
 import { createSessionUsage, type UsageStore } from '../src/studio/session-usage.ts'
-import { usageCsv } from '../web/src/usageCsv.ts'
+import { usageCsv } from '../web/src/usage/usageCsv.ts'
 
 test('native usage combines pending live changes and persisted logs without replaying fork prefixes', async () => {
   const now = Date.now()

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { friendAddressSpan, friendDraftAddress, keptAddressSpan } from '../web/src/friend-address.ts'
+import { friendAddressSpan, friendDraftAddress, keptAddressSpan } from '../web/src/friends/handoff/friend-address.ts'
 
 const friends = ['beta', 'coco'].map(handle => ({ handle, displayName: '林夏' }))
 const input = { draftRev: 7, occurrences: [], phase: 'plain' } as const

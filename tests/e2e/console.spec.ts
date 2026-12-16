@@ -17,6 +17,7 @@ async function inspect(page: Page, trigger: string) {
   await expect(panel.getByText('可读取', { exact: true })).toBeVisible()
   await expect(panel.getByText('当前默认模型', { exact: true })).toBeVisible()
   await expect(panel.getByText('已配置 · 未调用', { exact: true })).toBeVisible()
+  await expect(button(page, '去配置 API')).toHaveCount(0)
   await expect(panel.getByText('未登录', { exact: true })).toBeVisible()
   const bounds = await panel.evaluate(e => {
     const area = e.getBoundingClientRect()

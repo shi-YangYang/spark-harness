@@ -1,0 +1,317 @@
+/* In the stock Connectors tab only the vendor catalog is hard-coded.
+   Keep the native add/import actions and the custom MCP server slots. */
+[data-connectors] > ul:has(> [data-connector]),
+a[href="#spark-no-vendor-guide"] {
+  display: none;
+}
+
+/* The Web Profile publishes the resolved scheme on body. Bind the desktop
+   palette here so portalled menus and dialogs use the same surface pairs.
+   Leave the host's fonts, content, syntax and status palettes alone. */
+@media (min-width: 768px) {
+  html body {
+    --spark-canvas: #fefefe;
+    --spark-nav: #f3f3f5;
+    --spark-surface: #fff;
+    --spark-control: #f0f0f2;
+    --spark-ink: #1d1d20;
+    --spark-secondary: #5f5e64;
+    --spark-accent: #ad380a;
+    --spark-focus: #ce610e;
+    --spark-fill: #cb470d;
+    --spark-fill-hover: #b63b08;
+    --spark-fill-pressed: #9c3206;
+    --spark-on-fill: #fff;
+    --spark-selection: #f6e3d9;
+    --spark-bubble: #fbefe7;
+    --spark-shadow: 30 25 22;
+    --spark-mask: rgb(26 24 22 / 22%);
+  }
+  html body[data-ds-dark-theme] {
+    --spark-canvas: #18181a;
+    --spark-nav: #212124;
+    --spark-surface: #2b2b2f;
+    --spark-control: #353539;
+    --spark-ink: #f5f5f7;
+    --spark-secondary: #bdbdc4;
+    --spark-accent: #ff9d65;
+    --spark-focus: #ffac69;
+    --spark-fill: #ff8a48;
+    --spark-fill-hover: #ffa067;
+    --spark-fill-pressed: #f77b35;
+    --spark-on-fill: #24150d;
+    --spark-selection: #473328;
+    --spark-bubble: #392f29;
+    --spark-shadow: 0 0 0;
+    --spark-mask: rgb(0 0 0 / 42%);
+  }
+
+  html body, html body[data-ds-dark-theme] {
+    --spark-gap: 8px;
+    --spark-input-radius: calc(var(--dsw-radius-xl) + 6px);
+    --spark-rule: color-mix(in srgb, var(--spark-ink) 10%, transparent);
+    --spark-line: var(--dsh-hairline-width, 1px) solid var(--spark-rule);
+    --spark-field-border: color-mix(in srgb, var(--spark-ink) 17%, transparent);
+    --spark-halo: 0 0 0 3px color-mix(in srgb, var(--spark-focus) 14%, transparent);
+    --spark-control-shadow: 0 0 0 var(--dsh-hairline-width, 1px) var(--spark-rule),
+      0 1px 2px rgb(var(--spark-shadow) / 7%), 0 3px 6px rgb(var(--spark-shadow) / 3%);
+    --spark-input-shadow: 0 0 0 var(--dsh-hairline-width, 1px) var(--spark-field-border),
+      0 2px 4px rgb(var(--spark-shadow) / 5%), 0 10px 30px -4px rgb(var(--spark-shadow) / 10%);
+    --spark-focus-shadow: 0 0 0 1px var(--spark-focus), var(--spark-halo), var(--spark-input-shadow);
+    --spark-modal-shadow: 0 0 0 var(--dsh-hairline-width, 1px) var(--spark-rule),
+      0 4px 12px rgb(var(--spark-shadow) / 8%), 0 20px 70px -8px rgb(var(--spark-shadow) / 23%);
+
+    --dsw-alias-bg-base: var(--spark-canvas);
+    --dsw-alias-bg-layer-2: var(--spark-surface);
+    --dsw-alias-bg-mask-1: var(--spark-mask);
+    --dsw-alias-label-primary: var(--spark-ink);
+    --dsw-alias-label-secondary: var(--spark-secondary);
+    --dsw-alias-state-business-primary: var(--spark-accent);
+    --dsw-alias-state-business-tertiary: var(--spark-selection);
+    --dsw-alias-button-info-fill: var(--spark-fill);
+    --dsw-alias-button-info-hover: var(--spark-fill-hover);
+    --dsw-alias-button-primary-fill: var(--spark-fill);
+    --dsw-alias-button-primary-hover: var(--spark-fill-hover);
+    --dsw-alias-label-primary-foreground: var(--spark-on-fill);
+    --dsw-alias-trajectory-accent: var(--spark-accent);
+    --dsw-alias-appearance-selected-border: var(--spark-focus);
+    --dsw-alias-appearance-selected-fill: var(--spark-bubble);
+    --dsw-specific-sidebar-fill: var(--spark-nav);
+    --dsw-specific-sidebar-nav-item-active: var(--spark-selection);
+    --dsw-specific-sidebar-nav-item-active-accent: var(--spark-selection);
+    --dsw-specific-selector: var(--spark-control);
+    --dsw-specific-input-major: var(--spark-surface);
+    --dsw-specific-bubble: var(--spark-bubble);
+    --dsw-specific-bubble-highlight: var(--spark-selection);
+    --dsw-focus-ring-color: var(--spark-focus);
+    accent-color: var(--spark-fill);
+  }
+
+  /* The native send arrow reads on-color, not primary-foreground. Keep that
+     change local: other saturated artwork can still require white in dark. */
+  [data-composer-card] { --dsw-alias-label-on-color: var(--spark-on-fill); }
+  :is(.spark-team, .spark-modal, [data-composer-card], [data-slot="settings.section"]) button:enabled:active:not(.spark-danger) {
+    --dsw-alias-button-info-fill: var(--spark-fill-pressed);
+    --dsw-alias-button-info-hover: var(--spark-fill-pressed);
+    --dsw-alias-button-primary-fill: var(--spark-fill-pressed);
+    --dsw-alias-button-primary-hover: var(--spark-fill-pressed);
+  }
+  :is(.spark-modal, [data-shortcut-modal="settings"])[role="dialog"] {
+    box-shadow: var(--spark-modal-shadow);
+  }
+  [data-menu-material] {
+    --dsw-menu-surface-fill: var(--spark-surface);
+    --dsw-menu-backdrop-filter: none;
+    --dsw-alias-label-caption: var(--spark-secondary);
+    --dsw-elevation-prominent: var(--spark-input-shadow);
+  }
+  [data-menu-material] [role="menuitemradio"][aria-checked="true"] { color: var(--spark-accent); }
+  :is(.spark-modal, [data-shortcut-modal="settings"]) :is(input, textarea) { caret-color: var(--spark-accent); }
+  :is(.spark-modal, [data-shortcut-modal="settings"]) [role="switch"] {
+    --dsw-alias-brand-primary: var(--spark-fill);
+    --dsw-alias-switch-thumb: var(--spark-surface);
+    --dsw-alias-border-l3: color-mix(in srgb, var(--spark-secondary) 66%, var(--spark-surface));
+  }
+  :is(.spark-usage, .spark-api, .spark-requests) [role="tablist"] {
+    --dsw-alias-interactive-bg-hover: var(--spark-control);
+    --dsw-alias-bg-layer-1: var(--spark-surface);
+  }
+  :is(.spark-usage, .spark-api, .spark-requests) [role="tablist"] > [aria-hidden="true"] {
+    box-shadow: var(--spark-control-shadow);
+  }
+  :is(.spark-usage, .spark-api, .spark-requests) [role="tab"][aria-selected="true"] {
+    color: var(--spark-accent);
+    font-weight: 600;
+  }
+
+  /* Keep the host in charge of the rail, pin controls and virtualized rows. */
+  [data-slot="sidebar"] > :has([data-sidebar-scrollport]) {
+    --dsh-sidebar-label-gap: 10px;
+  }
+  [data-slot="sidebar.brand.name"] {
+    color: var(--spark-ink);
+    letter-spacing: -.025em;
+    font-weight: 650;
+  }
+  [data-slot="sidebar"]:has([data-sidebar-scrollport]) .spark-brand-mark { margin-inline-end: 4px; }
+  [data-slot="sidebar"]:has([data-sidebar-scrollport]) [data-slot="sidebar.session.action"] > button {
+    --dsw-alias-button-elevated-fill: var(--spark-surface);
+    --dsw-alias-button-floating-hover: var(--spark-bubble);
+    color: var(--spark-accent);
+    font-weight: 600;
+    border-color: transparent;
+    box-shadow: var(--spark-control-shadow);
+  }
+  [data-slot="sidebar"] [data-slot="sidebar.session.action"] > button:enabled:active {
+    background: var(--spark-selection);
+    box-shadow: none;
+  }
+  [data-sidebar-scrollport] > nav {
+    gap: 4px;
+    margin-block-end: 16px;
+  }
+  [data-sidebar-workspace-header] > span {
+    color: var(--spark-secondary);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  [data-slot="sidebar"] nav > div:has(> button[aria-describedby][aria-current="page"]),
+  [data-slot="sidebar.workspaces"] [role="treeitem"][aria-selected="true"] {
+    background-color: var(--spark-selection);
+    color: var(--spark-ink);
+    font-weight: 600;
+  }
+  [data-slot="sidebar"] nav button[aria-current="page"] {
+    color: var(--spark-accent);
+    font-weight: 600;
+  }
+  [data-slot="sidebar.panellist.trailing"] span[data-tone="info"] {
+    background: var(--spark-fill);
+    color: var(--spark-on-fill);
+    font-variant-numeric: tabular-nums;
+  }
+  [data-sidebar-workspace-header] {
+    --dsw-alias-label-tertiary: var(--spark-secondary);
+  }
+  [data-slot="sidebar"] :is([data-slot="settings.launcher"], [data-slot="sidebar.session.action"]) > button:focus-visible {
+    outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--spark-focus));
+    outline-offset: -2px;
+  }
+  [data-slot="conversation.session.header"] nav > span:last-child > span:last-child {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -.01em;
+  }
+  [data-conversation-tabs] [aria-selected="true"] { font-weight: 600; }
+  [data-conversation-tabs] [aria-selected="false"]:hover { color: var(--spark-ink); }
+  [data-conversation-variant="main"] [data-message-bubble] {
+    line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  }
+
+  /* Only the main occurrence gets the home treatment. */
+  [data-conversation-variant="main"] span:has(> [data-slot="conversation.hero.brand.mark"]) + span {
+    color: var(--spark-ink);
+    text-align: center;
+    text-wrap: balance;
+    font-size: calc(27px + var(--dsh-content-font-delta, 0px));
+    line-height: 1.3;
+    font-weight: 600;
+    letter-spacing: -.025em;
+  }
+  [data-conversation-variant="main"] div:has(> [data-slot="conversation.hero.agentPreset"]) {
+    padding-inline: var(--dsh-composer-side-clearance);
+    gap: var(--spark-gap);
+    margin-block-end: 6px;
+  }
+  [data-conversation-variant="main"] div:has(> [data-slot="conversation.hero.agentPreset"]) > button[aria-haspopup="menu"],
+  [data-conversation-variant="main"] [data-slot="conversation.hero.agentPreset"] button[aria-haspopup="menu"] {
+    min-height: 32px;
+    padding-inline: 10px;
+    gap: 6px;
+    border-radius: var(--dsw-radius-md);
+    background: var(--spark-surface);
+    box-shadow: var(--spark-control-shadow);
+    --dsw-alias-label-caption: var(--spark-secondary);
+  }
+  [data-conversation-variant="main"] div:has(> [data-slot="conversation.hero.agentPreset"]) button[aria-haspopup="menu"]:is(:hover, [aria-expanded="true"]):enabled {
+    color: var(--spark-accent);
+    background: var(--spark-bubble);
+  }
+  [data-conversation-variant="main"] div:has(> [data-slot="conversation.hero.agentPreset"]) button[aria-expanded="true"]:enabled {
+    box-shadow: 0 0 0 1px var(--spark-focus), var(--spark-control-shadow);
+  }
+
+  /* Shared by the home and docked editor. Don't paint over the no-workspace
+     picker's dashed outline or change the editor's own text metrics. */
+  [data-conversation-variant="main"] [data-composer-card]:not(:has([data-composer-input][aria-haspopup])) {
+    border-radius: var(--spark-input-radius);
+    background: var(--spark-surface);
+    box-shadow: var(--spark-input-shadow);
+    padding-block: 12px 4px;
+  }
+  [data-conversation-variant="main"] [data-composer-card]:has([data-composer-input][contenteditable="true"]:focus) {
+    box-shadow: var(--spark-focus-shadow);
+  }
+  [data-conversation-variant="main"] [data-composer-card]:has([data-composer-input][aria-haspopup]:focus-visible) {
+    outline: var(--dsw-focus-ring-width) solid var(--spark-focus);
+    outline-offset: 2px;
+  }
+  [data-conversation-variant="main"] [data-composer-placeholder] { color: var(--spark-secondary); }
+  [data-conversation-variant="main"] [data-composer-card] > [data-input-scroll] + div {
+    padding-inline: 12px;
+  }
+  :is([data-composer-card] button[aria-busy]:not([aria-haspopup]), .spark-editor .spark-send):enabled {
+    box-shadow: 0 1px 3px rgb(var(--spark-shadow) / 15%), inset 0 1px 0 rgb(255 255 255 / 15%);
+  }
+  :is([data-composer-card] button[aria-busy]:not([aria-haspopup]), .spark-editor .spark-send):enabled:active {
+    box-shadow: inset 0 1px 3px rgb(var(--spark-shadow) / 14%);
+  }
+}
+
+/* Only the backing behind a blocking dialog gets a soft focus.
+   Native masks without this opt-in keep their normal dimming fallback. */
+@media (min-width: 768px) and (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  [role="presentation"] > [aria-hidden="true"]:has(+ [role="dialog"]:is(.spark-modal, [data-shortcut-modal="settings"])) {
+    --dsw-mask-blur: blur(3px) saturate(.85);
+  }
+}
+
+/* The host still renders an empty badge next to the default headline. */
+[data-conversation-variant="main"] span:has(> [data-slot="conversation.hero.brand.mark"]) + span > span + span:empty {
+  display: none;
+}
+
+@media (min-width: 768px) and (min-height: 660px) {
+  [data-conversation-variant="main"] span:has(> [data-slot="conversation.hero.brand.mark"]) {
+    flex-basis: 100%;
+    margin-bottom: 4px;
+  }
+  [data-conversation-variant="main"] [data-slot="conversation.hero.brand.mark"] .spark-brand-mark {
+    width: clamp(56px, 8dvh, 72px);
+    height: auto;
+    filter: drop-shadow(0 5px 10px color-mix(in srgb, var(--spark-fill) 14%, transparent));
+  }
+  [data-conversation-variant="main"] span:has(> [data-slot="conversation.hero.brand.mark"]) + span {
+    font-size: calc(32px + var(--dsh-content-font-delta, 0px));
+    margin-bottom: 12px;
+  }
+}
+
+@media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
+  [data-conversation-variant="main"] [data-composer-card], .spark-editor { transition: box-shadow 140ms ease; }
+  :is([data-slot="sidebar.session.action"], [data-shortcut-modal="settings"] > nav, .spark-modal, .spark-team,
+    .spark-usage, .spark-api, .spark-personal, .spark-inspection, [data-composer-seat]) button:not([role="switch"]) {
+    transition: background-color 110ms ease, box-shadow 110ms ease, color 110ms ease;
+  }
+}
+@media (min-width: 768px) and (prefers-reduced-motion: reduce) {
+  [data-composer-card] button[aria-busy], .spark-editor .spark-send,
+  :is(.spark-modal, [data-shortcut-modal="settings"]) [role="switch"] > span { transition: none; }
+}
+
+@media (min-width: 768px) and (forced-colors: active) {
+  [data-slot="sidebar"] :is(button[aria-describedby][aria-current="page"], [role="treeitem"][aria-selected="true"]):not(:focus-visible) {
+    outline: 1px solid Highlight;
+    outline-offset: -3px;
+  }
+  [data-conversation-variant="main"] [data-composer-card] { outline: 1px solid CanvasText; }
+  [data-conversation-variant="main"] [data-composer-card]:has([data-composer-input]:focus) {
+    outline: 2px solid Highlight;
+  }
+  [data-conversation-tabs] [aria-selected="true"], [data-shortcut-modal="settings"] :is([aria-current], [aria-pressed="true"]) {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  [data-composer-card] button[aria-busy]:not([aria-haspopup], :focus-visible),
+  [data-slot="sidebar.panellist.trailing"] [data-tone="info"] {
+    outline: 1px solid ButtonText;
+  }
+  :is(.spark-modal, [data-shortcut-modal="settings"]) [role="switch"] {
+    forced-color-adjust: none;
+    --dsw-alias-brand-primary: Highlight;
+    --dsw-alias-label-primary-foreground: HighlightText;
+    --dsw-alias-border-l3: ButtonText;
+    --dsw-alias-switch-thumb: ButtonFace;
+  }
+  :is(.spark-modal, [data-shortcut-modal="settings"]) [role="switch"]:focus-visible { outline: 2px solid Highlight; }
+}

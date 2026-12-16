@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+  cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -24,10 +24,40 @@ function fixture(t: TestContext) {
   }
 }
 
+test('dev runs the source entry only after preparation and preserves the compiled server', t => {
+  const f = fixture(t)
+  const dev = () => f.run('scripts/workbench/dev.mjs', 'studio')
+  cpSync('scripts/workbench', f.path('scripts/workbench'), { recursive: true })
+  symlinkSync(resolve('node_modules'), f.path('node_modules'), 'junction')
+  f.write('package.json', JSON.stringify({ name: 'fixture', type: 'module', exports: { './client': './dist/web/client.js' } }))
+  f.write('vendor/dsh-unregulated/SOURCE.json', JSON.stringify({ version: 'test', files: {} }))
+  f.write('web/src/plugin.tsx', 'export const fixture = true')
+  f.write('web/public/spark.svg', 'original')
+  f.write('web/public/spark.png', 'image')
+  f.write('scripts/build-kernel.mjs', '')
+  f.write('src/main.ts', 'const mode: string = process.argv[2]; console.log("source", mode)')
+  f.write('dist/src/main.js', 'throw new Error("stale production entry")')
+
+  const started = dev()
+  assert.equal(started.status, 0, started.stderr)
+  assert.match(started.stdout, /source studio/)
+  assert.equal(f.read('dist/src/main.js'), 'throw new Error("stale production entry")')
+  assert.deepEqual(f.list('dist/web'), ['client.js', 'spark.png', 'spark.svg'])
+  assert.deepEqual(f.list('dist/vendor/dsh-unregulated'), ['SOURCE.json'])
+
+  f.write('web/public/spark.svg', 'updated')
+  f.write('scripts/build-kernel.mjs', 'throw new Error("preflight failed")')
+  const failed = dev()
+  assert.notEqual(failed.status, 0)
+  assert.match(failed.stderr, /preflight failed/)
+  assert.doesNotMatch(failed.stdout, /source studio/)
+  assert.equal(f.read('dist/web/spark.svg'), 'original')
+})
+
 test('workbench publish reverses earlier replacements if the last staged directory cannot be moved', t => {
   const f = fixture(t)
   const outputs = ['src', 'vendor/dsh-unregulated', 'web']
-  const helper = new URL('../scripts/publish-workbench.mjs', import.meta.url).href
+  const helper = new URL('../scripts/workbench/publish.mjs', import.meta.url).href
   const publish = () => f.run('--input-type=module', '-e', `
     import { cpSync } from 'node:fs'
     import { publish } from ${JSON.stringify(helper)}
@@ -58,7 +88,7 @@ test('workbench publish reverses earlier replacements if the last staged directo
 
 test('resource packaging trusts only listed regular files and refuses linked output ancestors', t => {
   const f = fixture(t)
-  const build = () => f.run(resolve('scripts/package-unregulated.mjs'))
+  const build = () => f.run(resolve('scripts/workbench/package-unregulated.mjs'))
   const source = 'vendor/dsh-unregulated/'
   const files = { 'docs/README.md': createHash('sha256').update('sample').digest('hex') }
   const manifest = JSON.stringify({ version: 'test', files })

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { friendToolInput, friendToolProgress } from '../web/src/friend-tool-progress.ts'
+import { friendToolInput, friendToolProgress } from '../web/src/friends/handoff/friend-tool-progress.ts'
 
 const ask = 'ask_friend_agent'
 const call = { name: ask, argsRaw: JSON.stringify({ handle: 'beta', text: '任务正文' }) }

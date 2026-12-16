@@ -6,6 +6,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import type { StudioApi } from '../../src/shared/studio.ts'
+import { usageReport } from '../../src/plugins/usage-report.ts'
 import { test, expect } from './team-fixture.ts'
 import { presetTurn, selectPreset } from './preset-chat.ts'
 import { pathToFileURL } from 'node:url'
@@ -585,6 +586,176 @@ test('native plugin management retains local tools and custom MCP without the ve
   await expect(alice.getByText('本机直接获取', { exact: true })).toBeVisible()
   await expect(alice.locator('body')).not.toContainText(/DeepSeek|插件市场/)
   await expect(alice.locator('a[href*="api-docs.deepseek.com"]')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('Token usage: search, rank and open requests across pages without changing totals or CSV', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const now = Date.now()
+  const models = Array.from({ length: 64 }, (_, i) => i % 2 ? 'deepseek-flash' : 'demo-' + i)
+  models.push('Atlas+1', 'Atlas+10', 'deepseek-v4-pro')
+  const samples = models.map((model, i) => ({
+    model, time: i ? now - 86_400_000 - i * 60_000 : now,
+    session: 'private-session-' + (i % 21), firstToken: null, speed: null,
+    uncachedInputTokens: model === 'Atlas+1' ? 9000 : i + 1, cacheReadTokens: 2,
+    cacheWriteTokens: 0, outputTokens: model === 'deepseek-v4-pro' ? 800 : 0,
+  }))
+  const report = usageReport(samples)
+  const peer = usageReport([{ ...samples[0], session: 'private-peer', model: 'peer-only' }])
+  const queries: StudioApi['usage'][0][] = []
+  await alice.route('**/spark/usage', route => {
+    const query = route.request().postDataJSON()
+    queries.push(query)
+    return route.fulfill({ json: query.channel === 'peer' ? peer : query.days === 1 ? usageReport([samples[0]]) : report })
+  })
+  await navigate(alice, 'Token 用量')
+  const usage = alice.getByRole('region', { name: 'Token 用量' })
+  const details = usage.locator('.spark-usage-breakdown')
+  const rows = details.getByRole('listitem')
+  const first = rows.first().locator('.spark-usage-label b')
+  const sort = details.getByRole('combobox', { name: '明细排序' })
+  const search = details.getByRole('textbox', { name: '搜索模型或会话' })
+  const summary = usage.locator('.spark-usage-summary')
+  await expect(first).toHaveText('Atlas+1')
+  await expect(summary).toContainText('次请求未定价，不计入费用')
+  const totals = await summary.innerText()
+  const reads = queries.length
+  await sort.selectOption('requests')
+  await expect(first).toHaveText('deepseek-flash')
+  await sort.selectOption('cost')
+  await expect(first).toHaveText('deepseek-v4-pro')
+  await expect(rows.nth(2)).toContainText('未定价')
+
+  await details.getByRole('textbox', { name: '搜索模型' }).fill(' ATLAS+1 ')
+  await expect(rows).toHaveCount(2)
+  await details.getByRole('button', { name: '查看 Atlas+1 的请求明细' }).press('Enter')
+  await expect(search).toBeFocused()
+  await expect(rows).toHaveCount(1)
+  await expect(first).toHaveText('Atlas+1')
+  await search.press('Escape')
+  await expect(first).toHaveText('demo-0')
+  await details.getByRole('button', { name: '下一页' }).click()
+  await expect(details.getByText('2 / 6')).toBeVisible()
+  await expect(first).toBeInViewport()
+  await sort.selectOption('cost')
+  await expect(first).toHaveText('deepseek-v4-pro')
+  await sort.selectOption('tokens')
+  await expect(first).toHaveText('Atlas+1')
+  await search.fill('aTlAs+1')
+  await expect(rows).toHaveCount(2)
+  await expect(details.getByRole('status')).toContainText('不影响总览和 CSV 导出')
+  expect(await summary.innerText()).toBe(totals)
+  const download = alice.waitForEvent('download')
+  await usage.getByRole('button', { name: '导出 CSV' }).click()
+  const csv = await readFile(await (await download).path(), 'utf8')
+  expect(csv.trim().split(/\r?\n/).slice(1).map(line => line.split(',')[2]))
+    .toEqual(report.recent.map(row => '"' + row.model + '"'))
+  expect(csv).not.toContain('private-session-')
+
+  const session = report.recent[64].session
+  const fragment = session.slice(-8).toUpperCase()
+  await search.fill(fragment)
+  await expect(rows).toHaveCount(4)
+  await details.getByRole('tab', { name: '按会话' }).click()
+  const sessions = details.getByRole('textbox', { name: '搜索会话' })
+  await expect(sessions).toHaveValue('')
+  await sessions.fill(fragment)
+  await expect(first).toHaveText(session)
+  await expect(rows.locator('[data-label="预估费用"]')).toContainText('*')
+  await details.getByRole('button', { name: '查看 ' + session + ' 的请求明细' }).click()
+  await expect(rows).toHaveCount(4)
+  await search.fill('[')
+  await expect(details.getByRole('status')).toContainText('没有匹配的结果')
+  await expect(rows).toHaveCount(0)
+  await details.getByRole('button', { name: '清空搜索' }).click()
+  await expect(search).toBeFocused()
+  await expect(first).toHaveText('demo-0')
+  expect(queries).toHaveLength(reads)
+
+  await search.fill('Atlas')
+  await usage.getByRole('button', { name: '今天', exact: true }).click()
+  await expect(first).toHaveText('demo-0')
+  await expect(search).toHaveValue('')
+  await search.fill('demo')
+  await usage.getByRole('tab', { name: '好友任务' }).click()
+  await expect(first).toHaveText('peer-only')
+  await expect(search).toHaveValue('')
+  await expect(usage).not.toContainText('private-peer')
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
+test('Token usage return: restore the selected model or session after paging through its requests', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const now = Date.now()
+  const samples = Array.from({ length: 22 * 13 }, (_, i) => ({
+    model: 'demo-' + (i % 22), session: 'private-' + (i % 22), time: now - i,
+    firstToken: null, speed: null, uncachedInputTokens: (i % 22) + 1,
+    cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0,
+  }))
+  let report = usageReport(samples)
+  let reads = 0
+  await alice.route('**/spark/usage', route => {
+    reads++
+    return route.fulfill({ json: report })
+  })
+  await navigate(alice, 'Token 用量')
+  const usage = alice.getByRole('region', { name: 'Token 用量' })
+  const details = usage.locator('.spark-usage-breakdown')
+  const search = details.getByRole('textbox')
+  const sort = details.getByRole('combobox', { name: '明细排序' })
+  const next = details.getByRole('button', { name: '下一页' })
+  const back = details.getByRole('button', { name: /^返回(模型|会话)列表$/ })
+  const rows = details.getByRole('listitem')
+  await expect(rows).toHaveCount(12)
+  const initialReads = reads
+  for (const [group, term, order] of [['模型', ' DEMO- ', 'requests'], ['会话', '会话', 'cost']]) {
+    const tab = details.getByRole('tab', { name: '按' + group })
+    await tab.click()
+    await search.fill(term)
+    await sort.selectOption(order)
+    await next.click()
+    const label = await rows.last().locator('.spark-usage-label b').innerText()
+    const open = button(alice, '查看 ' + label + ' 的请求明细')
+    await open.press('Enter')
+    await expect(back).toHaveAccessibleName('返回' + group + '列表')
+    await sort.selectOption('tokens')
+    await next.click()
+    await expect(rows).toHaveCount(1)
+    await back.press('Enter')
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+    await expect(search).toHaveValue(term)
+    await expect(sort).toHaveValue(order)
+    await expect(details.getByRole('list')).toHaveAccessibleName('第 2 页，共 2 页')
+    await expect(open).toBeFocused()
+    await expect(open).toBeInViewport({ ratio: 1 })
+    await expect(back).toHaveCount(0)
+  }
+
+  const drill = rows.last().getByRole('button')
+  await drill.click()
+  await search.press('Escape')
+  await expect(back).toHaveCount(0)
+  const models = details.getByRole('tab', { name: '按模型' })
+  await models.click()
+  await drill.click()
+  await search.fill('demo')
+  await expect(back).toHaveCount(0)
+  await models.click()
+  await drill.click()
+  await models.click()
+  await expect(search).toHaveValue('')
+  await expect(back).toHaveCount(0)
+  await next.click()
+  await drill.click()
+  expect(reads).toBe(initialReads)
+  report = usageReport(samples.slice(1, 3))
+  await usage.getByRole('button', { name: '刷新' }).click()
+  await expect(details.getByRole('status')).toContainText('没有匹配的结果')
+  await back.click()
+  await expect(details.getByRole('list')).toHaveAccessibleName('第 1 页，共 1 页')
+  await expect(search).toBeFocused()
+  expect(calls).toHaveLength(0)
   expect(errors).toEqual([])
 })
 
