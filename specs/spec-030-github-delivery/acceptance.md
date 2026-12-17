@@ -13,3 +13,33 @@ S3。actionlint、5 项定向用例、ESLint、类型检查、隔离 npm ci（�
 
 ### Required Rework
 无。
+
+
+## B1 / B2 / C · 原生桌面草稿 — 历史 PASS（已被用户纠正范围取代）
+
+### Spec Coverage
+独立验收通过。仅 workflow_dispatch 选择 main 后固定 github.sha，Mac/Windows 两个平台构建成功并验证四个附件后才创建 Draft。仅草稿作业授予 contents: write；已有标签或草稿、错误分支、错误提交、缺包或校验不符均停止。原生 DSH 路径与本地默认路径分离，相关测试与中英文使用说明已同步。
+
+### Validation
+S3。原生发行与安装器 8 项、草稿流程 8 项、CI/内核 15 项通过；桌面服务测试修正过期 mock 后 1 项通过。新增清单分支使旧用例需要显式判别类型，修正断言后 typecheck 通过。actionlint、定向 ESLint、隔离生产 TypeScript 编译通过。原生 DSH 54 个入口/元数据文件校验及真实离线 SDK 握手通过。
+
+### Issues / Regression Risks
+未触发真实 GitHub Actions，未制作完整 DMG/EXE，未在 Windows 真机验证。gh 创建与回读通过受控执行器验证，不能视为云端发布成功。工作流需先合入默认分支才能手动运行。Mac 未公证，Windows 未签名。
+
+### Required Rework
+无。本轮不提交、推送或触发发布。验证日志、原始源码快照与回退记录在 `/private/tmp/spark-cicd-impy4uz2/`。
+
+
+## 完整项目打包纠正 — PASS（S3，本地实施验收）
+
+### Spec Coverage
+用户要求完整项目 DSH。CD 现调用 `npm run dist -- ${{ matrix.platform }}`，撤销独立原生变体；既有发行脚本、内核清单契约及默认打包组成恢复原状，未改内核机制。手动 main、固定 SHA、Draft-only、附件校验和最小权限保留。
+
+### Validation
+新的独立验收 PASS。14 项定向用例、actionlint、typecheck、diff-check 全部通过。新回归用例检查项目默认入口及发布说明；此前桌面 mock 修正保留。
+
+### Issues / Regression Risks
+未执行完整 DMG/EXE 构建或远端 Actions。交付是完整项目打包的流水线配置，不是新生成的安装包。
+
+### Required Rework
+无。工作区 dev，未提交、推送或触发发布。仍复用 `/private/tmp/spark-cicd-impy4uz2/` 四角色；本轮基线 `BASELINE-full-project.tar`，上一版证据保存在 `native-draft-record/`。

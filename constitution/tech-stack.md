@@ -29,6 +29,7 @@ src/updates 管理版本。开发模式仍用源码；格式 1 工作台包保�
 src/program-paths.ts 和 src/sdk/program-files.ts 负责本地运行时的工作区、原生文件工具目标检查。宿主从基础安装加载，SDK 经静态配置加载；编译和桌面打包共用 stageSdkPolicy。受托任务另保留原登录、授权和工作区约束，不对任意系统命令或外部插件作沙箱承诺。
 程序文件保护的行为要求通过原生 systemPrompt.section 注册。完整预设由内置补丁 #40 在 systemPrompt 组装中保留该 section，不改个人预设文件或外发的用户文本。终端行为要求不替代工具执行权限。
 检查入口：npm run lint（ESLint）、npm run typecheck、npm test、npm run test:e2e。GitHub Verify 只在 PR 合并后检出合并 SHA，按分页文件清单校验代码和测试同步；测试用锁内 yaml 解析工作流。
+GitHub Draft Release 独立使用 workflow_dispatch，只允许 main，固定事件 SHA。npm run dist -- darwin / win32 生成项目完整 DSH 桌面，版本取 package.json；两平台安装包和校验文件齐全后才创建 Draft。只有草稿作业有 contents: write，不自动公开、覆盖或部署，本地开发命令不变。
 
 DSH 系列精确锁定 0.3.0-rc.2。vendor/dsh-unregulated 保存内核所需的 1.4.1 补丁引擎、提示词、拒绝重试及配套模块、测试和来源哈希；SOURCE.json 记录范围、来源、派生改动和逐文件哈希，构建不依赖邻接源仓库。scripts/kernel-patch.mjs 在隔离 HOME、DSH_HOME 和 Node 权限模式的子进程中向临时内核应用完整补丁表与宿主修补，并报告真实结果。
 scripts/build-kernel.mjs 用 kernel-runtime.mjs 按锁文件、依赖嵌套及目标平台精简运行包，在无上级依赖的目录核验内核版本、入口契约及本机 SDK 握手，通过后发布 dist/kernel；kernel-cache.mjs 只在构建时校验产物缓存。构建把 spark-harness-unregulated 运行时包装入内核，在 dsh-base 的默认补丁行和 package.json 依赖中绑定它。运行时始终注册随包提示词（忽略旧 prompt-state），并在 llm/stream 上用注入的 llm 服务执行带标记的拒绝重试；DSH 0.3.0 的结构化消息内容在重试前规范成文本内容块。内核清单覆盖补丁目标、运行时文件、提示词和 base 绑定；旧诊断-only 缓存或清单不复用。无 Unregulated 页面、工具、路由、换包或自更新，默认权限与沙箱跟随内置补丁表，Spark 的本人/好友授权、工作区与程序文件边界仍由宿主强制执行。

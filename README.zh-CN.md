@@ -307,6 +307,12 @@ Spark Harness 只允许升级。新版本未能正常启动时会尝试恢复原
 
 [Verify](.github/workflows/ci.yml) 只在 PR 合并后检查合并结果。新建、更新、关闭未合并的 PR 和直接推送都不跑检查。修改 `src/`、`web/src/`、`scripts/` 中的代码、样式或工作流时，请在同一 PR 更新对应的 `tests/*.test.ts` 或 `tests/e2e/**/*.spec.ts`。CI 检查测试文件是否同步修改，具体覆盖范围由代码审查确认。
 
+### 手动生成 GitHub Release 草稿
+
+工作流合入默认分支后，打开 **Actions → Draft Release → Run workflow**，选择 **main** 再运行。其他分支会被拒绝。流程固定本次提交，生成 Apple Silicon DMG、Windows x64 EXE 和各自的 SHA-256 文件，校验后将四个文件附加到 **Draft Release**，不自动公开或部署。
+
+版本取自 `package.json`，标签为 `vX.Y.Z`。同版本已有标签或 Release 时会停止，不覆盖附件；再次发版前先更新版本。该入口复用项目现有完整打包命令 `npm run dist`，包括项目内置 DSH 与运行依赖，不另做原生精简变体。macOS 仅临时签名、未公证，Windows 未签名。确认草稿无误后，由你手动发布。
+
 跨模块修改依次使用 `npm run lint`、`npm run typecheck`、`npm run build`、`npm test`。
 浏览器验证先执行 `npx playwright install chromium`，再运行 `npm run test:e2e`。
 

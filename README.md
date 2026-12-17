@@ -313,6 +313,12 @@ Open an issue with reproduction steps or a focused pull request. Do not include 
 
 [Verify](.github/workflows/ci.yml) checks the merged commit only after a PR merges. Opening or updating a PR, closing it without merging, or pushing a branch does not run checks. For changes to code or styles in `src/`, `web/src/`, `scripts/` or to workflows, update the relevant `tests/*.test.ts` or `tests/e2e/**/*.spec.ts` in the same PR. CI checks for test changes; reviewers check what they cover.
 
+### Draft a GitHub release
+
+After this workflow reaches the default branch, open **Actions → Draft Release → Run workflow**, select **main**, then run it. Other branches are rejected. It builds the selected commit into an Apple silicon DMG and Windows x64 EXE, checks their SHA-256 files, and attaches all four files to a **Draft** release. It never publishes or deploys automatically.
+
+The version comes from `package.json` and the tag is `vX.Y.Z`. Update the version before releasing again: existing tags or releases are not overwritten. This workflow uses the project’s existing full desktop build (`npm run dist`), including its bundled DSH runtime and dependencies; it is not a reduced native-only variant. macOS uses ad-hoc signing without notarization; Windows is unsigned. Review and publish the draft yourself when ready.
+
 For project-wide changes run `npm run lint`, `npm run typecheck`, `npm run build` and `npm test` in order.
 For browser checks, run `npx playwright install chromium` followed by `npm run test:e2e`.
 

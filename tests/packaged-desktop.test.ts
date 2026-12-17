@@ -27,7 +27,10 @@ test('installed service uses only the bundled entry and private IPC, including c
     }
     // Keep the real production launcher, but replace the two servers at their
     // boundaries. Neither a graphical session nor a machine profile is needed.
-    writeFileSync(join(src, 'relay/index.js'), 'export function createRelay() { throw new Error("unexpected relay") }')
+    writeFileSync(join(src, 'relay/index.js'), `
+      export function createRelay() { throw new Error('unexpected relay') }
+      export const createDevelopmentRelay = createRelay
+    `)
     writeFileSync(join(src, 'studio/entry.js'), `
       import { writeFileSync } from 'node:fs'
       export async function startDesktopStudio({ home, env, relay, port, signal }) {
