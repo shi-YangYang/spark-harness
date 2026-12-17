@@ -8,11 +8,36 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { runInNewContext } from 'node:vm'
 
 // Exercise the same access policy as the Electron main process, without starting a GUI.
 const { workbenchOrigin, allowed } = createRequire(import.meta.url)('../scripts/workbench/desktop/access.cjs')
 const { fitWindow, windowGeometry } = createRequire(import.meta.url)('../scripts/workbench/desktop/geometry.cjs')
 const { serveRenderer } = createRequire(import.meta.url)('../scripts/workbench/desktop/renderer.cjs')
+
+test('desktop title strip follows fullscreen only in the Mac main document', () => {
+  const preload = readFileSync('scripts/workbench/desktop/preload.cjs', 'utf8')
+  for (const [platform, isMainFrame] of [['darwin', true], ['darwin', false], ['win32', true], ['linux', true]] as const) {
+    const ipcRenderer = new EventEmitter()
+    const changes: boolean[] = []
+    const root = {
+      dataset: {} as Record<string, string>,
+      toggleAttribute(key: string, active: boolean) {
+        assert.equal(key, 'data-fullscreen')
+        changes.push(active)
+      },
+    }
+    const document = new EventTarget()
+    runInNewContext(preload, { process: { platform, isMainFrame }, document, require: () => ({ ipcRenderer }) })
+    Object.assign(document, { documentElement: root })
+    document.dispatchEvent(new Event('readystatechange'))
+    const mac = platform === 'darwin' && isMainFrame
+    assert.equal(root.dataset.sparkPlatform, mac ? 'darwin' : undefined)
+    assert.equal(root.dataset.platform, undefined)
+    for (const active of [true, false]) ipcRenderer.emit('spark:fullscreen', {}, active)
+    assert.deepEqual(changes, mac ? [true, false] : [])
+  }
+})
 
 test('macOS Dock uses a cached Spark app without changing the Electron dependency', {
   skip: process.platform !== 'darwin',

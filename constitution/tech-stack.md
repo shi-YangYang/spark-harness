@@ -14,6 +14,7 @@ npm run build 编译工作台和 SDK 到 dist/，npm start 运行编译版。开
 npm run build:web 只更新内置界面扩展和图标，npm run build:relay 单独打包中转到 dist/relay。生产构建后 npm run studio 只启动桌面，npm run relay 只启动无窗口的中转。远程中转必须使用 TLS 反代。
 macOS 和 Windows 本地桌面由 scripts/workbench/mac-local.mjs 和 windows-local.mjs 在项目 .spark-desktop/ 按指纹缓存独立的 Electron 运行时。Mac 使用本机临时签名的 Spark Harness.app，Windows 用 resedit 写入 Spark Harness.exe 的名称与图标，开发与安装版使用不同的任务栏标识。desktop-icon.mjs 为 ICNS 和多尺寸 ICO 提供相同底板，工作台仍使用原始透明标识。
 scripts/workbench/desktop/ 共用窗口、菜单、隔离会话及退出逻辑。每个 SPARK_HOME 只保留一个主窗口；关闭即退出，不驻留。安装版先锁定个人目录，再以 IPC 启动应用内的 Node 服务。窗口正常尺寸与最大化状态保存在 SPARK_HOME/desktop/window.json。
+macOS 使用 hiddenInset 和原生窗口按钮。preload 只标记 data-spark-platform 和全屏状态；web/src/plugin.tsx 等 Web Profile 快捷键服务初始化后再设置 data-platform，避免误选 DSH 桌面键盘接口。其他平台保留系统标题栏。
 npm run dist 按本机构建；dist:mac 生成 Apple Silicon DMG，dist:win 在 Mac 或 Windows 使用 NSIS 生成 Windows x64 安装程序。scripts/workbench/distribution-*.mjs 通过隔离的 npm ci 组装一份生产内核，打包器和 Fuses 用于封装 ASAR 及设置完整性检查。Electron、Node、内核和宿主编译产物随应用交付；安装包与校验值在 dist/installers/。此命令不使用发行证书、不公证、不上传。
 compose.yaml 让 Caddy 终止 HTTPS、持久化 certs/，代理到单实例中转及其 relay-data 卷。入口从安装目录的 .env 或 SPARK_ENV_FILE 选择配置，进程值优先，Docker 只传服务所需变量。
 web/src/admin 是独立的 React 管理页，通过 Radix 确认操作；scripts/build-admin.mjs 用 esbuild 生成静态资源，不向中转引入 DSH。独立包 dist/relay 的运行依赖只有 zod。版本、账号、登录设置与审计只接受独立管理令牌，不接受团队会话。relay.sqlite 保存已验签的草稿、发行记录、版本下限、账号与审计；管理员可改管理信息，签名内容只能由发行机重新打包。

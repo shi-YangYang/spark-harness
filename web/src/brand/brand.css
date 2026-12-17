@@ -5,6 +5,11 @@ a[href="#spark-no-vendor-guide"] {
   display: none;
 }
 
+.spark-panel-grip {
+  flex: 0 0 var(--dsh-frame-top-clearance, 0px);
+  margin-inline-start: var(--dsh-frame-leading-clearance, 0px);
+}
+
 /* The Web Profile publishes the resolved scheme on body. Bind the desktop
    palette here so portalled menus and dialogs use the same surface pairs.
    Leave the host's fonts, content, syntax and status palettes alone. */

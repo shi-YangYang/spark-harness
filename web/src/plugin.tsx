@@ -37,6 +37,8 @@ const panel = 'spark-friends' as MainPanelId
 const usagePanel = 'spark-token-usage' as MainPanelId
 const inspectionSection = 'spark-inspection'
 const updatesSection = 'spark-updates'
+// Keep the title strip outside the panels' scrolling and interactive content.
+const panelGrip = <div className="spark-panel-grip" data-window-drag aria-hidden="true" />
 
 function BrandMark({ size }: SidebarBrandMarkOwnerProps) {
   return <img className="spark-brand-mark" src={size >= 32 ? '/spark.png' : '/spark.svg'} width={size} height={size} alt="" />
@@ -73,6 +75,17 @@ export const inject = ['slots', 'layout', 'locale', 'sessions', 'conversation', 
 export type ClientContext = Omit<Context, 'sessions'> & { sessions: ISessions }
 
 export function apply(ctx: ClientContext) {
+  // Layout depends on shortcuts. Enable the Mac frame only after shortcuts
+  // has selected the Web Profile's DOM keyboard handling, before first render.
+  const { dataset } = document.documentElement
+  if (dataset.sparkPlatform === 'darwin' && dataset.platform === undefined) {
+    ctx.effect(() => {
+      dataset.platform = 'darwin'
+      return () => {
+        if (dataset.platform === 'darwin') delete dataset.platform
+      }
+    }, 'spark-harness: macOS title strip')
+  }
   ctx.effect(brandTitle, 'spark-harness: document title')
   brandLocale(ctx, brand)
   ctx.slots.inject('sidebar.brand.mark', () =>
@@ -149,7 +162,7 @@ export function apply(ctx: ClientContext) {
   }, ({ size }) => <IconDownloadOutlineRegular size={size} />))
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: panel,
-  }, () => <Friends client={client} openApi={openApi} />))
+  }, () => <>{panelGrip}<Friends client={client} openApi={openApi} /></>))
   ctx.slots.inject('tool.call.toolview', function* () {
     for (const key of ['list_friends', 'ask_friend_agent', 'get_friend_reply']) {
       yield ctx.slots.register({ name: 'tool.call.toolview', key }, FriendTool)
@@ -167,7 +180,7 @@ export function apply(ctx: ClientContext) {
   }, ({ wide }) => <Unread client={client} wide={wide} />))
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: usagePanel,
-  }, Usage))
+  }, () => <>{panelGrip}<Usage /></>))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist', id: usagePanel, order: 6, label: 'Token 用量',
   }, ({ size }) => <IconDataOutlineRegular size={size} />))

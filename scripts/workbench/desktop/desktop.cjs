@@ -7,6 +7,7 @@ const { installStartupMenu, installMenu } = require('./menu.cjs')
 const { connectWorkbench, loadWorkbench } = require('./workbench.cjs')
 
 const name = 'Spark Harness'
+const mac = process.platform === 'darwin'
 const background = () => nativeTheme.shouldUseDarkColors ? '#18181a' : '#fefefe'
 
 // start() runs only in the primary process and returns a private login URL.
@@ -130,16 +131,29 @@ function launchDesktop({ profile, icon, start, stop, ready, activation = false, 
       ...geometry.options, title: name,
       // Use the native bundle/EXE icon for the Dock and Windows taskbar.
       icon: process.platform === 'linux' ? image : undefined,
-      show: false, backgroundColor: background(),
+      show: false,
+      // The host sidebar's 52pt strip centres the controls at y=25.
+      ...(mac ? {
+        titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 18 },
+        vibrancy: 'sidebar', backgroundColor: '#00000000',
+      } : { backgroundColor: background() }),
       webPreferences: {
         session: workbench.partition, sandbox: true, contextIsolation: true, webSecurity: true,
         nodeIntegration: false, webviewTag: false, devTools: false, spellcheck: false,
         preload: join(__dirname, 'preload.cjs'),
       },
     })
-    const updateTheme = () => window.setBackgroundColor(background())
-    nativeTheme.on('updated', updateTheme)
-    window.once('closed', () => nativeTheme.off('updated', updateTheme))
+    if (mac) {
+      // Each navigation (including sign-in → workspace) has a new preload.
+      const syncFullscreen = () => window.webContents.send('spark:fullscreen', window.isFullScreen())
+      window.webContents.on('dom-ready', syncFullscreen)
+      window.on('enter-full-screen', syncFullscreen)
+      window.on('leave-full-screen', syncFullscreen)
+    } else {
+      const updateTheme = () => window.setBackgroundColor(background())
+      nativeTheme.on('updated', updateTheme)
+      window.once('closed', () => nativeTheme.off('updated', updateTheme))
+    }
     window.on('close', requestClose)
     await Promise.all([loadWorkbench(window, workbench, fail), initialView.promise])
     signal.throwIfAborted()

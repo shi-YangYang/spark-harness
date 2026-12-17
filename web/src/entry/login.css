@@ -37,6 +37,20 @@ main {
   place-items: center;
   padding: 16px clamp(18px, 8vw, 32px);
 }
+/* Scroll long sign-in forms below the native window buttons, never under them. */
+html[data-spark-platform="darwin"] body::before {
+  content: "";
+  display: block;
+  height: 48px;
+  -webkit-app-region: drag;
+}
+html[data-spark-platform="darwin"] main {
+  min-height: 0;
+  height: calc(100dvh - 48px);
+  padding-top: 0;
+  overflow: auto;
+  align-items: safe center;
+}
 .panel { width: min(100%, 336px); min-width: 0 }
 .brand {
   display: flex; gap: 8px; align-items: center; justify-content: center;

@@ -4,7 +4,6 @@
   min-height: 0;
   overflow: auto;
   container-type: inline-size;
-  padding-top: var(--dsh-frame-top-clearance, 0px);
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
   font-size: 14px;
