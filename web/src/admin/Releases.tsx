@@ -35,6 +35,13 @@ function Distribution({ state, inspect, loading }: {
   </section>
 }
 
+// A slow refresh can remove the row after the drawer has already returned focus.
+function trackDetailFocus(button: HTMLButtonElement | null) {
+  return () => {
+    if (button === document.activeElement) document.querySelector<HTMLElement>('main h1')?.focus()
+  }
+}
+
 function Records({ items, inspect, loading }: {
   items: ReleaseItem[]; inspect(id: string): void; loading: boolean
 }) {
@@ -58,8 +65,8 @@ function Records({ items, inspect, loading }: {
         <td><Badge tone={item.status}>{statuses[item.status]}</Badge></td>
         <td>{size(item.size)}</td>
         <td><time title={time(item.updatedAt)}>{time(item.updatedAt).slice(0, 16)}</time></td>
-        <td><button className="plain details-button" aria-label={'查看 ' + item.version + ' 详情'}
-          disabled={loading}>详情<Icon name="right" size={15} /></button></td>
+        <td><button ref={trackDetailFocus} className="plain details-button" aria-label={'查看 ' + item.version + ' 详情'}
+          aria-disabled={loading} tabIndex={loading ? -1 : undefined}>详情<Icon name="right" size={15} /></button></td>
       </tr>)}</tbody>
   </table>
 }
