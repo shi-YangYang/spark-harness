@@ -1,8 +1,9 @@
-import { readFileSync } from 'node:fs'
+import { json } from 'node:stream/consumers'
 
 // gh api --paginate --slurp returns one array per page. The PR files API
 // stops after 3,000 entries; never accept a partial list as a docs-only PR.
-const pages = JSON.parse(readFileSync(0, 'utf8'))
+// Avoid Node 24's synchronous UTF-8 reader on large, unevenly chunked pipes.
+const pages = await json(process.stdin)
 const expected = Number(process.env.CHANGED_FILES || NaN)
 if (!Array.isArray(pages) || !pages.every(Array.isArray) || expected > 3000) {
   throw new Error('无法完整读取 PR 文件列表，请检查响应或拆分超大 PR')
