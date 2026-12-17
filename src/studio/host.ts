@@ -12,7 +12,11 @@ import { apply as modelHeaders, type ModelHeaderOptions } from '../sdk/model-hea
 import { apply as localPluginCatalog } from '../sdk/plugin-catalog.ts'
 import { openDatabase } from '../shared/database.ts'
 import { normalizeModelEndpoint } from '../shared/model-endpoint.ts'
+import { relayAuthority } from '../shared/relay-ca.ts'
 import type { ModelKeySource } from '../shared/studio.ts'
+import { createUpdates } from '../updates/client.ts'
+import type { LaunchUpdates } from '../updates/launcher.ts'
+import { systemBrowser } from './dingtalk-browser.ts'
 import { installFriendContext } from './friend-context.ts'
 import { friendConversations } from './friend-conversations.ts'
 import { StudioHttp } from './http.ts'
@@ -23,7 +27,7 @@ import { peerResponder } from './responder.ts'
 import { studioRoutes } from './routes.ts'
 import { createSessionUsage, type UsageStore } from './session-usage.ts'
 import { Social } from './social.ts'
-import { personalStyleVariable, personalTemplate, Unregulated } from './unregulated.ts'
+import { launchStyle, personalStyleVariable, personalTemplate } from './unregulated.ts'
 
 export const name = 'spark-harness'
 export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'sessionPersistence', 'workspaceRegistry',
@@ -34,6 +38,8 @@ export type HostOptions = ModelHeaderOptions & {
   home: string
   relay: string
   launchSource?: ModelKeySource
+  updates?: LaunchUpdates
+  desktop?: boolean
 }
 
 // Native model discovery bypasses the inference header hook and may resolve a stored key.
@@ -93,13 +99,17 @@ function brand(ctx: Context) {
 export async function apply(ctx: Context, config: HostOptions) {
   const desktopHome = process.env.SPARK_DESKTOP_HOME
   delete process.env.SPARK_DESKTOP_HOME
+  const authority = relayAuthority(config.relay, process.env.SPARK_RELAY_CA_FILE)
+  delete process.env.SPARK_RELAY_CA_FILE
   const key = process.env.SPARK_ROUTE_TOKEN
   if (!key) throw new Error('缺少本机工作台模型路由')
   guardModelDiscovery(ctx)
   ctx.inject(['pluginManager'], localPluginCatalog)
   ctx.inject(['textToSpeech'], localSpeech)
-  if (process.connected) {
+  if (process.send) {
     const shutdown = () => process.kill(process.pid, 'SIGTERM')
+    // The launcher may have exited before this plugin finished loading.
+    if (!process.connected) { shutdown(); return }
     process.once('disconnect', shutdown)
     ctx.effect(() => () => { process.off('disconnect', shutdown) })
   }
@@ -108,15 +118,21 @@ export async function apply(ctx: Context, config: HostOptions) {
   brand(ctx)
   const db = openDatabase(join(config.home, 'studio.sqlite'))
   const http = new StudioHttp()
-  const { social, personal, ledger } = (() => {
+  let announced = false
+  const { social, ledger } = (() => {
     try {
       const ledger = new UsageLedger(db)
-      const personal = new Unregulated(db, process.env.DSH_SPARK_PERSONA || '')
       const social = new Social({
-        db, relay: config.relay, notify: () => http.notify(),
+        db, relay: config.relay, authority, openBrowser: systemBrowser(desktopHome),
+        notify: () => {
+          http.notify()
+          if (announced && config.desktop && social.status === 'expired' && process.connected) {
+            process.send?.('spark:expired')
+          }
+        },
         respond: peerResponder(ctx, ledger, db, config.home),
       })
-      return { social, personal, ledger }
+      return { social, ledger }
     } catch (error) {
       db.close()
       throw error
@@ -139,7 +155,7 @@ export async function apply(ctx: Context, config: HostOptions) {
   }, { global: true })
   ctx.on('session/disposed', session => observePeer.release(session.id), { global: true })
   // Complete personas suppress the ordinary section and reference the same variable themselves.
-  ctx.systemPrompt.variable(personalStyleVariable, context => personal.personalStyle(context))
+  ctx.systemPrompt.variable(personalStyleVariable, launchStyle(process.env.DSH_SPARK_PERSONA || ''))
   ctx.systemPrompt.section({
     name: 'spark-harness:persona',
     order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX') + 1,
@@ -153,15 +169,22 @@ export async function apply(ctx: Context, config: HostOptions) {
     source: config.launchSource ?? 'missing',
   }, key, () => http.notify())
   modelHeaders(ctx, { goGateway: config.goGateway, manualGoGateway: api.manualGoGateway })
-  const inspect = createRuntimeInspector(db, social, api.configuredModel)
-  const handler = http.handler(studioRoutes(social, friends.friendRecipient, currentModel, personal, api, inspect, ({ channel, days }) =>
+  const inspect = createRuntimeInspector(db, social, api.configuredModel, authority)
+  const updates = config.updates && createUpdates(config.home, config.relay, config.updates, () => http.notify(), undefined, authority)
+  ctx.effect(() => () => updates?.close())
+  const handler = http.handler(studioRoutes(social, friends.friendRecipient, currentModel, api, inspect, updates, ({ channel, days }) =>
     channel === 'peer' ? ledger.report(days, channel) : sessionUsage(days)))
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))
+  // Check once per host, independent of pages, team logins, and account refreshes.
+  if (config.updates?.source) void updates?.check()
   // The native Web app publishes entries only after the loader settles. Collect after all contributors.
   ctx.on('webserver/entry-url', (_base, entries) => {
     queueMicrotask(() => {
       const entry = entries.find(item => item.open)
-      if (entry && process.connected) process.send?.({ sparkLogin: entry.url })
+      if (entry && process.connected) {
+        process.send?.({ sparkLogin: entry.url })
+        announced = true
+      }
     })
   })
 }

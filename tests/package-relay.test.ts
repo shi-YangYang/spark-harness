@@ -4,7 +4,7 @@ import {
   copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { test } from 'node:test'
 
 test('standalone relay: publish a fresh package from the Docker inputs without losing old data', t => {
@@ -13,6 +13,23 @@ test('standalone relay: publish a fresh package from the Docker inputs without l
   const script = 'scripts/package-relay.mjs'
   const build = () => spawnSync(process.execPath, [script], { cwd, encoding: 'utf8' })
   const inputs = readFileSync('.dockerignore', 'utf8').split(/\r?\n/).filter(s => s.startsWith('!')).map(s => s.slice(1))
+  const runtime = [
+    'LICENSE', 'package.json', 'package-lock.json', 'src/main.ts', 'src/relay/accounts.ts', 'src/relay/admin.ts',
+    'src/relay/audit.ts', 'src/relay/contacts.ts', 'src/relay/dingtalk.ts', 'src/relay/dingtalk-provider.ts',
+    'src/relay/desktop-files.ts', 'src/relay/desktop-releases.ts', 'src/shared/desktop-release.ts',
+    'src/relay/events.ts', 'src/relay/http.ts', 'src/relay/index.ts', 'src/relay/login.ts',
+    'src/relay/messages.ts', 'src/relay/release-catalog.ts',
+    'src/relay/releases.ts', 'src/shared/database.ts', 'src/shared/environment.ts', 'src/shared/notifications.ts',
+    'src/shared/relay-http.ts', 'src/shared/release.ts', 'src/shared/team.ts',
+  ]
+  assert.deepEqual(inputs.sort(), [
+    ...runtime, script, 'scripts/build-admin.mjs', 'web/public/spark.svg', 'web/src/admin/index.html',
+    'web/src/admin/admin.css', 'web/src/admin/admin.tsx', 'web/src/admin/api.ts',
+    'web/src/admin/icons.tsx', 'web/src/admin/controls.tsx', 'web/src/admin/dialogs.tsx',
+    'web/src/admin/Releases.tsx', 'web/src/admin/ReleaseDrawer.tsx', 'web/src/admin/Accounts.tsx',
+    'web/src/admin/Login.tsx', 'web/src/admin/Audit.tsx', 'web/src/admin/console.css',
+  ].sort())
+  symlinkSync(resolve('node_modules'), join(cwd, 'node_modules'), 'junction')
   for (const name of inputs) {
     mkdirSync(dirname(join(cwd, name)), { recursive: true })
     copyFileSync(name, join(cwd, name))
@@ -32,15 +49,29 @@ test('standalone relay: publish a fresh package from the Docker inputs without l
   const entries = readdirSync(out, { recursive: true, withFileTypes: true }).filter(entry => !entry.isDirectory())
   assert.ok(entries.every(entry => entry.isFile()))
   const files = entries.map(entry => relative(out, join(entry.parentPath, entry.name)))
-  assert.deepEqual(files.sort(), inputs.filter(input => input !== script).map(name => join(name)).sort())
+  assert.deepEqual(files.sort(), [...runtime, 'dist/admin/index.html', 'dist/admin/admin.js',
+    'dist/admin/admin.css', 'dist/admin/spark.svg'].map(name => join(name)).sort())
   const lock = JSON.parse(readFileSync(join(out, 'package-lock.json'), 'utf8'))
   assert.deepEqual(Object.keys(lock.packages), ['', 'node_modules/zod'])
   assert.deepEqual(lock.packages[''].dependencies, { zod: lock.packages['node_modules/zod'].version })
   assert.equal(lock.packages[''].scripts.start, 'node src/main.ts relay')
 
+  const scriptPath = join(out, 'dist/admin/admin.js')
+  const minimal = readFileSync(scriptPath)
+  assert.ok(minimal.toString('utf8').startsWith('"use strict";'))
+  copyFileSync('tsconfig.json', join(cwd, 'tsconfig.json'))
   const again = build()
   assert.equal(again.status, 0, again.stderr)
+  assert.ok(readFileSync(scriptPath).equals(minimal), 'Admin bundle must not depend on the checkout tsconfig')
   const original = readFileSync(join(out, 'src/main.ts'))
+  const style = join(cwd, 'web/src/admin/admin.css')
+  rmSync(style)
+  symlinkSync(join(cwd, 'src/relay/.env'), style)
+  const unsafe = build()
+  assert.notEqual(unsafe.status, 0)
+  assert.match(unsafe.stderr, /regular file/)
+  rmSync(style)
+  copyFileSync('web/src/admin/admin.css', style)
   writeFileSync(join(cwd, 'src/main.ts'), 'new entry')
   const source = join(cwd, 'src/relay/messages.ts')
   rmSync(source)

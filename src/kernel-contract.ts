@@ -1,17 +1,53 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { isAbsolute, join, relative, sep } from 'node:path'
 
+/** Built-in runtime package staged beside DSH inside every kernel build. */
+export const builtinKernelPackage = 'spark-harness-unregulated'
+
+// The source digest pins the vendored kernel runtime, its bundled prompt and
+// host patch core. The launcher rejects any manifest from another build.
+export const kernelIdentity = {
+  dsh: '0.3.0-rc.2', unregulated: '1.4.1', unregulatedScope: 'kernel-runtime',
+  unregulatedCommit: '98b2414e1dcd252ff2e2d3f66487feaa6b204708',
+  sourceSha256: '92af9c834f0a6b480810e623807e314c9c6c5492c05a9efa5beffdbd386bf1e4',
+  promptSha256: 'ea97d8d2bf1fbfe9b019267157b3f7d07567523b02a069945789fdac3042ddb9',
+  patches: 82,
+} as const
+
+type LockedPackages = Record<string, { version?: string; dependencies?: Record<string, string> }>
+
+export function assertKernelLock(packages: LockedPackages) {
+  const root = packages?.['']?.dependencies
+  if (root?.['@deepseek-ai/dsh'] !== kernelIdentity.dsh) throw new Error('依赖锁缺少指定版本的 DSH')
+  for (const [name, version] of Object.entries(root)) {
+    if (/^@deepseek-ai\/dsh(?:-|$)/.test(name) &&
+        (version !== kernelIdentity.dsh || packages['node_modules/' + name]?.version !== version)) {
+      throw new Error('DSH 依赖版本不匹配：' + name)
+    }
+  }
+  for (const [path, entry] of Object.entries(packages)) {
+    if (/(?:^|\/)node_modules\/@deepseek-ai\/dsh(?:-[^/]+)?$/.test(path) && entry.version !== kernelIdentity.dsh) {
+      throw new Error('DSH 依赖锁版本不匹配：' + path)
+    }
+  }
+}
+
 /** Entrypoints used by the personal Web/SDK launch and the native profiles they load. */
 export const kernelEntries = [
-  '@deepseek-ai/dsh/lib/bin.js',
+  '@deepseek-ai/dsh/lib/bin.js', '@deepseek-ai/dsh-sdk-client', '@deepseek-ai/dsh-sdk-protocol',
+  '@deepseek-ai/dsh-agent-preset', '@deepseek-ai/dsh-agent-preset-registry',
+  '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-user-approval', '@deepseek-ai/dsh-permission-presets',
+  '@deepseek-ai/dsh-working-directory', '@deepseek-ai/dsh-workspace', '@deepseek-ai/dsh-sandbox',
+  '@deepseek-ai/dsh-sandbox-policy', '@deepseek-ai/dsh-sandbox-local', '@deepseek-ai/dsh-fs-sandbox',
   '@deepseek-ai/dsh-llm-pi-ai', '@deepseek-ai/dsh-llm-pi-ai/provider',
   '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-app-boot',
   '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-web-app/startup', '@deepseek-ai/dsh-web-app/cordis.patch.yml',
   ...['standard', 'chat', 'ptc', 'minimal', 'cordis'].map(id => '@deepseek-ai/dsh-web-app/presets/' + id + '.patch.yml'),
   '@deepseek-ai/dsh-headless/cordis.patch.yml', '@deepseek-ai/dsh-sdk-preset/cordis.patch.yml',
   '@deepseek-ai/dsh-sdk-minimal/cordis.patch.yml', '@deepseek-ai/dsh-sdk-app',
+  '@deepseek-ai/dsh-base/cordis.patch.yml', builtinKernelPackage,
 ]
 const packages = [...new Set(kernelEntries.map(entry => entry.split('/').slice(0, 2).join('/')))]
 const digest = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
@@ -33,29 +69,63 @@ export function scopedKernelRequire(root: string) {
   return { resolve }
 }
 
-/** Shared by manifest creation, cached builds and runtime validation. */
-export function kernelFileHashes(root: string, patchedFiles: string[] = []) {
+/** Shared by manifest creation, cached builds and runtime validation.
+ * Extra files (patch targets, runtime modules, prompts, modified manifests)
+ * are accepted only when they resolve to regular files under node_modules. */
+export function kernelFileHashes(root: string, extraFiles: readonly string[] = []) {
   const resolve = scopedKernelRequire(root).resolve
-  const required = [...kernelEntries.map(entry => resolve(entry)),
-    ...packages.map(name => inside(root, join(root, 'node_modules', name, 'package.json')))]
-  return Object.fromEntries([...new Set([...patchedFiles, ...required])].map(file => {
+  const required = kernelEntries.map(entry => resolve(entry))
+  for (const name of packages) {
+    const file = inside(root, join(root, 'node_modules', name, 'package.json'))
+    const pkg = JSON.parse(readFileSync(file, 'utf8'))
+    const builtin = name === builtinKernelPackage
+    const version = builtin ? kernelIdentity.unregulated : kernelIdentity.dsh
+    if (pkg.name !== name || pkg.version !== version) {
+      throw new Error((builtin ? '内核内置运行时版本不匹配：' : '内核依赖版本不匹配：') + name)
+    }
+    required.push(file)
+  }
+  const base = realpathSync(root)
+  const extras = extraFiles.map(file => {
+    if (typeof file !== 'string' || !file) throw new Error('内核附加文件路径无效')
+    return inside(root, isAbsolute(file) ? file : join(root, file))
+  })
+  const hashes = new Map<string, string>()
+  for (const file of [...required, ...extras]) {
     const actual = inside(root, file)
-    return [relative(realpathSync(root), actual).split(sep).join('/'), digest(actual)]
-  }))
+    if (!statSync(actual).isFile()) throw new Error('内核文件不是常规文件：' + file)
+    const path = relative(base, actual).split(sep).join('/')
+    if (!path.startsWith('node_modules/')) throw new Error('内核文件不在 node_modules 内：' + path)
+    hashes.set(path, digest(actual))
+  }
+  return Object.fromEntries(hashes)
+}
+
+/** The launcher must not fingerprint a stale patched product as the current native kernel. */
+export function readKernelManifest(root: string) {
+  const info = JSON.parse(readFileSync(join(root, 'kernel.json'), 'utf8'))
+  if (Object.entries(kernelIdentity).some(([key, value]) => info[key] !== value)) {
+    throw new Error('内核版本或来源不匹配')
+  }
+  const files = info.files as Record<string, string>
+  if (!files || !Object.keys(files).length ||
+      Object.entries(files).some(([path, hash]) => !path.startsWith('node_modules/') || !/^[a-f0-9]{64}$/.test(hash))) {
+    throw new Error('内核文件清单不完整')
+  }
+  return { ...kernelIdentity, files }
 }
 
 export function verifiedKernelRequire(root: string) {
   const path = join(root, 'kernel.json')
   if (!existsSync(path)) throw new Error('Spark 内核尚未构建，请先运行 npm run build')
   try {
-    const info = JSON.parse(readFileSync(path, 'utf8')) as { dsh: string; unregulated: string; files: Record<string, string> }
-    if (info.dsh !== '0.3.0-rc.1' || info.unregulated !== '1.2.0') throw new Error('内核版本不匹配')
+    const info = readKernelManifest(root)
     const required = kernelFileHashes(root)
     for (const [file, hash] of Object.entries(required)) {
       if (info.files[file] !== hash) throw new Error('内核必需入口缺失或已改变：' + file)
     }
     for (const [file, hash] of Object.entries(info.files)) {
-      if (digest(inside(root, join(root, file))) !== hash) throw new Error('内核文件已改变：' + file)
+      if (!Object.hasOwn(required, file) && digest(inside(root, join(root, file))) !== hash) throw new Error('内核文件已改变：' + file)
     }
     return scopedKernelRequire(root)
   } catch (cause) {

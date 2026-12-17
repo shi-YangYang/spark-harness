@@ -1,0 +1,392 @@
+import assert from 'node:assert/strict'
+import { createHash, randomBytes, scryptSync } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { test, type TestContext } from 'node:test'
+import { Accounts } from '../src/relay/accounts.ts'
+import { AdminAudit } from '../src/relay/audit.ts'
+import { Contacts } from '../src/relay/contacts.ts'
+import { RelayServer } from '../src/relay/events.ts'
+import { createRelay, type RelayOptions } from '../src/relay/index.ts'
+import { openDatabase } from '../src/shared/database.ts'
+import { TeamClient } from '../src/shared/team.ts'
+import { adminToken, createAccount, provision } from './team-account.ts'
+
+const alice = { handle: 'alice', displayName: '小艾', password: 'test-password' }
+const key = () => randomBytes(32).toString('hex')
+const opaque = () => randomBytes(32).toString('base64url')
+const app = { enabled: true, clientId: 'ding-app', corpId: 'ding-team', clientSecret: 'test-client-secret' }
+const options = { publicHost: 'relay.example', httpsPort: '8443', dingtalkKey: key() }
+const providerToken = 'fixture-provider-access-token'
+const sessionDenied = { status: 401, code: 'unauthenticated' }
+
+function storage(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'spark-identity-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return join(dir, 'relay.sqlite')
+}
+
+async function start(t: TestContext, config: Partial<RelayOptions> = {}) {
+  const server = createRelay({ database: ':memory:', adminToken, ...config })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(async () => { if (server.listening) await server[Symbol.asyncDispose]() })
+  const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+  const api = url + '/v1'
+  async function admin(path: string, method = 'GET', body?: unknown, revision?: string, status = 200) {
+    const response = await fetch(api + '/admin/' + path, {
+      method, body: JSON.stringify(body), headers: {
+        Authorization: 'Bearer ' + adminToken, 'Content-Type': 'application/json',
+        'X-Forwarded-Host': 'malicious.example', ...(revision && { 'If-Match': '"' + revision + '"' }),
+      },
+    })
+    assert.equal(response.status, status)
+    const data = await response.json()
+    if (data.revision) assert.equal(response.headers.get('etag'), '"' + data.revision + '"')
+    return data
+  }
+  const save = (body: unknown, revision: string, status = 200) => admin('login', 'PUT', body, revision, status)
+  const methods = () => fetch(api + '/auth/methods').then(response => response.json())
+  async function post(path: string, body: unknown, status = 200) {
+    const response = await fetch(api + '/auth/dingtalk/' + path, {
+      method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' },
+    })
+    assert.equal(response.status, status)
+    return response.json()
+  }
+  async function begin() {
+    const verifier = opaque()
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+    const data = await post('start', { port: 53456, challenge })
+    const auth = new URL(data.url)
+    assert.equal(auth.origin + auth.pathname, 'https://login.dingtalk.com/oauth2/auth')
+    assert.equal(auth.searchParams.get('state'), data.state)
+    assert.equal(auth.searchParams.get('redirect_uri'), 'https://relay.example:8443/v1/auth/dingtalk/callback')
+    assert.match(data.url, /scope=openid%20corpid/)
+    assert.equal(auth.searchParams.get('response_type'), 'code')
+    assert.equal(auth.searchParams.get('prompt'), 'consent')
+    assert.equal(auth.searchParams.get('client_id'), app.clientId)
+    assert.equal(auth.searchParams.get('corpId'), app.corpId)
+    assert.ok(data.expiresAt > Date.now())
+    assert.doesNotMatch(data.url, /test-client-secret|challenge|verifier/)
+    return { state: String(data.state), verifier }
+  }
+  async function callback(state: string, query = 'authCode=auth-code', status = 303) {
+    const response = await fetch(api + '/auth/dingtalk/callback?state=' + state + '&' + query, { redirect: 'manual' })
+    assert.equal(response.status, status)
+    assert.equal(response.headers.get('referrer-policy'), 'no-referrer')
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    const location = response.headers.get('location')
+    if (status !== 303) {
+      assert.equal(location, null)
+      return new URLSearchParams()
+    }
+    assert.equal(await response.text(), '')
+    assert.ok(location)
+    assert.doesNotMatch(location, /auth-code|access-token|test-client-secret|union-identity|error_description/)
+    const target = new URL(location)
+    assert.equal(target.origin + target.pathname, 'http://127.0.0.1:53456/dingtalk/callback')
+    assert.equal(target.searchParams.get('state'), state)
+    assert.equal(target.searchParams.size, 2)
+    return target.searchParams
+  }
+  async function verified() {
+    const pending = await begin()
+    const ticket = (await callback(pending.state)).get('ticket')
+    assert.ok(ticket)
+    return { ...pending, ticket }
+  }
+  return { server, url, admin, methods, save, post, begin, callback, verified }
+}
+
+function provider(t: TestContext) {
+  const localFetch = globalThis.fetch
+  const calls: { url: string; init: RequestInit }[] = []
+  const upstream = {
+    token: { corpId: app.corpId, accessToken: providerToken } as unknown,
+    me: { unionId: 'union-identity', nick: alice.displayName } as unknown,
+    calls,
+  }
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = String(input)
+    if (url.startsWith('http://127.0.0.1:')) return localFetch(input, init)
+    calls.push({ url, init })
+    if (url === 'https://api.dingtalk.com/v1.0/oauth2/userAccessToken') return Response.json(upstream.token)
+    if (url === 'https://api.dingtalk.com/v1.0/contact/users/me') return Response.json(upstream.me)
+    throw new Error('unexpected provider URL')
+  })
+  return upstream
+}
+
+test('accounts: legacy data, search, password reset, session streams, grants, disable and restore', async t => {
+  const database = storage(t)
+  const db = new DatabaseSync(database)
+  db.exec('CREATE TABLE users (handle TEXT PRIMARY KEY, displayName TEXT NOT NULL, salt BLOB NOT NULL, verifier BLOB NOT NULL) STRICT')
+  const salt = randomBytes(16)
+  const verifier = scryptSync(alice.password, salt, 32, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 })
+  db.prepare('INSERT INTO users VALUES (?, ?, ?, ?)').run(alice.handle, alice.displayName, salt, verifier)
+  db.close()
+  const { url, admin } = await start(t, { database })
+  const credentials = { handle: alice.handle, password: alice.password }
+  const guest = new TeamClient(url)
+  const first = await guest.login(credentials)
+  const second = await guest.login(credentials)
+  const member = new TeamClient(url, first.token)
+  const peer = new TeamClient(url, (await provision(url, { ...alice, handle: 'bob', displayName: '小布' })).token)
+  const stream = await fetch(url + '/v1/events', {
+    headers: { Authorization: 'Bearer ' + first.token }, signal: AbortSignal.timeout(5000),
+  })
+  assert.equal(stream.status, 200)
+  await member.friend('request', 'bob')
+  await peer.friend('accept', 'alice')
+  const { friendshipId } = (await member.snapshot()).friends[0]
+  await member.taskAccess('bob', friendshipId, true, 0)
+  await peer.taskAccess('alice', friendshipId, true, 0)
+  const sent = await member.send({ to: 'bob', friendshipId, taskRevision: 1, kind: 'ask', clientId: 'ask', text: '保留' })
+  const list = await admin('accounts?source=local&status=enabled&q=艾')
+  assert.equal(list.total, 1)
+  const [entry] = list.items
+  assert.equal(entry.handle, 'alice')
+  assert.equal(entry.source, 'local')
+  assert.equal((await admin('accounts?page=2&limit=1')).items[0].handle, 'bob')
+  assert.doesNotMatch(JSON.stringify(list), /salt|verifier|password|token/)
+  const password = 'changed-password'
+  const reset = await admin('accounts/alice/password', 'POST', { password }, entry.revision)
+  assert.match(await stream.text(), /refresh/)
+  await assert.rejects(member.snapshot(), sessionDenied)
+  await assert.rejects(new TeamClient(url, second.token).snapshot(), sessionDenied)
+  const grant = (await peer.snapshot({ agentAccess: true })).friends[0].agentAccess!
+  assert.equal(grant.allowed || grant.canAsk, false)
+  assert.deepEqual(await peer.pending(), [])
+  await assert.rejects(guest.login(credentials), { status: 401 })
+  const restored = { handle: 'alice', password }
+  const fresh = new TeamClient(url, (await guest.login(restored)).token)
+  assert.deepEqual((await fresh.history('bob')).messages, [sent])
+  await admin('accounts/alice', 'PATCH', { enabled: false }, entry.revision, 412)
+  const disabled = await admin('accounts/alice', 'PATCH', { enabled: false }, reset.revision)
+  assert.equal((await admin('accounts?status=disabled')).total, 1)
+  await assert.rejects(guest.login(restored), { status: 401 })
+  await assert.rejects(peer.taskAccess('alice', friendshipId, true, grant.revision), { code: 'account_disabled' })
+  await admin('accounts/alice', 'PATCH', { enabled: true }, disabled.revision)
+  await assert.rejects(fresh.snapshot(), sessionDenied)
+  assert.deepEqual((await guest.login(restored)).user, first.user)
+  const audit = await admin('audit?category=account')
+  assert.deepEqual(audit.items.map((item: { action: string }) => item.action), ['enable', 'disable', 'reset-password', 'create'])
+  assert.doesNotMatch(JSON.stringify(audit), /changed-password|test-password|verifier/)
+})
+
+test('active sessions slide in place at most hourly, including streams, and never revive', async t => {
+  const db = openDatabase(':memory:')
+  t.after(() => db.close())
+  const accounts = new Accounts(db, new AdminAudit(db), new RelayServer())
+  new Contacts(db)
+  await accounts.create(alice)
+  const day = 86_400_000
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const auth = 'Bearer ' + (await accounts.login(alice)).token
+  const first = accounts.authenticate(auth)
+  assert.equal(first.expires, now + 30 * day)
+  const writes = () => db.prepare('SELECT total_changes() AS n').get()!.n
+  const before = writes()
+  now += 3_599_999
+  assert.equal(accounts.authenticate(auth).expires, first.expires)
+  accounts.heartbeat(first)
+  assert.equal(writes(), before)
+  now += 29 * day
+  const renewed = accounts.authenticate(auth)
+  assert.deepEqual(renewed.hash, first.hash)
+  assert.equal(renewed.expires, now + 30 * day)
+  accounts.heartbeat(first)
+  assert.equal(first.expires, renewed.expires)
+  assert.equal(writes(), Number(before) + 1)
+  now += 29 * day
+  accounts.heartbeat(first)
+  assert.equal(first.expires, now + 30 * day)
+  assert.equal(accounts.authenticate(auth).expires, first.expires)
+  now = first.expires
+  assert.throws(() => accounts.heartbeat(first), sessionDenied)
+  assert.throws(() => accounts.authenticate(auth), sessionDenied)
+  const next = 'Bearer ' + (await accounts.login(alice)).token
+  const revoked = accounts.authenticate(next)
+  accounts.logout(revoked)
+  now += day
+  assert.throws(() => accounts.heartbeat(revoked), sessionDenied)
+  assert.throws(() => accounts.authenticate(next), sessionDenied)
+})
+
+test('account revocation invalidates password checks already awaiting scrypt', async () => {
+  const db = openDatabase(':memory:')
+  try {
+    const accounts = new Accounts(db, new AdminAudit(db), new RelayServer())
+    new Contacts(db)
+    const account = await accounts.create(alice)
+    const pending = accounts.login(alice)
+    const disabled = accounts.setEnabled('alice', false, '"' + account.revision + '"')
+    accounts.setEnabled('alice', true, '"' + disabled.revision + '"')
+    await assert.rejects(pending, { code: 'credentials' })
+  } finally {
+    db.close()
+  }
+})
+
+test('DingTalk: disabled by default, server-only configuration, encrypted retention, rotation and recovery', async t => {
+  const mock = provider(t)
+  const empty = await start(t)
+  assert.deepEqual(await empty.methods(), { password: true, dingtalk: false })
+  const unset = await empty.admin('login')
+  assert.equal(unset.dingtalk.callbackUrl, null)
+  assert.equal(unset.dingtalk.keyConfigured, false)
+  await empty.save(app, unset.revision, 409)
+  await empty.post('start', { port: 43210, challenge: opaque() }, 403)
+  assert.equal(mock.calls.length, 0)
+
+  const database = storage(t)
+  const api = await start(t, { database, ...options })
+  const initial = await api.admin('login')
+  assert.equal(initial.dingtalk.callbackUrl, 'https://relay.example:8443/v1/auth/dingtalk/callback')
+  assert.equal(initial.dingtalk.ready, false)
+  await api.save({ enabled: true }, initial.revision, 409)
+  const saved = await api.save(app, initial.revision)
+  assert.equal(saved.dingtalk.hasSecret, true)
+  assert.equal(saved.dingtalk.ready, true)
+  assert.doesNotMatch(JSON.stringify(saved), /clientSecret|test-client-secret|dingtalkKey/)
+  await api.save({ enabled: false }, initial.revision, 412)
+  await api.save({ enabled: true, corpId: 'another' }, saved.revision, 409)
+  const off = await api.save({ enabled: false }, saved.revision)
+  assert.equal(off.dingtalk.hasSecret, true)
+  const enabled = await api.save({ enabled: true }, off.revision)
+  const changed = await api.save({ enabled: true, clientSecret: 'rotated-secret' }, enabled.revision)
+  assert.notEqual(changed.revision, enabled.revision)
+  const db = new DatabaseSync(database, { readOnly: true })
+  const blob = db.prepare('SELECT secret FROM login_settings').get()!.secret as Uint8Array
+  assert.equal(Buffer.from(blob).includes('rotated-secret'), false)
+  db.close()
+  const auth = await api.verified()
+  assert.equal(JSON.parse(String(mock.calls[0].init.body)).clientSecret, 'rotated-secret')
+  const session = await api.post('exchange', auth)
+  await api.server[Symbol.asyncDispose]()
+  const restarted = await start(t, { database, ...options })
+  assert.equal((await restarted.methods()).dingtalk, true)
+  assert.deepEqual((await new TeamClient(restarted.url, session.token).snapshot()).me, session.user)
+  await restarted.server[Symbol.asyncDispose]()
+  const lost = await start(t, { database, ...options, dingtalkKey: key() })
+  assert.deepEqual(await lost.methods(), { password: true, dingtalk: false })
+  await assert.rejects(new TeamClient(lost.url, session.token).snapshot(), sessionDenied)
+  const state = await lost.admin('login')
+  assert.equal(state.dingtalk.ready, false)
+  assert.match(state.dingtalk.issue, /无法解密/)
+  const recovered = await lost.save(app, state.revision)
+  assert.equal(recovered.dingtalk.enabled, true)
+  const cleared = await lost.save({ enabled: false, clearSecret: true }, recovered.revision)
+  assert.equal(cleared.dingtalk.hasSecret, false)
+  const audit = JSON.stringify(await lost.admin('audit'))
+  assert.match(audit, /rotate/)
+  assert.match(audit, /clear/)
+  assert.doesNotMatch(audit, /rotated-secret|test-client-secret|ding-app|ding-team|union-identity|access-token/)
+})
+
+test('DingTalk: corporate proof, one-use verifier exchange, stable independent identity and revocation', async t => {
+  const mock = provider(t)
+  const { url, admin, post, begin, callback, verified, methods, save } = await start(t, options)
+  const local = await provision(url, alice)
+  await assert.rejects(createAccount(url, { ...alice, handle: 'another' }, local.token), { status: 401 })
+  const configured = await save(app, (await admin('login')).revision)
+  assert.deepEqual(await methods(), { password: true, dingtalk: true })
+  await post('start', { port: 80, challenge: opaque() }, 400)
+  await post('start', { port: 53456, challenge: opaque(), returnUrl: 'https://untrusted.example' }, 400)
+  await callback(opaque(), 'authCode=auth-code', 410)
+  const denied = await begin()
+  assert.equal((await callback(denied.state, 'error=denied&error_description=test-client-secret')).get('error'), 'denied')
+  assert.equal(mock.calls.length, 0)
+  for (const corpId of ['wrong-corp', undefined]) {
+    mock.token = { corpId, accessToken: providerToken }
+    const other = await begin()
+    assert.equal((await callback(other.state, 'code=auth-code&corpId=ding-team')).get('error'), 'failed')
+    await callback(other.state, 'code=auth-code', 410)
+  }
+  assert.equal(mock.calls.length, 2)
+  mock.token = { corpId: app.corpId, accessToken: providerToken }
+  mock.me = { nick: alice.displayName }
+  assert.equal((await callback((await begin()).state)).get('error'), 'failed')
+  mock.me = { unionId: 'union-identity', nick: alice.displayName }
+  const login = await verified()
+  await callback(login.state, 'authCode=auth-code', 410)
+  assert.equal((await admin('accounts?source=dingtalk')).total, 0)
+  const [token, me] = mock.calls.slice(-2)
+  assert.equal(token.init.method, 'POST')
+  assert.deepEqual(JSON.parse(String(token.init.body)), {
+    clientId: app.clientId, clientSecret: app.clientSecret, grantType: 'authorization_code', code: 'auth-code',
+  })
+  assert.equal(new Headers(me.init.headers).get('x-acs-dingtalk-access-token'), providerToken)
+  assert.ok(mock.calls.every(call => call.init.redirect === 'error' && call.init.signal && call.init.credentials === 'omit'))
+  await post('exchange', { ...login, verifier: opaque() }, 403)
+  await post('exchange', { ...login, ticket: opaque() }, 403)
+  const first = await post('exchange', login)
+  await post('exchange', login, 410)
+  assert.notEqual(first.user.handle, local.user.handle)
+  assert.equal(first.user.displayName, local.user.displayName)
+  assert.equal((await fetch(url + '/v1/admin/login', { headers: { Authorization: 'Bearer ' + first.token } })).status, 401)
+  mock.me = { unionId: 'union-identity', nick: '改名' }
+  const second = await post('exchange', await verified())
+  assert.deepEqual(second.user, first.user)
+  const list = await admin('accounts?source=dingtalk')
+  assert.equal(list.total, 1)
+  assert.doesNotMatch(JSON.stringify(list), /union-identity|ding-team|access-token/)
+  const path = 'accounts/' + first.user.handle
+  const revision = list.items[0].revision
+  await admin(path + '/password', 'POST', { password: alice.password }, revision, 409)
+  await assert.rejects(new TeamClient(url).login({ handle: first.user.handle, password: alice.password }), { status: 401 })
+  const pending = await verified()
+  const off = await admin(path, 'PATCH', { enabled: false }, revision)
+  await assert.rejects(new TeamClient(url, first.token).snapshot(), sessionDenied)
+  await assert.rejects(new TeamClient(url, second.token).snapshot(), sessionDenied)
+  await post('exchange', await verified(), 403)
+  await admin(path, 'PATCH', { enabled: true }, off.revision)
+  await post('exchange', pending, 410)
+  const restored = await post('exchange', await verified())
+  assert.deepEqual(restored.user, first.user)
+  const stale = await verified()
+  const disabled = await save({ enabled: false }, configured.revision)
+  await assert.rejects(new TeamClient(url, restored.token).snapshot(), sessionDenied)
+  await save({ enabled: true }, disabled.revision)
+  await post('exchange', stale, 410)
+  assert.deepEqual((await new TeamClient(url, local.token).snapshot()).me, local.user)
+})
+
+test('DingTalk: scoped cancellation, expiry and invalidation while an upstream response is pending', async t => {
+  const mock = provider(t)
+  const api = await start(t, options)
+  const appState = await api.save(app, (await api.admin('login')).revision)
+  const cancelled = await api.begin()
+  await api.post('cancel', cancelled)
+  await api.callback(cancelled.state, 'code=auth-code', 410)
+  assert.equal(mock.calls.length, 0)
+  const valid = await api.begin()
+  await api.post('cancel', { state: valid.state, verifier: opaque() })
+  const result = await api.callback(valid.state)
+  const expired = await api.begin()
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  now += 61_000
+  await api.post('exchange', { ...valid, ticket: result.get('ticket') }, 410)
+  now += 300_000
+  assert.equal((await api.callback(expired.state)).get('error'), 'expired')
+  const pending = await api.begin()
+  const started = Promise.withResolvers<void>()
+  const localFetch = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', (input: string | URL | Request, init: RequestInit = {}) => {
+    if (!String(input).startsWith('https://api.dingtalk.com/')) return localFetch(input, init)
+    started.resolve()
+    return new Promise<Response>((_, reject) => init.signal!.addEventListener('abort', () => reject(new Error('cancelled'))))
+  })
+  const browser = api.callback(pending.state)
+  await started.promise
+  await api.save({ enabled: true, clientSecret: 'change-during-login' }, appState.revision)
+  assert.equal((await browser).get('error'), 'expired')
+  assert.equal((await api.admin('accounts')).total, 0)
+})

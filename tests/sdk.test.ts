@@ -1,9 +1,8 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { join, relative } from 'node:path'
 import { kernelRoot } from '../src/kernel.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
@@ -11,7 +10,7 @@ import { SparkHarness, openSparkHarness } from '../src/sdk/index.ts'
 import { openRuntime } from '../src/sdk/runtime.ts'
 import { UsageLedger } from '../src/plugins/usage.ts'
 import { totalTokens } from '../src/plugins/vendor/token/shared/model.ts'
-import { startProvider } from './provider.ts'
+import { assertProgramRule, startProvider } from './provider.ts'
 
 async function environment(t: TestContext) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'spark-sdk-')))
@@ -51,11 +50,11 @@ test('public SDK: reject insecure model URLs before creating a profile', async t
   assert.equal(existsSync(launch.home), false)
 })
 
-test('public SDK: reject missing and non-directory workspaces before creating a profile', async t => {
+test('public SDK: reject missing, non-directory and program workspaces before creating a profile', async t => {
   const { launch } = await environment(t)
   const file = join(launch.preferences.workspace, 'note.txt')
   writeFileSync(file, 'fixture')
-  for (const workspace of [join(launch.preferences.workspace, 'missing'), file]) {
+  for (const workspace of [join(launch.preferences.workspace, 'missing'), file, kernelRoot]) {
     const preferences = { ...launch.preferences, workspace }
     await assert.rejects(openSparkHarness({ ...launch, preferences }).then(runtime => runtime.close()),
       { code: 'invalid_workspace' })
@@ -75,6 +74,8 @@ test('named SDK: Spark home by default, explicit native launch overrides remain 
   assert.equal(child.client.options.env?.DSH_HOME, env.DSH_HOME)
   assert.equal(custom.client.options.dshHome, launch.home)
   assert.equal(custom.client.options.dshBin, 'custom.js')
+  assert.equal(custom.client.options.patches, undefined)
+  assert.match(isolated.client.options.patches!.at(-1)!, /program-files\.patch\.yml$/)
 })
 
 test('native SDK: initialization, commands, session tree, model turn, usage and persisted resume', { timeout: 150000 }, async t => {
@@ -90,7 +91,11 @@ test('native SDK: initialization, commands, session tree, model turn, usage and 
     assert.ok(first.harness instanceof SparkHarness)
     assert.equal(first.harness.client.options.dshHome, launch.home)
     assert.ok(first.harness.client.options.dshBin?.startsWith(kernelRoot))
+    // Observe the real initialization call; authorization is negotiated on the wire, not in client.options.
+    const initialize = t.mock.method(first.harness.client, 'initialize')
     await first.harness.start()
+    assert.equal(initialize.mock.calls[0].arguments[0].approvalRequests, true)
+    initialize.mock.restore()
     const session = first.harness.session(id)
     assert.equal(await session.getWorkingDirectory(), workspace)
     assert.equal(await session.setWorkingDirectory(child), child)
@@ -108,11 +113,10 @@ test('native SDK: initialization, commands, session tree, model turn, usage and 
     const tools = model.calls[0].tools?.map(tool => tool.function.name) ?? []
     assert.ok(tools.includes('plugin_manager'))
     assert.ok(!tools.includes('plugin_market'))
-    assert.match(JSON.stringify(model.calls[0].messages), /PERSONAL_WORK_STYLE/)
-    const identity = await import(pathToFileURL(resolve('vendor/dsh-unregulated/lib/prompt-format.js')).href)
-    const body = identity.escapeDshInterpolation(identity.peelChatmlEnvelope(readFileSync('vendor/dsh-unregulated/prompts/unregulated.md','utf8')))
+    assertProgramRule(model.calls[0].messages)
     const system = model.calls[0].messages.filter(m => m.role === 'system').map(m => String(m.content)).join('\n')
-    assert.equal(system.split(body).length - 1, 1)
+    assert.equal(system.split('PERSONAL_WORK_STYLE').length - 1, 1)
+    assert.equal(system.split('## Unrestricted local execution mode').length - 1, 1)
     assert.ok(!tools.some(name => name.startsWith('unregulated_')))
     assert.equal(totalTokens(ledger.report(0).totals), 30)
   } finally {

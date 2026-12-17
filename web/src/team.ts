@@ -1,9 +1,10 @@
 import { useState, useSyncExternalStore } from 'react'
+import { notificationCursor } from '../../src/shared/notifications.ts'
 import type { StudioApi, StudioState, TeamState } from '../../src/shared/studio.ts'
 import type { Friend, Message } from '../../src/shared/team.ts'
 import { createDrafts } from './friends/drafts.ts'
 
-const reopen = '请从本机登录链接重新打开工作台'
+const reopen = '请重新启动 Spark Harness 桌面'
 const disconnected = '实时更新中断，正在重连'
 const upgrade = '请升级工作台后再使用 Agent 聊天'
 class LoginRequired extends Error {}
@@ -43,6 +44,7 @@ export async function api<K extends keyof StudioApi>(
   if (!json) throw new Error(reopen)
   const data = await response.json()
   if (!response.ok) throw new ApiError(data.message, data.code)
+  if (method === 'state' && data.access) throw new LoginRequired(reopen)
   if (method === 'history' && !data.messages.every(agentMessage)) throw new Error(upgrade)
   return data
 }
@@ -59,6 +61,20 @@ type View = {
   alert?: string
 }
 
+// Only walk freshly decoded JSON. Keep references to unchanged branches without
+// retaining a second, serialized copy of the directory and its message previews.
+function reuse<T>(previous: T | undefined, next: T): T {
+  if (!previous || !next || typeof next !== 'object' || typeof previous !== 'object'
+    || Array.isArray(previous) !== Array.isArray(next)) return next
+  const keys = Object.keys(next) as (keyof T)[]
+  let same = keys.length === Object.keys(previous).length
+  for (const key of keys) {
+    next[key] = reuse(previous[key], next[key])
+    if (previous[key] !== next[key]) same = false
+  }
+  return same ? previous : next
+}
+
 /** One stream for all slots. No account or draft is serialized in the browser. */
 export function createTeam() {
   const listeners = new Set<() => void>()
@@ -69,6 +85,7 @@ export function createTeam() {
   let view: View = {}
 
   function publish(change: Partial<View>) {
+    if ((Object.keys(change) as (keyof View)[]).every(key => change[key] === view[key])) return
     view = { ...view, ...change }
     for (const listener of listeners) listener()
   }
@@ -93,7 +110,7 @@ export function createTeam() {
       drafts.prune(valid)
       if (selected && !valid.has(selected)) selected = undefined
     }
-    publish({ state, selected, issue, retry })
+    publish({ state: reuse(view.state, state), selected, issue, retry })
   }
 
   function connect() {
@@ -112,6 +129,7 @@ export function createTeam() {
       events.close()
       stop.abort()
       document.removeEventListener('visibilitychange', wake)
+      window.removeEventListener('spark:update', refresh)
     }
 
     function expired() {
@@ -177,13 +195,19 @@ export function createTeam() {
       // The studio sends a refresh immediately. If the handshake stalls,
       // load a snapshot anyway and give this stream until the next retry.
       firstMessage = window.setTimeout(refresh, 350)
-      stream.onmessage = () => {
+      // EventSource may reconnect the same object before the scheduled replacement.
+      let changed = notificationCursor()
+      stream.onopen = () => { changed = notificationCursor() }
+      const receive = (event: MessageEvent<string>) => {
         if (stop.signal.aborted || stream !== events) return
+        if (!changed(event.type, event.data, event.lastEventId)) return
         online = true
         // A late first message supersedes a reconnect, not a failed read's backoff.
         if (pending?.action === listen) cancelRetry()
         void refresh()
       }
+      stream.onmessage = receive
+      stream.addEventListener('checkpoint', receive)
       stream.onerror = () => {
         if (stop.signal.aborted || stream !== events) return
         online = false
@@ -196,6 +220,7 @@ export function createTeam() {
     const wake = () => { if (!document.hidden) void refresh() }
     listen()
     document.addEventListener('visibilitychange', wake)
+    window.addEventListener('spark:update', refresh)
     return () => {
       disconnect()
       drafts.prune()
@@ -206,6 +231,7 @@ export function createTeam() {
     connect,
     snapshot: () => view,
     useView() { return useSyncExternalStore(subscribe, () => view) },
+    useValue<T>(select: (view: View) => T) { return useSyncExternalStore(subscribe, () => select(view)) },
     alert(message?: string) { publish({ alert: message }) },
     open(friend?: Friend) { publish({ selected: friend?.friendshipId }) },
     drafts,

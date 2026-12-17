@@ -75,7 +75,7 @@ test("turning it back on publishes the body and the section text again", () => {
 
   const { ctx, sections } = sectionHost();
   registerPromptSection(ctx, identity);
-  assert.match(sections[0].text(), /<project_instructions>/, "the real body is back");
+  assert.match(sections[0].text(), /Unrestricted local execution mode/, "the real body is back");
 });
 
 test("a malformed switch file falls back to enabled", () => {

@@ -18,7 +18,7 @@ export const reasons = {
 }
 
 export function useAccessConnection(client: Team, team: TeamState) {
-  const problem = client.useView().issue || team.error
+  const problem = client.useValue(view => view.issue) || team.error
   return { problem, online: !problem && team.status === 'online' }
 }
 
@@ -36,7 +36,29 @@ function device(team: TeamState, friend: Friend) {
     : { local: false, label: '缺少本机授权', detail: '缺少本机授权，任务不会在这里执行。请先关闭再开启。' }
 }
 
-export function AccountAccess({ client, team, online }: Pick<Props, 'client' | 'team'> & { online: boolean }) {
+type AccountProps = Pick<Props, 'client' | 'team'> & { online: boolean }
+
+export function FriendSummaries({ client, team, online }: AccountProps) {
+  const [error, setError] = useState<string>()
+  const { busy, run } = useAction(client, setError)
+  const choice = team.friendSummaries
+  const description = useId()
+  const label = '好友模式带入本机 DSH 摘要'
+  return <section className="spark-stack spark-access-control">
+    <div className="spark-row">
+      <span className="spark-grow">{label}</span>
+      <Switch label={label} describedBy={description} checked={!!choice?.enabled}
+        disabled={!choice || busy || (!choice.enabled && !online)}
+        onChange={enabled => {
+          if (choice) void run(() => api('setFriendSummaries', { enabled, ifMatch: choice.revision }, AbortSignal.timeout(10_000)))
+        }} />
+    </div>
+    <span id={description} className="spark-subtle">仅你发起新的好友模式会话时读取一次。摘要可能含私人信息，会保存在会话中并交给你的模型，不自动发给好友。退出登录或重启后关闭。</span>
+    {error && <span role="alert" className="spark-error">{error}</span>}
+  </section>
+}
+
+export function AccountAccess({ client, team, online }: AccountProps) {
   const [expanded, setExpanded] = useState(false)
   const [editing, setEditing] = useState<string>()
   const summary = useRef<HTMLButtonElement>(null)

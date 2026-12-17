@@ -20,22 +20,47 @@ export class Limits {
   }
 }
 
-export async function readJson(req: IncomingMessage): Promise<unknown> {
-  if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
-    throw new TeamError(415, 'content_type', '请发送 JSON 数据')
+export const TRANSFER_TIMEOUT = 30 * 60 * 1000
+
+// Node's parser has a server-wide request deadline. Apply a shorter body deadline to
+// every request first; only an authenticated, admitted desktop upload may extend it.
+const deadlines = new WeakMap<IncomingMessage, NodeJS.Timeout>()
+export function limitBodyTime(req: IncomingMessage, ms = 30000) {
+  clearTimeout(deadlines.get(req))
+  const timer = setTimeout(() => { if (!req.complete) req.destroy() }, ms).unref()
+  deadlines.set(req, timer)
+  req.once('close', () => clearTimeout(timer))
+}
+
+export function checkBody(req: IncomingMessage, type: string, maximum: number) {
+  if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== type) {
+    throw new TeamError(415, 'content_type', type === 'application/json' ? '请发送 JSON 数据' : '请上传 .spark 更新包')
   }
+  if (Number(req.headers['content-length']) > maximum) {
+    req.resume()
+    throw new TeamError(413, 'too_large', '请求过大')
+  }
+}
+
+export async function readBody(req: IncomingMessage, type: string, maximum: number) {
+  checkBody(req, type, maximum)
   const chunks: Buffer[] = []
   let bytes = 0
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     bytes += chunk.length
-    if (bytes > 128 * 1024) {
+    if (bytes > maximum) {
       req.resume()
       throw new TeamError(413, 'too_large', '请求过大')
     }
     chunks.push(chunk)
   }
+  return Buffer.concat(chunks)
+}
+
+export async function readJson(req: IncomingMessage): Promise<unknown> {
+  const bytes = await readBody(req, 'application/json', 128 * 1024)
   try {
-    return JSON.parse(Buffer.concat(chunks).toString())
+    return JSON.parse(bytes.toString())
   } catch {
     throw new TeamError(400, 'invalid_json', '无法解析请求')
   }

@@ -123,7 +123,7 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
     const custom = change.kind === 'custom' ? customRoute(normalizeModelEndpoint(change.baseUrl)) : undefined
     const provider = custom?.provider ?? (change.kind === 'go' ? go : deepseek)
     const route = routes.get(provider) ?? custom!
-    if (conflicts(route)) throw new TeamError(409, 'api_conflict', '提供商名称与已有模型设置冲突，请检查设置 → 模型')
+    if (conflicts(route)) throw new TeamError(409, 'api_conflict', '提供商名称与已有模型设置冲突，请检查 API → 高级设置')
     const added = !route.models.includes(change.model)
     if (added && !custom) throw new TeamError(400, 'unknown_model', '请选择订阅提供的模型')
     if (!change.key && !route.registration) throw missingKey()

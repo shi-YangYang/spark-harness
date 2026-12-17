@@ -1,14 +1,16 @@
 import { strict as assert } from 'node:assert'
 import { EventEmitter, once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer, request, type Server } from 'node:http'
+import http, { createServer, request, type IncomingMessage, type RequestOptions, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { createRelay } from '../src/relay/index.ts'
+import { fetchRelay } from '../src/shared/relay-http.ts'
 import { TeamClient, TeamError, type SendMessage, type TeamChannel } from '../src/shared/team.ts'
+import { adminToken, createAccount, provision } from './team-account.ts'
 
 function storage(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'spark-relay-'))
@@ -32,17 +34,17 @@ const alice = { handle: 'alice', displayName: '小艾', password: 'local-test-pa
 
 test('relay shutdown: finish accepted work, bound stalled uploads and join concurrent closes', { timeout: 6500 }, async t => {
   const database = storage(t)
-  const server = createRelay({ database })
+  const server = createRelay({ database, adminToken })
   const url = await start(t, server)
-  const options = { method: 'POST', headers: { 'content-type': 'application/json' } }
+  const options = { method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer ' + adminToken } }
   const first = once(server, 'request')
-  const slow = request(url + '/v1/register', options)
+  const slow = request(url + '/v1/admin/accounts', options)
   const interrupted = once(slow, 'error')
   slow.write('{')
   await first
 
   const second = once(server, 'request')
-  const normal = request(url + '/v1/register', options)
+  const normal = request(url + '/v1/admin/accounts', options)
   const reply = once(normal, 'response')
   normal.write('{')
   await second
@@ -62,18 +64,23 @@ test('relay shutdown: finish accepted work, bound stalled uploads and join concu
   }
 })
 
-test('relay: invitation, scrypt login, token expiry and revocation survive restart', async t => {
+test('relay: refuse legacy registration, admin creation, scrypt login, token expiry and revocation survive restart', async t => {
   const database = storage(t)
-  const invite = 'test-team'
-  const server = createRelay({ database, invite })
+  const server = createRelay({ database, adminToken })
   const url = await start(t, server)
   const client = new TeamClient(url)
   assert.deepEqual(await (await fetch(url + '/healthz')).json(), { ok: true })
-  await assert.rejects(client.register(alice), denied(403, 'invite'))
-  await assert.rejects(client.register({ ...alice, handle: 'ab', invite }), denied(400))
-  const { user, token } = await client.register({ ...alice, invite })
+  for (const invite of [undefined, 'test-team', adminToken]) {
+    const blocked = await fetch(url + '/v1/register', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...alice, invite }),
+    })
+    assert.equal(blocked.status, 410)
+  }
+  await assert.rejects(createAccount(url, alice, 'test-team'), denied(401, 'admin_auth'))
+  await assert.rejects(createAccount(url, { ...alice, handle: 'ab' }), denied(400))
+  const { user, token } = await provision(url, alice)
   assert.deepEqual(user, { handle: 'alice', displayName: '小艾' })
-  await assert.rejects(client.register({ ...alice, invite }), denied(409, 'taken'))
+  await assert.rejects(createAccount(url, alice), denied(409, 'taken'))
   await assert.rejects(client.login({ handle: alice.handle, password: 'bad-password' }), denied(401))
   const second = await client.login({ handle: alice.handle, password: alice.password })
   assert.notEqual(second.token, token)
@@ -87,7 +94,7 @@ test('relay: invitation, scrypt login, token expiry and revocation survive resta
   db.exec('UPDATE sessions SET expires = 1')
   db.close()
 
-  const next = await start(t, createRelay({ database, invite }))
+  const next = await start(t, createRelay({ database }))
   await assert.rejects(new TeamClient(next, token).logout(), denied(401, 'unauthenticated'))
   await assert.rejects(new TeamClient(next, second.token).logout(), denied(401))
   assert.deepEqual((await new TeamClient(next).login({ handle: alice.handle, password: alice.password })).user, user)
@@ -113,14 +120,49 @@ test('team client: reject insecure remote origins and do not follow redirects ca
     calls++
     res.writeHead(307, { Location: '/redirected' }).end()
   }))
-  await assert.rejects(new TeamClient(url).register(alice), denied(503))
+  await assert.rejects(new TeamClient(url).login({ handle: alice.handle, password: alice.password }), denied(503))
   assert.equal(calls, 1)
 })
 
+test('local relay on 6667: JSON, conditional requests, SSE cancellation and public reads', async t => {
+  const server = createRelay({ database: ':memory:', adminToken })
+  const target = await start(t, server)
+  // Keep the real default port free: route only the socket destination to the isolated relay.
+  const forward = http.request
+  t.mock.method(http, 'request', (url: URL, options: RequestOptions, reply: (res: IncomingMessage) => void) => {
+    assert.equal(url.port, '6667')
+    return forward(target + url.pathname + url.search, options, reply)
+  })
+  const events = new EventEmitter()
+  const pages: number[] = []
+  server.on('request', (req, res) => {
+    assert.equal(req.headers.cookie, undefined)
+    if (req.url === '/v1/updates/latest') assert.equal(req.headers.authorization, undefined)
+    if (req.url?.startsWith('/v1/pending?')) res.once('finish', () => pages.push(res.statusCode))
+    if (req.url === '/v1/events') res.once('close', () => events.emit('closed'))
+  })
+
+  const { token } = await provision('http://127.0.0.1:6667', alice)
+  const client = new TeamClient('http://localhost:6667', token)
+  assert.deepEqual(await client.pending(), [])
+  assert.deepEqual(await client.pending(), [])
+  assert.deepEqual(pages, [200, 304])
+  const signal = AbortSignal.timeout(5000)
+  const stop = client.subscribe(() => events.emit('refresh'))
+  try { await once(events, 'refresh', { signal }) } finally { stop() }
+  await once(events, 'closed', { signal })
+
+  const read = (path: string) => fetchRelay('http://[::1]:6667' + path, { signal, headers: {} })
+  const latest = await read('/v1/updates/latest')
+  assert.equal(latest.status, 204)
+  assert.equal(latest.body, null)
+  await assert.rejects(read('/admin'), /重定向/)
+})
+
 test('relay pending: validators are private to a live session and exact page, including empty pages', async t => {
-  const url = await start(t, createRelay({ database: ':memory:' }))
+  const url = await start(t, createRelay({ database: ':memory:', adminToken }))
   const guest = new TeamClient(url)
-  const { token } = await guest.register(alice)
+  const { token } = await provision(url, alice)
   const second = await guest.login({ handle: alice.handle, password: alice.password })
   const page = (session: string, tag?: string, after = 0, limit = 2, tasks = true) =>
     fetch(url + '/v1/pending?after=' + after + '&limit=' + limit, {
@@ -150,16 +192,16 @@ test('relay pending: validators are private to a live session and exact page, in
 })
 
 test('team pending: revalidate every cursor, isolate caller edits and notice an earlier reply on this login', async t => {
-  const server = createRelay({ database: ':memory:' })
+  const server = createRelay({ database: ':memory:', adminToken })
   const transfers: number[] = []
   server.on('request', (req, res) => {
     if (req.url?.startsWith('/v1/pending?')) res.once('finish', () => transfers.push(res.statusCode))
   })
   const url = await start(t, server)
   const guest = new TeamClient(url)
-  const sender = new TeamClient(url, (await guest.register(alice)).token)
+  const sender = new TeamClient(url, (await provision(url, alice)).token)
   const bob = { ...alice, handle: 'bob' }
-  const { token } = await guest.register(bob)
+  const { token } = await provision(url, bob)
   const reader = new TeamClient(url, token)
   const other = new TeamClient(url, (await guest.login({ handle: bob.handle, password: bob.password })).token)
   await sender.friend('request', 'bob')
@@ -192,13 +234,12 @@ test('team pending: revalidate every cursor, isolate caller edits and notice an 
 
 test('relay upgrade: isolate stored private messages from Agent history, previews, grants and read receipts', async t => {
   const database = storage(t)
-  const server = createRelay({ database })
+  const server = createRelay({ database, adminToken })
   const url = await start(t, server)
-  const guest = new TeamClient(url)
-  const owner = new TeamClient(url, (await guest.register(alice)).token)
-  const { token } = await guest.register({ ...alice, handle: 'bob' })
+  const owner = new TeamClient(url, (await provision(url, alice)).token)
+  const { token } = await provision(url, { ...alice, handle: 'bob' })
   const peer = new TeamClient(url, token)
-  const carol = new TeamClient(url, (await guest.register({ ...alice, handle: 'carol' })).token)
+  const carol = new TeamClient(url, (await provision(url, { ...alice, handle: 'carol' })).token)
   await owner.friend('request', 'bob')
   await peer.friend('accept', 'alice')
   await carol.friend('request', 'bob')
@@ -283,13 +324,13 @@ test('relay upgrade: isolate stored private messages from Agent history, preview
 })
 
 test('task access: require personal consent, a new version and a current friendship in the correct direction', async t => {
-  const url = await start(t, createRelay({ database: ':memory:' }))
+  const url = await start(t, createRelay({ database: ':memory:', adminToken }))
   const guest = new TeamClient(url)
-  const senderToken = (await guest.register(alice)).token
+  const senderToken = (await provision(url, alice)).token
   const sender = new TeamClient(url, senderToken)
-  const { token } = await guest.register({ ...alice, handle: 'bob' })
+  const { token } = await provision(url, { ...alice, handle: 'bob' })
   const reader = new TeamClient(url, token)
-  const third = new TeamClient(url, (await guest.register({ ...alice, handle: 'carol' })).token)
+  const third = new TeamClient(url, (await provision(url, { ...alice, handle: 'carol' })).token)
   const access = async (client: TeamClient) => (await client.snapshot({ agentAccess: true })).friends[0].agentAccess
   const headers = { Authorization: 'Bearer ' + token }
   const post = async (path: string, body: unknown, status: number, bearer = token) => {
@@ -405,12 +446,12 @@ test('task access: require personal consent, a new version and a current friends
 
 test('task login: survive restart, prevent takeover, revoke on logout and expire without replay', async t => {
   const database = storage(t)
-  const server = createRelay({ database })
+  const server = createRelay({ database, adminToken })
   const url = await start(t, server)
   const guest = new TeamClient(url)
-  const aliceToken = (await guest.register(alice)).token
+  const aliceToken = (await provision(url, alice)).token
   const bob = { handle: 'bob', password: alice.password }
-  const firstToken = (await guest.register({ ...bob, displayName: '阿布' })).token
+  const firstToken = (await provision(url, { ...bob, displayName: '阿布' })).token
   const secondToken = (await guest.login(bob)).token
   const owner = new TeamClient(url, firstToken)
   const sender = new TeamClient(url, aliceToken)
@@ -482,11 +523,10 @@ test('task login: survive restart, prevent takeover, revoke on logout and expire
 
 test('upgrade: keep old answers and history without promoting question rights or queued questions to tasks', async t => {
   const database = storage(t)
-  const server = createRelay({ database })
+  const server = createRelay({ database, adminToken })
   const url = await start(t, server)
-  const guest = new TeamClient(url)
-  const a = await guest.register(alice)
-  const b = await guest.register({ ...alice, handle: 'bob' })
+  const a = await provision(url, alice)
+  const b = await provision(url, { ...alice, handle: 'bob' })
   await new TeamClient(url, a.token).friend('request', 'bob')
   const owner = new TeamClient(url, b.token)
   await owner.friend('accept', 'alice')
@@ -678,6 +718,28 @@ test('team client: refresh only on complete message frames across stream chunks'
   assert.equal(refreshes, 4)
 })
 
+test('team client: a checkpoint catches up once after lost refreshes, not on idle heartbeats', { timeout: 3000 }, async t => {
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>()
+  const writer = writable.getWriter()
+  t.mock.method(globalThis, 'fetch', async () => new Response(readable, { headers: { 'Content-Type': 'text/event-stream' } }))
+  let refreshes = 0
+  t.after(new TeamClient('http://127.0.0.1').subscribe(() => refreshes++))
+  async function read(chunk: string) {
+    await writer.write(Buffer.from(chunk))
+    await new Promise<void>(resolve => setImmediate(resolve))
+    return refreshes
+  }
+  assert.equal(await read('id: 1\ndata: refresh\n\nid: 2\ndata: refresh\n\n'), 1)
+  assert.equal(await read('event: checkpoint\ndata: 2\n\n'), 1)
+  assert.equal(await read('event: checkpoint\ndata: 9007199254740992\n\n'), 1)
+  assert.equal(await read('event: check'), 1)
+  assert.equal(await read('point\r\ndata: 4\r'), 1)
+  assert.equal(await read('\n\r'), 2)
+  assert.equal(await read('\nevent: checkpoint\ndata: 4\n\nid: 3\ndata: refresh\n\n'), 2)
+  assert.equal(await read('id: 5\ndata: refresh\n\n'), 3)
+  await writer.close()
+})
+
 test('team client: oversized notifications close the stream before dispatch even within one chunk', async t => {
   const url = await start(t, createServer((_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
@@ -695,11 +757,11 @@ test('team client: oversized notifications close the stream before dispatch even
 
 test('relay social: consent, Agent conversations, assistant replies and reconnect', { timeout: 25000 }, async t => {
   const database = storage(t)
-  const server = createRelay({ database })
+  const server = createRelay({ database, adminToken })
   const url = await start(t, server)
   const guest = new TeamClient(url)
   const [a, b, c] = await Promise.all([alice, { ...alice, handle: 'bob', displayName: '阿布' },
-    { ...alice, handle: 'chris', displayName: '小陈' }].map(user => guest.register(user)))
+    { ...alice, handle: 'chris', displayName: '小陈' }].map(user => provision(url, user)))
   const owner = new TeamClient(url, a.token)
   const peer = new TeamClient(url, b.token)
   const third = new TeamClient(url, c.token)

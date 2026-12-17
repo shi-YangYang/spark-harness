@@ -174,9 +174,9 @@ export function ModelApiSettings() {
         <h2 ref={focusApiTitle} tabIndex={-1} className="spark-grow">API</h2>
         <Button size="sm" icon={<IconRefreshOutlineRegular />} disabled={busy} onClick={refresh}>刷新</Button>
       </div>
-      <div className="spark-api-default">默认模型：{current.model}</div>
-      <div className="spark-subtle">{missing ? '需配置密钥' : fallback ? '启动模型已更改，请重新选择' : name}
-        {' · '}用于新会话和之后的好友任务。</div>
+      <div className="spark-api-default">默认模型：{missing || fallback ? '未配置' : current.model}</div>
+      <div className="spark-subtle">{fallback ? '启动模型已更改，请重新选择'
+        : missing ? '请配置订阅或自定义 API。' : `${name} · 用于新会话和之后的好友任务。`}</div>
     </div>
     <SegmentedControl id={id} label="API 类型" options={tabs} value={tab} disabled={busy}
       onChange={next => { setTab(next); edit() }} />

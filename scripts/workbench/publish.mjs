@@ -1,5 +1,5 @@
 import {
-  lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, rmdirSync,
+  lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
@@ -8,6 +8,22 @@ export function readSource(file) {
     throw new Error('Expected a regular file with no symlinks: ' + file)
   }
   return readFileSync(file)
+}
+
+// --patch paths resolve relative to their own file. Keep the SDK overlay
+// beside its compiled plugin, without generating a per-launch writable copy.
+export function stageSdkPolicy(stage) {
+  const file = 'src/sdk/program-files.patch.yml'
+  const source = readSource(file).toString('utf8')
+  const compiled = source.replace('./program-files.ts', './program-files.js')
+  if (compiled === source || !lstatSync(join(stage, 'src/sdk/program-files.js')).isFile()) {
+    throw new Error('SDK 文件访问策略未编译')
+  }
+  writeFileSync(join(stage, file), compiled, { flag: 'wx' })
+  // DSH treats every host row as a potential source of its nearest
+  // package's dsh.client. The fixed file policy is not a second Web client.
+  const boundary = 'src/sdk/package.json'
+  writeFileSync(join(stage, boundary), readSource(boundary), { flag: 'wx' })
 }
 
 export function directory(path) {

@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
@@ -9,6 +10,13 @@ export type ModelCall = {
 }
 
 export type Answer = string | { tool: string; args: Record<string, unknown> }
+
+export function assertProgramRule(messages: ModelCall['messages']) {
+  const title = 'Spark Harness 程序文件保护'
+  const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n')
+  assert.equal(system.split(title).length - 1, 1)
+  assert.ok(!JSON.stringify(messages.filter(m => m.role !== 'system')).includes(title))
+}
 
 /** A deterministic OpenAI-compatible HTTP peer. The actual SDK and its subprocess are not mocked. */
 export async function startProvider(reply: (call: ModelCall) => Answer | Promise<Answer> = () => '收到，来自本机助手。') {

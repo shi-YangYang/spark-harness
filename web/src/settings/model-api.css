@@ -1,3 +1,18 @@
+.spark-api-advanced {
+  margin-top: 16px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+.spark-api-advanced summary {
+  cursor: pointer;
+  padding-block: 14px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  font-weight: 500;
+}
+.spark-api-advanced summary:focus-visible {
+  outline: 2px solid var(--spark-focus, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
 .spark-api {
   --api-control: 36px;
   width: 100%;

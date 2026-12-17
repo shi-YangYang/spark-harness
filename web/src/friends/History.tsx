@@ -1,25 +1,30 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
-  Button, IconAgentPresetOutlineRegular, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCopyOutlineRegular,
-  isBehindModal, StateDot, Toast, UserMessageBubble,
+  Button, IconChevronDownOutlineRegular, isBehindModal, StateDot,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../../src/shared/studio.ts'
 import type { Friend, HistoryPage, Message } from '../../../src/shared/team.ts'
 import { useAccessConnection } from './AgentAccess.tsx'
 import { HistorySearch, type HistoryHit } from './HistorySearch.tsx'
-import { messageAuthor, messageStamp, TaskProgress } from './MessageParts.tsx'
-import { useCopy } from './useCopy.ts'
+import { HistoryEntry } from './HistoryEntry.tsx'
+import { TaskProgress } from './MessageParts.tsx'
+import { useHistoryWindow } from './useHistoryWindow.tsx'
 import { api, describe, useAction, type Team } from '../team.ts'
 
 type HistoryView = HistoryPage & { pending?: HistoryPage }
+const emptyMessages: Message[] = []
 
 function mergeLatest(old: HistoryView | undefined, next: HistoryPage, reading: boolean): HistoryView {
   if (!old?.messages.length || !next.hasMore || !next.messages.length) return next
-  const start = old.messages.findIndex(m => m.id === next.messages[0].id)
+  const start = old.messages.findLastIndex(m => m.id === next.messages[0].id)
   // Don't join disconnected pages or replace the reader's place. Even after
   // closing search, keep only the freshest separate page until an explicit jump.
   if (start < 0) return reading || old.pending ? { ...old, pending: next } : next
-  return { messages: [...old.messages.slice(0, start), ...next.messages], hasMore: old.hasMore }
+  // Relay messages are immutable. Keep already loaded objects (and measured
+  // heights) for the overlap instead of invalidating the entire latest page.
+  const tail = next.messages.map((message, i) =>
+    message.id === old.messages[start + i]?.id ? old.messages[start + i] : message)
+  return { messages: [...old.messages.slice(0, start), ...tail], hasMore: old.hasMore }
 }
 
 function awayFromTail(node: HTMLElement) {
@@ -33,103 +38,6 @@ function firstHitLine(node: HTMLElement) {
 
 type Props = { client: Team; team: TeamState; friend: Friend }
 type Pin = { top: number; bottom: number } | null
-const copyHint = (navigator.userAgent.includes('Mac') ? '⌘C' : 'Ctrl+C') + ' 复制消息'
-
-function Entry({ message, previous, answered, hit, tabStop, onFocusMessage, ...props }: Props & {
-  message: Message; previous?: Message; answered: boolean; hit?: HistoryHit
-  tabStop: boolean; onFocusMessage: (id: number) => void
-}) {
-  const { kind, text, from } = message
-  const own = from !== props.friend.handle
-  const author = messageAuthor(message, props.friend)
-  const { joined, iso, exact, divider } = messageStamp(message, previous)
-  const [notice, setNotice] = useState<{ kind: 'time' | 'copy'; anchor: HTMLElement | null }>()
-  const { copy, copied, copying, failed, reset } = useCopy(text)
-  function show(target: HTMLElement, kind: 'time' | 'copy') {
-    setNotice({ kind, anchor: target.closest<HTMLElement>('.spark-log') })
-  }
-  function dismiss() {
-    setNotice(undefined)
-    if (copied || failed) reset()
-  }
-  function copyMessage(target: HTMLElement) {
-    void copy()
-    show(target, 'copy')
-  }
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.defaultPrevented || event.altKey || event.shiftKey || event.nativeEvent.isComposing) return
-    const { key, currentTarget } = event
-    if (event.ctrlKey || event.metaKey) {
-      // Leave native copy alone whenever the reader has selected any text.
-      if (event.ctrlKey !== event.metaKey && key.toLowerCase() === 'c' && window.getSelection()?.isCollapsed) {
-        event.preventDefault()
-        if (!event.repeat) copyMessage(currentTarget)
-      }
-      return
-    }
-    if (key === 'Enter' || key === ' ') {
-      event.preventDefault()
-      show(currentTarget, 'time')
-    } else if (key === 'Escape' && (notice?.kind === 'time' || copied || failed)) {
-      event.stopPropagation()
-      dismiss()
-    } else if (key === 'ArrowUp' || key === 'ArrowDown') {
-      const row = currentTarget.closest('article')!
-      const next = key === 'ArrowUp' ? row.previousElementSibling : row.nextElementSibling
-      const bubble = next?.querySelector<HTMLElement>('.spark-bubble')
-      if (!bubble) return
-      event.preventDefault()
-      bubble.focus({ preventScroll: true })
-      bubble.scrollIntoView({ block: 'nearest' })
-    }
-  }
-  return <article className="spark-entry" data-own={own} data-message-id={message.id} data-joined={joined}
-    data-agent={kind === 'reply'} title={exact} aria-label={author}>
-    <time className={divider ? 'spark-divider spark-subtle' : 'spark-exact-time'} dateTime={iso}
-      title={exact} aria-label={exact}>{divider ?? exact}</time>
-    <small className="spark-row spark-subtle spark-entry-meta" data-copy-hint={copyHint}>
-      <span className="spark-row spark-task-author">
-        {kind === 'reply' && <IconAgentPresetOutlineRegular size={15} />}
-        {author}
-      </span>
-      {kind === 'ask' && own && !answered && <span>未收到回复</span>}
-    </small>
-    <div className="spark-message-line">
-      {/* Only the incoming message body counts as read, not its label or action. */}
-      <UserMessageBubble className="spark-bubble" tabIndex={tabStop ? 0 : -1} onKeyDown={onKeyDown}
-        aria-keyshortcuts="Control+C Meta+C"
-        aria-description={'按上下方向键切换消息，按回车查看发送时间，未选中文字时按 ' + copyHint}
-        onFocus={({ currentTarget }) => {
-          onFocusMessage(message.id)
-          // The host's clipboard fallback briefly focuses a temporary textarea.
-          if (copying) show(currentTarget, 'copy')
-          else if (currentTarget.matches(':focus-visible')) show(currentTarget, 'time')
-        }}
-        onBlur={dismiss}
-        onClick={({ currentTarget }) => {
-          // A drag or double-click belongs to native text selection.
-          if (notice?.kind === 'time' || !window.getSelection()?.isCollapsed) dismiss()
-          else show(currentTarget, 'time')
-        }}>
-        <div className={own ? undefined : 'spark-message'} dir="auto">{hit ? <>
-          {text.slice(0, hit.start)}<mark>{text.slice(hit.start, hit.end)}</mark>{text.slice(hit.end)}
-        </> : text}</div>
-      </UserMessageBubble>
-      <Button size="sm" className="spark-copy-message" tabIndex={-1} aria-label="复制消息" title="复制消息"
-        aria-busy={copying} onClick={({ currentTarget }) => {
-          currentTarget.parentElement!.querySelector<HTMLElement>('.spark-bubble')!.focus({ preventScroll: true })
-          copyMessage(currentTarget)
-        }}>
-        {copied ? <IconCheckOutlineRegular size={15} /> : <IconCopyOutlineRegular size={15} />}
-      </Button>
-    </div>
-    {notice?.kind === 'time' && <Toast text={exact} anchor={notice.anchor} onDone={dismiss} />}
-    {notice?.kind === 'copy' && (copied || failed) && <Toast anchor={notice.anchor}
-      text={copied ? '消息已复制' : '复制失败，请选中消息后手动复制。'} tone={copied ? 'success' : undefined}
-      holdMs={copied ? 1000 : 3500} onDone={dismiss} />}
-    {!own && kind === 'ask' && !answered && <TaskProgress {...props} id={message.id} />}
-  </article>
-}
 
 // Keyed by the latest incoming message inside the current friendship. A late
 // failure can't replace a newer cursor's state or surface in a different chat.
@@ -156,12 +64,16 @@ function ReadReceipt({ friend, through, ready, scroller, content, pinned }: {
   useLayoutEffect(() => {
     if (!ready || failed || sent.current) return
     const node = scroller.current!
-    const body = node.querySelector(`[data-message-id="${through}"] .spark-message`)!
     const readable = () => {
-      if (sent.current || document.hidden || !body.isConnected || !pinned.current || awayFromTail(node)) return false
+      if (sent.current || document.hidden || !node.isConnected || !pinned.current || awayFromTail(node)) return false
       if (node.closest('[inert],[hidden],[aria-hidden="true"]') || isBehindModal(node)) return false
       // At the bottom, a task control or our own messages may be the only
       // visible content. Wait for at least one line of the incoming text.
+      const body = node.querySelector(`[data-message-id="${through}"] .spark-message`)
+      if (!body) {
+        setClipped(true)
+        return false
+      }
       const log = node.getBoundingClientRect()
       const text = body.getBoundingClientRect()
       const visible = Math.min(text.bottom, log.bottom, innerHeight) - Math.max(text.top, log.top, 0)
@@ -189,6 +101,7 @@ function ReadReceipt({ friend, through, ready, scroller, content, pinned }: {
     // Watch both opening and closing: the drawer makes an ancestor inert,
     // while host dialogs are portals mounted directly under the body.
     const blocker = new MutationObserver(check)
+    blocker.observe(content.current!, { childList: true })
     for (let el: HTMLElement | null = node; el; el = el.parentElement) {
       blocker.observe(el, { childList: el === document.body, attributeFilter: ['inert', 'hidden', 'aria-hidden'] })
     }
@@ -234,23 +147,35 @@ export function History(props: Props & {
   const [error, setError] = useState('')
   const [cycle, setCycle] = useState(0)
   const { busy, run } = useAction(client)
-  const messages = page?.messages ?? []
-  const index = new Map(messages.map(item => [item.id, item]))
+  const messages = page?.messages ?? emptyMessages
   const me = team.user?.handle
-  const answered = new Set<number>()
   const attempt = client.drafts.useUnconfirmed(friendshipId)
-  let answeredDraft: typeof attempt
-  for (const { kind, from, to, replyTo } of messages) {
-    if (kind !== 'reply' || !replyTo) continue
-    if (!((from === peer && to === me) || (from === me && to === peer))) continue
-    const ask = index.get(replyTo)
-    if (ask?.kind !== 'ask' || ask.from !== to || ask.to !== from) continue
-    answered.add(replyTo)
-    // Only a pair in this displayed block can resolve a missing receipt.
-    if (attempt && ask.from === me && ask.clientId === attempt.clientId && ask.text === attempt.text) {
-      answeredDraft = attempt
+  // Replies and the read cursor concern the entire contiguous history, not
+  // the small subset of rows that happens to be mounted.
+  const { index, answered, received, latestIncoming, answeredDraft } = useMemo(() => {
+    const index = new Map<number, number>()
+    const answered = new Set<number>()
+    let received = 0
+    let latestIncoming: number | undefined
+    let answeredDraft: typeof attempt
+    for (const [i, { id, kind, from, to, replyTo }] of messages.entries()) {
+      index.set(id, i)
+      if (from === peer) {
+        received++
+        latestIncoming = id
+      }
+      if (kind !== 'reply' || !replyTo) continue
+      if (!((from === peer && to === me) || (from === me && to === peer))) continue
+      const question = index.get(replyTo)
+      const ask = question === undefined ? undefined : messages[question]
+      if (ask?.kind !== 'ask' || ask.from !== to || ask.to !== from) continue
+      answered.add(replyTo)
+      if (attempt && ask.from === me && ask.clientId === attempt.clientId && ask.text === attempt.text) {
+        answeredDraft = attempt
+      }
     }
-  }
+    return { index, answered, received, latestIncoming, answeredDraft }
+  }, [messages, peer, me, attempt])
   useLayoutEffect(() => {
     if (answeredDraft) client.drafts.markAnswered(friendshipId, answeredDraft)
   }, [client, friendshipId, answeredDraft])
@@ -263,10 +188,8 @@ export function History(props: Props & {
   const upToDate = !!page && (pending?.messages.at(-1)?.id ?? last) === newest
   const through = online && !error && upToDate && !pending ? last : undefined
   // The relay counts incoming messages only. Its read cursor covers the entire prefix.
-  const incoming = (message: Message) => message.from === peer
-  const received = messages.filter(incoming)
-  const missing = Math.max(0, unread - received.length)
-  const receipt = unread && !missing ? received.at(-1)?.id : undefined
+  const missing = Math.max(0, unread - received)
+  const receipt = unread && !missing ? latestIncoming : undefined
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const previous = useRef<{ savedHeight: number; first: number; reveal?: number } | null>(null)
@@ -274,6 +197,8 @@ export function History(props: Props & {
   const pinned = useRef<Pin>({ top: 0, bottom: 0 })
   const [away, setAway] = useState(false)
   const [hit, setHit] = useState<HistoryHit>()
+  const rows = useHistoryWindow(messages, index, scroller, tabStop, hit?.id)
+  const loadingOlder = useRef<AbortController | undefined>(undefined)
   const showLatest = away || !!pending
 
   useEffect(() => {
@@ -289,22 +214,35 @@ export function History(props: Props & {
     return () => controller.abort()
   }, [peer, friendshipId, online, newest, upToDate, cycle])
 
+  useLayoutEffect(() => () => loadingOlder.current?.abort(), [peer, friendshipId, online])
+
   function more(showUnread = false) {
-    if (!online || !first) return
+    if (!online || !first || loadingOlder.current) return
     void run(async () => {
-      const older = await api('history', { peer, friendshipId, before: first })
-      if (!scroller.current) return
-      // An older page may begin with already-read messages, or contain only our own.
-      const reveal = showUnread ? (older.messages.filter(incoming).slice(-missing)[0] ?? older.messages[0])?.id : undefined
-      previous.current = { first, savedHeight: scroller.current.scrollHeight, reveal }
-      setPage(p => p?.messages[0]?.id === first
-        ? { ...p, messages: [...older.messages, ...p.messages], hasMore: older.hasMore } : p)
+      const controller = new AbortController()
+      loadingOlder.current = controller
+      try {
+        const older = await api('history', { peer, friendshipId, before: first }, controller.signal)
+        if (controller.signal.aborted || !scroller.current) return
+        // A page can start with read messages or contain only our own.
+        const reveal = showUnread
+          ? (older.messages.filter(m => m.from === peer).slice(-missing)[0] ?? older.messages[0])?.id : undefined
+        if (reveal) rows.reveal(reveal)
+        previous.current = { first, savedHeight: scroller.current.scrollHeight, reveal }
+        setPage(p => p?.messages[0]?.id === first
+          ? { ...p, messages: [...older.messages, ...p.messages], hasMore: older.hasMore } : p)
+      } catch (e) {
+        if (!controller.signal.aborted) throw e
+      } finally {
+        loadingOlder.current = undefined
+      }
     })
   }
 
   function rememberPosition(node: HTMLElement) {
     const reading = awayFromTail(node)
     pinned.current = reading || searching ? null : { top: node.scrollTop, bottom: node.scrollHeight }
+    rows.remember(node, !!pinned.current)
     setAway(reading)
   }
 
@@ -333,25 +271,30 @@ export function History(props: Props & {
 
   useLayoutEffect(() => {
     const node = scroller.current!
+    rows.measure(node)
     const saved = previous.current
     if (saved && first && first < saved.first) {
       const target = saved.reveal && node.querySelector(`[data-message-id="${saved.reveal}"]`)
-      node.scrollTop += target
-        ? target.getBoundingClientRect().top - node.getBoundingClientRect().top
-        : node.scrollHeight - saved.savedHeight
+      if (target) node.scrollTop += target.getBoundingClientRect().top - node.getBoundingClientRect().top
+      else if (!rows.restore(node)) node.scrollTop += node.scrollHeight - saved.savedHeight
       rememberPosition(node)
     } else if (pinned.current) followTail(node)
-    else rememberPosition(node)
+    else {
+      rows.restore(node)
+      rememberPosition(node)
+    }
     previous.current = null
-  }, [first, last, obscured, searching])
+  }, [first, last, obscured, searching, rows.spans])
 
   useLayoutEffect(() => {
     const node = scroller.current!
     let height = node.clientHeight
     const observer = new ResizeObserver(() => {
-      if (!searching) return followTail(node)
+      rows.measure(node)
+      if (pinned.current) return followTail(node)
+      rows.restore(node)
       const next = node.clientHeight
-      if (next < height) {
+      if (searching && next < height) {
         // Only reveal the part lost to this resize. Don't pull a reader back to a hit they left.
         const line = firstHitLine(node)
         if (line && line.height <= next) {
@@ -365,7 +308,7 @@ export function History(props: Props & {
     observer.observe(node) // viewport, including composer height changes
     observer.observe(content.current!) // wrapping and inline controls
     return () => observer.disconnect()
-  }, [searching])
+  }, [searching, rows.spans])
 
   useLayoutEffect(() => {
     if (!searching) return setHit(undefined)
@@ -384,6 +327,10 @@ export function History(props: Props & {
     {searching && <HistorySearch messages={messages} hit={hit} onSelect={setHit} busy={busy || !online}
       onMore={page?.hasMore ? () => more() : undefined} onClose={closeSearch} />}
     <div className="spark-log" role="log" aria-label="对话内容" ref={scroller}
+      onFocusCapture={event => {
+        const id = event.target.closest<HTMLElement>('[data-message-id]')?.dataset.messageId
+        if (id) setFocusId(Number(id))
+      }}
       onScroll={({ currentTarget: node }) => {
         if (!pinned.current) rememberPosition(node)
         else if (node.scrollTop !== pinned.current.top) followTail(node)
@@ -395,9 +342,15 @@ export function History(props: Props & {
         </div> : !page && <StateDot state="ongoing" />)}
         {page?.hasMore && <Button size="sm" disabled={busy || !online} onClick={() => more()}>加载更早消息</Button>}
         {page && !messages.length && !error && props.empty}
-        {messages.map((message, i) => <Entry key={message.id} {...props} message={message} previous={messages[i - 1]}
-          hit={searching && hit?.id === message.id ? hit : undefined}
-          tabStop={message.id === tabStop} onFocusMessage={setFocusId} answered={answered.has(message.id)} />)}
+        {rows.render(i => {
+          const message = messages[i]
+          const done = answered.has(message.id)
+          const progress = message.from === peer && message.kind === 'ask' && !done
+            ? <TaskProgress client={client} team={team} friend={friend} id={message.id} /> : undefined
+          return <HistoryEntry key={message.id} peer={peer} message={message} previous={messages[i - 1]}
+            hit={searching && hit?.id === message.id ? hit : undefined}
+            tabStop={message.id === tabStop} answered={done} progress={progress} />
+        })}
       </div>
     </div>
     {receipt && <ReadReceipt key={receipt} friend={friend} through={receipt}

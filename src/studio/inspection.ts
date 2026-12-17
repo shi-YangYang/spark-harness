@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
+import { fetchRelay, type RelayAuthority } from '../shared/relay-http.ts'
 import type { RuntimeReport } from '../shared/studio.ts'
 import type { Social } from './social.ts'
 
@@ -17,13 +18,11 @@ function inspectStorage(db: DatabaseSync): RuntimeReport['storage'] {
   }
 }
 
-async function inspectRelay(base: string): Promise<RuntimeReport['relay']> {
+async function inspectRelay(base: string, authority?: RelayAuthority): Promise<RuntimeReport['relay']> {
   const signal = AbortSignal.timeout(2500)
   try {
     // Social already validated and normalized the configured base, including any reverse-proxy prefix.
-    const response = await fetch(base + '/healthz', {
-      headers: { Accept: 'application/json' }, credentials: 'omit', redirect: 'error', signal,
-    })
+    const response = await fetchRelay(base + '/healthz', { headers: { Accept: 'application/json' }, signal }, authority)
     const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
     if (response.status !== 200 || type !== 'application/json' || !response.body) {
       await response.body?.cancel()
@@ -45,10 +44,11 @@ async function inspectRelay(base: string): Promise<RuntimeReport['relay']> {
 }
 
 /** Multiple owner tabs share one in-flight check, never a cached result or a team credential. */
-export function createRuntimeInspector(db: DatabaseSync, social: Pick<Social, 'relay' | 'status'>, currentModel: () => string) {
+export function createRuntimeInspector(db: DatabaseSync, social: Pick<Social, 'relay' | 'status'>, currentModel: () => string,
+  authority?: RelayAuthority) {
   let pending: Promise<RuntimeReport> | undefined
   async function inspect(): Promise<RuntimeReport> {
-    const relay = await inspectRelay(social.relay)
+    const relay = await inspectRelay(social.relay, authority)
     // A different owner tab may have signed in or changed the default model during the probe.
     return {
       time: Date.now(),

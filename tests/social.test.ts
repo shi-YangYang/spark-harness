@@ -12,13 +12,14 @@ import { installFriendContext } from '../src/studio/friend-context.ts'
 import { friendConversations, friendPresetId } from '../src/studio/friend-conversations.ts'
 import type { Responder } from '../src/studio/responder.ts'
 import { Social } from '../src/studio/social.ts'
+import { adminToken, createAccount, provision } from './team-account.ts'
 
 const password = 'fixture-password'
 const alice = { handle: 'alice', displayName: '阿莉', password }
 const bob = { handle: 'bob', displayName: '鲍勃', password }
 
 async function pair(t: TestContext, respond: Responder, ownerRespond: Responder = async () => '本机助手') {
-  const server = createRelay({ database: ':memory:' })
+  const server = createRelay({ database: ':memory:', adminToken })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const relay = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
@@ -39,7 +40,8 @@ async function pair(t: TestContext, respond: Responder, ownerRespond: Responder 
     aliceDb.close()
     bobDb.close()
   })
-  await Promise.all([owner.register(alice), peer.register(bob)])
+  await Promise.all([createAccount(relay, alice), createAccount(relay, bob)])
+  await Promise.all([owner.login({ handle: alice.handle, password }), peer.login({ handle: bob.handle, password })])
   await owner.friend({ action: 'request', handle: bob.handle })
   await until(() => peer.state().snapshot?.incoming[0]?.handle === alice.handle)
   await peer.friend({ action: 'accept', handle: alice.handle })
@@ -240,7 +242,7 @@ test('friend tools: only an owner-named recipient may receive a first task; do n
   const tools = friendConversations(p.bobDb, p.peer, () => false)
   assert.equal(ownerTurn(tools, '联系阿莉').turn.recipient, 'alice')
   assert.equal(ownerTurn(tools, '请 alice 整理清单').turn.recipient, 'alice')
-  const { token } = await new TeamClient(p.peer.relay).register({ ...alice, handle: 'alice_plus' })
+  const { token } = await provision(p.peer.relay, { ...alice, handle: 'alice_plus' })
   await new TeamClient(p.peer.relay, token).friend('request', 'bob')
   await p.peer.friend({ action: 'accept', handle: 'alice_plus' })
   for (const prompt of ['列出好友', '通知阿莉', '询问 @alice_plus', '询问 alice_plus', '交给 @alice 和 @alice_plus']) {
@@ -719,7 +721,7 @@ test('studio social: scoped queues are independent of reads and serial across fr
   const { peer, send, until, toAlice } = p
   await p.access()
   const { relay } = peer
-  const { token } = await new TeamClient(relay).register({ handle: 'carol', displayName: '卡萝', password })
+  const { token } = await provision(relay, { handle: 'carol', displayName: '卡萝', password })
   const carol = new TeamClient(relay, token)
   await carol.friend('request', bob.handle)
   await until(() => peer.state().snapshot?.incoming[0]?.handle === 'carol')

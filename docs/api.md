@@ -10,11 +10,11 @@ never forward its JSON-RPC socket or personal session history to the relay.
 `openSparkHarness` returns a `SparkHarness` client using the supplied model route and `home`.
 The example uses [OpenCode Go](https://opencode.ai/docs/console/go/) with an explicit key. Unlike the workbench, this low-level example does not import a desktop credential.
 Use a **trusted** endpoint and an existing workspace. An invalid workspace is rejected before startup.
-The key goes to the configured model endpoint. The personal process uses Spark’s built-in core and its approval/sandbox defaults. Callbacks handle only requests that this runtime emits.
+The key goes to the configured model endpoint. The personal process uses the bundled DSH 0.3.0-rc.2 core with Spark's built-in dsh-unregulated patches, prompt and refusal retry. Callbacks handle only requests that this runtime emits.
 
 `openSparkHarness` 返回的 `harness` 是 `SparkHarness` 实例，使用传入的模型配置和 `home`。
 此处演示显式传递 OpenCode Go 密钥，桌面凭据的只读接入由工作台负责。
-只连接可信模型，启动前会检查工作区目录是否存在。个人进程使用 Spark 默认内核及其审批/沙箱设置；回调只处理内核实际发出的审批请求。
+只连接可信模型，启动前会检查工作区目录是否存在。个人进程使用内置 DSH 0.3.0-rc.2，并默认加载 Spark 内置的 dsh-unregulated 补丁、提示词和拒绝重试；回调只处理内核实际发出的审批请求。
 
 ```js
 import { join } from 'node:path'
@@ -59,6 +59,14 @@ Use `dshHome` to reopen an existing profile or `dshBin` to select a specific exe
 如要继续使用已有配置，请显式传入 `dshHome`；也可用 `dshBin` 指定可执行文件。
 `spark-harness/protocol` 提供完整协议，具体接口以锁定版本为准。
 
+Choose a project directory outside the bundled runtime. Spark rejects protected workspaces (`invalid_workspace`) and checks the targets of local file tools at execution. This policy belongs to the built-in Spark runtime, not arbitrary external SDK backends. It does not isolate processes.
+
+工作区请选择内置运行时之外的项目目录。Spark 会拒绝受保护的目录（`invalid_workspace`），并在执行本机文件工具时检查目标。此规则属于 Spark 自带内核，不代表外部 SDK 后端有同样的限制，也不提供进程隔离。
+
+The default Spark SDK also asks the model to refuse shell access to Spark's own program files. This is a system instruction, not a command filter.
+
+默认 Spark SDK 还通过系统指令要求模型拒绝用终端读写 Spark 自身的程序文件。该指令不是命令过滤器。
+
 ## Chat with a friend's Agent · 与好友的 Agent 聊天
 
 Add each other first. On **Bob's workbench**, Bob selects your name and turns on **Chat settings → Allow full access to my Agent**.
@@ -74,7 +82,7 @@ Bob 的 Agent 可按本机策略读写工作区，模型费用由他承担，回
 import { randomUUID } from 'node:crypto'
 import { TeamClient } from 'spark-harness/team'
 
-const url = process.env.SPARK_RELAY_URL ?? 'http://127.0.0.1:4311'
+const url = process.env.SPARK_RELAY_URL ?? 'http://127.0.0.1:6667'
 const { token } = await new TeamClient(url).login({
   handle: process.env.TEAM_ACCOUNT,
   password: process.env.TEAM_PASSWORD,
@@ -119,10 +127,14 @@ The example checks once. If the reply is pending, sign in as the same sender lat
 
 ### Login and task access · 登录与授权
 
-`login({ handle, password })` returns `{ token, user }`. Each token identifies a separate login, even on the same machine. Keep credentials out of browser bundles. The workbench stores a revocable token, not the password.
+There is no public sign-up API. Create password accounts in the relay console, not in a client. For enterprise SSO use DingTalk in the desktop app. A team session is never an admin credential.
+
+不提供公开注册接口。密码账号由中转管理面板创建；企业单点登录请用桌面端的钉钉入口。团队令牌没有管理权限。
+
+`login({ handle, password })` returns `{ token, user }`. Each token identifies a separate login, even on the same machine. Use `await team.identity(signal)` for the current handle without fetching the directory. The updated relay renews active sessions on a rolling 30-day window. Revoked or expired sessions require a new login. Keep credentials out of browser bundles. The workbench stores a revocable token, not the password.
 Use `team.snapshot({ agentAccess: true })` to request permissions. The two directions in `friend.agentAccess` are independent:
 
-`login({ handle, password })` 返回 `{ token, user }`。即使在同一台电脑上，每次登录也有独立令牌。不要把凭据打包到前端。工作台仅保存可撤销的登录令牌，不保存密码。
+`login({ handle, password })` 返回 `{ token, user }`。即使在同一台电脑上，每次登录也有独立令牌。新版中转支持 `await team.identity(signal)` 单独获取当前账号，无须下载通讯录。活跃会话滚动续期 30 天；已撤销或过期的会话需要重新登录。不要把凭据打包到前端。工作台仅保存可撤销的登录令牌，不保存密码。
 用 `team.snapshot({ agentAccess: true })` 查询授权。`friend.agentAccess` 的两个方向互不影响：
 
 | Fields · 字段 | Meaning · 含义 |
@@ -139,6 +151,10 @@ Upgrade the relay first, then each workbench. A dual-channel relay can supply an
 先升级中转，再升级各工作台。旧版双频道中转可提供独立的 Agent 摘要，SDK 不会退回混合摘要。中转不支持授权版本时不能交办。已有的有效 Agent 授权保留，旧版问答权限不能用于执行任务。
 
 ### Sync and history · 同步与历史
+
+The relay and the desktop each use a per-connection SSE cursor. A heartbeat ahead of the last refresh invalidates the snapshot once. Unchanged heartbeats are idle. Upgrade both ends for this behavior. These numbers are not message IDs, acknowledgements or authorization.
+
+中转和工作台各自按连接记录刷新序号。下一次心跳发现漏通知时补拉状态，序号不变时不查询历史。两端均升级后生效。序号不代表消息 ID、已读、执行或权限。
 
 - `team.subscribe(onRefresh, onState?)` returns an unsubscribe function. Refresh the snapshot and history after notifications and reconnects. `team.snapshot()` returns each friend's latest Agent message (`friend.last`, or `null`) and `friend.unread`. With `agentAccess: true`, the optional `friend.channels.agent` repeats the same summary.
 - `team.history(peer, before?, limit?, friendshipId?, signal?, channel?)` returns `{ messages, hasMore }`, oldest first within each page. Omit `before` for the latest page; pass its first ID to load older messages.

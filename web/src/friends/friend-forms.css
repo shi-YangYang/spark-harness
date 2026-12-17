@@ -30,22 +30,46 @@
   padding: 0;
   color: var(--dsw-alias-label-secondary);
 }
-.spark-signin { padding: 4px var(--signin-inset) 16px; gap: 16px; scroll-padding-block: 8px; }
+.spark-signin { padding: 4px var(--signin-inset) 28px; gap: 16px; scroll-padding-block: 8px; }
+.spark-signin > * { flex: none; }
 .spark-signin > small { text-align: center; font-size: 13px; margin-bottom: 8px; user-select: text; }
 .spark-signin label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.spark-signin label[hidden] { display: none; }
 .spark-signin label > span { box-sizing: border-box; height: var(--signin-control); padding-inline: 12px; }
 .spark-signin .spark-error { font-size: 13px; }
 .spark-signin-actions { margin-top: 6px; gap: 8px; }
-.spark-signin-actions button[type="submit"] { min-height: var(--signin-control); font-weight: 500; }
-.spark-signin-actions .spark-row {
-  justify-content: center;
-  gap: 0;
+.spark-signin-actions button { min-height: var(--signin-control); font-weight: 500; }
+.spark-signin-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
 }
-.spark-signin-actions .spark-row button {
-  height: 40px;
-  padding-inline: 6px;
-  color: var(--dsw-alias-state-business-primary);
+.spark-signin-divider::before, .spark-signin-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--spark-rule, var(--dsw-alias-border-l2));
+}
+.spark-dingtalk svg { color: #176ed1; }
+body[data-ds-dark-theme] .spark-dingtalk svg { color: #75baff; }
+.spark-dingtalk-status {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding-block: clamp(0px, 7dvh - 20px, 40px);
+  color: var(--dsw-alias-label-secondary);
+  text-align: center;
+  font-size: 13px;
+}
+.spark-dingtalk-status strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .spark-account-profile, .spark-my-handle { gap: 4px; max-width: 100%; }
@@ -148,10 +172,7 @@
   .spark-signin-entry > button { margin-top: var(--spark-gap); }
   .spark-modal.spark-signin-dialog { width: min(424px, 100%); }
   .spark-signin-dialog h2 { font-weight: 600; letter-spacing: -.025em; }
-  .spark-signin-actions button { font-weight: 500; }
   .spark-signin-actions button[type="submit"] { font-size: 15px; }
-  .spark-signin-actions .spark-row { font-size: 13px; }
-  .spark-signin-actions .spark-row button { font-weight: 600; }
   .spark-relay { font-size: 13px; overflow-wrap: anywhere; }
   .spark-relay bdi { font-variant-numeric: tabular-nums; }
 
@@ -204,7 +225,7 @@
     filter: drop-shadow(0 4px 8px color-mix(in srgb, var(--spark-fill) 14%, transparent));
   }
   .spark-signin-dialog h2 { font-size: 26px; line-height: 1.3; }
-  .spark-signin { padding-block: 8px 18px; }
+  .spark-signin { padding-block: 8px 32px; }
   .spark-signin-actions { gap: 12px; margin-top: 8px; }
 }
 
@@ -222,7 +243,6 @@
   .spark-modal.spark-signin-dialog { --signin-control: 38px; }
   .spark-signin { gap: var(--spark-gap); }
   .spark-signin label { gap: 4px; }
-  .spark-signin-actions .spark-row button { height: 34px; }
 }
 
 @media (min-width: 768px) and (forced-colors: active) {

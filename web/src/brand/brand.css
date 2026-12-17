@@ -280,7 +280,7 @@ a[href="#spark-no-vendor-guide"] {
 @media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
   [data-conversation-variant="main"] [data-composer-card], .spark-editor { transition: box-shadow 140ms ease; }
   :is([data-slot="sidebar.session.action"], [data-shortcut-modal="settings"] > nav, .spark-modal, .spark-team,
-    .spark-usage, .spark-api, .spark-personal, .spark-inspection, [data-composer-seat]) button:not([role="switch"]) {
+    .spark-usage, .spark-api, .spark-inspection, [data-composer-seat]) button:not([role="switch"]) {
     transition: background-color 110ms ease, box-shadow 110ms ease, color 110ms ease;
   }
 }

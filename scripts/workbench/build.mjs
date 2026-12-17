@@ -2,9 +2,10 @@ import { execFileSync } from 'node:child_process'
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { buildAdmin } from '../build-admin.mjs'
 import { buildExtension } from './build-extension.mjs'
 import { packageSources, source } from './package-unregulated.mjs'
-import { directory, publish, readSource } from './publish.mjs'
+import { directory, publish, readSource, stageSdkPolicy } from './publish.mjs'
 
 function verifyEntries(stage) {
   const manifest = JSON.parse(readSource('package.json'))
@@ -18,13 +19,16 @@ function verifyEntries(stage) {
 
 export function prepareWorkbench({ production }) {
   const outputs = production ? ['src', source, 'web'] : [source, 'web']
+  outputs.push('admin')
   return publish(outputs, async stage => {
     if (production) {
       const tsc = fileURLToPath(import.meta.resolve('typescript/bin/tsc'))
       execFileSync(process.execPath, [tsc, '-p', 'tsconfig.build.json', '--outDir', stage], { stdio: 'inherit' })
+      stageSdkPolicy(stage)
     }
     packageSources(stage)
     await buildExtension(stage)
+    await buildAdmin(stage)
     if (production) verifyEntries(stage)
 
     // The kernel owns its separate cache and preflight. A failed check must not publish the workbench.

@@ -4,8 +4,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { kernelRoot } from '../src/kernel.ts'
 import { openSparkHarness } from '../src/sdk/index.ts'
-import { startProvider } from './provider.ts'
+import { assertProgramRule, startProvider } from './provider.ts'
 
 // One transparent PNG. The model peer is deliberately unaware of the file contents.
 const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
@@ -16,11 +17,11 @@ test('the native personal tool loop handles an image, reads a workspace fixture 
   const workspace = mkdtempSync(join(tmpdir(), 'spark-content-'))
   const marker = randomUUID()
   writeFileSync(join(workspace, 'note.txt'), marker)
-  let read = true
+  let read = 0
   const endpoint = await startProvider(() => {
-    if (!read) return '已读取便签。'
-    read = false
-    return { tool: 'read', args: { file_path: 'note.txt' } }
+    if (++read === 1) return { tool: 'read', args: { file_path: 'note.txt' } }
+    if (read === 2) return { tool: 'read', args: { file_path: join(kernelRoot, 'test-note.txt') } }
+    return '已读取便签。'
   })
   t.after(() => {
     endpoint.close()
@@ -40,7 +41,8 @@ test('the native personal tool loop handles an image, reads a workspace fixture 
       { type: 'image', mimeType: 'image/png', name: 'one.png', data: pixel },
     ])
     assert.equal(result.finalResponse, '已读取便签。')
-    assert.equal(endpoint.calls.length, 2)
+    assert.equal(endpoint.calls.length, 3)
+    for (const { messages } of endpoint.calls) assertProgramRule(messages)
     const profile = JSON.stringify(endpoint.calls[0].messages)
     assert.ok(profile.includes('spark-harness'))
     assert.match(profile, /dsh-doc/)
@@ -56,7 +58,9 @@ test('the native personal tool loop handles an image, reads a workspace fixture 
     assert.equal(preview.toString('ascii', 8, 12), 'WEBP')
     assert.ok(!JSON.stringify(endpoint.calls[0].messages).includes(marker))
     assert.ok(JSON.stringify(endpoint.calls[1].messages).includes(marker))
+    assert.match(JSON.stringify(endpoint.calls[2].messages.at(-1)), /程序目录之外/)
     assert.ok(result.events.some(event => event.type === 'tool/result' && !event.data.error))
+    await assert.rejects(session.setWorkingDirectory(kernelRoot))
     await runtime.harness.client.request('session/wait', { sessionId: session.id }, 5000)
   } finally {
     await runtime.close()

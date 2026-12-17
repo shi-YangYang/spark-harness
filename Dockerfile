@@ -2,20 +2,30 @@ FROM node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66f
 WORKDIR /app
 
 FROM base AS bundle
-COPY package.json package-lock.json LICENSE ./
-COPY scripts/package-relay.mjs scripts/
+COPY package.json package-lock.json ./
+# Build only the independent panel. Keep the root dependency lock, not the workbench dependency tree.
+RUN node -e "const p = require('./package.json'), d = p.devDependencies; \
+  p.dependencies = { react: p.dependencies.react, 'react-dom': d['react-dom'], \
+  '@radix-ui/react-alert-dialog': d['@radix-ui/react-alert-dialog'], esbuild: d.esbuild }; \
+  delete p.devDependencies; require('fs').writeFileSync('package.json', JSON.stringify(p))" \
+  && npm ci --ignore-scripts --no-audit --no-fund
+COPY package.json LICENSE ./
+COPY scripts/package-relay.mjs scripts/build-admin.mjs scripts/
 COPY src/main.ts src/
 COPY src/relay/ src/relay/
-COPY src/shared/database.ts src/shared/team.ts src/shared/
+COPY src/shared/database.ts src/shared/desktop-release.ts src/shared/environment.ts src/shared/notifications.ts src/shared/relay-http.ts \
+     src/shared/release.ts src/shared/team.ts src/shared/
+COPY web/public/spark.svg web/public/
+COPY web/src/admin/ web/src/admin/
 RUN node scripts/package-relay.mjs && cd dist/relay && npm ci --ignore-scripts --omit=dev --no-audit --no-fund
 
 FROM base
-ENV SPARK_HOME=/data SPARK_RELAY_HOST=0.0.0.0 SPARK_RELAY_PORT=4311
+ENV SPARK_HOME=/data SPARK_RELAY_HOST=0.0.0.0 SPARK_RELAY_PORT=6667
 COPY --from=bundle /app/dist/relay/ ./
 RUN mkdir -p /data && chown node:node /data
 USER node
 VOLUME ["/data"]
-EXPOSE 4311
+EXPOSE 6667
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD node -e 'fetch("http://127.0.0.1:"+process.env.SPARK_RELAY_PORT+"/healthz").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'
+  CMD node -e 'require("node:http").get("http://127.0.0.1:"+process.env.SPARK_RELAY_PORT+"/healthz",r=>process.exit(r.statusCode===200?0:1)).on("error",()=>process.exit(1))'
 CMD ["node", "src/main.ts", "relay"]

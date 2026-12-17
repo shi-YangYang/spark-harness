@@ -1,0 +1,33 @@
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    environment:
+      SPARK_ADMIN_TOKEN: "${SPARK_ADMIN_TOKEN:?Set SPARK_ADMIN_TOKEN in the server environment}"
+      SPARK_DINGTALK_KEY: "${SPARK_DINGTALK_KEY:-}"
+      SPARK_PUBLIC_HOST: "${SPARK_PUBLIC_HOST:?Set SPARK_PUBLIC_HOST to the public IP or DNS name}"
+      SPARK_HTTPS_PORT: "${SPARK_HTTPS_PORT:-443}"
+      SPARK_UPDATE_PUBLIC_KEY: "${SPARK_UPDATE_PUBLIC_KEY:-}"
+    volumes:
+      - relay-data:/data
+
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    depends_on:
+      relay:
+        condition: service_healthy
+    environment:
+      SPARK_PUBLIC_HOST: "${SPARK_PUBLIC_HOST:?Set SPARK_PUBLIC_HOST to the public IP or DNS name}"
+      SPARK_HTTPS_PORT: "${SPARK_HTTPS_PORT:-443}"
+      SPARK_TLS_MODE: "${SPARK_TLS_MODE:-acme}"
+      SPARK_ACME_EMAIL: "${SPARK_ACME_EMAIL:-}"
+    ports:
+      - "${SPARK_BIND_IP:-0.0.0.0}:${SPARK_HTTP_PORT:-80}:80"
+      - "${SPARK_BIND_IP:-0.0.0.0}:${SPARK_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/data
+
+volumes:
+  relay-data:

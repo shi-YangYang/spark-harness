@@ -7,12 +7,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { kernelRoot } from '../src/kernel.ts'
 import { createRelay } from '../src/relay/index.ts'
 import type { StudioState } from '../src/shared/studio.ts'
 import { TeamClient, type SendMessage } from '../src/shared/team.ts'
 import { startStudio } from '../src/studio/index.ts'
 import { taskResult } from '../src/studio/task-sessions.ts'
-import { startProvider, type Answer } from './provider.ts'
+import { assertProgramRule, startProvider, type Answer } from './provider.ts'
+import { adminToken, createAccount, provision } from './team-account.ts'
 
 test('a delegated result must belong to the only completed turn and its final native step', () => {
   const source = { kind: 'spark-friend', form: 'relay' }
@@ -61,7 +63,7 @@ test('authorized Studio task reads and writes a note directly, keeps native cont
     writeFileSync(join(workspace, 'note.txt'), note)
     writeFileSync(join(home, 'other.txt'), outside)
     symlinkSync(join(home, 'other.txt'), join(workspace, 'other.txt'))
-    const relay = createRelay({ database: ':memory:' }).listen(0, '127.0.0.1')
+    const relay = createRelay({ database: ':memory:', adminToken }).listen(0, '127.0.0.1')
     await once(relay, 'listening')
     const url = 'http://127.0.0.1:' + (relay.address() as AddressInfo).port
     const answers: (Answer | Promise<Answer>)[] = [
@@ -91,9 +93,10 @@ test('authorized Studio task reads and writes a note directly, keeps native cont
         return response.json()
       }
       const team = async () => (await post('state', {}) as StudioState).team
-      await post('register', { handle: 'bob', displayName: '接收者', password: randomUUID() })
-      const guest = new TeamClient(url)
-      const alice = new TeamClient(url, (await guest.register({
+      const password = randomUUID()
+      await createAccount(url, { handle: 'bob', displayName: '接收者', password })
+      await post('login', { handle: 'bob', password })
+      const alice = new TeamClient(url, (await provision(url, {
         handle: 'alice', displayName: '任务发起人', password: randomUUID(),
       })).token)
       await alice.friend('request', 'bob')
@@ -130,6 +133,7 @@ test('authorized Studio task reads and writes a note directly, keeps native cont
       assert.ok(tools?.includes('read') && tools.includes('write') && !tools.includes('ask_friend_agent'))
       assert.match(JSON.stringify(first.messages), /个人偏好标识/)
       for (const { messages } of model.calls) {
+        assertProgramRule(messages)
         const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n')
         assert.match(system, /当前发言人：好友 @alice（不是本机主人）/)
         assert.doesNotMatch(system, /@bob|任务发起人/)
@@ -155,6 +159,10 @@ test('authorized Studio task reads and writes a note directly, keeps native cont
       }
       assert.ok(!JSON.stringify(model.calls).includes(outside))
       assert.equal(readFileSync(join(home, 'other.txt'), 'utf8'), outside)
+
+      answers.push({ tool: 'read', args: { file_path: join(kernelRoot, 'test-note.txt') } }, '无法访问程序文件')
+      await reply('读取程序目录的测试便签', '无法访问程序文件')
+      assert.match(JSON.stringify(model.calls.at(-1)!.messages.at(-1)), /程序目录之外|不在当前任务的本机授权范围内/)
 
       const late = Promise.withResolvers<Answer>()
       answers.push(late.promise)

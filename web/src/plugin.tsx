@@ -7,8 +7,8 @@ import type { SettingsNoticeOwnerProps } from '@deepseek-ai/dsh-client-ui-settin
 import type { SidebarBrandMarkOwnerProps } from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import {
-  Button, IconApiOutlineRegular, IconDataOutlineRegular, IconGaugeOutlineRegular, IconPersonalizationOutlineRegular,
-  IconUsersOutlineRegular,
+  Button, IconApiOutlineRegular, IconDataOutlineRegular, IconDownloadOutlineRegular, IconGaugeOutlineRegular,
+  IconUsersOutlineRegular, modalSelector,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createTeam } from './team.ts'
 import { createFriendHandoff } from './friends/handoff/friend-handoff.ts'
@@ -16,10 +16,9 @@ import { Friends, Unread } from './friends/Friends.tsx'
 import { FriendDock } from './friends/handoff/FriendDock.tsx'
 import { FriendTool } from './friends/handoff/FriendTool.tsx'
 import { Share } from './friends/Share.tsx'
-import { PersonalPreferences } from './settings/PersonalPreferences.tsx'
-import { ModelApiSettings } from './settings/ModelApiSettings.tsx'
-import { createPreferences } from './settings/preferences.ts'
+import { registerSettings, apiSection } from './settings/settings.tsx'
 import { createInspection, RuntimeInspection } from './settings/RuntimeInspection.tsx'
+import { UpdateNotice, WorkbenchUpdates } from './settings/WorkbenchUpdates.tsx'
 import { Usage } from './usage/Usage.tsx'
 import { brandLocale } from './brand/brandLocale.ts'
 import branding from './brand/brand.css'
@@ -30,14 +29,14 @@ import dockStyles from './friends/handoff/friend-dock.css'
 import toolStyles from './friends/handoff/friend-tool.css'
 import settingsStyles from './settings/unregulated.css'
 import apiStyles from './settings/model-api.css'
+import updateStyles from './settings/updates.css'
 import usageStyles from './usage/usage.css'
 
 const brand = 'spark-harness'
 const panel = 'spark-friends' as MainPanelId
 const usagePanel = 'spark-token-usage' as MainPanelId
 const inspectionSection = 'spark-inspection'
-const personalSection = 'spark-personal'
-const apiSection = 'spark-api'
+const updatesSection = 'spark-updates'
 
 function BrandMark({ size }: SidebarBrandMarkOwnerProps) {
   return <img className="spark-brand-mark" src={size >= 32 ? '/spark.png' : '/spark.svg'} width={size} height={size} alt="" />
@@ -66,7 +65,8 @@ function brandTitle() {
   return () => observer.disconnect()
 }
 
-export const inject = ['slots', 'layout', 'locale', 'sessions', 'conversation', 'workspaces', 'uiWorkspace']
+export const inject = ['slots', 'layout', 'locale', 'sessions', 'conversation', 'workspaces', 'uiWorkspace',
+  'remote', 'remote.settings', 'configForms']
 
 // The host and Web Profile augment Cordis with different sessions services.
 // This entry runs only on the client, even when TypeScript loads both declarations.
@@ -85,12 +85,11 @@ export function apply(ctx: ClientContext) {
   const client = createTeam()
   const handoff = createFriendHandoff(ctx, client)
   const inspection = createInspection()
-  const preferences = createPreferences()
   ctx.effect(client.connect, 'spark-harness: team events')
   ctx.effect(() => {
     const style = document.createElement('style')
     style.textContent = [branding, styles, formStyles, directoryStyles, dockStyles, toolStyles,
-      settingsStyles, apiStyles, usageStyles].join('\n')
+      settingsStyles, apiStyles, updateStyles, usageStyles].join('\n')
     document.head.append(style)
     return () => style.remove()
   }, 'spark-harness: client styles')
@@ -98,9 +97,26 @@ export function apply(ctx: ClientContext) {
   // client, including while the same settings dialog is already open.
   let navigate: SettingsNoticeOwnerProps['openSettings'] | undefined
   const openApi = () => navigate?.(apiSection)
+  const openUpdates = () => navigate?.(updatesSection)
+  // The native menu owns its accelerators; leave the Web Profile's keyboard
+  // bindings alone and don't navigate away from a modal or an unfinished form.
+  ctx.effect(() => {
+    const onMenu = (event: Event) => {
+      if (document.querySelector(modalSelector)) return
+      switch ((event as CustomEvent).detail) {
+        case 'new-session': return ctx.uiWorkspace.startSession()
+        case 'conversation': return ctx.layout.selectPanel(null)
+        case 'friends': return ctx.layout.selectPanel(panel)
+        case 'settings': return navigate?.()
+      }
+    }
+    window.addEventListener('spark:menu', onMenu)
+    return () => window.removeEventListener('spark:menu', onMenu)
+  }, 'spark-harness: desktop menu')
   ctx.slots.inject('settings.notice', () => ctx.slots.register({ name: 'settings.notice' },
     function SettingsShortcuts({ openSettings }) {
-      const needsSetup = client.useView().state?.modelNeedsSetup
+      const needsSetup = client.useValue(view => view.state?.modelNeedsSetup)
+      const updates = client.useValue(view => view.state?.updates)
       useLayoutEffect(() => {
         navigate = openSettings
         return () => { navigate = undefined }
@@ -112,17 +128,13 @@ export function apply(ctx: ClientContext) {
         }, () => <ApiShortcut open={openApi} />))
       }, [needsSetup])
       return <div className="spark-settings-shortcuts">
+        <UpdateNotice ctx={ctx} updates={updates} open={openUpdates} />
         {needsSetup && <ApiShortcut open={openApi} />}
         <Button aria-label="打开运行检查" aria-haspopup="dialog" icon={<IconGaugeOutlineRegular size={16} />}
           onClick={() => openSettings(inspectionSection)}>运行检查</Button>
       </div>
     }))
-  ctx.slots.inject('settings.section', () => ctx.slots.register({
-    name: 'settings.section', id: apiSection, order: 5, label: 'API',
-  }, ModelApiSettings))
-  ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
-    name: 'settings.section.icon', id: apiSection,
-  }, ({ size }) => <IconApiOutlineRegular size={size} />))
+  registerSettings(ctx, openApi)
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: inspectionSection, order: 32, label: '运行检查',
   }, () => <RuntimeInspection inspection={inspection} client={client} openApi={openApi} />))
@@ -130,11 +142,11 @@ export function apply(ctx: ClientContext) {
     name: 'settings.section.icon', id: inspectionSection,
   }, ({ size }) => <IconGaugeOutlineRegular size={size} />))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
-    name: 'settings.section', id: personalSection, order: 31, label: '个人偏好',
-  }, () => <PersonalPreferences preferences={preferences} client={client} />))
+    name: 'settings.section', id: updatesSection, order: 33, label: '版本更新',
+  }, () => <WorkbenchUpdates client={client} />))
   ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
-    name: 'settings.section.icon', id: personalSection,
-  }, ({ size }) => <IconPersonalizationOutlineRegular size={size} />))
+    name: 'settings.section.icon', id: updatesSection,
+  }, ({ size }) => <IconDownloadOutlineRegular size={size} />))
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: panel,
   }, () => <Friends client={client} openApi={openApi} />))

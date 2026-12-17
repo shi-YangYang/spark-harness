@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { get } from 'node:http'
+import { createServer, get } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createRelay } from '../src/relay/index.ts'
-import { personalRevisionInput, type StudioState, type UsageReport } from '../src/shared/studio.ts'
+import type { StudioState, UsageReport } from '../src/shared/studio.ts'
 import { TeamClient } from '../src/shared/team.ts'
 import { startStudio } from '../src/studio/index.ts'
+import { adminToken, createAccount, provision } from './team-account.ts'
 
 test('studio reserves its home before setup and releases it on failure, abort and shutdown', { timeout: 90_000 }, async t => {
   const home = mkdtempSync(join(tmpdir(), 'spark-owner-'))
@@ -38,18 +39,41 @@ test('studio reserves its home before setup and releases it on failure, abort an
   assert.equal(readdirSync(home).some(file => file.startsWith('.launch-')), false)
 })
 
+test('studio retries only an occupied development default port', { timeout: 90_000 }, async t => {
+  const home = mkdtempSync(join(tmpdir(), 'spark-port-'))
+  const occupied = createServer().listen(0, '127.0.0.1')
+  t.after(async () => {
+    await occupied[Symbol.asyncDispose]()
+    rmSync(home, { recursive: true, force: true })
+  })
+  await once(occupied, 'listening')
+  const port = (occupied.address() as AddressInfo).port
+  const options = { home, relay: 'http://127.0.0.1:1', env: { SPARK_MODEL: 'local-test' } }
+  await assert.rejects(async () => {
+    const app = await startStudio({ ...options, port })
+    await app.close()
+  }, new RegExp(`工作台端口 ${port} .*SPARK_PORT=0`))
+  const app = await startStudio({ ...options, port: { preferred: port } })
+  try {
+    assert.equal(app.fallbackFrom, port)
+    assert.notEqual(new URL(app.url).port, String(port))
+    assert.equal((await fetch(app.url, { redirect: 'manual' })).status, 303)
+  } finally { await app.close() }
+})
+
 test('native owner login, workspace, team boundary and shutdown', { timeout: 90_000 }, async t => {
   const home = mkdtempSync(join(tmpdir(), 'spark-http-'))
   const workspace = join(home, 'own')
   mkdirSync(workspace)
-  const relay = createRelay({ database: ':memory:' }).listen(0, '127.0.0.1')
+  const relay = createRelay({ database: ':memory:', adminToken }).listen(0, '127.0.0.1')
   await once(relay, 'listening')
+  const relayUrl = 'http://127.0.0.1:' + (relay.address() as AddressInfo).port
   t.after(async () => {
     await relay[Symbol.asyncDispose]()
     rmSync(home, { recursive: true, force: true })
   })
   const app = await startStudio({
-    home, port: 0, relay: 'http://127.0.0.1:' + (relay.address() as AddressInfo).port,
+    home, port: 0, relay: relayUrl,
     env: {
       SPARK_MODEL: 'local-test', SPARK_WORKSPACE: workspace, SPARK_API_KEY: 'private-test-key',
       SPARK_PERSONA: 'private-env-prompt',
@@ -156,38 +180,34 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     }
 
     const preferences = { enabled: false, prompt: 'private-local-prompt' }
-    const environment = { enabled: true, prompt: 'private-env-prompt', source: 'environment' } as const
     for (const method of ['unregulated', 'saveUnregulated', 'resetUnregulated']) {
       const input = method === 'saveUnregulated' ? preferences : {}
       assert.equal((await post(method, input, { cookie: '' })).status, 401)
       assert.equal((await post(method, input, { origin: 'https://external.invalid' })).status, 403)
+      assert.equal((await post(method, input)).status, 404)
     }
-    const personal = await post('unregulated', {})
-    assert.equal(personal.headers.get('cache-control'), 'no-store')
-    assert.deepEqual(await personal.json(), environment)
-    assert.deepEqual(await (await post('saveUnregulated', preferences)).json(), { ...preferences, source: 'local' })
-    const ifMatch = createHash('sha256').update(personalRevisionInput(environment)).digest('hex')
-    for (const input of [{ ...preferences, prompt: 'old-draft', ifMatch }, { ifMatch }]) {
-      const method = 'prompt' in input ? 'saveUnregulated' : 'resetUnregulated'
-      const stale = await post(method, input)
-      assert.equal(stale.status, 409)
-      assert.equal((await stale.json()).code, 'preferences_changed')
-      assert.equal((await post(method, { ...input, ifMatch: 'invalid' })).status, 400)
-    }
-    for (const input of [
-      { ...preferences, source: 'environment' }, { ...preferences, enabled: 'false' },
-      { enabled: true, prompt: '  ' }, { ...preferences, prompt: 'x'.repeat(32769) },
-      { ...preferences, prompt: 'truncated\0text' },
-    ]) assert.equal((await post('saveUnregulated', input)).status, 400)
-    assert.equal((await post('resetUnregulated', { force: true })).status, 400)
-    assert.deepEqual(await (await post('unregulated', {})).json(), { ...preferences, source: 'local' })
 
+    const sam = { handle: 'sam', password: randomUUID() }
+    assert.equal((await post('register', { ...sam, displayName: 'Sam' })).status, 404)
+    assert.equal((await post('login', { ...sam, displayName: 'Sam' })).status, 400)
+    const attempt = { attempt: randomUUID() }
+    for (const method of ['loginMethods', 'loginDingTalk', 'cancelDingTalk']) {
+      const input = method === 'loginMethods' ? {} : attempt
+      assert.equal((await post(method, input, { cookie: '' })).status, 401)
+      assert.equal((await post(method, input, { origin: 'https://external.invalid' })).status, 403)
+      assert.equal((await post(method, input, { 'x-spark-client': '' })).status, 403)
+      assert.equal((await post(method, { ...input, url: 'https://external.invalid' })).status, 400)
+    }
+    assert.deepEqual(await (await post('loginMethods', {})).json(), { password: true, dingtalk: false })
+    assert.equal((await post('loginDingTalk', { attempt: 'not-an-id' })).status, 400)
+    assert.equal((await (await post('loginDingTalk', attempt)).json()).code, 'dingtalk_disabled')
+    assert.deepEqual(await (await post('cancelDingTalk', attempt)).json(), { ok: true })
+    await createAccount(relayUrl, { ...sam, displayName: 'Sam' })
     const events = await fetch(origin + '/spark/events', { headers: { cookie } })
     const reader = events.body!.pipeThrough(new TextDecoderStream()).getReader()
-    assert.equal((await reader.read()).value, 'data: refresh\n\n')
-    const registration = await post('register', { handle: 'sam', displayName: 'Sam', password: randomUUID() })
-    assert.deepEqual(await registration.json(), { ok: true })
-    assert.match((await reader.read()).value!, /^(data: refresh\n\n)+$/)
+    assert.equal((await reader.read()).value, 'id: 1\ndata: refresh\n\n')
+    assert.deepEqual(await (await post('login', sam)).json(), { ok: true })
+    assert.match((await reader.read()).value!, /^id: 2\ndata: refresh\n\n(id: [1-9]\d*\ndata: refresh\n\n)*$/)
     await reader.cancel()
     const status = await post('state', {})
     assert.equal(status.status, 200)
@@ -198,8 +218,7 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal((await post('taskAccess', access)).status, 409)
     assert.equal((await post('pendingQuestion', question)).status, 409)
     assert.doesNotMatch(JSON.stringify(state), /private-test-key|private-local-prompt|private-env-prompt|token|password|workspace/i)
-    const guest = new TeamClient(state.team.relay)
-    const amy = new TeamClient(state.team.relay, (await guest.register({
+    const amy = new TeamClient(state.team.relay, (await provision(state.team.relay, {
       handle: 'amy', password: randomUUID(), displayName: 'Amy',
     })).token)
     await amy.friend('request', 'sam')
@@ -214,7 +233,7 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal(projection.headers.get('cache-control'), 'no-store')
     assert.deepEqual(await projection.json(), { status: 'unbound' })
     assert.equal((await post('setFriendSummaries', { ...change, enabled: false })).status, 409)
-    assert.deepEqual(await (await post('unregulated', {})).json(), { ...preferences, source: 'local' })
+
     assert.equal((await team()).friendSummaries?.enabled, true)
     const friendshipId = (await team()).snapshot!.friends[0].friendshipId
     const target = { peer: 'amy', friendshipId }
@@ -265,7 +284,7 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal((await post('logout', {})).status, 200)
     assert.equal((await team()).friendSummaries, null)
     assert.equal((await (await post('state', {})).json() as StudioState).team.status, 'signed-out')
-    assert.deepEqual(await (await post('resetUnregulated', {})).json(), environment)
+
   } finally {
     await Promise.all([app.close(), app.close()])
   }
@@ -273,11 +292,11 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
   await assert.rejects(fetch(new URL(app.url).origin))
 })
 
-test('relay mode will not listen beyond loopback without an invitation', () => {
+test('relay mode will not listen beyond loopback without a dedicated administration token', () => {
   const child = spawnSync(process.execPath, ['src/main.ts', 'relay'], {
-    env: { ...process.env, SPARK_RELAY_HOST: '0.0.0.0', SPARK_RELAY_PORT: '0', SPARK_INVITE: '' },
+    env: { ...process.env, SPARK_RELAY_HOST: '0.0.0.0', SPARK_RELAY_PORT: '0', SPARK_ADMIN_TOKEN: '' },
     encoding: 'utf8', timeout: 5000,
   })
   assert.equal(child.status, 1)
-  assert.match(child.stderr, /SPARK_INVITE/)
+  assert.match(child.stderr, /SPARK_ADMIN_TOKEN/)
 })

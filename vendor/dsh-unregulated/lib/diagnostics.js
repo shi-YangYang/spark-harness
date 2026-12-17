@@ -154,14 +154,27 @@ export function compareVersions(left, right) {
   return 0;
 }
 
-/** `{ version, url }` from either our own feed shape or a GitHub release. */
+/**
+ * `{ version, url, tgz, sha256 }` from either our own feed shape or a GitHub
+ * release. `tgz` is the installable asset the self-update button needs; `url`
+ * stays the human-facing page.
+ */
 function normalizeFeed(payload) {
   const raw = payload && typeof payload === "object" ? payload : {};
   const version = String(raw.version || raw.tag_name || "").trim().replace(/^v/i, "");
   // GitHub sets both: `url` is the API endpoint, `html_url` the page a user
   // should open. Prefer the page.
   const url = String(raw.html_url || raw.url || "").trim();
-  return { version, url };
+  const assets = Array.isArray(raw.assets) ? raw.assets : [];
+  const tarballs = assets.filter((entry) => /\.tgz$/i.test(String(entry?.name || entry?.browser_download_url || "")));
+  // 附件里可能残留同名旧包（同一条 release 被重复推送 tag 时就会出现）。
+  // 优选取名字里带当前版本号的那个，避免把上一个版本当成新版本装下去。
+  const named = version ? tarballs.find((entry) => String(entry?.name || entry?.browser_download_url || "").includes(version)) : null;
+  const asset = named || tarballs[0];
+  const tgz = String(asset?.browser_download_url || raw.tgz || raw.download || "").trim();
+  // GitHub 的 SHA256SUMS 只是一个附件；有的 feed 直接给 sha256 字段。
+  const sha256 = String(raw.sha256 || raw.digest || "").trim().replace(/^sha256:/i, "");
+  return { version, url, tgz, sha256 };
 }
 
 /**
@@ -206,6 +219,8 @@ export async function checkUpdate({ updateUrl = "", current = "", fetchImpl = gl
       latest: feed.version,
       newer: compareVersions(feed.version, current) > 0,
       url: feed.url,
+      tgz: feed.tgz,
+      sha256: feed.sha256,
     };
   } catch (error) {
     const name = String(error?.name || "");

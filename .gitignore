@@ -4,6 +4,10 @@ coverage/
 .env
 .env.*
 !.env.example
+certs/
+*.key
+*.pem
+*.spark
 .spark*/
 *.sqlite*
 *.log

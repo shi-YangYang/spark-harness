@@ -4,13 +4,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-fs'
-import { parsePatch } from '@deepseek-ai/dsh-fs-patch'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@deepseek-ai/dsh-user-questions'
 import type { UsageLedger } from '../plugins/usage.ts'
+import { fileTargets, fileTools, searchTools } from '../sdk/file-targets.ts'
 import { friendPresetId } from './friend-conversations.ts'
 import { taskInput } from './task-sessions.ts'
 
@@ -50,25 +50,16 @@ function inWorkspace(file: string, home: string, search: boolean) {
   }
 }
 
-const fileTools = new Set(['read', 'read_image', 'write', 'edit', 'apply_patch'])
-const searchTools = new Set(['glob', 'grep'])
-
 /** Native path-bearing tools resolve against this workspace. A shadowing definition is not the native backend. */
 async function targets(ctx: Context, exec: ToolExecution) {
   const search = searchTools.has(exec.name)
   if (!search && !fileTools.has(exec.name)) return []
-  const args = exec.arguments
-  if (!args || typeof args !== 'object' || !exec.definition || exec.definition.host !== 'bound') return
+  if (exec.definition?.host !== 'bound') return
   await using scope = await ctx.agentPresets.acquireScope('standard')
   if (ctx.tools.get(exec.name, scope.key) !== exec.definition) return
-  if (search) {
-    const path = 'path' in args ? args.path : '.'
-    return typeof path === 'string' ? [resolve(path)] : undefined
-  }
-  const paths = exec.name === 'apply_patch' && 'input' in args && typeof args.input === 'string'
-    ? parsePatch(args.input).flatMap(op => op.kind === 'update' && op.moveTo ? [op.path, op.moveTo] : [op.path])
-    : 'file_path' in args && typeof args.file_path === 'string' ? [args.file_path] : undefined
+  const paths = fileTargets(exec)
   if (!paths) return
+  if (search) return paths.map(path => resolve(path))
   const files = []
   for (const path of paths) {
     const target = await ctx.fs.resolve(path, { cwd: process.cwd(), signal: exec.signal })

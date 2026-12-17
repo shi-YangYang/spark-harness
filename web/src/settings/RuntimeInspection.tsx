@@ -56,7 +56,7 @@ export function createInspection() {
 function Details({ report, changed, openApi }: { report?: RuntimeReport; changed: boolean; openApi: () => void }) {
   return <dl className="spark-inspection-details">
     <div><dt><IconWindowOutlineRegular />运行环境</dt>
-      <dd>{report ? <>Web {report.webVersion} · Node.js {report.nodeVersion}</> : '—'}</dd></div>
+      <dd>{report ? <>内置界面 {report.webVersion} · Node.js {report.nodeVersion}</> : '—'}</dd></div>
     <div><dt><IconDatabaseOutlineRegular />本机存储</dt>
       <dd>{report ? <Tag tone={report.storage === 'readable' ? 'success' : 'danger'}>{storage[report.storage]}</Tag> : '—'}</dd></div>
     <div><dt><IconGlobeOutlineRegular />团队中转</dt>
@@ -103,7 +103,7 @@ export function RuntimeInspection({ inspection, client, openApi }: {
     <section className="spark-row spark-inspection-context">
       <IconShieldOutlineRegular size={22} />
       <div>
-        <div className="spark-row">Web 工作台<Tag>本机</Tag></div>
+        <div className="spark-row">Spark Harness 桌面<Tag>本机</Tag></div>
         <span className="spark-subtle">检查本机存储、中转连接和默认模型配置，不调用模型。</span>
       </div>
     </section>
@@ -126,7 +126,7 @@ export function RuntimeInspection({ inspection, client, openApi }: {
       <Log entries={log} />
     </div>
     {confirm && <ConfirmSettingsChange title="清空检查日志？" label="确认清空"
-      description="仅清除本页的检查记录，不影响消息和个人偏好。"
+      description="仅清除本页的检查记录，不影响消息和设置。"
       close={() => setConfirm(false)} confirm={inspection.clear} />}
   </SettingsSection>
 }

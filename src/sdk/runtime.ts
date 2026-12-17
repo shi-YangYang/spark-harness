@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { SparkHarness, type SparkHarnessOptions } from './spark.ts'
 import type { ApprovalRequestParams, ApprovalRequestResult } from './protocol.ts'
 import { formatPersona } from '../plugins/vendor/personal/format.ts'
+import { requireWorkspace } from '../program-paths.ts'
 import { GO_BASE_URL, normalizeModelEndpoint } from '../shared/model-endpoint.ts'
 import type { Preferences } from '../shared/studio.ts'
 import { modelGateway } from './gateway.ts'
@@ -73,6 +74,7 @@ export async function openRuntime(launch: Launch) {
   if (!workspace || !statSync(workspace, { throwIfNoEntry: false })?.isDirectory()) {
     throw new TeamError(400, 'invalid_workspace', '工作区必须是本机已有目录')
   }
+  requireWorkspace(workspace)
   const temp = mkdtempSync(join(tmpdir(), 'spark-run-'))
   const home = launch.home
   const patch = join(temp, 'spark.patch.yml')

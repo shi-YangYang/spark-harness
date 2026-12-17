@@ -2,17 +2,22 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { z } from 'zod'
 import { openDatabase } from '../shared/database.ts'
 import {
-  TeamError, displayNameSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
+  TeamError, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
   agentOnly, channelSchema, passwordSchema, taskAccessInput, taskUpgradeRequired,
 } from '../shared/team.ts'
 import { Accounts } from './accounts.ts'
+import { createAdmin, type AdminOptions } from './admin.ts'
+import { AdminAudit } from './audit.ts'
 import { Contacts } from './contacts.ts'
+import { createDesktopReleases } from './desktop-releases.ts'
+import { DingTalkLogin } from './dingtalk.ts'
 import { RelayServer } from './events.ts'
-import { conditionalJson, json, Limits, parse, readJson, respondError } from './http.ts'
+import { conditionalJson, json, limitBodyTime, Limits, parse, readJson, respondError, TRANSFER_TIMEOUT } from './http.ts'
+import { LoginSettings } from './login.ts'
 import { Messages } from './messages.ts'
+import { Releases } from './releases.ts'
 
 const credentials = z.strictObject({ handle: handleSchema, password: passwordSchema })
-const registration = credentials.extend({ displayName: displayNameSchema, invite: z.string().max(256).optional() })
 const authHelp = '账号需为 3 至 32 位小写字母、数字、下划线或短横线，密码需为 8 至 256 位'
 // Older SDK callers without a friendshipId still address the current friendship.
 const relationship = z.discriminatedUnion('action', [friendRequest, friendRemoval.partial({ friendshipId: true })])
@@ -25,13 +30,14 @@ const history = conversation.extend({
 })
 const pending = z.strictObject({ after: z.coerce.number().int().nonnegative().default(0), limit: limit.default(100) })
 
-export type RelayOptions = { database: string; invite?: string }
+export type RelayOptions = AdminOptions & { database: string }
 
-export function createRelay({ database, invite }: RelayOptions): Server {
-  const db = openDatabase(database)
-  const accounts = new Accounts(db, invite)
-  const contacts = new Contacts(db)
-  const messages = new Messages(db, contacts)
+export function createRelay(options: RelayOptions): Server {
+  const admin = createAdmin(options)
+  const db = openDatabase(options.database)
+  const audit = new AdminAudit(db)
+  const releases = new Releases(db, audit, options.updatePublicKey)
+  const desktop = createDesktopReleases(db, audit, options.database, options.updatePublicKey)
   const limits = new Limits()
 
   async function route(req: IncomingMessage, res: ServerResponse) {
@@ -39,17 +45,19 @@ export function createRelay({ database, invite }: RelayOptions): Server {
     if (!url) throw new TeamError(400, 'invalid_url', '无效的请求地址')
     const route = req.method + ' ' + url.pathname
     if (route === 'GET /healthz') return json(res, { ok: true })
+    if (route === 'POST /v1/register') throw new TeamError(410, 'registration_closed', '请联系管理员开通团队账号')
+    if (url.pathname.startsWith('/v1/auth/')) return dingtalk.route(req, res, url)
+    if (url.pathname === '/admin' || url.pathname.startsWith('/admin/') ||
+      url.pathname.startsWith('/v1/admin/') || url.pathname.startsWith('/v1/updates/')) {
+      return admin(req, res, url, { releases, desktop: desktop.channels, audit, accounts, login, dingtalk })
+    }
     const body = req.method === 'POST' ? await readJson(req) : undefined
-    if (route === 'POST /v1/register' || route === 'POST /v1/login') {
+    if (route === 'POST /v1/login') {
       // Only trust the actual TCP peer, not client-supplied forwarding headers.
       limits.take('auth:' + req.socket.remoteAddress, 120)
-      if (route === 'POST /v1/register') {
-        const registrationData = parse(registration, body, authHelp + '，昵称需为 1 至 48 位')
-        return json(res, await accounts.register(registrationData), 201)
-      }
-      const login = parse(credentials, body, authHelp)
-      limits.take('login:' + login.handle, 12)
-      return json(res, await accounts.login(login))
+      const input = parse(credentials, body, authHelp)
+      limits.take('login:' + input.handle, 12)
+      return json(res, await accounts.login(input))
     }
 
     const session = accounts.authenticate(req.headers.authorization)
@@ -65,8 +73,10 @@ export function createRelay({ database, invite }: RelayOptions): Server {
         if (peers.length) server.refresh(me, ...peers)
         return json(res, { ok: true })
       }
+      case 'GET /v1/session':
+        return json(res, { handle: me })
       case 'GET /v1/events':
-        return server.subscribe(session, res)
+        return server.subscribe(session, res, () => accounts.heartbeat(session))
       case 'GET /v1/snapshot':
         return json(res, contacts.snapshot(session, {
           agentAccess: url.searchParams.get('agentAccess') === '1', askRevision: url.searchParams.get('askRevision') === '1',
@@ -124,21 +134,32 @@ export function createRelay({ database, invite }: RelayOptions): Server {
   // A socket can close before its handler finishes (notably during asynchronous scrypt).
   let handlers = 0
   let closed = false
-  const server = new RelayServer({ requestTimeout: 30000, headersTimeout: 15000 }, (req, res) => {
+  function dispose() {
+    desktop.close()
+    db.close()
+  }
+  const server = new RelayServer({ requestTimeout: TRANSFER_TIMEOUT, headersTimeout: 15000 }, (req, res) => {
     // A keep-alive connection may still submit another request while the server drains.
     if (!server.listening) {
       res.shouldKeepAlive = false
       return respondError(res, new TeamError(503, 'stopping', '中转服务正在关闭'))
     }
+    limitBodyTime(req)
     handlers++
     void route(req, res).catch(error => respondError(res, error)).finally(() => {
       handlers--
-      if (closed && !handlers) db.close()
+      if (closed && !handlers) dispose()
     })
   })
+  const accounts = new Accounts(db, audit, server)
+  const contacts = new Contacts(db)
+  const messages = new Messages(db, contacts)
+  const login = new LoginSettings(db, audit, accounts, options)
+  const dingtalk = new DingTalkLogin(login, accounts)
   server.once('close', () => {
+    dingtalk.clear()
     closed = true
-    if (!handlers) db.close()
+    if (!handlers) dispose()
   })
   return server
 }

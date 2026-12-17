@@ -1,5 +1,5 @@
 import type {
-  AgentAccessInput, ConnectionState, Credentials, FriendAction, HistoryPage, Message, Registration, Snapshot,
+  AgentAccessInput, ConnectionState, Credentials, FriendAction, HistoryPage, LoginMethods, Message, Snapshot,
   TaskAccessInput, TeamChannel, User,
 } from './team.ts'
 
@@ -69,10 +69,30 @@ export type TeamState = {
   error: string | null
 }
 
+export type UpdateVersion = { id: string; version: string }
+export type UpdateState = {
+  version: string
+  desktopVersion?: string
+  mode: 'production' | 'development'
+  status: 'disabled' | 'checking' | 'current' | 'available' | 'installing' | 'pending' | 'restarting' | 'error'
+  available?: UpdateVersion & { kind?: 'desktop'; notes: string; size: number }
+  progress?: number
+  pending?: UpdateVersion & { kind?: 'desktop' }
+  message?: string
+  startup?: string
+}
+
 export type StudioState = {
   model: string
   modelNeedsSetup?: boolean
+  updates?: UpdateState
   team: TeamState
+}
+
+/** The pre-login page has no access to StudioState or team details. */
+export type DesktopAccessState = {
+  status: 'signin' | 'resume' | 'offline' | 'expired' | 'failed'
+  message?: string
 }
 
 /** The native thread's recipient, not a grant to send a task. */
@@ -90,20 +110,6 @@ export type RuntimeReport = {
   team: TeamState['status']
   model: 'configured' | 'missing'
 }
-
-export const personalPromptLimit = 32768
-export type UnregulatedState = {
-  enabled: boolean
-  prompt: string
-  source: 'default' | 'environment' | 'local'
-}
-
-/** Stable input for the editor's change check, independent of object key order. */
-export function personalRevisionInput({ enabled, prompt, source }: UnregulatedState) {
-  return JSON.stringify([enabled, prompt, source])
-}
-
-type PreferenceChange = { ifMatch?: string }
 
 export type Counts = {
   uncachedInputTokens: number
@@ -153,18 +159,21 @@ type Empty = Record<string, never>
 /** Local owner RPC. Manually entered model keys are write-only; responses never carry credentials. */
 export type StudioApi = {
   state: [Empty, StudioState]
+  checkUpdate: [Empty, UpdateState]
+  installUpdate: [{ id: string; confirmed: true }, UpdateState]
+  restartUpdate: [{ id: string; confirmed: true }, UpdateState]
+  cancelUpdate: [{ id: string }, UpdateState]
   inspectRuntime: [Empty, RuntimeReport]
   modelApi: [Empty, ModelApiState]
   saveModelApi: [ModelApiChange, ModelApiState]
   clearModelKey: [{ provider: string; ifMatch: string }, ModelApiState]
   usage: [UsageQuery, UsageReport]
-  unregulated: [Empty, UnregulatedState]
-  saveUnregulated: [Pick<UnregulatedState, 'enabled' | 'prompt'> & PreferenceChange, UnregulatedState]
-  resetUnregulated: [PreferenceChange, UnregulatedState]
   setFriendSummaries: [{ enabled: boolean; ifMatch: string }, Result]
   friendRecipient: [{ sessionId: string }, FriendRecipient]
+  loginMethods: [Empty, LoginMethods]
   login: [Credentials, Result]
-  register: [Registration, Result]
+  loginDingTalk: [{ attempt: string }, Result]
+  cancelDingTalk: [{ attempt: string }, Result]
   logout: [Empty, Result]
   friend: [FriendChange, Result]
   history: [Peer & { before?: number; channel?: TeamChannel }, HistoryPage]

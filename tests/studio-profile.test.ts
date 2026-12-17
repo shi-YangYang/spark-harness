@@ -67,8 +67,9 @@ test('native presets keep workspace tools; one host uses live native settings wi
     const persona = plugins.find(p => p.id === 'persona')!.config!
     const upstream = original.config.plugins.find(p => p.id === 'persona')!.config!
     if (upstream.complete) {
-      const identity = id === 'chat' ? '你是 spark-harness 个人助手。' : upstream.prefix
-      assert.deepEqual(persona, { ...upstream, prefix: identity + '\n{{spark_personal_style}}' })
+      const identity = id === 'chat' || id === 'minimal' ? '你是 spark-harness 个人助手。' : upstream.prefix
+      const native = id === 'minimal' ? '\n\n' + upstream.prefix : ''
+      assert.deepEqual(persona, { ...upstream, prefix: identity + '\n{{spark_personal_style}}' + native })
     } else assert.doesNotMatch(String(persona.prefix), /spark_personal_style/)
   }
   const user = '\n- id: llm-pi-ai\n  config: { providers: {} }\n'
@@ -82,7 +83,7 @@ test('native presets keep workspace tools; one host uses live native settings wi
     SPARK_PERSONA: 'PRIVATE_PERSONA', SPARK_API_KEY: 'PRIVATE_KEY',
   })
   const gateway = 'http://127.0.0.1:23456/v1'
-  const overlay = profile(home, 'http://127.0.0.1:4311', settings, gateway)
+  const overlay = profile(home, 'http://127.0.0.1:6667', settings, gateway)
   const disabled = new Set(overlay.filter(row => 'disabled' in row && row.disabled).map(row => row.id))
   for (const id of ['session-title-llm', 'session-log-download', 'ui-commands',
     'plugin-manager', 'ui-plugin-manager', 'mcp-manager', 'ui-connector-account', 'mcp-account',
@@ -98,7 +99,7 @@ test('native presets keep workspace tools; one host uses live native settings wi
   const target = overlay.find(row => 'insert' in row && row.insert)
   assert.ok(target && 'insert' in target && target.insert)
   const team = target.insert.find(row => row.id === 'spark-harness')!
-  assert.deepEqual(team.config, { home, relay: 'http://127.0.0.1:4311' })
+  assert.deepEqual(team.config, { home, relay: 'http://127.0.0.1:6667' })
 })
 
 test('upgrade restores only exact old factory presets, preserving adjacent user edits and comments', t => {
@@ -118,6 +119,29 @@ test('upgrade restores only exact old factory presets, preserving adjacent user 
   writeFileSync(path, stringifyEntryYaml([standard]) + tail)
   seedProfile(native)
   assert.equal(readFileSync(path, 'utf8'), expected + tail)
+})
+
+test('only a byte-identical stamped minimal preset receives the new factory template', t => {
+  const native = directory(t)
+  seedProfile(native)
+  const path = join(native, 'profiles/web/cordis.patch.yml')
+  const stamp = path + '.spark-factory.json'
+  const source = readFileSync(path, 'utf8')
+  const rows = JSON.parse(readFileSync(stamp, 'utf8')) as string[]
+  const index = rows.findIndex(row => row.startsWith('- id: preset-minimal\n'))
+  assert.ok(index >= 0 && source.includes(rows[index]))
+  const [previous] = parseEntryYaml(rows[index]) as Preset[]
+  const persona = previous.config.plugins.find(plugin => plugin.id === 'persona')!
+  persona.config = { ...persona.config, prefix: '', complete: false }
+  const factory = stringifyEntryYaml([previous])
+  assert.ok(factory !== rows[index])
+  for (const row of [factory, factory + '# personal edit\n']) {
+    const saved = source.replace(rows[index], () => row)
+    writeFileSync(path, saved)
+    writeFileSync(stamp, JSON.stringify(rows.with(index, factory)))
+    seedProfile(native)
+    assert.ok(readFileSync(path, 'utf8') === (row === factory ? source : saved))
+  }
 })
 
 test('old profiles gain the complete templates without replacing custom chat or duplicating minimal', t => {

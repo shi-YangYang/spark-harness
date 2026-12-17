@@ -11,6 +11,7 @@ import { openSparkHarness } from '../src/sdk/index.ts'
 import { startStudio } from '../src/studio/index.ts'
 import { studioSettings } from '../src/studio/settings.ts'
 import type { StudioApi } from '../src/shared/studio.ts'
+import { adminToken, createAccount } from './team-account.ts'
 
 const baseUrl = URL.parse(process.env.SPARK_BASE_URL || '')
 const model = process.env.SPARK_MODEL
@@ -20,7 +21,7 @@ if (!model || !baseUrl || !['127.0.0.1', '[::1]'].includes(baseUrl.hostname) ||
 }
 
 const root = mkdtempSync(join(tmpdir(), 'spark-model-check-'))
-const server = createRelay({ database: ':memory:' }).listen(0, '127.0.0.1')
+const server = createRelay({ database: ':memory:', adminToken }).listen(0, '127.0.0.1')
 await once(server, 'listening')
 const relay = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
 async function until(ok: () => Promise<unknown>) {
@@ -47,14 +48,18 @@ async function workspace(handle: string) {
     assert.equal(response.status, 200)
     return response.json() as Promise<StudioApi[K][1]>
   }
-  return { home, preferences, rpc, close: studio.close }
+  async function signIn(displayName: string) {
+    const password = randomUUID()
+    await createAccount(relay, { handle, displayName, password })
+    await rpc('login', { handle, password })
+  }
+  return { home, preferences, rpc, signIn, close: studio.close }
 }
 
 const a = await workspace('alice')
 const b = await workspace('bob')
 try {
-  await Promise.all([a.rpc('register', { handle: 'alice', displayName: 'Alice', password: randomUUID() }),
-    b.rpc('register', { handle: 'bob', displayName: 'Bob', password: randomUUID() })])
+  await Promise.all([a.signIn('Alice'), b.signIn('Bob')])
   await a.rpc('friend', { action: 'request', handle: 'bob' })
   await b.rpc('friend', { action: 'accept', handle: 'alice' })
   await until(async () => (await a.rpc('state', {})).team.snapshot?.friends.length && (await b.rpc('state', {})).team.snapshot?.friends.length)

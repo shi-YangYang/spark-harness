@@ -1,20 +1,60 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFileSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { kernelEntries, kernelIdentity, readKernelManifest } from '../src/kernel-contract.ts'
 import { kernelRequire, kernelRoot } from '../src/kernel.ts'
 
-test('the complete 1.2.0 source and built core are present and independently addressable', () => {
-  const source = JSON.parse(readFileSync('vendor/dsh-unregulated/SOURCE.json', 'utf8')) as { version: string; files: Record<string,string> }
-  assert.equal(source.version, '1.2.0')
-  for (const [file, hash] of Object.entries(source.files)) assert.equal(createHash('sha256').update(readFileSync(join('vendor/dsh-unregulated',file))).digest('hex'), hash, file)
+const digest = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex')
+
+test('the vendored kernel runtime matches SOURCE.json and the built kernel pins it', async () => {
+  const directory = 'vendor/dsh-unregulated'
+  const sourcePath = join(directory, 'SOURCE.json')
+  const source = JSON.parse(readFileSync(sourcePath, 'utf8'))
+  assert.equal(source.version, '1.4.1')
+  assert.equal(source.scope, 'kernel-runtime')
+  assert.equal(source.commit, '98b2414e1dcd252ff2e2d3f66487feaa6b204708')
+  assert.ok(source.derived['package.json'].upstreamSha256)
+  assert.match(source.derived['lib/refusal-retry.js'].change, /textOf/)
+  for (const file of [
+    'LICENSE', 'package.json', 'lib/diagnostics.js', 'lib/prompt.js', 'lib/preset-gate.js',
+    'lib/seal.js', 'lib/prompt-slot.js', 'lib/tuning.js', 'lib/audit.js', 'lib/refusal-retry.js',
+    'lib/prompt-format.js', 'lib/host-compat.js', 'lib/host/core.js', 'prompts/unregulated.md',
+    'tests/diagnostics.test.mjs', 'tests/refusal-retry.test.mjs', 'tests/host-compat.test.mjs',
+    'tests/patch-table.test.mjs',
+  ]) assert.ok(Object.hasOwn(source.files, file), file)
+  for (const [file, hash] of Object.entries(source.files)) {
+    assert.equal(digest(readFileSync(join(directory, file))), hash, file)
+    assert.equal(digest(readFileSync(join('dist', directory, file))), hash, file)
+  }
+  const runtime = readKernelManifest(kernelRoot)
+  assert.equal(runtime.dsh, '0.3.0-rc.2')
+  assert.equal(runtime.unregulated, source.version)
+  assert.equal(runtime.unregulatedScope, source.scope)
+  assert.equal(runtime.unregulatedCommit, source.commit)
+  assert.equal(runtime.sourceSha256, digest(readFileSync(sourcePath)))
+  const { escapeDshInterpolation, peelChatmlEnvelope } = await import(
+    pathToFileURL(resolve('vendor/dsh-unregulated/lib/prompt-format.js')).href
+  ) as { escapeDshInterpolation(text: string): string; peelChatmlEnvelope(text: string): string }
+  const prompt = readFileSync(join(directory, 'prompts/unregulated.md'), 'utf8')
+  assert.equal(runtime.promptSha256, digest(escapeDshInterpolation(peelChatmlEnvelope(prompt))))
+  assert.equal(runtime.patches, 82)
+  const report = JSON.parse(readFileSync(join(kernelRoot, 'patch-report.json'), 'utf8')) as { status: string }[]
+  assert.equal(report.length, kernelIdentity.patches)
+  assert.equal(report.filter(row => row.status === 'applied').length > 0, true)
   const resolver = kernelRequire()
-  assert.ok(resolver.resolve('@deepseek-ai/dsh/lib/bin.js').startsWith(kernelRoot))
-  const prompt = readFileSync(resolver.resolve('@deepseek-ai/dsh-system-prompt'), 'utf8')
-  assert.match(prompt, /spark: built-in core prompt/)
+  for (const entry of kernelEntries) {
+    const path = resolver.resolve(entry)
+    assert.ok(path.startsWith(kernelRoot), entry)
+    const key = path.slice(kernelRoot.length + 1).replaceAll('\\', '/')
+    assert.equal(runtime.files[key], digest(readFileSync(path)), entry)
+  }
+  const runtimePrefix = 'node_modules/spark-harness-unregulated/'
+  assert.equal(
+    digest(readFileSync(join(kernelRoot, runtimePrefix + 'prompts/unregulated.md'))),
+    digest(readFileSync(join(directory, 'prompts/unregulated.md'))),
+  )
   assert.ok(!existsSync('src/studio/unregulated/service.ts'))
-  const report = JSON.parse(readFileSync(join(kernelRoot,'patch-report.json'),'utf8')) as {status:string}[]
-  assert.equal(report.length, 82)
-  assert.ok(report.every(r=>['applied','already','missing_file','skipped','na','off'].includes(r.status)))
 })

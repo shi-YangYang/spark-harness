@@ -1,0 +1,38 @@
+{
+	# IP clients often omit SNI. Docker's internal IP isn't on the certificate.
+	default_sni {$SPARK_PUBLIC_HOST}
+	skip_install_trust
+	servers {
+		protocols h1 h2
+	}
+}
+
+(tls-acme) {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			profile shortlived
+			email "{$SPARK_ACME_EMAIL}"
+		}
+	}
+}
+
+(tls-manual) {
+	tls /data/fullchain.pem /data/privkey.pem
+}
+
+(tls-internal) {
+	tls internal
+}
+
+http://{$SPARK_PUBLIC_HOST} {
+	@ipv6 `{host}.contains(':')`
+	redir @ipv6 https://[{$SPARK_PUBLIC_HOST}]:{$SPARK_HTTPS_PORT:443}{uri} 308
+	redir https://{$SPARK_PUBLIC_HOST}:{$SPARK_HTTPS_PORT:443}{uri} 308
+}
+
+https://{$SPARK_PUBLIC_HOST} {
+	import tls-{$SPARK_TLS_MODE:acme}
+	# Caddy flushes text/event-stream immediately and cancels on disconnect.
+	reverse_proxy relay:6667
+}

@@ -1,21 +1,26 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { transaction } from '../shared/database.ts'
+import { setTimeout as delay } from 'node:timers/promises'
+import type { RelayAuthority } from '../shared/relay-http.ts'
 import type { StudioApi, TeamState } from '../shared/studio.ts'
 import {
-  TeamClient, TeamError, accessChanged, accessUnsupported, agentOnly, askDenied, taskVersion,
-  type Credentials, type Friend, type PendingMessage, type Registration, type Session,
+  type TeamClient, TeamError, accessChanged, accessUnsupported, agentOnly, askDenied, taskVersion,
+  type Credentials, type Friend, type PendingMessage,
   type Snapshot, type User,
 } from '../shared/team.ts'
 import { startAnswer, type UnfinishedAnswer } from './answer-job.ts'
+import { TeamLogin, staleLogin as stale, type SignIn } from './team-login.ts'
+import { systemBrowser, type OpenBrowser } from './dingtalk-browser.ts'
 import type { Responder } from './responder.ts'
 import { TaskGrants } from './task-grants.ts'
 
 type Options = {
   db: DatabaseSync
   relay: string
+  authority?: RelayAuthority
   notify: () => void
   respond: Responder
+  openBrowser?: OpenBrowser
 }
 
 type Peer = Pick<StudioApi['history'][0], 'peer' | 'friendshipId'>
@@ -47,7 +52,6 @@ type Account = {
 }
 
 const ok = { ok: true } as const
-const stale = () => new TeamError(409, 'session_changed', '团队登录状态已变化')
 const changed = () => new TeamError(409, 'friendship_changed', '好友关系已变化，请重新打开会话')
 
 function cleanupFailure(action: string, confirmed: boolean) {
@@ -67,30 +71,22 @@ export class Social {
   readonly #relay: string
   readonly #notify: Options['notify']
   readonly #respond: Options['respond']
-  readonly #guest: TeamClient
+  readonly #login: TeamLogin
+  readonly #handoffs = new Set<Promise<typeof ok>>()
   #account?: Account
   #closed = false
-  #signingIn = false
+  #signingIn?: { attempt?: string; controller: AbortController; signal: AbortSignal }
   #expired = false
   #loginCleanupFailed = false
 
-  constructor({ db, relay, notify, respond }: Options) {
+  constructor({ db, relay, authority, notify, respond, openBrowser = systemBrowser() }: Options) {
     this.#db = db
-    this.#guest = new TeamClient(relay)
-    this.#relay = new URL(relay).href.replace(/\/$/, '')
+    this.#login = new TeamLogin(db, relay, openBrowser, authority)
+    this.#relay = this.#login.relay
     this.#notify = notify
     this.#respond = respond
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS local_team (
-        relay TEXT PRIMARY KEY, handle TEXT NOT NULL, displayName TEXT NOT NULL, token TEXT NOT NULL
-      ) STRICT;
-    `)
-    const saved = db.prepare('SELECT handle, displayName, token FROM local_team WHERE relay = ?')
-      .get(this.#relay) as (User & { token: string }) | undefined
-    if (saved) {
-      const { token, ...user } = saved
-      this.#attach({ token, user })
-    }
+    const saved = this.#login.saved()
+    if (saved) this.#attach(this.#newAccount(saved.user, saved.client))
   }
 
   get relay() { return this.#relay }
@@ -141,46 +137,64 @@ export class Social {
     }
   }
 
-  register(body: Registration) {
-    return this.#signIn(() => this.#guest.register(body))
+  loginMethods() { return this.#login.methods() }
+
+  loginDingTalk(attempt: string, owner?: AbortSignal) {
+    const login = this.#signIn({ attempt }, owner)
+    this.#handoffs.add(login)
+    return login.finally(() => this.#handoffs.delete(login))
+  }
+
+  cancelDingTalk(attempt: string) {
+    if (this.#signingIn?.attempt === attempt) this.#signingIn.controller.abort()
+    return ok
   }
 
   login(body: Credentials) {
-    return this.#signIn(() => this.#guest.login(body))
+    if (this.#signingIn?.attempt) this.cancelDingTalk(this.#signingIn.attempt)
+    return this.#signIn(body)
   }
 
-  async #signIn(authenticate: () => Promise<Session>) {
-    if (this.#closed) throw stale()
-    if (this.#account || this.#signingIn) throw new TeamError(409, 'signed_in', '请先退出当前团队账号')
+  async #signIn(input: SignIn, owner?: AbortSignal) {
+    const attempt = 'attempt' in input ? input.attempt : undefined
+    if (this.#closed || owner?.aborted) throw stale()
+    if (this.#account) throw new TeamError(409, 'signed_in', '请先退出当前团队账号')
+    if (this.#signingIn && !this.#signingIn.signal.aborted) {
+      throw new TeamError(409, 'login_busy', '已有登录正在进行，请先完成或取消')
+    }
     if (this.#loginCleanupFailed && !this.#clearLogin()) {
       throw new TeamError(500, 'local_cleanup_failed', '本机登录记录清理失败，请检查本机存储后重新登录。')
     }
-    this.#signingIn = true
+    const controller = new AbortController()
+    const signal = owner ? AbortSignal.any([owner, controller.signal]) : controller.signal
+    const pending = this.#signingIn = { attempt, controller, signal }
     try {
-      const session = await authenticate()
-      if (this.#closed) {
-        await new TeamClient(this.#relay, session.token).logout()
-        throw stale()
-      }
-      this.#db.prepare('INSERT INTO local_team (relay, handle, displayName, token) VALUES (?, ?, ?, ?)')
-        .run(this.#relay, session.user.handle, session.user.displayName, session.token)
-      const s = this.#attach(session)
-      await s.connection.refresh
+      const s = await this.#login.signIn(input, signal, ({ user, client }, directory) =>
+        this.#newAccount(user, client, directory))
+      if (this.#closed) throw stale()
+      // Commit and publish synchronously. A dialog unmount after publication is not a cancellation.
+      if (attempt) this.#signingIn = undefined
+      this.#attach(s)
+      if (attempt) this.#notify()
+      else await s.connection.refresh
       this.#check(s)
       return ok
     } finally {
-      this.#signingIn = false
+      if (this.#signingIn === pending) this.#signingIn = undefined
     }
   }
 
-  #attach({ user, token }: Session) {
-    const s: Account = {
-      user, client: new TeamClient(this.#relay, token), connection: { status: 'offline', dirty: false }, snapshot: null,
+  #newAccount(user: User, client: TeamClient, snapshot: Snapshot | null = null): Account {
+    return {
+      user, client, connection: { status: 'offline', dirty: false }, snapshot,
       grants: new TaskGrants(this.#db, this.#relay, user.handle), taskAccessSupported: false,
       pending: new Map(), unfinished: new Map(), changingAccess: new Map(),
       chatAccess: new AbortController(), replyWaiters: new Set(), summaries: { revision: randomUUID() },
       attempts: [], retryDelay: 1000, error: null, stop: () => {}
     }
+  }
+
+  #attach(s: Account) {
     this.#account = s
     this.#expired = false
     s.stop = s.client.subscribe(() => void this.#refresh(s), status => {
@@ -196,9 +210,8 @@ export class Social {
       }
       this.#notify()
     })
-    // A directory can load over HTTP before the event stream has opened.
-    if (!s.connection.refresh) void this.#refresh(s)
-    return s
+    // A preloaded directory is offline only. Each new stream still rechecks inbox and permissions.
+    if (!s.snapshot && !s.connection.refresh) void this.#refresh(s)
   }
 
   #detach(s: Account) {
@@ -231,10 +244,7 @@ export class Social {
 
   #clearLogin() {
     try {
-      transaction(this.#db, () => {
-        this.#db.prepare('DELETE FROM local_task_grants WHERE relay = ?').run(this.#relay)
-        this.#db.prepare('DELETE FROM local_team WHERE relay = ?').run(this.#relay)
-      })
+      this.#login.clear()
       this.#loginCleanupFailed = false
     } catch {
       this.#loginCleanupFailed = true
@@ -250,6 +260,7 @@ export class Social {
   }
 
   async logout() {
+    if (!this.#account && this.#signingIn?.attempt) return this.cancelDingTalk(this.#signingIn.attempt)
     const s = this.#active()
     this.#forget(s, false)
     const cleared = !this.#loginCleanupFailed
@@ -267,10 +278,14 @@ export class Social {
 
   async close() {
     this.#closed = true
+    this.#signingIn?.controller.abort()
     const s = this.#account
-    if (!s) return
-    this.#detach(s)
-    await s.job?.done
+    if (s) this.#detach(s)
+    // Include superseded handoffs still revoking their own token, within the host's shutdown budget.
+    if (this.#handoffs.size) {
+      await Promise.race([Promise.allSettled(this.#handoffs), delay(3000, undefined, { ref: false })])
+    }
+    await s?.job?.done
   }
 
   #active(peer?: Peer) {

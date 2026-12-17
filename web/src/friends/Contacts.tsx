@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useId, useLayoutEffect, useRef, useState } from 'react'
 import {
   Button, IconCheckCircleOutlineRegular, IconCheckOutlineRegular, IconCloseOutlineRegular, IconCopyOutlineRegular,
   IconMailReadOutlineRegular, IconMailUnreadOutlineRegular, IconPlusOutlineRegular, IconQueueOutlineRegular,
@@ -8,7 +8,7 @@ import {
 import type { TeamState } from '../../../src/shared/studio.ts'
 import type { Friend, User } from '../../../src/shared/team.ts'
 import { accountHandle, handleFormat, HandleInput, RelayAddress } from './AccountFields.tsx'
-import { AccountAccess, DraftLossWarning, reasons, useAccessConnection } from './AgentAccess.tsx'
+import { AccountAccess, DraftLossWarning, FriendSummaries, reasons, useAccessConnection } from './AgentAccess.tsx'
 import { taskRevision, type DraftStatus } from './drafts.ts'
 import { friendQuery } from './FriendChoices.tsx'
 import { FriendAvatar, Identity } from './FriendIdentity.tsx'
@@ -221,7 +221,7 @@ function Account({ client, user, team, close }: Props & { close: () => void }) {
         {confirm ? <small className="spark-subtle">@{user.handle}</small> : <MyHandle handle={user.handle} />}
       </div>
       {confirm ? <>
-        <span>将停止本机的好友任务，并撤销绑定到本次登录的授权。已发生的操作不会撤销。</span>
+        <span>将返回登录页，停止工作台和好友任务，并撤销本次登录的授权。已发生的操作不会撤销。</span>
         <DraftLossWarning client={client} />
         {error && <div ref={feedback} tabIndex={-1} role="alert" className="spark-error">{error}</div>}
         <div className="spark-row spark-logout">
@@ -232,6 +232,7 @@ function Account({ client, user, team, close }: Props & { close: () => void }) {
       </> : <>
         <RelayAddress relay={team.relay} />
         <AccountAccess client={client} team={team} online={online} />
+        <FriendSummaries client={client} team={team} online={online} />
         <Button ref={action} variant="outline" onClick={() => setConfirm(true)}>退出登录</Button>
       </>}
     </div>
@@ -246,7 +247,7 @@ type Navigation = {
   onOpen: (friend: Friend) => void
 }
 
-function Contact({ friend, pending, status, current, onOpen }: {
+const Contact = memo(function Contact({ friend, pending, status, current, onOpen }: {
   friend: Friend; pending: number; status?: DraftStatus; current: boolean; onOpen: Navigation['onOpen']
 }) {
   const { handle, displayName, friendshipId, last, unread } = friend
@@ -268,14 +269,14 @@ function Contact({ friend, pending, status, current, onOpen }: {
       </span>
       {last && <span className="spark-row">
         {marker}
-        <span className="spark-grow spark-preview"><span>{messageAuthor(last, friend)}：</span><bdi>{last.text}</bdi></span>
+        <span className="spark-grow spark-preview"><span>{messageAuthor(last, handle)}：</span><bdi>{last.text}</bdi></span>
         {pending > 0 && <span className="spark-queued" title={taskLabel}>
           <IconQueueOutlineRegular size={14} />{shortCount(pending)}
         </span>}
       </span>}
     </span>
   </Button>
-}
+})
 
 type Filter = 'unread' | 'drafts' | 'available'
 const availableHint = '只看允许我向其 Agent 发消息的好友，不代表对方在线'

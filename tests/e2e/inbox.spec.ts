@@ -5,6 +5,8 @@ import { DatabaseSync } from 'node:sqlite'
 import type { Locator, Page } from '@playwright/test'
 import { TeamClient } from '../../src/shared/team.ts'
 import type { StudioApi } from '../../src/shared/studio.ts'
+import { assertProgramRule } from '../provider.ts'
+import { createAccount, provision } from '../team-account.ts'
 import { presetTurn, selectPreset } from './preset-chat.ts'
 import { test, expect } from './team-fixture.ts'
 
@@ -38,20 +40,21 @@ async function contacts(page: Page) {
   const state = async () => (await post('state', {})).team
   const relay = (await state()).relay
   const guest = new TeamClient(relay)
-  async function register(handle: string, displayName: string, password: string = randomUUID()) {
-    const account = await guest.register({ handle, displayName, password })
+  async function member(handle: string, displayName: string, password: string = randomUUID()) {
+    const account = await provision(relay, { handle, displayName, password })
     return new TeamClient(relay, account.token)
   }
-  return { post, state, register, guest, relay }
+  return { post, state, member, guest, relay }
 }
 
 async function inbox(page: Page, open = true) {
-  const { post, state, register, guest, relay } = await contacts(page)
+  const { post, state, member, guest, relay } = await contacts(page)
   const password = randomUUID()
-  await post('register', { handle: 'alpha', displayName: '阿青', password })
+  await createAccount(relay, { handle: 'alpha', displayName: '阿青', password })
+  await post('login', { handle: 'alpha', password })
   let secondary: TeamClient | undefined
   async function add(handle: string, displayName: string) {
-    const remote = await register(handle, displayName)
+    const remote = await member(handle, displayName)
     await remote.friend('request', 'alpha')
     await post('friend', { handle, action: 'accept' })
     const current = async () => (await state()).snapshot?.friends.find(f => f.handle === handle)
@@ -121,16 +124,15 @@ async function allowFirstCopy(page: Page) {
 
 test('first contact: copy only my account, recover from a blocked write and add a friend', async ({ pair }) => {
   const { alice, calls, errors } = pair
-  const { register } = await contacts(alice)
-  const beta = await register('beta', '小林')
+  const { member } = await contacts(alice)
+  const beta = await member('beta', '小林')
   const writes = await allowFirstCopy(alice)
   const handle = 'design_team_and_qa_members_v2001'
   await button(alice, '好友').click()
-  await button(alice, '注册账号').click()
+  await createAccount(pair.relay, { handle, displayName: '林雪', password: 'fixture-password' })
   await alice.getByLabel('账号', { exact: true }).fill(handle)
-  await alice.getByLabel('昵称', { exact: true }).fill('林雪')
   await alice.getByLabel('密码', { exact: true }).fill('fixture-password')
-  await button(alice, '注册并登录').click()
+  await button(alice, '登录').click()
   await expect(alice.getByText('@' + handle, { exact: true })).toBeVisible()
   const add = button(alice, '添加好友')
   await expect(add).toHaveCount(1)
@@ -183,10 +185,12 @@ test('first contact: copy only my account, recover from a blocked write and add 
 
 test('accepted requests: only an explicit action opens chat for the same friendship', async ({ pair }) => {
   const { alice, calls, errors } = pair
-  const { register, post, state } = await contacts(alice)
-  await post('register', { handle: 'alpha', displayName: '小林', password: randomUUID() })
-  const beta = await register('beta', '小夏')
-  const coco = await register('coco', '小夏')
+  const { member, post, state } = await contacts(alice)
+  const password = randomUUID()
+  await createAccount(pair.relay, { handle: 'alpha', displayName: '小林', password })
+  await post('login', { handle: 'alpha', password })
+  const beta = await member('beta', '小夏')
+  const coco = await member('coco', '小夏')
   await beta.friend('request', 'alpha')
   await coco.friend('request', 'alpha')
   await button(alice, '好友').click()
@@ -236,10 +240,10 @@ test('accepted requests: only an explicit action opens chat for the same friends
 
 test('share sign-in: cancel, retry and choose a friend without leaving the answer or reading messages', async ({ pair }) => {
   const { alice, replies, calls, errors } = pair
-  const { register, state } = await contacts(alice)
+  const { member, state } = await contacts(alice)
   const secret = randomUUID()
-  const alpha = await register('alpha', '小林', secret)
-  const beta = await register('beta', '小夏')
+  const alpha = await member('alpha', '小林', secret)
+  const beta = await member('beta', '小夏')
   await beta.friend('request', 'alpha')
   await alpha.friend('accept', 'beta')
   const { friendshipId } = (await alpha.snapshot()).friends[0]
@@ -422,15 +426,16 @@ function desktopSession(home: string, summary: string) {
 }
 
 async function enableSummaries(page: Page) {
-  await button(page, '打开运行检查').click()
-  await button(page, '个人偏好').click()
-  const toggle = page.getByRole('switch', { name: '好友模式带入本机 DSH 摘要' })
+  await button(page, '好友').click()
+  await button(page, '我的账号').click()
+  const account = page.getByRole('dialog', { name: '我的账号' })
+  const toggle = account.getByRole('switch', { name: '好友模式带入本机 DSH 摘要' })
   await expect(toggle).toBeEnabled()
   await expect(toggle).not.toBeChecked()
-  await expect(page.locator('.spark-personal')).toContainText('交给你的模型，不自动发给好友')
+  await expect(toggle).toHaveAccessibleDescription(/交给你的模型，不自动发给好友/)
   await toggle.click()
   await expect(toggle).toBeChecked()
-  await expect(button(page, '保存')).toBeDisabled()
+  await expect(toggle).toBeEnabled()
   await capture(page, 'friend-context-preference')
   await page.keyboard.press('Escape')
 }
@@ -441,7 +446,7 @@ async function firstFriendTurn(page: Page, answer: string) {
   await expect(page.getByRole('heading', { name: /带入本机 DSH 的会话摘要/ })).toHaveCount(0)
 }
 
-test('friend sign-in: cancel and register in the composer, then sign in separately from Friends', async ({ pair }) => {
+test('friend sign-in: cancel and retry in the composer, then sign in separately from Friends', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const trigger = button(alice, '登录团队')
   const login = alice.getByRole('dialog', { name: '登录团队' })
@@ -467,9 +472,8 @@ test('friend sign-in: cancel and register in the composer, then sign in separate
   await expect(editor).toHaveText(draft)
   await trigger.click()
   await expect(password).toHaveValue('')
-  await button(alice, '注册账号').click()
+  await createAccount(pair.relay, { handle, displayName: '叶青', password: secret })
   await account.fill(' @' + handle.toUpperCase() + ' ')
-  await alice.getByLabel('昵称', { exact: true }).fill('叶青')
   await password.fill(secret)
   await password.press('Enter')
   const directory = button(alice, '前往好友列表')
@@ -682,6 +686,7 @@ test('friend context: no first-turn prompt, no import by default, after revocati
   replies.push('仅聊天答复。', '继续聊天。', '普通会话答复。', '权限已变化。')
   await firstFriendTurn(alice, '仅聊天答复。')
   await enableSummaries(alice)
+  await alice.getByText('讨论会议日期', { exact: true }).first().click()
   await presetTurn(alice, '继续', '继续聊天。')
   await button(alice, '新建会话').last().click()
   await selectPreset(alice, '标准模式', 'spark-demo')
@@ -703,6 +708,7 @@ test('friend context: the opt-in resets on restart, imported summaries survive w
   replies.push('第一条已收到。', '第二条已收到。', '重启后继续。')
   await enableSummaries(alice)
   expect(calls).toHaveLength(0)
+  await button(alice, '新建会话').last().click()
   await firstFriendTurn(alice, '第一条已收到。')
   desktopSession(desktopHome, 'LATER_DESKTOP_SUMMARY')
   await presetTurn(alice, '继续整理。', '第二条已收到。')
@@ -736,6 +742,7 @@ test('friend mode sends the named task directly once, cannot relay a reply or us
   const list = { tool: 'list_friends', args: {} }
   replies.push(list, '可以向小周提交任务。')
   await presetTurn(alice, '有哪些好友？', '可以向小周提交任务。')
+  for (const { messages } of calls) assertProgramRule(messages)
   expect(calls[0].tools?.map(t => t.function.name).sort()).toEqual(['ask_friend_agent', 'get_friend_reply', 'list_friends'])
   expect(JSON.stringify(calls[0].messages)).toContain('SPARK_TEST_PERSONAL')
   expect(lastResult()).toContain('何知夏')
@@ -811,9 +818,9 @@ function trackFriendActions(page: Page) {
 test('friend search: prefill a full account and send only from the explicit action', async ({ pair }) => {
   const { alice, calls, errors } = pair
   await inbox(alice)
-  const { register } = await contacts(alice)
+  const { member } = await contacts(alice)
   const handle = 'w'.repeat(31) + 'z'
-  await register(handle, '小林')
+  await member(handle, '小林')
   const writes = trackFriendActions(alice)
   const search = alice.getByLabel('搜索好友', { exact: true })
   const add = button(alice, '添加为好友')
@@ -862,8 +869,8 @@ test('friend search: prefill a full account and send only from the explicit acti
 test('friend search: self, an existing friend and a live incoming request never submit', async ({ pair }) => {
   const { alice, errors } = pair
   await inbox(alice)
-  const { register } = await contacts(alice)
-  const dana = await register('dana', '小林')
+  const { member } = await contacts(alice)
+  const dana = await member('dana', '小林')
   const writes = trackFriendActions(alice)
   const search = alice.getByLabel('搜索好友', { exact: true })
   await search.fill('@ALPHA')
@@ -974,8 +981,8 @@ test('request continuity: distinguish an exact @account and open only its accept
   const { alice, calls, errors } = pair
   const { add, state } = await inbox(alice)
   await add('bobby', '小林')
-  const { register } = await contacts(alice)
-  const bob = await register('bob', '小林')
+  const { member } = await contacts(alice)
+  const bob = await member('bob', '小林')
   const writes = trackFriendActions(alice)
   const search = alice.getByLabel('搜索好友', { exact: true })
   const entry = button(alice, '添加为好友')
@@ -1024,8 +1031,8 @@ test('request continuity: distinguish an exact @account and open only its accept
 test('request continuity: a pre-submit snapshot arriving after the receipt cannot expire it', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const { state } = await inbox(alice)
-  const { register } = await contacts(alice)
-  const dana = await register('dana', '小林')
+  const { member } = await contacts(alice)
+  const dana = await member('dana', '小林')
   const writes = trackFriendActions(alice)
   await alice.getByLabel('搜索好友', { exact: true }).fill('@dana')
   await button(alice, '添加为好友').click()
@@ -1060,10 +1067,10 @@ test('request continuity: a pre-submit snapshot arriving after the receipt canno
 test('request continuity: jump from the live input to the right row without acting on it', async ({ pair }) => {
   const { alice, errors } = pair
   await inbox(alice)
-  const { register, post } = await contacts(alice)
-  const bee = await register('bee', '小林')
-  const dana = await register('dana', '小林')
-  await register('echo', '小林')
+  const { member, post } = await contacts(alice)
+  const bee = await member('bee', '小林')
+  const dana = await member('dana', '小林')
+  await member('echo', '小林')
   const writes = trackFriendActions(alice)
   const input = alice.getByLabel('好友账号', { exact: true })
   async function jump(handle: string, name: string) {
@@ -1098,8 +1105,8 @@ test('request continuity: jump from the live input to the right row without acti
 test('request continuity: a vanished request cannot attach to a later friendship before the receipt arrives', async ({ pair }) => {
   const { alice, errors } = pair
   await inbox(alice)
-  const { register, post } = await contacts(alice)
-  const dana = await register('dana', '小林')
+  const { member, post } = await contacts(alice)
+  const dana = await member('dana', '小林')
   const release = Promise.withResolvers<void>()
   await alice.route('**/spark/friend', async route => {
     const response = await route.fetch()
@@ -2208,6 +2215,44 @@ test('manual snapshot retry catches up without leaving the chat or sending its d
   expect(errors).toEqual([])
 })
 
+test('a missed workbench refresh catches up on the next checkpoint without reconnecting', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { beta } = await inbox(alice, false)
+  await beta.grantElsewhere()
+  // Drop notifications after the handshake, but keep the real stream and its heartbeats.
+  await alice.addInitScript(() => {
+    window.EventSource = class extends EventSource {
+      constructor(url: string | URL, options?: EventSourceInit) {
+        super(url, options)
+        if (new URL(this.url).pathname !== '/spark/events') return
+        this.addEventListener('message', event => {
+          if (event.lastEventId === '1') return
+          event.stopImmediatePropagation()
+          Reflect.set(window, 'missedRefresh', event.lastEventId)
+        })
+      }
+    }
+  })
+  let streams = 0
+  let reads = 0
+  alice.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (path === '/spark/events') streams++
+    if (path === '/spark/state') reads++
+  })
+  await alice.reload()
+  await button(alice, '好友').click()
+  const entry = agentEntry(alice, 'beta')
+  await expect(entry).toBeVisible()
+  reads = 0
+  await beta.receive('错过通知的活动')
+  await expect(entry.getByTitle('1 条未读', { exact: true })).toBeVisible({ timeout: 22000 })
+  expect(Number(await alice.evaluate(() => Reflect.get(window, 'missedRefresh')))).toBeGreaterThan(1)
+  expect({ streams, reads }).toEqual({ streams: 1, reads: 1 })
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
 test('a stalled first event still loads friends and late recovery cancels the reconnect', async ({ pair }) => {
   const { alice, calls, errors } = pair
   let streams = 0
@@ -2276,7 +2321,7 @@ test('a closed stream still shows a valid snapshot and stops retrying on an auth
   await expect(button(alice, '登录')).toBeVisible()
   await expect(retry).toBeVisible()
   await retry.click()
-  await expect(dialog.getByText('请从本机登录链接重新打开工作台')).toBeVisible()
+  await expect(dialog.getByText('请重新启动 Spark Harness 桌面')).toBeVisible()
   await expect(button(alice, '立即重试')).toHaveCount(0)
   await alice.clock.fastForward(35000)
   expect({ streams, reads }).toEqual({ streams: 2, reads: 2 })
@@ -2703,11 +2748,11 @@ test('covered chat reads only the latest visible tail after dialogs and the draw
   const second = await beta.receive('导航盖住了聊天。')
   await expect(log).toContainText(second.text)
   await button(bob, '设置').click()
-  await expect(button(bob, '个人偏好')).toBeVisible()
+  await expect(button(bob, 'API')).toBeVisible()
   const last = await beta.receive('关闭设置后导航仍然打开。')
   await expect(log).toContainText(last.text)
   await bob.keyboard.press('Escape')
-  await expect(button(bob, '个人偏好')).toHaveCount(0)
+  await expect(button(bob, 'API')).toHaveCount(0)
   await expect(nav).toHaveAttribute('aria-modal', 'true')
   expect(await beta.unread()).toBe(2)
   expect(reads).toEqual([first.id])
@@ -2824,7 +2869,9 @@ test('stopping never retries execution and an unconfirmed result can only resend
     await expect.poll(async () => (await state()).stopped).toContain(first.id)
   } finally { release() }
   await expect(log).toContainText('任务已停止')
-  await expect(log.getByRole('button')).toHaveCount(0)
+  const stoppedActions = log.getByRole('button')
+  await expect(stoppedActions).toHaveCount(1)
+  await expect(stoppedActions).toHaveAccessibleName('复制消息')
   expect((await beta.history()).messages.map(m => m.kind)).toEqual(['ask'])
 
   // Fail actual relay writes of results only, leaving the real task and queue intact.
@@ -3109,6 +3156,114 @@ test('history search: page explicitly, keep the selected hit and suspend read re
   await input.fill('评审')
   await agentEntry(alice, 'coco').click()
   await expect(bar).toHaveCount(0)
+  expect(calls).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test('long history: bounded rows, distant hits, keyboard, selection and a live tail', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { beta } = await inbox(alice)
+  await beta.allow(true)
+  const { post } = await contacts(alice)
+  const snapshot = await post('state', {})
+  const friend = snapshot.team.snapshot!.friends.find(f => f.handle === 'beta')!
+  const messages: StudioApi['history'][1]['messages'] = Array.from({ length: 600 }, (_, i) => {
+    const id = i + 1
+    const reply = id % 2 === 0 && id !== 6
+    const text = id === 4 ? '附录\n'.repeat(180)
+      : '记录 ' + id + (id === 5 || id === 597 ? ' 跨页标记' : ' 说明'.repeat(i % 9))
+    return {
+      id, text, clientId: 'log-' + id, createdAt: Date.UTC(2025, 0, 1) + id * 1000,
+      kind: reply ? 'reply' : 'ask', from: reply ? 'beta' : 'alpha', to: reply ? 'alpha' : 'beta',
+      replyTo: reply ? id === 600 ? 5 : id - 1 : null,
+    }
+  })
+  let pages = 0
+  const reads: number[] = []
+  await alice.route('**/spark/state', route => route.fulfill({ json: snapshot }))
+  await alice.route('**/spark/history', route => {
+    const { before, peer } = route.request().postDataJSON()
+    if (peer !== 'beta') return route.continue()
+    pages++
+    const block = messages.filter(m => !before || m.id < before).slice(-50)
+    return route.fulfill({ json: { messages: block, hasMore: block[0].id > 1 } })
+  })
+  await alice.route('**/spark/read', route => {
+    reads.push(route.request().postDataJSON().through)
+    return route.fulfill({ json: { ok: true } })
+  })
+  async function refresh(unread: number) {
+    friend.last = friend.channels!.agent.last = messages.at(-1)!
+    friend.unread = friend.channels!.agent.unread = unread
+    const next = alice.waitForResponse('**/spark/state')
+    await alice.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await (await next).finished()
+  }
+  await refresh(0)
+  const entry = agentEntry(alice, 'beta')
+  await expect(entry).toContainText('记录 600')
+  await entry.click()
+  const log = alice.getByRole('log')
+  const row = (id: number) => log.locator('[data-message-id="' + id + '"]')
+  await expect(row(600)).toBeInViewport()
+  const editor = alice.getByLabel('消息', { exact: true })
+  await editor.fill('草稿保留')
+  await button(alice, '搜索聊天记录').click()
+  const bar = alice.getByRole('search', { name: '聊天记录' })
+  const query = bar.getByRole('textbox')
+  await query.fill('跨页标记')
+  for (let n = 100; n <= 600; n += 50) {
+    await button(alice, '查找更早').click()
+    await expect(bar).toContainText('已加载 ' + n + ' 条')
+  }
+  await expect(bar.getByRole('status')).toHaveText('2 / 2')
+  await expect(row(597).locator('mark')).toBeInViewport()
+  expect(await log.getByRole('article').count()).toBeLessThan(100)
+  await query.press('Shift+Enter')
+  await expect(row(5).locator('mark')).toBeInViewport()
+  await expect(row(5)).not.toContainText('未收到回复')
+  await expect(row(6)).toContainText('未收到回复')
+  await query.press('Enter')
+  await expect(row(597).locator('mark')).toBeInViewport()
+  await query.press('Escape')
+
+  await log.evaluate(node => { node.scrollTop = 0 })
+  await expect(row(1)).toBeInViewport()
+  await row(1).locator('.spark-bubble').focus()
+  for (let i = 1; i < 45; i++) await alice.keyboard.press('ArrowDown')
+  await expect(row(45).locator('.spark-bubble')).toBeFocused()
+  await expect(row(45)).toBeInViewport()
+  await row(42).locator('.spark-bubble').evaluate(node => window.getSelection()!.selectAllChildren(node))
+  await expect.poll(() => alice.evaluate(() => window.getSelection()?.toString())).toBe(messages[41].text)
+  await log.evaluate(node => { node.scrollTop = node.scrollHeight / 2 })
+  const middle = () => log.evaluate(node => {
+    const top = node.getBoundingClientRect().top
+    return Array.from(node.querySelectorAll<HTMLElement>('article')).find(row =>
+      row.getBoundingClientRect().top >= top && row.getBoundingClientRect().bottom <= top + node.clientHeight
+    )?.dataset.messageId
+  })
+  await expect.poll(middle).toMatch(/^[23]\d\d$/)
+  const anchor = row(Number(await middle()))
+  await expect(anchor).toBeInViewport()
+  expect(await alice.evaluate(() => window.getSelection()?.toString())).toBe(messages[41].text)
+  await alice.evaluate(() => window.getSelection()?.removeAllRanges())
+  await alice.setViewportSize({ width: 900, height: 680 })
+  await expect(anchor).toBeInViewport()
+
+  messages.push({ ...messages[599], id: 601, replyTo: 599, text: '最新回复', clientId: 'log-601' })
+  const latest = alice.waitForResponse('**/spark/history')
+  await refresh(1)
+  await (await latest).finished()
+  await expect(anchor).toBeInViewport()
+  await expect(row(601)).toHaveCount(0)
+  expect(reads).toEqual([])
+  await button(alice, '回到最新消息').click()
+  await expect(row(601)).toBeInViewport()
+  await expect.poll(() => reads).toEqual([601])
+  await expect(editor).toHaveValue('草稿保留')
+  await button(alice, '返回好友列表').click()
+  await expect(log).toHaveCount(0)
+  expect(pages).toBe(13)
   expect(calls).toEqual([])
   expect(errors).toEqual([])
 })

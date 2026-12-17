@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { notificationCursor } from './notifications.ts'
+import { fetchRelay, isLocalRelayHttp, type RelayAuthority } from './relay-http.ts'
 
 export const handleSchema = z.string().regex(/^[a-z0-9_-]{3,32}$/)
 export const displayNameSchema = z.string().trim().min(1).max(48).regex(/^[^\p{Cc}]+$/u)
@@ -33,6 +35,10 @@ const pendingPage = z.array(pendingMessage).max(100)
 const maxPendingPages = 8
 const user = z.strictObject({ handle: handleSchema, displayName: displayNameSchema })
 const session = z.strictObject({ token: z.string().regex(/^[\w-]{43}$/), user })
+const loginMethods = z.strictObject({ password: z.literal(true), dingtalk: z.boolean() })
+const dingTalkStart = z.strictObject({
+  url: z.string().max(2048), state: z.string().regex(/^[\w-]{43}$/), expiresAt: z.int().positive(),
+})
 const agentAccess = grant.extend({
   allowed: z.boolean(), canAsk: z.boolean(), onThisDevice: z.boolean().optional(),
   canAskRevision: z.int().nonnegative().optional(),
@@ -66,7 +72,7 @@ export type Snapshot = Omit<z.infer<typeof snapshot>, 'friends'> & { friends: Fr
 export type HistoryPage = z.infer<typeof page>
 export type ConnectionState = 'online' | 'offline' | 'expired'
 export type Credentials = { handle: string; password: string }
-export type Registration = Credentials & { displayName: string; invite?: string }
+export type LoginMethods = z.infer<typeof loginMethods>
 
 export class TeamError extends Error {
   readonly status: number
@@ -130,10 +136,12 @@ async function decode<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
 
 /** Decode one stream at a time. Multiple invalidations in a read need only one snapshot. */
 function notificationReader() {
+  const changed = notificationCursor()
   let afterCR = false
   let line = ''
   let size = 0
   let event = ''
+  let id: string | undefined
   let data: string | undefined
   return (chunk: string) => {
     let refresh = false
@@ -147,15 +155,18 @@ function notificationReader() {
         if (size > 4096) throw new Error('中转通知过长')
         line += char
       } else if (line) {
-        const field = /^(data|event)(?:: ?(.*))?$/s.exec(line)
+        const field = /^(data|event|id)(?:: ?(.*))?$/s.exec(line)
         const value = field?.[2] ?? ''
         if (field?.[1] === 'event') event = value
+        if (field?.[1] === 'id') id = value
         if (field?.[1] === 'data') data = data === undefined ? value : data + '\n' + value
         size++
         line = ''
       } else {
-        refresh ||= (!event || event === 'message') && data === 'refresh'
+        // Advance on every complete frame even when this read already needs a refresh.
+        if (changed(event, data, id)) refresh = true
         event = ''
+        id = undefined
         data = undefined
         size = 0
       }
@@ -164,40 +175,69 @@ function notificationReader() {
   }
 }
 
+/** Both signed-in requests and public update checks must stay on this relay. */
+export function relayApiRoot(baseUrl: string) {
+  const url = new URL(baseUrl)
+  if ((url.protocol !== 'https:' && !isLocalRelayHttp(url)) ||
+      url.username || url.password || url.search || url.hash) {
+    throw new TeamError(400, 'invalid_relay', '远程中转必须使用 HTTPS，地址不能包含凭据、参数或片段')
+  }
+  return url.origin + url.pathname.replace(/\/$/, '') + '/v1'
+}
+
 /** One client binds one session. Keep credentials off URLs and never follow redirects. */
 export class TeamClient {
   readonly #base: string
   readonly #token?: string
+  readonly #authority?: RelayAuthority
   readonly #pendingPages = new Map<string, { after: number; etag: string; rows: PendingMessage[] }>()
 
-  constructor(baseUrl: string, token?: string) {
-    const url = new URL(baseUrl)
-    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-    if ((url.protocol !== 'https:' && !(local && url.protocol === 'http:')) ||
-        url.username || url.password || url.search || url.hash) {
-      throw new TeamError(400, 'invalid_relay', '远程中转必须使用 HTTPS，地址不能包含凭据、参数或片段')
-    }
-    this.#base = url.href.replace(/\/$/, '') + '/v1'
+  constructor(baseUrl: string, token?: string, authority?: RelayAuthority) {
+    this.#base = relayApiRoot(baseUrl)
     this.#token = token
+    this.#authority = authority
   }
 
-  register(body: Registration) {
-    return this.#request('/register', session, body)
+  loginMethods(signal?: AbortSignal) {
+    return this.#request('/auth/methods', loginMethods, undefined, signal)
   }
 
   login(body: Credentials) {
     return this.#request('/login', session, body)
   }
 
-  async logout() {
-    await this.#request('/logout', ok, {})
+  startDingTalk(port: number, challenge: string) {
+    return this.#request('/auth/dingtalk/start', dingTalkStart, { port, challenge })
+  }
+
+  exchangeDingTalk(state: string, ticket: string, verifier: string) {
+    return this.#request('/auth/dingtalk/exchange', session, { state, ticket, verifier })
+  }
+
+  cancelDingTalk(state: string, verifier: string) {
+    return this.#request('/auth/dingtalk/cancel', ok, { state, verifier }, AbortSignal.timeout(3000))
+  }
+
+  async logout(signal?: AbortSignal) {
+    await this.#request('/logout', ok, {}, signal)
     this.#pendingPages.clear()
   }
 
+  /** Access checks do not need a full directory or conversation previews. */
+  async identity(signal: AbortSignal) {
+    try {
+      return (await this.#request('/session', z.strictObject({ handle: handleSchema }), undefined, signal)).handle
+    } catch (error) {
+      // Pre-session-endpoint relays can still prove the owner of this token.
+      if (!(error instanceof TeamError && error.status === 404)) throw error
+      return (await this.snapshot(undefined, signal)).me.handle
+    }
+  }
+
   /** A legacy relay may report that questions are allowed. That is never a task grant. */
-  async snapshot(options?: { agentAccess: boolean }): Promise<Snapshot> {
+  async snapshot(options?: { agentAccess: boolean }, signal?: AbortSignal): Promise<Snapshot> {
     const path = options?.agentAccess ? '/snapshot?agentAccess=1&taskAccess=1&channels=1' : '/snapshot?channels=1'
-    const data = await this.#request(path, snapshot).catch(channelError)
+    const data = await this.#request(path, snapshot, undefined, signal).catch(channelError)
     const friends = data.friends.map(({ channels, ...friend }) => {
       if (!channels) throw accessUnsupported()
       const access = friend.agentAccess
@@ -314,10 +354,10 @@ export class TeamClient {
       if (this.#token) headers.set('Authorization', 'Bearer ' + this.#token)
       if (etag) headers.set('If-None-Match', etag)
       if (body !== undefined) headers.set('Content-Type', 'application/json')
-      return await fetch(this.#base + path, {
+      return await fetchRelay(this.#base + path, {
         method: body === undefined ? 'GET' : 'POST',
-        headers, body: JSON.stringify(body), signal, redirect: 'error', credentials: 'omit'
-      })
+        headers, body: JSON.stringify(body), signal,
+      }, this.#authority)
     } catch {
       return unreachable()
     }

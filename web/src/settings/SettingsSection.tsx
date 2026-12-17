@@ -21,17 +21,19 @@ export function SettingsSection({ className, title, action, children }: {
   </div>
 }
 
-export function ConfirmSettingsChange({ title, description, label, close, confirm }: {
+export function ConfirmSettingsChange({ title, description, label, close, confirm, destructive = true }: {
   title: string
   description: string
   label: string
+  destructive?: boolean
   close: () => void
   confirm: () => void
 }) {
-  return <Modal open title={title} closeLabel="关闭" tone="warning" onClose={close}
+  return <Modal open title={title} closeLabel="关闭" tone={destructive ? 'warning' : undefined} onClose={close}
     className="spark-modal spark-settings-confirm" contentClassName="spark-scroll" description={description}
     footer={<>
       <Button data-modal-autofocus="" onClick={close}>取消</Button>
-      <Button variant="primary" className="spark-danger" onClick={() => { close(); confirm() }}>{label}</Button>
+      <Button variant="primary" className={destructive ? 'spark-danger' : undefined}
+        onClick={() => { close(); confirm() }}>{label}</Button>
     </>} />
 }

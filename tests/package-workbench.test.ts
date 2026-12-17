@@ -24,10 +24,26 @@ function fixture(t: TestContext) {
   }
 }
 
+test('the compiled SDK policy cannot register a second spark-harness browser client', async t => {
+  const f = fixture(t)
+  const { stageSdkPolicy } = await import(new URL('../scripts/workbench/publish.mjs', import.meta.url).href)
+  f.write('dist/src/sdk/program-files.js', 'export {}')
+  stageSdkPolicy(f.path('dist'))
+  const boundary = JSON.parse(f.read('dist/src/sdk/package.json'))
+  assert.equal(boundary.type, 'module')
+  assert.notEqual(boundary.name, 'spark-harness')
+  assert.equal(boundary.dsh, undefined)
+  assert.match(f.read('dist/src/sdk/program-files.patch.yml'), /program-files\.js/)
+})
+
 test('dev runs the source entry only after preparation and preserves the compiled server', t => {
   const f = fixture(t)
   const dev = () => f.run('scripts/workbench/dev.mjs', 'studio')
   cpSync('scripts/workbench', f.path('scripts/workbench'), { recursive: true })
+  cpSync('scripts/build-admin.mjs', f.path('scripts/build-admin.mjs'))
+  cpSync('web/src/admin', f.path('web/src/admin'), { recursive: true })
+  cpSync('web/src/entry', f.path('web/src/entry'), { recursive: true })
+  cpSync('web/src/friends/account-handle.ts', f.path('web/src/friends/account-handle.ts'))
   symlinkSync(resolve('node_modules'), f.path('node_modules'), 'junction')
   f.write('package.json', JSON.stringify({ name: 'fixture', type: 'module', exports: { './client': './dist/web/client.js' } }))
   f.write('vendor/dsh-unregulated/SOURCE.json', JSON.stringify({ version: 'test', files: {} }))
@@ -42,7 +58,9 @@ test('dev runs the source entry only after preparation and preserves the compile
   assert.equal(started.status, 0, started.stderr)
   assert.match(started.stdout, /source studio/)
   assert.equal(f.read('dist/src/main.js'), 'throw new Error("stale production entry")')
-  assert.deepEqual(f.list('dist/web'), ['client.js', 'spark.png', 'spark.svg'])
+  assert.deepEqual(f.list('dist/web'), ['client.js', 'entry', 'spark.png', 'spark.svg'])
+  assert.deepEqual(f.list('dist/web/entry'), ['index.html', 'login.css', 'login.js', 'monitor.js'])
+  assert.deepEqual(f.list('dist/admin'), ['admin.css', 'admin.js', 'index.html', 'spark.svg'])
   assert.deepEqual(f.list('dist/vendor/dsh-unregulated'), ['SOURCE.json'])
 
   f.write('web/public/spark.svg', 'updated')
@@ -52,6 +70,7 @@ test('dev runs the source entry only after preparation and preserves the compile
   assert.match(failed.stderr, /preflight failed/)
   assert.doesNotMatch(failed.stdout, /source studio/)
   assert.equal(f.read('dist/web/spark.svg'), 'original')
+  assert.equal(f.read('dist/admin/spark.svg'), 'original')
 })
 
 test('workbench publish reverses earlier replacements if the last staged directory cannot be moved', t => {

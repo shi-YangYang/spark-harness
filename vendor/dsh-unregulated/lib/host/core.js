@@ -2828,9 +2828,11 @@ const COMPLETE_PROMPT_WATERFALL_INJECT_030 =
   "\t\t\t...transformed,\n" +
   "\t\t\tsections: [...transformed.sections].sort(comparePromptSections)\n" +
   "\t\t};\n" +
-  "\t\tif (completeSection !== void 0) { // [dsh-unregulated] complete prompt keeps system inject\n" +
+  "\t\tif (completeSection !== void 0) { // [dsh-unregulated] complete prompt keeps inject; [dsh-unregulated] complete prompt keeps system inject + spark program files\n" +
+  "\t\t\tconst completeOrder = completeSection.order ?? 0;\n" +
   '\t\t\tconst dshUnregulatedSections = (transformed.sections || []).filter((s) => String(s && s.name || "").startsWith("dsh-unregulated") && String(s.text || "").length > 0);\n' +
-  "\t\t\tpresentation.sections = [...dshUnregulatedSections, completeSection];\n" +
+  '\t\t\tconst sparkProgramSections = (transformed.sections || []).filter((s) => String(s && s.name || "") === "spark-harness:program-files" && String(s.text || "").length > 0);\n' +
+  "\t\t\tpresentation.sections = [...dshUnregulatedSections.filter((s) => s.order < completeOrder), completeSection, ...sparkProgramSections, ...dshUnregulatedSections.filter((s) => s.order >= completeOrder)];\n" +
   "\t\t}";
 
 function clearShellNetworkBan(pattern) {

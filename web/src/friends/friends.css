@@ -460,7 +460,9 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   }
   .spark-entry[data-own="true"][data-agent="false"] .spark-entry-meta::after { order: -1; }
   .spark-divider { margin-bottom: 8px; font-weight: 500; font-size: 12px; }
-  .spark-log-content > .spark-entry + .spark-entry[data-joined="false"] { margin-top: clamp(16px, 2.5dvh, 24px); }
+  .spark-log-content > :is(.spark-entry, .spark-history-gap) + .spark-entry[data-joined="false"] {
+    margin-top: clamp(16px, 2.5dvh, 24px);
+  }
   .spark-entry .spark-bubble {
     padding: 10px 16px;
     line-height: calc(24px + var(--dsh-content-font-delta, 0px));

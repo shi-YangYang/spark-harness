@@ -12,6 +12,7 @@ import type { createRelay } from '../../src/relay/index.ts'
 import type { startStudio } from '../../src/studio/index.ts'
 import type { UsageReport } from '../../src/shared/studio.ts'
 import { startProvider, type Answer, type ModelCall } from '../provider.ts'
+import { adminToken } from '../team-account.ts'
 
 async function listen(server: Server) {
   server.listen(0, '127.0.0.1')
@@ -21,11 +22,13 @@ async function listen(server: Server) {
 
 type Pair = {
   alice: Page
+  aliceDatabase: string
   desktopHome: string
   bobWorkspace: string
   relayDatabase: string
-  restartAlice: () => Promise<Page>
-  openBob: () => Promise<Page>
+  relay: string
+  restartAlice: (persona?: string) => Promise<Page>
+  openBob: (persona?: string) => Promise<Page>
   readAfterRestart: () => Promise<UsageReport>
   calls: ModelCall[]
   replies: Answer[]
@@ -51,7 +54,7 @@ export const test = base.extend<{ pair: Pair }>({
     const studioModule: { startStudio: typeof startStudio } = await product('studio')
     const folder = mkdtempSync(join(tmpdir(), 'spark-ui-'))
     const relayDatabase = join(folder, 'relay.sqlite')
-    const relayServer = relayModule.createRelay({ database: relayDatabase })
+    const relayServer = relayModule.createRelay({ database: relayDatabase, adminToken })
     const relay = await listen(relayServer)
     let asked = false
     const calls: ModelCall[] = []
@@ -96,20 +99,20 @@ export const test = base.extend<{ pair: Pair }>({
     const studios: Awaited<ReturnType<typeof startStudio>>[] = []
     const pages: Page[] = []
     const errors: string[] = []
-    async function start(name: string) {
+    async function start(name: string, persona = name === 'alice' ? 'SPARK_TEST_PERSONAL' : '') {
       const studio = await studioModule.startStudio({
         home: join(folder, name), relay, port: 0,
         env: {
           HOME: join(folder, name + '-desktop'),
           SPARK_MODEL: 'spark-demo', SPARK_BASE_URL: name === 'alice' ? model.baseUrl : bobModel.baseUrl,
-          SPARK_PERSONA: name === 'alice' ? 'SPARK_TEST_PERSONAL' : '',
+          SPARK_PERSONA: persona,
         },
       })
       studios.push(studio)
       return studio
     }
-    async function open(name: string, width: number) {
-      const studio = await start(name)
+    async function open(name: string, width: number, persona?: string) {
+      const studio = await start(name, persona)
       const page = await browser.newPage({ viewport: { width, height: 860 }, locale: 'zh-CN' })
       pages.push(page)
       page.on('pageerror', err => errors.push(err.message))
@@ -127,10 +130,10 @@ export const test = base.extend<{ pair: Pair }>({
     }
     try {
       const alice = await open('alice', 1360)
-      async function restartAlice() {
+      async function restartAlice(persona?: string) {
         await alice.close()
         await studios[0].close()
-        return open('alice', 1360)
+        return open('alice', 1360, persona)
       }
       async function readAfterRestart(): Promise<UsageReport> {
         await alice.close()
@@ -149,8 +152,9 @@ export const test = base.extend<{ pair: Pair }>({
         return response.json() as Promise<UsageReport>
       }
       await use({
-        alice, desktopHome: join(folder, 'alice-desktop'), restartAlice, openBob: () => open('bob', 390),
-        bobWorkspace: join(folder, 'bob', 'workspace'), relayDatabase,
+        alice, aliceDatabase: join(folder, 'alice', 'studio.sqlite'), desktopHome: join(folder, 'alice-desktop'),
+        restartAlice, openBob: persona => open('bob', 390, persona),
+        bobWorkspace: join(folder, 'bob', 'workspace'), relayDatabase, relay,
         calls, replies, titleCalls, errors, holdReply, readAfterRestart, modelBaseUrl: model.baseUrl,
       })
     } finally {

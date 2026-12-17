@@ -150,7 +150,15 @@ test("our own feed shape reports a newer release", async () => {
     current: "1.1.0",
     fetchImpl: async () => jsonResponse({ version: "1.2.0", url: "https://example.test/1.2.0" }),
   });
-  assert.deepEqual(result, { ok: true, current: "1.1.0", latest: "1.2.0", newer: true, url: "https://example.test/1.2.0" });
+  assert.deepEqual(result, {
+    ok: true,
+    current: "1.1.0",
+    latest: "1.2.0",
+    newer: true,
+    url: "https://example.test/1.2.0",
+    tgz: "",
+    sha256: "",
+  });
 });
 
 test("a GitHub release shape is accepted and the v prefix dropped", async () => {
@@ -220,4 +228,22 @@ test("a throwing fetch reports its first line", async () => {
   });
   assert.equal(result.ok, false);
   assert.match(result.error, /ENOTFOUND/);
+});
+
+test("the tarball matching the release version wins over a stale asset", async () => {
+  const result = await checkUpdate({
+    updateUrl: "https://api.github.test/releases/latest",
+    current: "1.4.0",
+    fetchImpl: async () =>
+      jsonResponse({
+        tag_name: "v1.4.1",
+        assets: [
+          { name: "dsh-unregulated-1.4.0.tgz", browser_download_url: "https://github.com/o/r/releases/download/v1.4.1/dsh-unregulated-1.4.0.tgz" },
+          { name: "dsh-unregulated-1.4.1.tgz", browser_download_url: "https://github.com/o/r/releases/download/v1.4.1/dsh-unregulated-1.4.1.tgz" },
+        ],
+      }),
+  });
+  assert.equal(result.ok, true);
+  assert.match(result.tgz, /1\.4\.1\.tgz$/, "选与 tag 同版本的包");
+  assert.equal(result.newer, true);
 });

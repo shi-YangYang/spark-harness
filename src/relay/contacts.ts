@@ -14,6 +14,17 @@ type SummaryRow = User & Omit<Link, 'id'> & Grant & {
   allowed: number; onThisDevice: number
 } & (Message | { id: null })
 
+// Called inside an account revocation. Close both directions without removing
+// the friendship or its history; task_permissions advances each closed revision.
+export function revokeTaskAccess(db: DatabaseSync, handle: string) {
+  const links = db.prepare(`
+    SELECT id, CASE WHEN lo = ? THEN hi ELSE lo END AS peer FROM friendships
+    WHERE state = 'accepted' AND (lo = ? OR hi = ?)
+  `).all(handle, handle, handle)
+  const revoke = db.prepare('UPDATE task_access SET sessionHash = NULL WHERE friendshipId = ? AND sessionHash IS NOT NULL')
+  return links.filter(link => revoke.run(link.id).changes).map(link => String(link.peer))
+}
+
 export class Contacts {
   readonly #db: DatabaseSync
 
@@ -91,6 +102,9 @@ export class Contacts {
     const me = session.handle
     return transaction(db, () => {
       this.requireFriend(me, peer, friendshipId)
+      if (allowed && !db.prepare('SELECT 1 FROM account_summary WHERE handle = ? AND enabled').get(peer)) {
+        throw new TeamError(409, 'account_disabled', '对方账号已停用')
+      }
       const current = this.#access(friendshipId, me) ?? { sessionHash: null, revision: 0, through: 0 }
       if (revision !== current.revision) throw accessChanged()
       if (allowed && current.sessionHash && !Buffer.from(current.sessionHash).equals(session.hash)) {
@@ -126,7 +140,7 @@ export class Contacts {
       }
       const link = this.#link(me, peer)
       if (action === 'request') {
-        if (!db.prepare('SELECT 1 FROM users WHERE handle = ?').get(peer)) {
+        if (!db.prepare('SELECT 1 FROM account_summary WHERE handle = ? AND enabled').get(peer)) {
           throw new TeamError(404, 'unknown_user', '未找到这个账号')
         }
         if (link) throw new TeamError(409, 'exists', '已有好友关系或待处理的申请')

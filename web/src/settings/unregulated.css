@@ -52,38 +52,48 @@ div:has(> [data-slot="settings.notice"] .spark-settings-shortcuts) { position: s
   .spark-api-shortcut:hover:not(:disabled) { background: var(--spark-selection); }
 }
 
-.spark-inspection, .spark-personal {
+/* Hide the shell's wrappers for the native models navigation row and the
+   intentionally empty upstream updates group. Both identities are slot IDs. */
+[data-shortcut-modal="settings"] > nav button:has(.spark-advanced-models),
+[data-shortcut-modal="settings"] section[aria-labelledby$="-updates"] { display: none; }
+
+.spark-settings-document { flex: none; }
+.spark-settings-document > button {
+  justify-content: flex-start;
+  width: 100%;
+  height: 40px;
+  gap: 8px;
+  padding: 9px 16px 9px 12px;
+  border-radius: var(--dsw-radius-md);
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 400;
+  color: var(--dsw-alias-label-primary);
+}
+.spark-settings-document > button:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.spark-settings-document [role="alert"] {
+  display: block;
+  padding-inline: 12px;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+}
+
+.spark-inspection {
   width: 100%;
   gap: 16px;
   color: var(--dsw-alias-label-primary);
   font-size: 14px;
   line-height: 1.6;
 }
-.spark-inspection h2, .spark-personal h2 { margin: 0; font-size: 18px; font-weight: 500; line-height: 28px; }
-.spark-personal section, .spark-inspection-context, .spark-inspection-details {
+.spark-inspection h2 { margin: 0; font-size: 18px; font-weight: 500; line-height: 28px; }
+.spark-inspection-context, .spark-inspection-details {
   gap: 6px;
   padding: 14px 16px;
   border: 0.5px solid var(--dsw-alias-settings-card-stroke);
   border-radius: var(--dsw-radius-xl);
   background: var(--dsw-alias-settings-card-fill);
 }
-.spark-personal textarea {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 110px;
-  padding: 12px;
-  resize: vertical;
-  font: inherit;
-  color: inherit;
-  background: var(--dsw-alias-bg-layer-1);
-  border: 1px solid var(--dsw-alias-border-l4);
-  border-radius: var(--dsw-radius-md);
-}
-.spark-personal textarea:focus { outline: 1px solid var(--dsw-alias-state-business-primary); }
-.spark-inspection [role="alert"], .spark-personal [role="alert"] { color: var(--dsw-alias-state-error-primary); }
-.spark-personal-actions { flex-wrap: wrap; justify-content: flex-end; }
-.spark-personal-actions > :first-child { margin-right: auto; }
-.spark-personal-actions button { white-space: nowrap; }
+.spark-inspection [role="alert"] { color: var(--dsw-alias-state-error-primary); }
 
 .spark-inspection { font-variant-numeric: tabular-nums; }
 .spark-inspection h3 { margin: 0; font-size: 15px; font-weight: 500; }
@@ -125,7 +135,7 @@ div:has(> [data-slot="settings.notice"] .spark-settings-shortcuts) { position: s
 .spark-inspection-empty { padding-block: 16px; text-align: center; }
 .spark-inspection-log li { padding-block: 7px; gap: 16px; }
 .spark-inspection-log time { font-size: 12px; }
-.spark-inspection button:focus-visible, .spark-personal button:focus-visible, .spark-settings-shortcuts > button:focus-visible,
+.spark-inspection button:focus-visible, .spark-settings-shortcuts > button:focus-visible,
 .spark-api-shortcut:focus-visible {
   outline: 2px solid var(--spark-focus, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
@@ -170,46 +180,24 @@ div:has(> [data-slot="settings.notice"] .spark-settings-shortcuts) { position: s
     color: var(--spark-accent);
     font-weight: 600;
   }
-  :is(.spark-personal, .spark-inspection, .spark-api) .spark-subtle { font-size: 13px; }
-  :is(.spark-personal, .spark-inspection, .spark-api) span[data-tone="warning"] {
+  :is(.spark-inspection, .spark-api) .spark-subtle { font-size: 13px; }
+  :is(.spark-inspection, .spark-api) span[data-tone="warning"] {
     color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 52%, var(--spark-ink));
   }
-  :is(.spark-personal, .spark-inspection, .spark-api) span[data-tone="success"] {
+  :is(.spark-inspection, .spark-api) span[data-tone="success"] {
     color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 54%, var(--spark-ink));
   }
-  .spark-personal section > .spark-row > span:first-child, .spark-personal label,
   .spark-inspection h3, .spark-inspection-context .spark-row { font-weight: 600; }
-  .spark-personal textarea {
-    background: var(--spark-surface);
-    border-color: var(--spark-field-border);
-    border-radius: var(--dsw-radius-lg);
-  }
-  .spark-personal textarea:focus {
-    border-color: var(--spark-focus);
-    outline-color: transparent;
-    box-shadow: var(--spark-halo);
-  }
-  .spark-personal textarea::placeholder { color: var(--spark-secondary); }
   .spark-inspection-context { background: var(--spark-surface); }
   .spark-inspection-context > svg { color: var(--spark-accent); }
   .spark-inspection-model button { color: var(--spark-accent); font-weight: 600; }
   .spark-inspection-empty, .spark-inspection-log { background: var(--spark-control); }
 }
-@media (min-width: 768px) and (forced-colors: active) {
-  .spark-personal textarea:focus { outline-color: Highlight; }
-}
 
 @media (max-width: 600px), (max-height: 480px) {
-  .spark-inspection, .spark-personal { gap: 10px; }
-  .spark-inspection > div.spark-stack, .spark-personal > div.spark-stack { gap: 8px; }
-  .spark-personal section, .spark-inspection-context { padding: 10px 12px; }
-  .spark-personal textarea {
-    height: clamp(96px, 22dvh, 184px);
-    min-height: 96px;
-    padding: 10px;
-  }
-  .spark-personal-actions { gap: 6px; }
-  .spark-personal-actions button { padding-inline: 9px; }
+  .spark-inspection { gap: 10px; }
+  .spark-inspection > div.spark-stack { gap: 8px; }
+  .spark-inspection-context { padding: 10px 12px; }
   .spark-inspection-details, .spark-inspection-log { padding-inline: 12px; }
   .spark-inspection-details > div { padding-block: 6px; }
   .spark-inspection-log li { padding-block: 4px; gap: 12px; }
@@ -217,8 +205,7 @@ div:has(> [data-slot="settings.notice"] .spark-settings-shortcuts) { position: s
   .spark-modal.spark-settings-confirm { gap: 12px; padding-bottom: 16px; }
 }
 @media (max-width: 600px), (pointer: coarse) {
-  .spark-personal textarea { font-size: 16px; }
-  .spark-personal button:not([role="switch"]), .spark-inspection button, .spark-settings-confirm button { min-height: 40px; }
+  .spark-inspection button, .spark-settings-confirm button { min-height: 40px; }
   .spark-settings-confirm button { min-width: 40px; }
 }
 @media (pointer: coarse) {

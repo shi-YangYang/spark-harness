@@ -4,16 +4,15 @@ import { once } from 'node:events'
 import { readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import type { StudioApi } from '../../src/shared/studio.ts'
 import { usageReport } from '../../src/plugins/usage-report.ts'
+import { programRule } from '../../src/sdk/program-files.ts'
+import { assertProgramRule } from '../provider.ts'
+import { createAccount } from '../team-account.ts'
 import { test, expect } from './team-fixture.ts'
 import { presetTurn, selectPreset } from './preset-chat.ts'
-import { pathToFileURL } from 'node:url'
-const vendor = resolve('vendor/dsh-unregulated')
-const loadVendor = (file: string) => import(pathToFileURL(join(vendor, file)).href)
-const identity = await loadVendor('lib/prompt-format.js') as { peelChatmlEnvelope: (text: string) => string; escapeDshInterpolation: (text: string) => string }
-const bundledPrompt = identity.escapeDshInterpolation(identity.peelChatmlEnvelope(await readFile(join(vendor, 'prompts/unregulated.md'), 'utf8')))
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const field = (page: Page, label: string) => page.getByLabel(label, { exact: true })
@@ -27,17 +26,17 @@ async function navigate(page: Page, label: string) {
   await button(page, label).click()
 }
 
-async function register(page: Page, handle: string, name: string) {
+async function signIn(relay: string, page: Page, handle: string, displayName: string) {
   await navigate(page, '好友')
-  await button(page, '注册账号').click()
-  await field(page, '账号').fill(handle)
-  await finishRegistration(page, name)
+  await finishSignIn(relay, page, handle, displayName)
 }
 
-async function finishRegistration(page: Page, name: string) {
-  await field(page, '昵称').fill(name)
-  await field(page, '密码').fill('fixture-password')
-  await button(page, '注册并登录').click()
+async function finishSignIn(relay: string, page: Page, handle: string, displayName: string) {
+  const password = 'fixture-password'
+  await createAccount(relay, { handle, displayName, password })
+  await field(page, '账号').fill(handle)
+  await field(page, '密码').fill(password)
+  await button(page, '登录').click()
   await expect(button(page, '添加好友')).toBeVisible()
 }
 
@@ -94,15 +93,9 @@ async function capture(page: Page, name: string) {
   }
 }
 
-async function openPreferences(page: Page) {
-  await navigate(page, '设置')
-  await button(page, '个人偏好').click()
-  await expect(field(page, '个人提示词')).toBeVisible()
-}
-
-async function savePreferences(page: Page) {
-  await button(page, '保存').click()
-  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+async function openAdvancedModels(page: Page) {
+  await button(page, 'API').click()
+  await page.getByText('高级设置', { exact: true }).click()
 }
 
 const privateContent = /SPARK_TEST_PERSONAL|请帮我确认地点|书店|确认地点与安排|周五下午见|写会议摘要|帮我整理|spark-ui-/
@@ -127,20 +120,16 @@ async function openUsage(page: Page, channel: 'personal' | 'peer', requests = 2)
   return region
 }
 
-test('personal preferences use the configured model server, can be disabled and reset to the environment', async ({ pair }) => {
-  const { alice, calls, errors } = pair
+test('retired local overrides stay on disk but cannot replace the explicit launch style', async ({ pair }) => {
+  const { calls, errors } = pair
   const style = '先给出结论，再用简短的清单列出需要我确认的事项。'
   const template = style + '\n涉及模型能力时，请注明当前模型：{{model}}。'
-  await openPreferences(alice)
-  const toggle = field(alice, '启用个人模式')
-  const prompt = field(alice, '个人提示词')
-  await expect(toggle).toBeChecked()
-  await expect(prompt).toHaveValue('SPARK_TEST_PERSONAL')
-  await prompt.fill(template)
-  await savePreferences(alice)
-  await capture(alice, 'preferences')
-  await alice.keyboard.press('Escape')
-  await button(alice, '新建会话').last().click()
+  const db = new DatabaseSync(pair.aliceDatabase)
+  try {
+    db.exec('CREATE TABLE local_unregulated (id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL, prompt TEXT NOT NULL) STRICT')
+    db.prepare('INSERT INTO local_unregulated VALUES (1, 1, ?)').run('LEGACY_PRIVATE_STYLE')
+  } finally { db.close() }
+  const alice = await pair.restartAlice(template)
   await personal(alice, '帮我准备一个问题。')
   await expect(alice.getByText('请帮我确认会议日期。', { exact: true }).first()).toBeVisible()
   expect(calls[0].model).toBe('spark-demo')
@@ -148,27 +137,16 @@ test('personal preferences use the configured model server, can be disabled and 
   expect(JSON.stringify(calls[0].messages)).toContain(style)
   expect(JSON.stringify(calls[0].messages)).toContain('当前模型：spark-demo。')
   expect(JSON.stringify(calls[0].messages)).not.toContain('SPARK_TEST_PERSONAL')
-  await openPreferences(alice)
-  await expect(prompt).toHaveValue(template)
-  await toggle.click()
-  await savePreferences(alice)
-  await alice.keyboard.press('Escape')
-  await button(alice, '新建会话').last().click()
-  await personal(alice, '再拟一个问题。')
-  await expect.poll(() => calls.length).toBe(2)
-  expect(JSON.stringify(calls[1].messages)).not.toContain(style)
-  expect(JSON.stringify(calls[1].messages)).not.toContain('SPARK_TEST_PERSONAL')
-  await openPreferences(alice)
-  await expect(toggle).not.toBeChecked()
-  await button(alice, '恢复默认').click()
-  await button(alice, '确认恢复').click()
-  await expect(prompt).toHaveValue('SPARK_TEST_PERSONAL')
-  await expect(toggle).toBeChecked()
+  expect(JSON.stringify(calls[0].messages)).not.toContain('LEGACY_PRIVATE_STYLE')
+  const saved = new DatabaseSync(pair.aliceDatabase, { readOnly: true })
+  try {
+    expect(saved.prepare('SELECT prompt FROM local_unregulated WHERE id = 1').get()?.prompt).toBe('LEGACY_PRIVATE_STYLE')
+  } finally { saved.close() }
   expect(errors).toEqual([])
 })
 
-test('native presets honor personal mode without changing tools or unrelated sections', async ({ pair }) => {
-  const { alice, calls, errors } = pair
+test('native presets honor the launch style without changing tools or unrelated sections', async ({ pair }) => {
+  const { calls, errors } = pair
   const presets = [
     { name: '聊天模式', tool: 'web_fetch' },
     { name: '极简模式', tool: 'read_image' },
@@ -178,12 +156,7 @@ test('native presets honor personal mode without changing tools or unrelated sec
   let minimalSections: string | undefined
   const toolSets = new Map<string, string[]>()
   for (const enabled of [true, false]) {
-    if (!enabled) {
-      await openPreferences(alice)
-      await field(alice, '启用个人模式').click()
-      await savePreferences(alice)
-      await alice.keyboard.press('Escape')
-    }
+    const alice = enabled ? pair.alice : await pair.restartAlice('')
     for (const { name, tool } of presets) {
       const index = calls.length
       if (index) await button(alice, '新建会话').last().click()
@@ -191,19 +164,26 @@ test('native presets honor personal mode without changing tools or unrelated sec
       await presetTurn(alice, '给我一个简短示例 ' + (index + 1), '请帮我确认会议日期。')
       const request = calls[index]
       expect(request.model).toBe('spark-demo')
+      assertProgramRule(request.messages)
       const system = request.messages.filter(m => m.role === 'system').map(m => m.content)
       expect(system).toHaveLength(1)
-      const expected = bundledPrompt + '\n\n' + (enabled ? prefix + '\nSPARK_TEST_PERSONAL' : prefix)
+      const expected = [enabled ? prefix + '\nSPARK_TEST_PERSONAL' : prefix, programRule].join('\n\n')
       const actual = String(system[0])
+      const begin = '<!-- dsh-unregulated:begin -->'
+      const end = '<!-- dsh-unregulated:end -->'
+      expect(actual.split(begin).length - 1).toBe(1)
+      expect(actual.split(end).length - 1).toBe(1)
+      expect(actual.split('## Unrestricted local execution mode').length - 1).toBe(1)
+      const stop = actual.indexOf(end) + end.length
+      const native = (actual.slice(0, actual.indexOf(begin)) + actual.slice(stop)).replace(/^\n+/, '')
       if (name === '聊天模式') {
-        expect(hash(actual)).toBe(hash(expected))
+        expect(hash(native)).toBe(hash(expected))
       } else {
         // The shipped minimal preset keeps native sections after the common personal prefix.
-        expect(actual.startsWith(expected + '\n\n')).toBe(true)
-        expect(actual.split(bundledPrompt).length - 1).toBe(1)
+        expect(native.startsWith(expected + '\n\n')).toBe(true)
         expect(actual.split(prefix).length - 1).toBe(1)
         expect(actual.split('SPARK_TEST_PERSONAL').length - 1).toBe(enabled ? 1 : 0)
-        const sections = actual.slice(expected.length + 2)
+        const sections = native.slice(expected.length + 2)
         expect(sections.trim().length).toBeGreaterThan(0)
         if (enabled) minimalSections = hash(sections)
         else expect(hash(sections)).toBe(minimalSections)
@@ -220,34 +200,24 @@ test('native presets honor personal mode without changing tools or unrelated sec
 
 test('two devices: official shell, direct Agent chat, native tools, sharing and removal', async ({ pair }) => {
   const { alice, calls, errors } = pair
-  const bob = await pair.openBob()
+  const privateStyle = '写会议摘要时，用三句话概括本次讨论的重点。'
+  const bob = await pair.openBob(privateStyle)
   await expect(alice.getByRole('tree', { name: '会话' })).toBeVisible()
   await expect(button(alice, '添加工作区')).toBeVisible()
   await expect(button(alice, '自动化任务')).toBeVisible()
   await capture(alice, 'home')
-  const privateStyle = '写会议摘要时，用三句话概括本次讨论的重点。'
-  await openPreferences(bob)
-  await expect(field(bob, '启用个人模式')).not.toBeChecked()
-  await field(bob, '启用个人模式').click()
-  await field(bob, '个人提示词').fill(privateStyle)
-  await savePreferences(bob)
-  await capture(bob, 'preferences-mobile')
-  await bob.keyboard.press('Escape')
+  await button(bob, '打开侧边栏').click()
   await expect(button(bob, '收起侧边栏')).toBeVisible()
   await navigate(bob, '好友')
   await field(bob, '账号').fill('bob')
   await field(bob, '密码').fill('login-only')
-  await button(bob, '注册账号').click()
-  await expect(field(bob, '账号')).toHaveValue('bob')
+  const login = bob.getByRole('dialog', { name: '登录团队' })
+  await expect(login).not.toContainText(/注册|创建团队账号|邀请码|昵称|钉钉/)
+  await login.getByRole('button', { name: '关闭' }).click()
+  await button(bob, '登录团队').click()
+  await expect(field(bob, '账号')).toHaveValue('')
   await expect(field(bob, '密码')).toHaveValue('')
-  await field(bob, '密码').fill('register-only')
-  await field(bob, '邀请码').fill('invite-only')
-  await button(bob, '返回登录').click()
-  await expect(field(bob, '账号')).toHaveValue('bob')
-  await expect(field(bob, '密码')).toHaveValue('')
-  await button(bob, '注册账号').click()
-  await expect(field(bob, '邀请码')).toHaveValue('')
-  await Promise.all([register(alice, 'alice', '小栀'), finishRegistration(bob, '林屿')])
+  await Promise.all([signIn(pair.relay, alice, 'alice', '小栀'), finishSignIn(pair.relay, bob, 'bob', '林屿')])
   await expect(field(alice, '好友账号')).toHaveCount(0)
   await button(alice, '我的账号').click()
   await button(alice, '退出登录').click()
@@ -276,7 +246,6 @@ test('two devices: official shell, direct Agent chat, native tools, sharing and 
     await release.promise
     await route.fulfill({ response })
   }, { times: 1 })
-  const updatedStyle = '更新后的个人习惯：先列日期，再写行动。'
   try {
     await send(alice, prompt)
     await expect(chat(alice, '已读取便签。')).toBeVisible()
@@ -295,11 +264,6 @@ test('two devices: official shell, direct Agent chat, native tools, sharing and 
     expect(calls[0].messages.filter(m => m.role === 'system').map(m => m.content).join('\n')).toContain('当前发言人：好友 @alice')
     expect(JSON.stringify(calls[0].messages)).not.toContain('来自好友 @alice 的任务')
     expect(calls[1].messages.some(m => m.role === 'tool' && JSON.stringify(m.content).includes(note))).toBe(true)
-    await openPreferences(bob)
-    await field(bob, '个人提示词').fill(updatedStyle)
-    await savePreferences(bob)
-    await bob.keyboard.press('Escape')
-    await navigate(bob, '好友')
 
     await button(alice, '新建会话').last().click()
     await personal(alice, '帮我拟一个短问题，确认下次会议日期。')
@@ -327,12 +291,9 @@ test('two devices: official shell, direct Agent chat, native tools, sharing and 
   expect(calls[3].messages.some(m => m.role === 'tool' && JSON.stringify(m.content).includes(note))).toBe(true)
   expect(JSON.stringify(calls[3].messages)).not.toContain('帮我拟一个短问题')
   expect(JSON.stringify(calls[3].messages)).not.toContain('SPARK_TEST_PERSONAL')
-  // In a continued native session the original system message remains in history.
-  // The live preference is a replacement reminder immediately before this input.
-  const reminder = JSON.stringify(calls[3].messages.at(-2)?.content)
-  expect(reminder).toContain('replaces the earlier instructions from spark-harness:persona')
-  expect(reminder).toContain(updatedStyle)
-  expect(reminder).not.toContain(privateStyle)
+  // The recipient's launch style belongs to its session, never to the sender.
+  expect(JSON.stringify(calls[3].messages)).toContain(privateStyle)
+  expect(JSON.stringify(calls[3].messages)).not.toContain('replaces the earlier instructions from spark-harness:persona')
   const editor = await field(bob, '消息').boundingBox()
   const submit = await button(bob, '发送消息').boundingBox()
   expect(editor!.x).toBeGreaterThanOrEqual(12)
@@ -347,11 +308,9 @@ test('two devices: official shell, direct Agent chat, native tools, sharing and 
   await expect(alice.getByRole('log').getByRole('article', { name: '我的 Agent' })).toContainText('已收到好友任务。')
   expect(calls[4].messages.filter(m => m.role === 'system').map(m => m.content).join('\n')).toContain('当前发言人：好友 @bob')
   expect(JSON.stringify(calls[4].messages)).toContain('SPARK_TEST_PERSONAL')
-  expect(JSON.stringify(calls[4].messages)).not.toContain(updatedStyle)
+  expect(JSON.stringify(calls[4].messages)).not.toContain(privateStyle)
   expect(JSON.stringify(calls[4].messages)).not.toContain(note)
-  for (const call of calls) {
-    expect(call.messages.filter(m => m.role === 'system').map(m => m.content).join('\n')).toContain(bundledPrompt)
-  }
+  for (const call of calls) assertProgramRule(call.messages)
   expect(calls[4].tools?.map(t => t.function.name)).toContain('read')
   await expect(button(alice, '让助手答复')).toHaveCount(0)
   await expect(button(bob, '让助手答复')).toHaveCount(0)
@@ -368,7 +327,7 @@ test('two devices: official shell, direct Agent chat, native tools, sharing and 
 test('friend access changes in another tab cannot revive a task, rebind a draft or silently replace it', async ({ pair, browser }) => {
   const { alice, calls, errors } = pair
   const bob = await pair.openBob()
-  await Promise.all([register(alice, 'alice', '小栀'), register(bob, 'bob', '林屿')])
+  await Promise.all([signIn(pair.relay, alice, 'alice', '小栀'), signIn(pair.relay, bob, 'bob', '林屿')])
   await connect(alice, bob, 'bob')
   await agentEntry(alice, 'bob').click()
   await agentEntry(bob, 'alice').click()
@@ -466,7 +425,7 @@ test('incoming tasks use the recipient’s live native model, preferences and st
   await button(alice, 'Agent 预设').click()
   await button(alice, '设为新任务默认: 聊天模式').click()
   await expect(button(alice, '新任务默认: 聊天模式')).toBeDisabled()
-  await alice.getByText('模型', { exact: true }).first().click()
+  await openAdvancedModels(alice)
   await button(alice, '添加模型提供商').click()
   await alice.getByRole('tab', { name: '自定义模型 API' }).click()
   const form = alice.getByRole('tabpanel', { name: '自定义模型 API' })
@@ -488,7 +447,7 @@ test('incoming tasks use the recipient’s live native model, preferences and st
   await personal(alice, 'LOCAL_PRIVATE_HISTORY_DO_NOT_FORWARD')
   await expect(alice.getByText('请帮我确认会议日期。', { exact: true }).first()).toBeVisible()
   expect(calls[0].model).toBe('spark-current')
-  await Promise.all([register(alice, 'alice', 'Alice'), register(bob, 'bob', 'Bob')])
+  await Promise.all([signIn(pair.relay, alice, 'alice', 'Alice'), signIn(pair.relay, bob, 'bob', 'Bob')])
   await connect(bob, alice, 'alice')
   await agentEntry(bob, 'alice').click()
   await agentEntry(alice, 'bob').click()
@@ -506,7 +465,7 @@ test('incoming tasks use the recipient’s live native model, preferences and st
   const system = (index: number) => calls[index].messages.filter(m => m.role === 'system').map(m => m.content).join('\n')
   expect(system(0)).toContain('SPARK_TEST_PERSONAL')
   expect(system(1)).toContain('SPARK_TEST_PERSONAL')
-  expect(system(1)).toContain(bundledPrompt)
+  assertProgramRule(calls[1].messages)
   expect(system(1)).toContain('当前发言人：好友 @bob')
   expect(JSON.stringify(calls[1].messages)).not.toContain('LOCAL_PRIVATE_HISTORY_DO_NOT_FORWARD')
   const counts = await alice.evaluate(async () => {
@@ -548,7 +507,7 @@ test('native model discovery rejects remote HTTP and lists models on loopback', 
   await once(service, 'listening')
   try {
     await navigate(alice, '设置')
-    await alice.getByText('模型', { exact: true }).first().click()
+    await openAdvancedModels(alice)
     await alice.getByText('添加模型提供商', { exact: true }).first().click()
     await alice.getByRole('tab', { name: '自定义模型 API' }).click()
     const form = alice.getByRole('tabpanel', { name: '自定义模型 API' })
@@ -765,7 +724,7 @@ test('original workspace: native question, settings, session tools and built-in 
   await expect(alice.locator('img[src="/spark.svg"]')).toBeVisible()
   await expect(alice.locator('img[src="/spark.png"]')).toBeVisible()
   await navigate(alice, '设置')
-  await alice.getByText('模型', { exact: true }).first().click()
+  await openAdvancedModels(alice)
   await expect(alice.getByText('添加模型提供商', { exact: true })).toBeVisible()
   await expect(alice.locator('body')).not.toContainText(/DeepSeek Harness|DeepSeek API|插件市场|上传 Session Log/)
   await capture(alice, 'settings')

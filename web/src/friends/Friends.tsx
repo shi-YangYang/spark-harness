@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useCallback, useRef } from 'react'
 import { Button, IconNewChatOutlineRegular, isBehindModal, StateDot, Tag, Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Friend } from '../../../src/shared/team.ts'
 import { LocalModelSetup } from './AgentAccess.tsx'
@@ -8,7 +8,7 @@ import { FriendChat } from './FriendChat.tsx'
 import type { Team } from '../team.ts'
 
 export function Unread({ client, wide }: { client: Team; wide: boolean }) {
-  const snapshot = client.useView().state?.team?.snapshot
+  const snapshot = client.useValue(view => view.state?.team?.snapshot)
   if (!snapshot) return null
   const count = snapshot.friends.reduce((n, friend) => n + friend.unread, snapshot.incoming.length)
   if (!count) return null
@@ -20,7 +20,7 @@ export function Friends({ client, openApi }: { client: Team; openApi: () => void
   const pages = useRef<HTMLDivElement>(null)
   const team = state?.team
   const friend = team?.snapshot?.friends.find(f => f.friendshipId === selected)
-  function enter(target: Friend) {
+  const enter = useCallback((target: Friend) => {
     client.open(target)
     // Explicit navigation or a starter can move focus; a new message never does.
     queueMicrotask(() => {
@@ -30,7 +30,7 @@ export function Friends({ client, openApi }: { client: Team; openApi: () => void
         ?? chat.querySelector<HTMLButtonElement>('.spark-chat-options')
       control?.focus()
     })
-  }
+  }, [client])
   const warning = issue || team?.error || (team?.status === 'offline' && '团队中转已离线，正在重连')
   const connection = warning && <div role="alert" className="spark-error">
     {warning} {retry && <Button size="sm" variant="outline" onClick={retry}>立即重试</Button>}

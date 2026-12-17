@@ -1,5 +1,6 @@
 import { mkdirSync, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
+import { requireWorkspace } from '../program-paths.ts'
 import { GO_BASE_URL, GO_DEFAULT_MODEL, normalizeModelEndpoint } from '../shared/model-endpoint.ts'
 import type { ModelKeySource, Preferences } from '../shared/studio.ts'
 import { TeamError } from '../shared/team.ts'
@@ -44,6 +45,7 @@ export function studioSettings(home: string, env: NodeJS.ProcessEnv, route = stu
     throw new TeamError(400, 'invalid_settings', '请检查 SPARK_PERSONA 的长度')
   }
   const workspace = env.SPARK_WORKSPACE || join(home, 'workspace')
+  requireWorkspace(workspace)
   if (!env.SPARK_WORKSPACE) mkdirSync(workspace, { recursive: true, mode: 0o700 })
   if (!isAbsolute(workspace) || !statSync(workspace, { throwIfNoEntry: false })?.isDirectory()) {
     throw new TeamError(400, 'invalid_workspace', '工作区必须是本机已有目录的绝对路径')

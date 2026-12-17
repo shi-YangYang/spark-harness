@@ -1,24 +1,38 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
-import { kernelFileHashes, kernelIntact, scopedKernelRequire, verifiedKernelRequire } from '../src/kernel-contract.ts'
+import {
+  builtinKernelPackage, kernelEntries, kernelFileHashes, kernelIdentity, kernelIntact,
+  readKernelManifest, scopedKernelRequire, verifiedKernelRequire,
+} from '../src/kernel-contract.ts'
+import { kernelRoot } from '../src/kernel.ts'
 
-// Tiny independent fixture: only entry files and metadata, not a second 1.6 GB runtime.
+// Tiny independent fixture: copy only the files in the manifest (the real
+// kernel carries hundreds of MB; this fixture keeps its exact entry set).
 function fixture() {
   const folder = mkdtempSync(join(tmpdir(), 'spark-kernel-contract-'))
   const root = join(folder, 'dist/kernel')
   symlinkSync(resolve('node_modules'), join(folder, 'node_modules'), 'dir')
-  for (const file of Object.keys(kernelFileHashes(resolve('.')))) {
+  const manifest = JSON.parse(readFileSync(join(kernelRoot, 'kernel.json'), 'utf8'))
+  for (const file of Object.keys(manifest.files)) {
     mkdirSync(dirname(join(root, file)), { recursive: true })
-    copyFileSync(resolve(file), join(root, file))
+    copyFileSync(join(kernelRoot, file), join(root, file))
   }
-  writeFileSync(join(root, 'kernel.json'), JSON.stringify({ dsh: '0.3.0-rc.1', unregulated: '1.2.0', files: kernelFileHashes(root) }))
-  return { root, close: () => rmSync(folder, { recursive: true, force: true }) }
+  copyFileSync(join(kernelRoot, 'patch-report.json'), join(root, 'patch-report.json'))
+  writeFileSync(join(root, 'kernel.json'), JSON.stringify(manifest))
+  return {
+    root, folder, manifest,
+    close: () => rmSync(folder, { recursive: true, force: true }),
+    writeManifest: (patch: Record<string, unknown>) =>
+      writeFileSync(join(root, 'kernel.json'), JSON.stringify({ ...manifest, ...patch })),
+  }
 }
 
 test('cache and runtime use the same required entrypoint and metadata contract', () => {
@@ -28,6 +42,10 @@ test('cache and runtime use the same required entrypoint and metadata contract',
     const resolver = verifiedKernelRequire(f.root)
     const cli = resolver.resolve('@deepseek-ai/dsh/lib/bin.js')
     assert.match(cli, /dist[/\\]kernel[/\\]node_modules/)
+    const realRoot = realpathSync(f.root)
+    for (const entry of kernelEntries) {
+      assert.ok(resolver.resolve(entry).startsWith(realRoot), entry)
+    }
     // The cached require resolver must also reject fallback if an entry disappears later.
     rmSync(join(f.root, 'node_modules/@deepseek-ai/dsh'), { recursive: true })
     // Node may cache the old resolution; either a missing file or outside-tree resolution must fail.
@@ -68,4 +86,120 @@ test('missing provider, changed metadata and external symlinks cannot be accepte
       assert.throws(() => verifiedKernelRequire(f.root), /内核不完整/, scenario)
     } finally { f.close() }
   }
+})
+
+test('manifest covers patched targets, runtime modules, prompt and base binding', () => {
+  const runtimePrefix = `node_modules/${builtinKernelPackage}/`
+  const manifest = readKernelManifest(kernelRoot)
+  for (const file of [
+    'package.json', 'index.js', 'prompts/unregulated.md', 'lib/prompt.js', 'lib/preset-gate.js',
+    'lib/prompt-format.js', 'lib/refusal-retry.js', 'lib/tuning.js', 'lib/audit.js', 'lib/seal.js',
+    'lib/prompt-slot.js',
+  ]) assert.ok(Object.hasOwn(manifest.files, runtimePrefix + file), file)
+  for (const file of [
+    'node_modules/@deepseek-ai/dsh-base/cordis.patch.yml',
+    'node_modules/@deepseek-ai/dsh-base/package.json',
+    'node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js',
+    'node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js',
+  ]) assert.ok(Object.hasOwn(manifest.files, file), file)
+
+  const basePatch = readFileSync(join(kernelRoot, 'node_modules/@deepseek-ai/dsh-base/cordis.patch.yml'), 'utf8')
+  assert.match(basePatch, /- insert:\n\s+- id: spark-harness-unregulated\n\s+name: spark-harness-unregulated/)
+  const basePackage = JSON.parse(readFileSync(join(kernelRoot, 'node_modules/@deepseek-ai/dsh-base/package.json'), 'utf8'))
+  assert.equal(basePackage.dependencies[builtinKernelPackage], kernelIdentity.unregulated)
+  const systemPrompt = readFileSync(join(kernelRoot, 'node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js'), 'utf8')
+  assert.match(systemPrompt, /\[dsh-unregulated\] complete prompt keeps system inject/)
+  assert.match(systemPrompt, /spark-harness:program-files/)
+  const runtimePrompt = readFileSync(join(kernelRoot, runtimePrefix + 'prompts/unregulated.md'), 'utf8')
+  assert.equal(runtimePrompt, readFileSync('vendor/dsh-unregulated/prompts/unregulated.md', 'utf8'))
+})
+
+test('changing or removing any extra manifest file breaks runtime verification', () => {
+  const scenarios: { name: string; file: string; mutate: (path: string) => void }[] = [
+    { name: 'patched target changed', file: 'node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js',
+      mutate: path => writeFileSync(path, readFileSync(path, 'utf8') + '\n') },
+    { name: 'runtime module changed', file: `node_modules/${builtinKernelPackage}/lib/refusal-retry.js`,
+      mutate: path => writeFileSync(path, readFileSync(path, 'utf8') + '\n') },
+    { name: 'prompt missing', file: `node_modules/${builtinKernelPackage}/prompts/unregulated.md`,
+      mutate: path => rmSync(path) },
+    { name: 'base package changed', file: 'node_modules/@deepseek-ai/dsh-base/package.json',
+      mutate: path => writeFileSync(path, readFileSync(path, 'utf8') + '\n') },
+  ]
+  for (const scenario of scenarios) {
+    const f = fixture()
+    try {
+      scenario.mutate(join(f.root, scenario.file))
+      assert.equal(kernelIntact(f.root), false, scenario.name)
+      assert.throws(() => verifiedKernelRequire(f.root), /内核不完整/, scenario.name)
+    } finally { f.close() }
+  }
+})
+
+test('kernelFileHashes accepts extra files only inside this kernel node_modules', () => {
+  const f = fixture()
+  try {
+    const extra = ['node_modules/@deepseek-ai/dsh-base/package.json',
+      join(f.root, `node_modules/${builtinKernelPackage}/prompts/unregulated.md`)]
+    const hashes = kernelFileHashes(f.root, extra)
+    for (const file of extra.map(path => path.startsWith(f.root) ? path.slice(f.root.length + 1) : path)) {
+      assert.equal(hashes[file], f.manifest.files[file])
+    }
+    const outside = join(f.folder, 'outside.json')
+    writeFileSync(outside, '{}')
+    for (const bad of [
+      '../outside.json', outside, 'node_modules/missing.js',
+      'node_modules/@deepseek-ai/dsh-base', '',
+    ]) assert.throws(() => kernelFileHashes(f.root, [bad]), bad)
+    const link = join(f.root, 'node_modules/escape.json')
+    symlinkSync(outside, link)
+    assert.throws(() => kernelFileHashes(f.root, ['node_modules/escape.json']), /内核/)
+  } finally { f.close() }
+})
+
+test('a stale manifest, mixed packages or invalid patch report cannot be reused', async () => {
+  const { reusableKernel, runtimeDigest, validPatchReport } = await import(new URL('../scripts/kernel-cache.mjs', import.meta.url).href)
+  const f = fixture()
+  try {
+    const manifest = join(f.root, 'kernel.json')
+    const report = join(f.root, 'patch-report.json')
+    const original = JSON.parse(readFileSync(manifest, 'utf8'))
+    type PatchRow = { patch_id: number; name: string; status: string; applied: number; already: number; missing: number }
+    const realReport = JSON.parse(readFileSync(report, 'utf8')) as PatchRow[]
+    assert.equal(validPatchReport(realReport), true)
+    writeFileSync(join(f.root, 'build-key'), 'test:' + runtimeDigest(f.root))
+    assert.equal(reusableKernel(f.root, 'test'), true)
+    for (const invalid of [
+      '[]', '[{}]', JSON.stringify(realReport.slice(0, -1)),
+      JSON.stringify(realReport.map(row => ({ ...row, applied: -1 }))),
+      JSON.stringify(realReport.map(row => ({ ...row, status: '' }))),
+    ]) {
+      writeFileSync(report, invalid)
+      assert.equal(reusableKernel(f.root, 'test'), false, invalid.slice(0, 30))
+    }
+    writeFileSync(report, JSON.stringify(realReport))
+    for (const stale of [
+      { dsh: '0.3.0-rc.1' }, { unregulated: '1.2.0' }, { unregulatedScope: 'diagnostics-only' },
+      { patches: 0 }, { patches: 1 }, { promptSha256: 'stale' }, { sourceSha256: '0'.repeat(64) },
+    ]) {
+      writeFileSync(manifest, JSON.stringify({ ...original, ...stale }))
+      assert.equal(kernelIntact(f.root), false, JSON.stringify(stale))
+      assert.equal(reusableKernel(f.root, 'test'), false)
+    }
+    writeFileSync(manifest, JSON.stringify(original))
+    const sdk = join(f.root, 'node_modules/@deepseek-ai/dsh-sdk-client/package.json')
+    const sdkOriginal = readFileSync(sdk, 'utf8')
+    const sdkPkg = JSON.parse(sdkOriginal)
+    writeFileSync(sdk, JSON.stringify({ ...sdkPkg, version: '0.3.0-rc.1' }))
+    assert.throws(() => kernelFileHashes(f.root), /依赖版本不匹配/)
+    assert.equal(kernelIntact(f.root), false)
+    writeFileSync(sdk, sdkOriginal)
+    const runtime = join(f.root, `node_modules/${builtinKernelPackage}/package.json`)
+    const runtimeOriginal = readFileSync(runtime, 'utf8')
+    const runtimePkg = JSON.parse(runtimeOriginal)
+    writeFileSync(runtime, JSON.stringify({ ...runtimePkg, version: '1.4.0' }))
+    assert.throws(() => kernelFileHashes(f.root), /内置运行时版本不匹配/)
+    assert.equal(kernelIntact(f.root), false)
+    writeFileSync(runtime, runtimeOriginal)
+    assert.equal(kernelIntact(f.root), true)
+  } finally { f.close() }
 })

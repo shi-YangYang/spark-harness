@@ -1,14 +1,15 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { z } from 'zod'
+import { NotificationFrames } from '../shared/notifications.ts'
 import { TeamError, agentOnly } from '../shared/team.ts'
 import type { studioRoutes } from './routes.ts'
 
-function json(res: ServerResponse, status: number, body: unknown) {
+export function json(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(body))
 }
 
-async function readBody(req: IncomingMessage) {
+export async function readBody(req: IncomingMessage) {
   if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     throw new TeamError(415, 'not_json', '请发送 JSON 数据')
   }
@@ -41,16 +42,16 @@ function authorize(req: IncomingMessage, owner: boolean) {
 }
 
 export class StudioHttp {
-  readonly #streams = new Set<ServerResponse>()
+  readonly #streams = new Map<ServerResponse, NotificationFrames>()
   #stopping = false
 
   #events(res: ServerResponse, signal: AbortSignal) {
     if (this.#streams.size >= 24) throw new TeamError(429, 'too_many', '同时打开的工作台过多')
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-    res.write('data: refresh\n\n')
-    this.#streams.add(res)
+    const frames = new NotificationFrames()
+    this.#streams.set(res, frames)
     const timer = setInterval(() => {
-      if (!res.write(': keepalive\n\n')) res.destroy()
+      if (!res.writableEnded && !res.write(frames.checkpoint())) res.destroy()
     }, 15000)
     const end = () => res.end()
     signal.addEventListener('abort', end, { once: true })
@@ -59,15 +60,18 @@ export class StudioHttp {
       this.#streams.delete(res)
       clearInterval(timer)
     })
+    if (!res.write(frames.refresh())) res.destroy()
   }
 
   notify() {
-    for (const stream of this.#streams) if (!stream.write('data: refresh\n\n')) stream.destroy()
+    for (const [stream, frames] of this.#streams) {
+      if (!stream.writableEnded && !stream.write(frames.refresh())) stream.destroy()
+    }
   }
 
   close() {
     this.#stopping = true
-    for (const stream of this.#streams) stream.end()
+    for (const stream of this.#streams.keys()) stream.end()
     this.#streams.clear()
   }
 
@@ -92,7 +96,15 @@ export class StudioHttp {
           const query = new URLSearchParams(req.url!.slice(path.length))
           if (query.getAll('channel').some(value => value !== 'agent')) throw agentOnly()
         }
-        const result = await dispatch(name, body)
+        // The browser handoff belongs only to this live local owner request.
+        let signal: AbortSignal | undefined
+        if (name === 'loginDingTalk') {
+          if (res.destroyed) return
+          const lifetime = new AbortController()
+          res.once('close', () => lifetime.abort())
+          signal = AbortSignal.any([peer!.signal, lifetime.signal])
+        }
+        const result = await dispatch(name, body, signal)
         json(res, name === 'answer' || name === 'cancelAnswer' ? 202 : 200, result)
       } catch (error) {
         if (res.destroyed || res.headersSent) return

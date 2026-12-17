@@ -6,7 +6,8 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { GO_BASE_URL } from '../shared/model-endpoint.ts'
 
-const userAgent = 'spark-harness/' + createRequire(import.meta.url)('spark-harness/package.json').version
+// Resolve the application version above the policy-only SDK package scope.
+const userAgent = 'spark-harness/' + createRequire(new URL('../', import.meta.url))('spark-harness/package.json').version
 
 /**
  * Only the workbench knows the long-lived model key. The SDK child receives a

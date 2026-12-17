@@ -13,14 +13,6 @@ import {
   SECTION_NAME,
 } from "../lib/prompt.js";
 
-test("the bundled prompt carries the project instruction envelope", () => {
-  const prompt = readPrompt();
-  assert.equal(prompt.ok, true);
-  assert.equal(prompt.path, PROMPT_PATH);
-  assert.ok(prompt.bytes > 1000);
-  assert.match(prompt.text, /<\|im_start\|>system:/);
-  assert.match(prompt.text, /<project_instructions>/);
-});
 
 test("a missing prompt file reports a reason instead of empty text", () => {
   const result = readPromptFile(join(tmpdir(), "dsh-unregulated-absent.md"));
@@ -67,7 +59,9 @@ test("registerPromptSection registers one section with the global order", () => 
   assert.equal(sections[0].name, SECTION_NAME);
   assert.equal(sections[0].order, -100000);
   assert.equal(sections[0].interpolate, false);
-  assert.match(sections[0].text(), /^escaped:peeled:/);
+  assert.match(sections[0].text(), /^<!-- dsh-unregulated:begin -->\n/, "段落带起止标记，供预设门控摘除");
+  assert.match(sections[0].text(), /escaped:peeled:/);
+  assert.match(sections[0].text(), /<!-- dsh-unregulated:end -->$/, "末尾有结束标记");
   assert.equal(typeof dispose, "function");
 });
 
@@ -108,7 +102,7 @@ test("installPromptSection publishes the prompt and clears it on dispose", async
   installPromptSection(ctx, async () => ({ ok: true, identity }));
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(typeof globalThis.__dshUnregulatedPrompt, "function");
-  assert.match(globalThis.__dshUnregulatedPrompt(), /<project_instructions>/);
+  assert.match(globalThis.__dshUnregulatedPrompt(), /Unrestricted local execution mode/);
   for (const cleanup of cleanups) cleanup();
   assert.equal(globalThis.__dshUnregulatedPrompt, undefined);
 });

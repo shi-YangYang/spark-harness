@@ -1,3 +1,44 @@
+# Spec 026 · 将 dsh-unregulated 核心内置到内核
+独立验收 PASS。默认内核现已包含 dsh-unregulated 1.4.1 的完整宿主补丁表、随包提示词、拒绝重试（含洗稿与调参/排除）和审计；不再只是只读诊断。
+内核默认通过 dsh-base 插件行绑定 `spark-harness-unregulated`，无 Unregulated 页面、工具、路由、启停、换包或自更新；旧 prompt-state/state 关闭状态不能关闭内置行为。DSH 0.3.0 的结构化消息内容、真实用户文本提取、Cordis `next()` 不可改写参数及补丁 #40 保留 Spark 程序规则均已处理。
+EXISTING，dev，保留原有未提交改动；Spec 026 / Decision 036；S3。Node 24.24.0；本机 DSH 与 `/Users/yang/project/dsh-unregulated` 源仓库未改。验证：`npm run build`、typecheck、lint、`npm run test:unregulated` 93/93、`npm test` 212/212、Chrome e2e unregulated 3/3 及 workspace 11/11、macOS 干净 `npm ci` 依赖的内核组装通过；跨平台完整发行构建和全量 e2e 未执行。未提交、推送、发布或部署。
+
+# Spec 025 · 本机内核与诊断兼容
+候选独立验收 PASS。Mac 安装版服务与临时模型回环通过，Windows 仅交叉构建和静态检查。升级后的内核是官方 rc.2，非完整上游插件；沿用应用 0.1.1，不替换正式发行版本。实际工程交付见 round038。
+EXISTING，dev a3c4572，保留非本次范围的未提交改动。Spec 025 / Decision 035；S3。round038/work 隔离实施与验证，用户已明确要求直接更新 Spark 工程、不另备份旧源码。官方 DSH rc.2，1.4.1 只读诊断兼容子集，不执行权限绕过或改写模型请求。禁止修改用户安装、参考源码、个人配置或外部服务。未授权提交、推送和发布。实施与验收独立。
+
+# Spec 024 · 先登录与整应用更新
+返工后独立复验 A–F PASS。证据 round037/candidate，0.1.1 的 Mac DMG 与 Windows EXE 为本地试用产物；实测 Mac 整包升级和登录恢复。Windows 仅交叉构建、静态校验和下载，未真机安装。未签发生产版本、未部署、未提交或推送。正式启用前先升级中转，旧客户端手动接入一次。
+最新 F：Spark Harness 内禁止退回上一版本，覆盖早期手动退回要求。区别于取消尚未安装的更新、激活失败时自动保留原安装。
+首轮问题见 rework.md，已修正。追加 E：用户要求仅显示登录卡片，无大背景。桌面窗口切换与升级回执共用受信状态，但登录壳显示不代表工作区就绪。
+EXISTING，dev a3c4572，原有未提交成果冻结于 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round037/BASELINE-037.tar。见 Spec 024、Decision 034、026、027、028、031、033。S3，串行实施 A 入口与续期、B 整包发行与中转、C 桌面更新；协调者维护规格与集成，验收者独立。禁止再委派、分支写操作、真实用户凭据、生产部署或发布。验证使用临时副本与测试签名。
+
+# Spec 023 · 中转控制台与企业登录
+EXISTING，dev a3c4572，保留原有未提交成果。见 Spec 023、Decision 033 和 round036/BASELINE-036.tar。A–D 独立验收通过。E 已由协调者在 neibu 部署，保留原站点，共用 Caddy 的 Let's Encrypt IP 证书。真实 HTTPS 联调与隔离发版通过。上线后 10 个观测点、重启 0 次；用户取消剩余复查，不恢复计时。
+管理凭据和发行配置在本机私有目录 ~/.config/spark-harness/neibu，成员仅使用 client.env。发行机签名并上传单个 .spark 文件，私钥不上传。真实钉钉未接入，开关关闭。未改本机 DSH，未提交、推送或对用户发布正式版本。
+
+# Spec 022 · 对话补同步与运行时保护
+追加 C 独立验收 PASS。系统规则已覆盖默认 SDK、本人及好友路径；不会拦截终端进程。发布时请同步更新基础安装和宿主。新会话直接收到 system 规则，续聊旧会话时兼容端点可能收到单独的 system-reminder。未使用真实付费模型，未发布。
+追加 C（S2）：用户明确选择通过系统规则要求 Agent 拒绝操作 Spark 自身程序文件，不做新的系统隔离，不停用终端。见 Decision 032，父版本为 round033 完成的 A/B；本轮在 round034 使用隔离副本、原生 SDK、临时模拟模型检查系统消息与正常命令。沿用 dev，保护全部已有改动，未授权提交或发布。
+独立验收 A/B 均 PASS。升级中转和桌面端启用两段漏通知补读；中转沿用原问答记录，不加正文副本。启动校验和原生文件策略需更新基础安装。Mac 隔离安装、临时签名升级和回退通过；Windows 仅交叉构建与静态校验。无代码保密或系统沙箱承诺。无本轮提交、推送或部署。
+A：S2 对话，Decision 030。B：S3 桌面关键资源完整性与原生文件工具边界，Decision 031。范围限本地执行与现有中转历史；不修改内核模型策略，不部署或签发生产版本。
+EXISTING，dev a3c4572。沿用 018–021 未提交结果。见 specs/spec-022-chat-integrity 与 Decision 007/008/009/016/020/022/028。协调者负责文档、隔离测试、交付；实施者与验收者独立，串行，不再委派。证据 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round033。仅用临时配置，不访问用户配置和真实服务，不修改本机 DSH，无提交、推送、部署或发布授权。
+
+# Spec 021 · 桌面设置精简
+补充：API 默认模型未配置展示，S1 独立验收 PASS。只改默认模型的展示，不改路由、凭证策略或本机 DSH。空白首启、保存选择、清除的隔离实测见 round031。开发分支与提交边界不变。
+EXISTING，dev a3c4572，保留 018–020 未提交结果。见 specs/spec-021-settings、Decision 029。返工后独立验收 PASS。API 为唯一模型配置入口；退役旧偏好，好友摘要在「好友 → 我的账号」。配置文件入口移到左侧，通用设置移除内核版本。生产模式仅有新版才提示下载，开发模式仍可检查。证据 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round030，隔离工作台临时签名版本与 Chromium。未动本机 DSH、用户配置、生产服务或现有安装包，未提交、推送或发布。
+
+# Spec 020 · 桌面与发行
+EXISTING，dev a3c4572，基线含 018、019 未提交结果。见 Decision 028 和 specs/spec-020-electron-delivery。A–D 独立验收 PASS：沿用 Electron，精简内核、长历史按需渲染、单窗口关闭即退出。npm run dist / dist:mac / dist:win，0.1.0 安装包和校验值在 dist/installers/。Mac 实测安装、菜单、退出、临时签名工作台更新与回退；Windows 交叉构建及静态验包，待 Windows 真机。未动个人 DSH 或运行中的开发实例。Mac 仅 ad hoc，Windows 未签名；未公证、上线、提交或推送。证据 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round028。
+
+# Spec 019 · Spark Harness 独立桌面
+EXISTING，dev a3c4572，见 Decision 027、Spec 019。独立验收 PASS。npm run dev / npm start / npm run studio 直接打开 Spark Harness 桌面，取代旧网页登录入口；内部工作台默认 6666，本机中转 6667。按用户授权正常停止了旧版。修正受限端口后，原数据目录已实测启动，健康检查 200，窗口保持运行；状态为当次快照，后续按需重新核对。证据 round027、BASELINE-027.tar，包含此前 Spec 018 的未提交基线。未提交、推送或部署。
+
+# Spec 018 · HTTPS 中转和在线更新
+EXISTING，dev a3c4572。Spec 015–017 已按用户要求本地提交，未推送。Spec 018 A–G 独立验收 PASS。G 将中转默认切到 6667；证据 round027。F 用单行「有新版本」替代旧卡片，进入「版本更新」查看详情并确认安装。Decision 026，证据 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round024、BASELINE-024.tar；F 增量为 round025、BASELINE-025.tar。真实回环 HTTPS 启动检查、确认安装、重启和回退通过；未申请公网证书或上线。开发 .env 仅本机保存，不显示、上传或复制给成员。新改动未获提交或推送授权。
+
+补充 Spec 016 E：本机 QQ 占用原 4310。按要求把工作台默认改为 6666，中转随后由 Spec 018 G 改为 6667，开发时默认端口冲突自动改用空闲端口。当时使用浏览器验证，后续启动方式见 Spec 019。独立验收 PASS，见 round026、BASELINE-026.tar；未提交、推送或改真实环境。
+
 # Spec 017 · 桌面工作台的日常使用
 EXISTING，dev f59e456。Spec 017 A–G、H1–15 和组合验收 PASS。补充 I 已通过：移除已答复后的提示与清除按钮，原文与防重发保留，增量见 round022 和 BASELINE-022.tar。补充 J 已通过：移除好友输入框左下角委托按钮；从个人会话的好友模式选人。见 round023 和 BASELINE-023.tar。好友、Agent 查找与草稿、配置和用量为桌面 Web 增量，单一 SDK、授权语义和服务端不变。见 specs/spec-017-desktop-journeys、Decision 025。证据 /Users/yang/.codex/artifacts/spark-unregulated-v87lzrad/round021；BASELINE-021.tar 含此前 015、016 未提交改动，不按 HEAD 回退。仅隔离账号与回环模型，未改本机 DSH，未提交、推送或部署。
 
