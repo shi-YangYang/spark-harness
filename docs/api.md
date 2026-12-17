@@ -150,6 +150,16 @@ Upgrade the relay first, then each workbench. A dual-channel relay can supply an
 请在接收任务的工作台开启授权。其他登录可以关闭，不能直接接管。退出登录会撤销绑定该登录的授权。
 先升级中转，再升级各工作台。旧版双频道中转可提供独立的 Agent 摘要，SDK 不会退回混合摘要。中转不支持授权版本时不能交办。已有的有效 Agent 授权保留，旧版问答权限不能用于执行任务。
 
+### Company directory · 企业团队
+
+When `team.snapshot()` includes `teamRevision`, use `team.teamMembers({ q: '', page: 1, limit: 30 })` to find other enabled users who signed in to Spark through the same DingTalk company. Reload the open page when this version changes. If it's absent (password account or older relay), use the regular friend flow. Discovery grants neither friendship nor Agent access.
+
+`team.snapshot()` 有 `teamRevision` 时，可用 `team.teamMembers({ q: '', page: 1, limit: 30 })` 查找同一钉钉企业里登录过 Spark、仍在启用的其他成员。版本变化时刷新当前页。密码账号和旧中转没有这个字段，仍可按账号添加好友。团队成员不会自动成为好友或获得 Agent 权限。
+
+The SDK opts in with `X-Spark-Team-Directory: 1` on `GET /v1/snapshot`. `GET /v1/team-members` uses the current session only and returns `{ page, limit, total, items: [{ handle, displayName }] }`. Search by name or `@handle` (up to 64 characters); pages start at 1 and contain up to 100 members.
+
+SDK 查询快照时通过请求头 `X-Spark-Team-Directory: 1` 获取版本。成员接口 `GET /v1/team-members` 只按当前会话确定企业，返回页码、每页数量、匹配总数及成员的账号和昵称。可按昵称或 `@账号` 搜索（`q` 最长 64 字符），页码从 1 开始，每页最多 100 人。
+
 ### Sync and history · 同步与历史
 
 The relay and the desktop each use a per-connection SSE cursor. A heartbeat ahead of the last refresh invalidates the snapshot once. Unchanged heartbeats are idle. Upgrade both ends for this behavior. These numbers are not message IDs, acknowledgements or authorization.

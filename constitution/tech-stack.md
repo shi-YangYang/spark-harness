@@ -17,6 +17,7 @@ npm run dist 按本机构建；dist:mac 生成 Apple Silicon DMG，dist:win 在 
 compose.yaml 让 Caddy 终止 HTTPS、持久化 certs/，代理到单实例中转及其 relay-data 卷。入口从安装目录的 .env 或 SPARK_ENV_FILE 选择配置，进程值优先，Docker 只传服务所需变量。
 web/src/admin 是独立的 React 管理页，通过 Radix 确认操作；scripts/build-admin.mjs 用 esbuild 生成静态资源，不向中转引入 DSH。独立包 dist/relay 的运行依赖只有 zod。版本、账号、登录设置与审计只接受独立管理令牌，不接受团队会话。relay.sqlite 保存已验签的草稿、发行记录、版本下限、账号与审计；管理员可改管理信息，签名内容只能由发行机重新打包。
 团队不提供自助注册。管理员创建本地密码账号；可开启限定 CorpId 的钉钉企业登录。中转以独立的 SPARK_DINGTALK_KEY 加密应用密钥，从固定公网 HTTPS 回调验证企业和用户身份。桌面通过系统浏览器授权，以回环端口、随机挑战和一次性票据完成登录。团队令牌不经过浏览器，后台令牌不进入工作台。
+企业名册复用 dingtalk_identities 和现有账号状态。GET /v1/team-members 只按当前会话查询本企业其他启用成员，按需搜索和分页。支持该功能的客户端在快照中协商 teamRevision，通过现有 SSE 刷新打开的名册。成员关系不产生好友关系或 Agent 授权。
 src/studio/entry.ts 管理桌面入口，web/src/entry 提供登录界面。源码桌面仅用本机一次性入口直接打开个人工作区，团队功能另行登录；源码桌面和随行中转使用 SPARK_HOME/development/，不沿用正式目录。编译桌面和安装版未登录时只展示原生小窗，工作区尺寸单独保存。一次性本机凭据不等于团队登录；校验已保存的团队身份或完成登录后才启动原生宿主。src/studio/desktop-access.ts 管理工作区授权和在线复核，GET /v1/session 仅返回当前账号。中转给有效的活跃会话滚动续期 30 天，按小时合并写入。退出、停用、重置密码不能续期。独立 SDK 和中转不启动桌面入口。
 npm run update:keys、update:pack、update:desktop 在发行机管理仓库外的 Ed25519 密钥和 dist/releases/ 的签名包。src/shared/release.ts 和 desktop-release.ts 是发行、分发与本机共用的校验契约。工作台、macOS arm64 和 Windows x64 使用独立的发布通道。格式 2 包由一行签名清单和原始 DMG 或 NSIS 安装文件构成；中转以文件流收发整包，SQLite 记录签名元数据，数据库与相邻的 relay.sqlite.desktop/ 一起持久化。
 src/updates 管理版本。开发模式仍用源码；格式 1 工作台包保存在 SPARK_HOME/updates.sqlite，在单实例保护下重新校验、展开并复用原有宿主、依赖和内核，不改写应用安装包。安装版以 runtime/package.json 的 sparkRuntime: desktop-v1 标识使用独立布局，从 SPARK_HOME/.env 读取配置。

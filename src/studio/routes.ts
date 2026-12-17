@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import {
   TeamError, channelSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
-  messageText, passwordSchema, taskAccessInput, taskUpgradeRequired,
+  messageText, passwordSchema, taskAccessInput, taskUpgradeRequired, teamMemberQuery,
 } from '../shared/team.ts'
 import type { FriendRecipient, StudioApi, UsageQuery, UsageReport } from '../shared/studio.ts'
 import type { createUpdates } from '../updates/client.ts'
@@ -94,6 +94,7 @@ export function studioRoutes(social: Social, friendRecipient: (sessionId: string
       empty.parse(input)
       return social.logout()
     },
+    teamMembers: (input, signal) => social.teamMembers(teamMemberQuery.parse(input), signal),
     friend: input => social.friend(friend.parse(input)),
     history: input => social.history(history.parse(input)),
     read: input => social.read(read.parse(input)),

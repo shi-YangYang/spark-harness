@@ -13,7 +13,7 @@ import { Contacts } from '../src/relay/contacts.ts'
 import { RelayServer } from '../src/relay/events.ts'
 import { createRelay, type RelayOptions } from '../src/relay/index.ts'
 import { openDatabase } from '../src/shared/database.ts'
-import { TeamClient } from '../src/shared/team.ts'
+import { TeamClient, type Session } from '../src/shared/team.ts'
 import { adminToken, createAccount, provision } from './team-account.ts'
 
 const alice = { handle: 'alice', displayName: '小艾', password: 'test-password' }
@@ -288,6 +288,83 @@ test('DingTalk: disabled by default, server-only configuration, encrypted retent
   assert.match(audit, /rotate/)
   assert.match(audit, /clear/)
   assert.doesNotMatch(audit, /rotated-secret|test-client-secret|ding-app|ding-team|union-identity|access-token/)
+})
+
+test('DingTalk directory: verified company only, paginated search, account changes and legacy snapshots', async t => {
+  const mock = provider(t)
+  const database = storage(t)
+  const { url, admin, post, verified, save } = await start(t, { ...options, database })
+  await save(app, (await admin('login')).revision)
+  const enter = async (unionId: string, nick: string): Promise<Session> => {
+    mock.me = { unionId, nick }
+    return post('exchange', await verified())
+  }
+  const local = new TeamClient(url, (await provision(url, alice)).token)
+  assert.equal((await local.snapshot()).teamRevision, undefined)
+  await assert.rejects(local.teamMembers(), { status: 403, code: 'no_team_directory' })
+  await assert.rejects(new TeamClient(url).teamMembers(), sessionDenied)
+
+  // A binding from another company can have the same UnionId and display name.
+  const db = openDatabase(database)
+  const other = new Accounts(db, new AdminAudit(db), new RelayServer())
+    .enterpriseLogin({ corpId: 'elsewhere', unionId: 'peer', displayName: '小布' })
+  db.close()
+  const first = await enter('owner', '小艾')
+  const client = new TeamClient(url, first.token)
+  const headers = { Authorization: 'Bearer ' + first.token }
+  const legacy = await fetch(url + '/v1/snapshot?channels=1', { headers })
+  assert.deepEqual(await legacy.json(), { me: first.user, friends: [], incoming: [], outgoing: [] })
+  const revision = (await client.snapshot()).teamRevision
+  assert.ok(revision)
+  assert.deepEqual(await client.teamMembers(), { page: 1, limit: 30, total: 0, items: [] })
+  for (const query of ['corpId=elsewhere', 'handle=' + other.user.handle, 'page=0', 'limit=101', 'q=' + 'x'.repeat(65),
+    'q=foo&q=bar']) {
+    assert.equal((await fetch(url + '/v1/team-members?' + query, { headers })).status, 400)
+  }
+
+  let events = 0
+  t.after(client.subscribe(() => events++))
+  await t.waitFor(() => assert.equal(events, 1))
+  const peer = await enter('peer', '小布')
+  await t.waitFor(() => assert.equal(events, 2))
+  const second = new TeamClient(url, peer.token)
+  const joined = await client.snapshot()
+  assert.notEqual(joined.teamRevision, revision)
+  assert.deepEqual(joined.friends, [])
+  assert.deepEqual((await second.teamMembers()).items, [first.user])
+  assert.deepEqual((await new TeamClient(url, other.token).teamMembers()).items, [])
+  assert.deepEqual((await enter('peer', '小布')).user, peer.user)
+  assert.equal((await client.snapshot()).teamRevision, joined.teamRevision)
+  const third = await enter('third', 'Spark')
+  await t.waitFor(() => assert.equal(events, 3))
+  const all = (await client.snapshot()).teamRevision
+  assert.deepEqual(await client.teamMembers({ limit: 1 }), { page: 1, limit: 1, total: 2, items: [third.user] })
+  assert.deepEqual(await client.teamMembers({ page: 2, limit: 1 }), { page: 2, limit: 1, total: 2, items: [peer.user] })
+  assert.deepEqual((await client.teamMembers({ q: '布' })).items, [peer.user])
+  assert.deepEqual((await client.teamMembers({ q: '@' + peer.user.handle.toUpperCase() })).items, [peer.user])
+  assert.deepEqual((await client.teamMembers({ q: 'spark' })).items, [third.user])
+  assert.deepEqual((await client.teamMembers({ q: '%' })).items, [])
+
+  const path = 'accounts/' + peer.user.handle
+  const entry = (await admin('accounts?q=' + peer.user.handle)).items[0]
+  const off = await admin(path, 'PATCH', { enabled: false }, entry.revision)
+  await t.waitFor(() => assert.equal(events, 4))
+  const disabled = (await client.snapshot()).teamRevision
+  assert.notEqual(disabled, all)
+  assert.deepEqual((await client.teamMembers()).items, [third.user])
+  await assert.rejects(second.teamMembers(), sessionDenied)
+  await admin(path, 'PATCH', { enabled: true }, off.revision)
+  await t.waitFor(() => assert.equal(events, 5))
+  assert.notEqual((await client.snapshot()).teamRevision, disabled)
+  assert.deepEqual((await client.teamMembers()).items, [third.user, peer.user])
+  await assert.rejects(second.teamMembers(), sessionDenied)
+  await client.friend('request', peer.user.handle)
+  const back = new TeamClient(url, (await enter('peer', '小布')).token)
+  assert.deepEqual((await back.snapshot()).incoming, [first.user])
+  await back.friend('accept', first.user.handle)
+  const { agentAccess } = (await client.snapshot({ agentAccess: true })).friends[0]
+  assert.equal(agentAccess?.allowed, false)
+  assert.equal(agentAccess?.canAsk, false)
 })
 
 test('DingTalk: corporate proof, one-use verifier exchange, stable independent identity and revocation', async t => {

@@ -138,6 +138,9 @@ test('desktop DingTalk: exact callback only, no exposed credentials, one handoff
   assert.equal(user.displayName, '企业成员')
   assert.match(user.handle, /^ding_/)
   assert.deepEqual(social.state().snapshot?.me, user)
+  const directory = { q: '', page: 1, limit: 30 }
+  assert.ok(social.state().snapshot?.teamRevision)
+  assert.deepEqual(await social.teamMembers(directory), { page: 1, limit: 30, total: 0, items: [] })
   const stored = db.prepare('SELECT token FROM local_team').get()!
   assert.ok(!JSON.stringify(social.state()).includes(String(stored.token)))
   assert.doesNotMatch(JSON.stringify(social.state()), /verifier|ticket|fixture|secret-for-tests/)
@@ -145,6 +148,18 @@ test('desktop DingTalk: exact callback only, no exposed credentials, one handoff
   const restored = open()
   assert.deepEqual(restored.state().user, user)
   await t.waitFor(() => assert.equal(restored.status, 'online'))
+  // Even a valid directory page belongs to the login that requested it.
+  const resume = Promise.withResolvers<void>()
+  const ready = Promise.withResolvers<void>()
+  const members = TeamClient.prototype.teamMembers
+  t.mock.method(TeamClient.prototype, 'teamMembers', async function (this: TeamClient, ...args: Parameters<typeof members>) {
+    const result = await members.apply(this, args)
+    ready.resolve()
+    await resume.promise
+    return result
+  }, { times: 1 })
+  const stale = assert.rejects(restored.teamMembers(directory), { code: 'session_changed' })
+  await ready.promise
   await restored.logout()
   const again = restored.loginDingTalk(randomUUID())
   const next = await authorize(1)
@@ -152,6 +167,8 @@ test('desktop DingTalk: exact callback only, no exposed credentials, one handoff
   assert.equal((await localFetch(next)).status, 200)
   await again
   assert.deepEqual(restored.state().user, user)
+  resume.resolve()
+  await stale
 })
 
 test('desktop DingTalk: a denial and an administrator change before exchange never attach a session', async t => {

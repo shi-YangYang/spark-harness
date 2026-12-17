@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { TeamError, type Credentials, type User } from '../shared/team.ts'
+import { TeamError, type Credentials, type TeamMemberPage, type TeamMemberQuery, type User } from '../shared/team.ts'
 import { transaction } from '../shared/database.ts'
 import type { AdminAudit } from './audit.ts'
 import { revokeTaskAccess } from './contacts.ts'
@@ -38,6 +38,7 @@ export class Accounts {
   readonly #db: DatabaseSync
   readonly #audit: AdminAudit
   readonly #server: RelayServer
+  readonly #teamVersions = new Map<string, string>()
   #active = 0
 
   constructor(db: DatabaseSync, audit: AdminAudit, server: RelayServer) {
@@ -86,6 +87,42 @@ export class Accounts {
     const total = Number(this.#db.prepare('SELECT count(*) AS n ' + where).get(...params)!.n)
     const items = this.#db.prepare('SELECT * ' + where + ' ORDER BY handle LIMIT ? OFFSET ?')
       .all(...params, limit, (page - 1) * limit).map(account)
+    return { page, limit, total, items }
+  }
+
+  #corporation(handle: string) {
+    return this.#db.prepare('SELECT corpId FROM dingtalk_identities WHERE handle = ?').get(handle)?.corpId as string | undefined
+  }
+
+  // An opaque invalidation hint, not an identity or an access grant. A relay restart
+  // gives each company a fresh version so reconnecting clients reload the open page.
+  teamRevision(session: Principal) {
+    const corpId = this.#corporation(session.handle)
+    if (!corpId) return
+    if (!this.#teamVersions.has(corpId)) this.#teamVersions.set(corpId, randomUUID())
+    return this.#teamVersions.get(corpId)
+  }
+
+  #teamChanged(corpId: string) {
+    this.#teamVersions.set(corpId, randomUUID())
+    const active = this.#db.prepare(`
+      SELECT DISTINCT d.handle FROM dingtalk_identities d JOIN sessions s USING(handle)
+      WHERE d.corpId = ? AND s.expires > ?
+    `)
+    for (const row of active.iterate(corpId, Date.now())) this.#server.refresh(String(row.handle))
+  }
+
+  teamMembers(session: Principal, { page, limit, q }: TeamMemberQuery): TeamMemberPage {
+    const corpId = this.#corporation(session.handle)
+    if (!corpId) throw new TeamError(403, 'no_team_directory', '当前账号没有团队通讯录')
+    const where = `FROM dingtalk_identities d JOIN account_summary a USING(handle)
+      WHERE d.corpId = ? AND d.handle <> ? AND a.enabled
+        AND (instr(lower(a.displayName), lower(?)) > 0 OR instr(d.handle, lower(?)) > 0)`
+    const params = [corpId, session.handle, q, q.replace(/^@/, '')]
+    const total = Number(this.#db.prepare('SELECT count(*) AS n ' + where).get(...params)!.n)
+    const items = this.#db.prepare('SELECT d.handle, a.displayName ' + where +
+      ' ORDER BY a.displayName COLLATE NOCASE, d.handle LIMIT ? OFFSET ?')
+      .all(...params, limit, (page - 1) * limit) as User[]
     return { page, limit, total, items }
   }
 
@@ -150,6 +187,10 @@ export class Accounts {
       return { result: this.#get(handle), notify: this.#revoke([handle]) }
     })
     notify?.()
+    if (notify && result.source === 'dingtalk') {
+      const corpId = this.#corporation(handle)
+      if (corpId) this.#teamChanged(corpId)
+    }
     return result
   }
 
@@ -188,13 +229,13 @@ export class Accounts {
   }
 
   enterpriseLogin({ corpId, unionId, displayName }: DingTalkIdentity) {
-    return transaction(this.#db, () => {
+    const { session, created } = transaction(this.#db, () => {
       const bound = this.#db.prepare('SELECT handle FROM dingtalk_identities WHERE corpId = ? AND unionId = ?')
         .get(corpId, unionId)
       if (bound) {
         const current = this.#get(String(bound.handle))
         if (!current.enabled) throw new TeamError(403, 'account_disabled', '账号已停用，请联系管理员')
-        return this.#issue({ handle: current.handle, displayName: current.displayName })
+        return { session: this.#issue({ handle: current.handle, displayName: current.displayName }), created: false }
       }
       const handle = 'ding_' + randomBytes(10).toString('hex')
       // Random unusable material satisfies the legacy NOT NULL columns; no password login path.
@@ -203,8 +244,10 @@ export class Accounts {
       this.#db.prepare('INSERT INTO dingtalk_identities (corpId, unionId, handle) VALUES (?, ?, ?)').run(corpId, unionId, handle)
       this.#control(handle, true)
       this.#audit.account('dingtalk-create', handle)
-      return this.#issue({ handle, displayName })
+      return { session: this.#issue({ handle, displayName }), created: true }
     })
+    if (created) this.#teamChanged(corpId)
+    return session
   }
 
   #issue(user: User) {

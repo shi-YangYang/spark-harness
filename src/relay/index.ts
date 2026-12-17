@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { openDatabase } from '../shared/database.ts'
 import {
   TeamError, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
-  agentOnly, channelSchema, passwordSchema, taskAccessInput, taskUpgradeRequired,
+  agentOnly, channelSchema, passwordSchema, taskAccessInput, taskUpgradeRequired, teamMemberQuery,
 } from '../shared/team.ts'
 import { Accounts } from './accounts.ts'
 import { createAdmin, type AdminOptions } from './admin.ts'
@@ -29,6 +29,11 @@ const history = conversation.extend({
   before: z.coerce.number().int().positive().optional(), limit: limit.default(50),
 })
 const pending = z.strictObject({ after: z.coerce.number().int().nonnegative().default(0), limit: limit.default(100) })
+const directory = z.strictObject({
+  q: teamMemberQuery.shape.q.default(''),
+  page: z.coerce.number().pipe(teamMemberQuery.shape.page).default(1),
+  limit: z.coerce.number().pipe(teamMemberQuery.shape.limit).default(30),
+})
 
 export type RelayOptions = AdminOptions & { database: string }
 
@@ -77,11 +82,23 @@ export function createRelay(options: RelayOptions): Server {
         return json(res, { handle: me })
       case 'GET /v1/events':
         return server.subscribe(session, res, () => accounts.heartbeat(session))
-      case 'GET /v1/snapshot':
-        return json(res, contacts.snapshot(session, {
+      case 'GET /v1/snapshot': {
+        const snapshot = contacts.snapshot(session, {
           agentAccess: url.searchParams.get('agentAccess') === '1', askRevision: url.searchParams.get('askRevision') === '1',
           channels: url.searchParams.get('channels') === '1', taskAccess: url.searchParams.get('taskAccess') === '1',
-        }))
+        })
+        // Older clients reject unknown fields in the snapshot.
+        if (req.headers['x-spark-team-directory'] === '1') snapshot.teamRevision = accounts.teamRevision(session)
+        return json(res, snapshot)
+      }
+      case 'GET /v1/team-members': {
+        limits.take('directory:' + me, 120)
+        if (url.searchParams.size !== new Set(url.searchParams.keys()).size) {
+          throw new TeamError(400, 'invalid_input', '请求参数重复')
+        }
+        const query = parse(directory, Object.fromEntries(url.searchParams))
+        return json(res, accounts.teamMembers(session, query))
+      }
       case 'POST /v1/agent-access':
         throw taskUpgradeRequired()
       case 'POST /v1/task-access': {

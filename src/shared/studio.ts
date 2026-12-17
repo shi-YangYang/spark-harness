@@ -1,6 +1,6 @@
 import type {
   AgentAccessInput, ConnectionState, Credentials, FriendAction, HistoryPage, LoginMethods, Message, Snapshot,
-  TaskAccessInput, TeamChannel, User,
+  TaskAccessInput, TeamChannel, TeamMemberPage, TeamMemberQuery, User,
 } from './team.ts'
 
 export type Preferences = {
@@ -175,6 +175,7 @@ export type StudioApi = {
   loginDingTalk: [{ attempt: string }, Result]
   cancelDingTalk: [{ attempt: string }, Result]
   logout: [Empty, Result]
+  teamMembers: [TeamMemberQuery, TeamMemberPage]
   friend: [FriendChange, Result]
   history: [Peer & { before?: number; channel?: TeamChannel }, HistoryPage]
   read: [Peer & { through: number; channel?: TeamChannel }, Result]

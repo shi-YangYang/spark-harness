@@ -34,6 +34,13 @@ const agentReply = z.discriminatedUnion('status', [
 const pendingPage = z.array(pendingMessage).max(100)
 const maxPendingPages = 8
 const user = z.strictObject({ handle: handleSchema, displayName: displayNameSchema })
+export const teamMemberQuery = z.strictObject({
+  q: z.string().trim().max(64).regex(/^[^\p{Cc}]*$/u),
+  page: z.int().min(1).max(1_000_000), limit: z.int().min(1).max(100),
+})
+const teamMemberPage = teamMemberQuery.omit({ q: true }).extend({
+  total: z.int().nonnegative(), items: z.array(user).max(100),
+})
 const session = z.strictObject({ token: z.string().regex(/^[\w-]{43}$/), user })
 const loginMethods = z.strictObject({ password: z.literal(true), dingtalk: z.boolean() })
 const dingTalkStart = z.strictObject({
@@ -51,13 +58,16 @@ const wireFriend = z.object({
   channels: z.object({ agent: summary }).optional(),
 })
 const snapshot = z.strictObject({
-  me: user, friends: z.array(wireFriend), incoming: z.array(user), outgoing: z.array(user)
+  me: user, friends: z.array(wireFriend), incoming: z.array(user), outgoing: z.array(user),
+  teamRevision: z.uuid().optional(),
 })
 const page = z.strictObject({ messages: z.array(message), hasMore: z.boolean() })
 const ok = z.strictObject({ ok: z.literal(true) })
 const failure = z.object({ code: z.string(), message: z.string() })
 
 export type User = z.infer<typeof user>
+export type TeamMemberQuery = z.infer<typeof teamMemberQuery>
+export type TeamMemberPage = z.infer<typeof teamMemberPage>
 export type Friend = z.infer<typeof wireFriend> & z.infer<typeof summary>
 export type TeamChannel = z.infer<typeof channelSchema>
 export type FriendAction = z.infer<typeof friendAction>
@@ -251,6 +261,12 @@ export class TeamClient {
     return { ...data, friends }
   }
 
+  /** Directory membership is determined by the current session, never a caller-supplied tenant. */
+  teamMembers({ q = '', page = 1, limit = 30 }: Partial<TeamMemberQuery> = {}, signal?: AbortSignal) {
+    const params = new URLSearchParams({ q, page: String(page), limit: String(limit) })
+    return this.#request('/team-members?' + params, teamMemberPage, undefined, signal)
+  }
+
   /** @deprecated Question permissions cannot grant or revoke task execution. */
   async agentAccess(_peer: string, _friendshipId: string, _allowed: boolean, _revision?: number): Promise<void> {
     throw taskUpgradeRequired()
@@ -351,6 +367,7 @@ export class TeamClient {
     try {
       const headers = new Headers({ Accept: path === '/events' ? 'text/event-stream' : 'application/json' })
       if (path.startsWith('/pending?')) headers.set('X-Spark-Task-Access', '1')
+      if (path.startsWith('/snapshot?')) headers.set('X-Spark-Team-Directory', '1')
       if (this.#token) headers.set('Authorization', 'Bearer ' + this.#token)
       if (etag) headers.set('If-None-Match', etag)
       if (body !== undefined) headers.set('Content-Type', 'application/json')

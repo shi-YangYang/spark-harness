@@ -402,6 +402,18 @@ export class Social {
     }
   }
 
+  async teamMembers(input: StudioApi['teamMembers'][0], signal?: AbortSignal) {
+    const s = this.#active()
+    const revision = this.#online(s).teamRevision
+    if (!revision) throw new TeamError(403, 'no_team_directory', '当前账号没有团队通讯录')
+    const page = await s.client.teamMembers(input, signal)
+    this.#check(s)
+    if (revision !== this.#online(s).teamRevision) {
+      throw new TeamError(409, 'team_changed', '团队成员已变化，请刷新列表')
+    }
+    return page
+  }
+
   async friend({ handle, action, friendshipId }: StudioApi['friend'][0]) {
     const s = this.#active(action === 'remove' ? { peer: handle, friendshipId } : undefined)
     if (action === 'remove') {
