@@ -59,6 +59,7 @@ function loginLink(child: ChildProcess, port: number, signal?: AbortSignal) {
 export type StudioOptions = {
   home: string
   relay: string
+  developmentHandle?: string
   port: number | { preferred: number }
   env?: NodeJS.ProcessEnv
   signal?: AbortSignal
@@ -78,7 +79,7 @@ export async function startStudio(options: StudioOptions) {
 }
 
 /** The official CLI owns the Web listener, signed browser logins, sessions, tools and UI. */
-export async function startNativeStudio({ home, relay, port, env = process.env, signal }: StudioOptions,
+export async function startNativeStudio({ home, relay, port, env = process.env, signal, developmentHandle }: StudioOptions,
   desktop?: Workbench) {
   signal?.throwIfAborted()
   new TeamClient(relay)
@@ -128,7 +129,8 @@ export async function startNativeStudio({ home, relay, port, env = process.env, 
       }
     }
     const start = async (workbench: Workbench) => {
-      const overlay = profile(home, relay, settings, model.url, runtimeRequire.resolve, route.source, workbench, !!desktop)
+      const overlay = profile(home, relay, settings, model.url, runtimeRequire.resolve, route.source, workbench, !!desktop,
+        developmentHandle)
       writeFileSync(patch, JSON.stringify(overlay), { mode: 0o600 })
       if (typeof port === 'number') return startWeb(port)
       try {

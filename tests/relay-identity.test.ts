@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict'
 import { createHash, randomBytes, scryptSync } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { Accounts } from '../src/relay/accounts.ts'
 import { AdminAudit } from '../src/relay/audit.ts'
 import { Contacts } from '../src/relay/contacts.ts'
 import { RelayServer } from '../src/relay/events.ts'
-import { createRelay, type RelayOptions } from '../src/relay/index.ts'
+import { createDevelopmentRelay, createRelay, type RelayOptions } from '../src/relay/index.ts'
 import { openDatabase } from '../src/shared/database.ts'
 import { TeamClient, type Session } from '../src/shared/team.ts'
 import { adminToken, createAccount, provision } from './team-account.ts'
@@ -30,8 +30,9 @@ function storage(t: TestContext) {
   return join(dir, 'relay.sqlite')
 }
 
-async function start(t: TestContext, config: Partial<RelayOptions> = {}) {
-  const server = createRelay({ database: ':memory:', adminToken, ...config })
+async function start(t: TestContext, config: Partial<RelayOptions> = {}, developmentHost?: string) {
+  const options = { database: ':memory:', adminToken, ...config }
+  const server = developmentHost ? (await createDevelopmentRelay(options, developmentHost)).server : createRelay(options)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(async () => { if (server.listening) await server[Symbol.asyncDispose]() })
@@ -121,6 +122,49 @@ function provider(t: TestContext) {
   })
   return upstream
 }
+
+test('local development member: one login, isolated policy, no password reset or reactivation on restart', async t => {
+  const database = storage(t)
+  const handle = 'local-test'
+  const password = opaque().slice(0, 3)
+  const other = password.slice(1) + '!'
+  const configure = (secret?: string) => writeFileSync(join(dirname(database), '.env'),
+    'SPARK_DEV_HANDLE=' + handle + '\n' + (secret ? 'SPARK_DEV_PASSWORD=' + secret : ''), { mode: 0o600 })
+  const dev = () => start(t, { database }, '127.0.0.1')
+  const invalid = { status: 400, code: 'invalid_input' }
+  configure(password)
+  const network = await start(t, { database }, '0.0.0.0')
+  assert.equal((await network.admin('accounts')).total, 0)
+  await network.server[Symbol.asyncDispose]()
+
+  const first = await dev()
+  const guest = new TeamClient(first.url)
+  const account = (await first.admin('accounts')).items[0]
+  assert.equal(account.source, 'local')
+  await assert.rejects(guest.login({ handle: 'someone', password }), invalid)
+  await assert.rejects(guest.login({ handle, password: other }), { status: 401 })
+  await first.admin('accounts', 'POST', { handle: 'someone', displayName: '甲', password }, undefined, 400)
+  await first.admin('accounts/' + handle + '/password', 'POST', { password }, account.revision, 400)
+  const session = await guest.login({ handle, password })
+  assert.equal(session.user.handle, handle)
+  await first.server[Symbol.asyncDispose]()
+
+  configure()
+  const resumed = await dev()
+  assert.deepEqual((await new TeamClient(resumed.url).login({ handle, password })).user, session.user)
+  await resumed.server[Symbol.asyncDispose]()
+  configure(other)
+  const repeated = await dev()
+  assert.deepEqual((await new TeamClient(repeated.url).login({ handle, password })).user, session.user)
+  await repeated.admin('accounts/' + handle, 'PATCH', { enabled: false }, account.revision)
+  await repeated.server[Symbol.asyncDispose]()
+  const disabled = await dev()
+  await assert.rejects(new TeamClient(disabled.url).login({ handle, password }), { status: 401 })
+  assert.equal((await disabled.admin('accounts?status=disabled')).total, 1)
+  await disabled.server[Symbol.asyncDispose]()
+  const standalone = await start(t, { database })
+  await assert.rejects(new TeamClient(standalone.url).login({ handle, password }), invalid)
+})
 
 test('accounts: legacy data, search, password reset, session streams, grants, disable and restore', async t => {
   const database = storage(t)

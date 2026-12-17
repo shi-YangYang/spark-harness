@@ -5,6 +5,16 @@ import { fetchRelay, isLocalRelayHttp, type RelayAuthority } from './relay-http.
 export const handleSchema = z.string().regex(/^[a-z0-9_-]{3,32}$/)
 export const displayNameSchema = z.string().trim().min(1).max(48).regex(/^[^\p{Cc}]+$/u)
 export const passwordSchema = z.string().min(8).max(256)
+const standardLogin = z.strictObject({ handle: handleSchema, password: passwordSchema })
+export const developmentPassword = z.string().min(3).max(256).refine(value => value.isWellFormed())
+
+// Only a handle supplied by the local launcher can select a shorter login input.
+// Creation and reset through the admin API always use passwordSchema.
+export function loginSchema(developmentHandle?: string) {
+  if (!developmentHandle) return standardLogin
+  return z.union([standardLogin, z.strictObject({ handle: z.literal(developmentHandle), password: developmentPassword })])
+}
+
 export const idSchema = z.int().positive()
 export const channelSchema = z.literal('agent')
 export const messageText = z.string().max(16384).refine(s => s.trim().length > 0 && !s.includes('\0'))

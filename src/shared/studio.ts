@@ -170,7 +170,7 @@ export type StudioApi = {
   usage: [UsageQuery, UsageReport]
   setFriendSummaries: [{ enabled: boolean; ifMatch: string }, Result]
   friendRecipient: [{ sessionId: string }, FriendRecipient]
-  loginMethods: [Empty, LoginMethods]
+  loginMethods: [Empty, LoginMethods & { developmentHandle?: string }]
   login: [Credentials, Result]
   loginDingTalk: [{ attempt: string }, Result]
   cancelDingTalk: [{ attempt: string }, Result]

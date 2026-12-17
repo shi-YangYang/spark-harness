@@ -43,7 +43,9 @@ npm run dev
 开发时若默认端口已被占用，工作台会自动改用空闲端口。显式设置 `SPARK_PORT` 可固定端口，设为 `0` 则每次自动分配。
 已配置 `SPARK_PUBLIC_HOST` 或 `SPARK_RELAY_URL` 时，桌面直接连接指定的中转，不再启动本机中转。
 
-**可选：在本机测试团队功能**。若没有现成的团队中转，在项目的 `.env` 中设置本机专用的 `SPARK_ADMIN_TOKEN`（用 `openssl rand -hex 32` 生成）和 `SPARK_RELAY_PORT=16667`。启动后在 [本机管理页](http://127.0.0.1:16667/admin/) 创建成员账号，再从工作台的团队入口登录。连接已有团队时不需要管理令牌。
+**本机测试账号（可选）**：在开发数据目录的 `.env`（默认 `~/.spark-harness/development/.env`）设置 `SPARK_DEV_HANDLE` 和初始密码 `SPARK_DEV_PASSWORD`，再运行 `npm run dev`，从「团队/好友」登录。首次创建后可删除密码配置，保留账号名即可。重复启动不会重置密码或启用已停用的账号。只有源码桌面自带的回环中转支持此设置，且仅该测试账号可使用 3 位起的密码。请勿使用真实密码。
+
+要测试更多账号，可在项目的 `.env` 中设置本机专用的 `SPARK_ADMIN_TOKEN`（用 `openssl rand -hex 32` 生成）和 `SPARK_RELAY_PORT=16667`。启动后在 [本机管理页](http://127.0.0.1:16667/admin/) 创建成员。连接已有团队时不需要管理令牌。
 
 ### 打包与启动
 

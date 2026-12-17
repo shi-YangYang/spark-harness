@@ -28,6 +28,8 @@ function cancelHandoff({ attempt, controller }: Handoff) {
 
 export function SignInDialog({ relay, connection, onClose }: SignInProps & { onClose: () => void }) {
   const [enabled, setEnabled] = useState(false)
+  const [developmentHandle, setDevelopmentHandle] = useState<string>()
+  const [enteredHandle, setEnteredHandle] = useState('')
   const [busy, setBusy] = useState<'password' | 'dingtalk'>()
   const [error, setError] = useState('')
   const account = useRef<HTMLInputElement>(null)
@@ -41,8 +43,14 @@ export function SignInDialog({ relay, connection, onClose }: SignInProps & { onC
     if (waiting) return
     const check = new AbortController()
     void api('loginMethods', {}, check.signal).then(methods => {
-      if (!check.signal.aborted) setEnabled(methods.dingtalk === true)
-    }).catch(() => { if (!check.signal.aborted) setEnabled(false) })
+      if (check.signal.aborted) return
+      setEnabled(methods.dingtalk === true)
+      setDevelopmentHandle(methods.developmentHandle)
+    }).catch(() => {
+      if (check.signal.aborted) return
+      setEnabled(false)
+      setDevelopmentHandle(undefined)
+    })
     return () => check.abort()
   }, [relay, waiting])
 
@@ -112,8 +120,9 @@ export function SignInDialog({ relay, connection, onClose }: SignInProps & { onC
       <RelayAddress relay={relay} />
       {connection}
       <label hidden={waiting}>账号<HandleInput name="handle" ref={account} disabled={!!busy} autoComplete="username"
-        placeholder="输入账号，如 @lin" /></label>
-      <label hidden={waiting}>密码<Input name="password" ref={password} type="password" minLength={8} maxLength={256}
+        onChange={event => setEnteredHandle(accountHandle(event.target.value))} placeholder="输入账号，如 @lin" /></label>
+      <label hidden={waiting}>密码<Input name="password" ref={password} type="password"
+        minLength={enteredHandle === developmentHandle ? 3 : 8} maxLength={256}
         required disabled={!!busy} autoComplete="current-password" placeholder="输入密码" /></label>
       {error && <div ref={feedback} tabIndex={-1} role="alert" className="spark-error">{error}</div>}
       <div className="spark-stack spark-signin-actions">

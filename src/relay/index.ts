@@ -1,9 +1,11 @@
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import { dirname, isAbsolute } from 'node:path'
 import { z } from 'zod'
 import { openDatabase } from '../shared/database.ts'
+import { developmentMember } from '../shared/environment.ts'
 import {
   TeamError, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
-  agentOnly, channelSchema, passwordSchema, taskAccessInput, taskUpgradeRequired, teamMemberQuery,
+  agentOnly, channelSchema, developmentPassword, loginSchema, taskAccessInput, taskUpgradeRequired, teamMemberQuery,
 } from '../shared/team.ts'
 import { Accounts } from './accounts.ts'
 import { createAdmin, type AdminOptions } from './admin.ts'
@@ -17,7 +19,7 @@ import { LoginSettings } from './login.ts'
 import { Messages } from './messages.ts'
 import { Releases } from './releases.ts'
 
-const credentials = z.strictObject({ handle: handleSchema, password: passwordSchema })
+const credentials = loginSchema()
 const authHelp = '账号需为 3 至 32 位小写字母、数字、下划线或短横线，密码需为 8 至 256 位'
 // Older SDK callers without a friendshipId still address the current friendship.
 const relationship = z.discriminatedUnion('action', [friendRequest, friendRemoval.partial({ friendshipId: true })])
@@ -38,6 +40,34 @@ const directory = z.strictObject({
 export type RelayOptions = AdminOptions & { database: string }
 
 export function createRelay(options: RelayOptions): Server {
+  return initialize(options).server
+}
+
+const loopback = (host: string) => host === '127.0.0.1' || host === '::1'
+
+/** Source desktop only. Provision before listening; only the handle reaches the workbench. */
+export async function createDevelopmentRelay(options: RelayOptions, host: string) {
+  const member = import.meta.filename.endsWith('.ts') && loopback(host) && isAbsolute(options.database)
+    ? developmentMember(dirname(options.database)) : undefined
+  if (!member) return { server: createRelay(options), developmentHandle: undefined }
+  const { handle, password } = parse(z.object({ handle: handleSchema, password: developmentPassword.optional() }),
+    member, '请检查开发目录中的测试账号和初始密码（3 至 256 位）')
+  const { server, accounts } = initialize(options, handle)
+  if (password) {
+    try { await accounts.create({ handle, displayName: handle, password }) }
+    catch (error) {
+      // The unique insert never changes an existing account, including a disabled one.
+      if (!(error instanceof TeamError && error.code === 'taken')) {
+        server.close()
+        throw error
+      }
+    }
+  }
+  return { server, developmentHandle: handle }
+}
+
+function initialize(options: RelayOptions, developmentHandle?: string) {
+  const localLogin = developmentHandle && loginSchema(developmentHandle)
   const admin = createAdmin(options)
   const db = openDatabase(options.database)
   const audit = new AdminAudit(db)
@@ -60,7 +90,9 @@ export function createRelay(options: RelayOptions): Server {
     if (route === 'POST /v1/login') {
       // Only trust the actual TCP peer, not client-supplied forwarding headers.
       limits.take('auth:' + req.socket.remoteAddress, 120)
-      const input = parse(credentials, body, authHelp)
+      const address = localLogin && server.address()
+      const local = localLogin && address && typeof address === 'object' && loopback(address.address)
+      const input = local ? parse(localLogin, body, '请检查账号和密码格式') : parse(credentials, body, authHelp)
       limits.take('login:' + input.handle, 12)
       return json(res, await accounts.login(input))
     }
@@ -178,5 +210,5 @@ export function createRelay(options: RelayOptions): Server {
     closed = true
     if (!handlers) dispose()
   })
-  return server
+  return { server, accounts }
 }

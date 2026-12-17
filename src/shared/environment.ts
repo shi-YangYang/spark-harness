@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { isIPv6 } from 'node:net'
+import { join } from 'node:path'
 import { parseEnv } from 'node:util'
 
 // Source and standalone relay: src/shared. Production workbench: dist/src/shared.
@@ -13,6 +14,13 @@ function readSettings(file?: string, fallback: string | URL = defaultFile) {
     if (!file && (error as NodeJS.ErrnoException).code === 'ENOENT') return {}
     throw new Error('无法读取环境文件，请检查 SPARK_ENV_FILE 或安装目录的 .env')
   }
+}
+
+// The optional member is local to one development profile. Never read its
+// initial password from the process, the project or the production settings.
+export function developmentMember(home: string) {
+  const { SPARK_DEV_HANDLE: handle, SPARK_DEV_PASSWORD: password } = readSettings(undefined, join(home, '.env'))
+  if (handle || password) return { handle, password: password || undefined }
 }
 
 function settings(env: NodeJS.ProcessEnv, fallback?: string) {

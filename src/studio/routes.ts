@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import {
   TeamError, channelSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
-  messageText, passwordSchema, taskAccessInput, taskUpgradeRequired, teamMemberQuery,
+  loginSchema, messageText, taskAccessInput, taskUpgradeRequired, teamMemberQuery,
 } from '../shared/team.ts'
 import type { FriendRecipient, StudioApi, UsageQuery, UsageReport } from '../shared/studio.ts'
 import type { createUpdates } from '../updates/client.ts'
@@ -27,7 +27,7 @@ const clearModelKey = modelChange.extend({ provider: z.string().max(96) })
 const usageQuery = z.strictObject({ channel: z.enum(['personal', 'peer']), days: z.literal([0, 1, 7, 30]) })
 const friendSummaries = z.strictObject({ enabled: z.boolean(), ifMatch: z.uuid() })
 const recipientQuery = z.strictObject({ sessionId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) })
-export const credentials = z.strictObject({ handle: handleSchema, password: passwordSchema })
+export const credentials = loginSchema()
 export const dingTalkAttempt = z.strictObject({ attempt: z.uuid() })
 const friend = z.discriminatedUnion('action', [friendRequest, friendRemoval])
 const peer = z.strictObject({ peer: handleSchema, friendshipId: z.uuid() })
@@ -62,7 +62,8 @@ export function updateRoutes(updates: ReturnType<typeof createUpdates> | undefin
 export function studioRoutes(social: Social, friendRecipient: (sessionId: string) => FriendRecipient,
   model: () => string, api: ModelApi,
   inspect: ReturnType<typeof createRuntimeInspector>, updates: ReturnType<typeof createUpdates> | undefined,
-  usage: (query: UsageQuery) => UsageReport | Promise<UsageReport>) {
+  usage: (query: UsageQuery) => UsageReport | Promise<UsageReport>, developmentHandle?: string) {
+  const login = loginSchema(developmentHandle)
   const methods: Methods = {
     state(input) {
       empty.parse(input)
@@ -83,11 +84,12 @@ export function studioRoutes(social: Social, friendRecipient: (sessionId: string
     usage: input => usage(usageQuery.parse(input)),
     setFriendSummaries: input => social.setFriendSummaries(friendSummaries.parse(input)),
     friendRecipient: input => friendRecipient(recipientQuery.parse(input).sessionId),
-    loginMethods(input) {
+    async loginMethods(input) {
       empty.parse(input)
-      return social.loginMethods()
+      const methods = await social.loginMethods()
+      return developmentHandle ? { ...methods, developmentHandle } : methods
     },
-    login: input => social.login(credentials.parse(input)),
+    login: input => social.login(login.parse(input)),
     loginDingTalk: (input, signal) => social.loginDingTalk(dingTalkAttempt.parse(input).attempt, signal),
     cancelDingTalk: input => social.cancelDingTalk(dingTalkAttempt.parse(input).attempt),
     logout(input) {

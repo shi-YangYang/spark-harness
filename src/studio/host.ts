@@ -37,6 +37,7 @@ export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 's
 export type HostOptions = ModelHeaderOptions & {
   home: string
   relay: string
+  developmentHandle?: string
   launchSource?: ModelKeySource
   updates?: LaunchUpdates
   desktop?: boolean
@@ -173,7 +174,7 @@ export async function apply(ctx: Context, config: HostOptions) {
   const updates = config.updates && createUpdates(config.home, config.relay, config.updates, () => http.notify(), undefined, authority)
   ctx.effect(() => () => updates?.close())
   const handler = http.handler(studioRoutes(social, friends.friendRecipient, currentModel, api, inspect, updates, ({ channel, days }) =>
-    channel === 'peer' ? ledger.report(days, channel) : sessionUsage(days)))
+    channel === 'peer' ? ledger.report(days, channel) : sessionUsage(days), config.developmentHandle))
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))
   // Check once per host, independent of pages, team logins, and account refreshes.
   if (config.updates?.source) void updates?.check()

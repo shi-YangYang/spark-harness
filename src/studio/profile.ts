@@ -156,10 +156,11 @@ export function seedProfile(native: string, resolve = require.resolve, migrateLo
 
 /** The temporary overlay contains no credential. The native provider dictionary stays independently editable. */
 export function profile(home: string, relay: string, settings: Preferences, url: string, resolve = require.resolve,
-  source?: ModelKeySource, workbench?: Workbench, desktop = false) {
+  source?: ModelKeySource, workbench?: Workbench, desktop = false, developmentHandle?: string) {
   const config: HostOptions = {
     home, relay, ...(source && { launchSource: source }), ...(settings.baseUrl === GO_BASE_URL && { goGateway: url }),
     ...(desktop ? { desktop: true } : workbench && { updates: workbench.updates }),
+    ...(developmentHandle && { developmentHandle }),
   }
   const host = entry('host', workbench)
   return [

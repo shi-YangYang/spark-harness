@@ -3,7 +3,7 @@ import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
-import { createRelay } from './relay/index.ts'
+import { createDevelopmentRelay, createRelay } from './relay/index.ts'
 import { remoteRelayUrl, sparkEnvironment } from './shared/environment.ts'
 
 // Standalone relay runs this source file without the desktop or kernel modules.
@@ -50,16 +50,23 @@ async function start() {
   const home = development ? join(root, 'development') : root
   const remote = mode === 'relay' ? undefined : remoteRelayUrl(client)
   let relayPort = port(env.SPARK_RELAY_PORT, 6667)
+  let developmentHandle: string | undefined
   const host = !env.SPARK_RELAY_HOST || env.SPARK_RELAY_HOST === 'localhost' ? local : env.SPARK_RELAY_HOST
   if (mode === 'relay' || (mode === 'all' && !remote)) {
     if (host !== local && host !== '::1' && !env.SPARK_ADMIN_TOKEN) {
       throw new Error('非回环中转服务必须设置 SPARK_ADMIN_TOKEN')
     }
-    team = createRelay({
+    const options = {
       database: join(home, 'relay.sqlite'), publicHost: env.SPARK_PUBLIC_HOST, httpsPort: env.SPARK_HTTPS_PORT,
       dingtalkKey: env.SPARK_DINGTALK_KEY || undefined,
       adminToken: env.SPARK_ADMIN_TOKEN || undefined, updatePublicKey: env.SPARK_UPDATE_PUBLIC_KEY || undefined,
-    })
+    }
+    if (development) {
+      const relay = await createDevelopmentRelay(options, host)
+      team = relay.server
+      if (interrupt.signal.aborted) { team.close(); return }
+      developmentHandle = relay.developmentHandle
+    } else team = createRelay(options)
     relayPort = await listen(team, host, relayPort)
     if (mode === 'relay') console.log('spark-harness 中转：http://' + (host.includes(':') ? '[' + host + ']' : host) + ':' + relayPort)
     else if (!packaged) console.log('Spark Harness 本机中转端口：' + relayPort)
@@ -70,7 +77,7 @@ async function start() {
   const relay = remote || 'http://' + (host === '::1' ? '[::1]' : local) + ':' + relayPort
   const views = new EventEmitter<{ view: [string] }>()
   const app = await launch({
-    home, relay, port: port(client.SPARK_PORT, { preferred: 6666 }), env: client, signal: interrupt.signal,
+    home, relay, developmentHandle, port: port(client.SPARK_PORT, { preferred: 6666 }), env: client, signal: interrupt.signal,
     onView(view) {
       if (!packaged) views.emit('view', view)
       else if (process.connected) process.send!({ sparkView: view })
