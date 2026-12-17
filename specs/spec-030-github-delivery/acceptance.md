@@ -43,3 +43,19 @@ S3。原生发行与安装器 8 项、草稿流程 8 项、CI/内核 15 项通�
 
 ### Required Rework
 无。工作区 dev，未提交、推送或触发发布。仍复用 `/private/tmp/spark-cicd-impy4uz2/` 四角色；本轮基线 `BASELINE-full-project.tar`，上一版证据保存在 `native-draft-record/`。
+
+## PR #1 合并后排查与 README — PASS（本地独立验收）
+
+### Spec Coverage
+异步读取 PR 文件清单，保留合并触发、权限、分页完整性和同 PR 测试要求。保存草稿后，后台在刷新列表时禁用了详情按钮，导致关闭抽屉时无法恢复焦点。修复后原按钮可以接收焦点，但刷新期间仍不能打开旧记录，行被移除则回退到标题。中英文 README 分开说明本地体验与团队安装，保留授权、数据处理、完整打包及手动草稿说明。
+
+### Validation
+- S3：实际 PR 的 6 页 508 个文件回放退出 0。Linux x64、Node 24.24.0 下安装、Lint、类型检查、生产构建、Chromium 安装通过。单测 233 项通过，2 项仅适用 macOS 而跳过。中转镜像构建通过。
+- S1：浏览器首轮 90 过、1 败。延迟列表回读后，同一用例在原实现焦点断言失败，修复后定向通过，覆盖了键盘防误触及删除回退。相关静态检查、后台构建和镜像重建通过。
+- S0：核对双语章节、链接、命令、配置和许可。
+
+### Issues / Regression Risks
+[Verify 50051764634](https://github.com/shi-YangYang/spark-harness/actions/runs/50051764634) 的退出码 139 未在本地复现，修复避开原同步读取路径。未在 GitHub 重跑，也未重复执行已通过的浏览器用例。
+
+### Required Rework
+无。

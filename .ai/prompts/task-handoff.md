@@ -1,5 +1,7 @@
 # Spec 030 · 合并后 CI 与手动草稿
-EXISTING，dev 8729e80，Decision 044。用户纠正：CD 必须打包项目完整 DSH，不是单独原生 DSH。复用默认 npm run dist -- darwin / win32，删除 Agent 误加的精简变体，保留 CI 合并后执行、测试同步、手动 main、固定 SHA、Draft-only。S3，14 项定向测试、actionlint、typecheck 通过，新的独立验收 PASS；未执行完整安装包构建。不改内核机制、不提交、不推送、不触发远端发布。复用 /private/tmp/spark-cicd-impy4uz2 四角色记录；上一版记录保存在 native-draft-record/，新基线 BASELINE-full-project.tar。
+EXISTING，Decision 044。PR #1 已合并，dev caa846d 与合并提交 19d9efa 的文件树一致，尚未同步合并提交。保留合并后 CI、同 PR 测试更新，以及手动选择 main、固定 SHA、打包完整 DSH 并只创建草稿的 CD。
+
+后续：重写双语 README，异步读取 PR 文件清单，修复后台列表刷新时关闭详情的焦点恢复。508 个文件的实际清单在本地回放通过；Linux 浏览器测试首轮 90 过 1 败，失败项已复现并定向修复。未在 GitHub 重跑；本轮未授权提交、推送、同步或发布。
 
 # Spec 019 D · macOS 一体化标题栏
 承接 dev 019fccc，Decision 043，独立验收 PASS。macOS 采用系统三色按钮与侧栏开关同行、品牌在下的布局。Web Profile 快捷键服务就绪后启用 Mac 标记。隔离窗口实测标题行从 32 点降至 0，收展、全屏、拖动和登录输入正常。其他平台保留原窗口样式，未做实机测试。未操作用户原有窗口或本机 DSH，仅本地提交，不打包、不推送。
