@@ -6,25 +6,15 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { electronZip } from './distribution-inputs.mjs'
 import { stageShell } from './distribution-runtime.mjs'
+import { macIcon } from './mac-icon.mjs'
 import { readSource } from './publish.mjs'
 
 const name = 'Spark Harness'
 
 async function iconFor(work, platform) {
   const source = readSource('web/public/spark.png')
+  if (platform === 'darwin') return macIcon(work, source)
   const resize = size => sharp(source).resize(size, size).ensureAlpha().png()
-  if (platform === 'darwin') {
-    const set = join(work, 'spark.iconset')
-    const icon = join(work, 'spark.icns')
-    await mkdir(set)
-    for (const size of [16, 32, 128, 256, 512]) {
-      const file = join(set, 'icon_' + size + 'x' + size)
-      await resize(size).toFile(file + '.png')
-      await resize(2 * size).toFile(file + '@2x.png')
-    }
-    execFileSync('/usr/bin/iconutil', ['-c', 'icns', set, '-o', icon], { stdio: 'inherit' })
-    return icon
-  }
 
   // ICO directory followed by self-contained 32-bit PNG frames (0 = 256px).
   const sizes = [16, 24, 32, 48, 64, 128, 256]

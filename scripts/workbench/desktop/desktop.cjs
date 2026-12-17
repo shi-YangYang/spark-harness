@@ -114,7 +114,8 @@ function launchDesktop({ profile, icon, start, stop, ready, activation = false }
     installStartupMenu()
     const image = nativeImage.createFromPath(icon)
     if (image.isEmpty()) throw new IntegrityError()
-    app.dock?.setIcon(image)
+    // macOS uses the bundle's native icon. The transparent workbench mark
+    // would otherwise replace it in the Dock as soon as Electron is ready.
     nativeTheme.themeSource = 'system'
 
     failure = '无法启动本机工作台，请检查数据目录权限和端口占用。'
@@ -126,7 +127,8 @@ function launchDesktop({ profile, icon, start, stop, ready, activation = false }
     signal.throwIfAborted()
     geometry = windowGeometry(profile, screen)
     window = new BrowserWindow({
-      ...geometry.options, title: name, icon: image, show: false, backgroundColor: background(),
+      ...geometry.options, title: name, icon: process.platform === 'darwin' ? undefined : image,
+      show: false, backgroundColor: background(),
       webPreferences: {
         session: workbench.partition, sandbox: true, contextIsolation: true, webSecurity: true,
         nodeIntegration: false, webviewTag: false, devTools: false, spellcheck: false,

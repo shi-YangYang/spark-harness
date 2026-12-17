@@ -12,6 +12,7 @@ web/src/plugin.tsx 是原生扩展入口。brand、friends、settings、usage �
 scripts/workbench 负责开发准备、工作台打包和分阶段发布。根目录 npm ci 安装依赖；npm run dev 准备运行资源与内核后直接运行 src/main.ts，不生成 dist/src。
 npm run build 编译工作台和 SDK 到 dist/，npm start 运行编译版。开发和编译版打开同一桌面，内部工作台默认使用本机 6666，中转默认 6667。设置 SPARK_PUBLIC_HOST 或 SPARK_RELAY_URL 后直接连接指定的中转。
 npm run build:web 只更新内置界面扩展和图标，npm run build:relay 单独打包中转到 dist/relay。生产构建后 npm run studio 只启动桌面，npm run relay 只启动无窗口的中转。远程中转必须使用 TLS 反代。
+macOS 本地桌面由 scripts/workbench/mac-local.mjs 在项目 .spark-desktop/ 按指纹缓存仅含 Electron 的 Spark Harness.app，使用独立标识和本机临时签名。scripts/workbench/mac-icon.mjs 为 macOS 生成带底板的 ICNS，工作台仍使用原始透明标识。
 scripts/workbench/desktop/ 共用窗口、菜单、隔离会话及退出逻辑。每个 SPARK_HOME 只保留一个主窗口；关闭即退出，不驻留。安装版先锁定个人目录，再以 IPC 启动应用内的 Node 服务。窗口正常尺寸与最大化状态保存在 SPARK_HOME/desktop/window.json。
 npm run dist 按本机构建；dist:mac 生成 Apple Silicon DMG，dist:win 在 Mac 或 Windows 使用 NSIS 生成 Windows x64 安装程序。scripts/workbench/distribution-*.mjs 通过隔离的 npm ci 组装一份生产内核，打包器和 Fuses 用于封装 ASAR 及设置完整性检查。Electron、Node、内核和宿主编译产物随应用交付；安装包与校验值在 dist/installers/。此命令不使用发行证书、不公证、不上传。
 compose.yaml 让 Caddy 终止 HTTPS、持久化 certs/，代理到单实例中转及其 relay-data 卷。入口从安装目录的 .env 或 SPARK_ENV_FILE 选择配置，进程值优先，Docker 只传服务所需变量。

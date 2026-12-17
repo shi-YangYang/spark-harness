@@ -1,17 +1,55 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, get } from 'node:http'
 import { createRequire } from 'node:module'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 // Exercise the same access policy as the Electron main process, without starting a GUI.
 const { workbenchOrigin, allowed } = createRequire(import.meta.url)('../scripts/workbench/desktop/access.cjs')
 const { fitWindow, windowGeometry } = createRequire(import.meta.url)('../scripts/workbench/desktop/geometry.cjs')
 const { serveRenderer } = createRequire(import.meta.url)('../scripts/workbench/desktop/renderer.cjs')
+
+test('macOS Dock uses a cached Spark app without changing the Electron dependency', {
+  skip: process.platform !== 'darwin',
+}, async t => {
+  const original = join(import.meta.dirname, '../node_modules/electron/dist/Electron.app/Contents')
+  const binary = join(original, 'MacOS/Electron')
+  if (!existsSync(binary)) return t.skip('Electron has not been downloaded')
+  const root = mkdtempSync(join(tmpdir(), 'spark-dock-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, 'dist/web'), { recursive: true })
+  copyFileSync('web/public/spark.png', join(root, 'dist/web/spark.png'))
+  const plist = readFileSync(join(original, 'Info.plist'))
+  const icon = readFileSync(join(original, 'Resources/electron.icns'))
+  const { localMacElectron } = await import(new URL('../scripts/workbench/mac-local.mjs', import.meta.url).href)
+  const launchPath = () => localMacElectron(root, binary, t.signal)
+  const path = await launchPath()
+  assert.ok(path.endsWith('/Spark Harness.app/Contents/MacOS/Electron'))
+  const contents = dirname(dirname(path))
+  const info = join(contents, 'Info.plist')
+  const readKey = (key: string) => execFileSync('/usr/bin/plutil', ['-extract', key, 'raw', info], { encoding: 'utf8' }).trim()
+  assert.equal(readKey('CFBundleName'), 'Spark Harness')
+  assert.equal(readKey('CFBundleDisplayName'), 'Spark Harness')
+  assert.equal(readKey('CFBundleIdentifier'), 'com.sparkharness.desktop.local')
+  const set = join(root, 'test.iconset')
+  execFileSync('/usr/bin/iconutil', ['-c', 'iconset', join(contents, 'Resources', readKey('CFBundleIconFile')), '-o', set])
+  const { default: sharp } = await import('sharp')
+  const pixels = await sharp(join(set, 'icon_512x512@2x.png')).ensureAlpha().raw().toBuffer()
+  assert.equal(pixels[3], 0) // transparent outside the tile
+  assert.equal(pixels[(140 * 1024 + 512) * 4 + 3], 255) // solid tile above the flame
+  const flame = (536 * 1024 + 413) * 4
+  assert.ok(pixels[flame] > 220 && pixels[flame + 2] < 100) // original warm mark
+  const before = statSync(path)
+  assert.equal(await launchPath(), path)
+  assert.equal(statSync(path).ino, before.ino)
+  assert.deepEqual(readFileSync(join(original, 'Info.plist')), plist)
+  assert.deepEqual(readFileSync(join(original, 'Resources/electron.icns')), icon)
+})
 
 test('desktop restores normal bounds and maximization, but fits a remaining smaller display', t => {
   const profile = mkdtempSync(join(tmpdir(), 'spark-window-'))

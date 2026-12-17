@@ -3,7 +3,7 @@ import type { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
 // The desktop shell is part of this installation, never a file in a downloaded workbench.
@@ -48,7 +48,15 @@ export async function runDesktop(home: string, login: string, signal: AbortSigna
   if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
     throw new Error('无法打开桌面窗口，请在已登录图形桌面的终端启动')
   }
-  const executable = await electron(signal)
+  let executable = await electron(signal)
+  if (process.platform === 'darwin') {
+    const helper = pathToFileURL(join(root, 'scripts/workbench/mac-local.mjs')).href
+    const { localMacElectron } = await import(helper)
+    try { executable = await localMacElectron(root, executable, signal) }
+    catch (cause) {
+      throw new Error('无法准备 macOS 桌面，请检查项目的 .spark-desktop 目录和系统签名工具', { cause })
+    }
+  }
   signal.throwIfAborted()
   const profile = join(home, 'desktop')
   mkdirSync(profile, { recursive: true, mode: 0o700 })
