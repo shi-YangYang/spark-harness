@@ -305,6 +305,8 @@ Spark Harness 只允许升级。新版本未能正常启动时会尝试恢复原
 - [服务与 SDK](src/)：`main.ts` 是启动入口；`studio/` 负责本机工作台，`relay/` 负责中转，`sdk/` 和 `shared/` 提供 SDK 与共享协议。
 - [桌面启动和构建](scripts/workbench/)：`desktop/` 管理窗口，构建脚本准备内核和界面资源。中转单独打包，生成文件在 `dist/`，请勿直接编辑。
 
+[Verify](.github/workflows/ci.yml) 只在 PR 合并后检查合并结果。新建、更新、关闭未合并的 PR 和直接推送都不跑检查。修改 `src/`、`web/src/`、`scripts/` 中的代码、样式或工作流时，请在同一 PR 更新对应的 `tests/*.test.ts` 或 `tests/e2e/**/*.spec.ts`。CI 检查测试文件是否同步修改，具体覆盖范围由代码审查确认。
+
 跨模块修改依次使用 `npm run lint`、`npm run typecheck`、`npm run build`、`npm test`。
 浏览器验证先执行 `npx playwright install chromium`，再运行 `npm run test:e2e`。
 

@@ -311,6 +311,8 @@ Open an issue with reproduction steps or a focused pull request. Do not include 
 - [Services and SDK](src/): `main.ts` starts the app. `studio/` runs the workbench, `relay/` handles team traffic, and `sdk/` and `shared/` provide the SDK and shared protocols.
 - [Desktop and build scripts](scripts/workbench/): `desktop/` manages the window. Build scripts prepare the kernel and interface. The relay is packaged separately. Don’t edit generated files in `dist/`.
 
+[Verify](.github/workflows/ci.yml) checks the merged commit only after a PR merges. Opening or updating a PR, closing it without merging, or pushing a branch does not run checks. For changes to code or styles in `src/`, `web/src/`, `scripts/` or to workflows, update the relevant `tests/*.test.ts` or `tests/e2e/**/*.spec.ts` in the same PR. CI checks for test changes; reviewers check what they cover.
+
 For project-wide changes run `npm run lint`, `npm run typecheck`, `npm run build` and `npm test` in order.
 For browser checks, run `npx playwright install chromium` followed by `npm run test:e2e`.
 
