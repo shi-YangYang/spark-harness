@@ -9,6 +9,9 @@ import { remoteRelayUrl, sparkEnvironment } from './shared/environment.ts'
 // Standalone relay runs this source file without the desktop or kernel modules.
 const packaged = import.meta.url.endsWith('.js') && (await import('./kernel.ts')).packagedRuntime
 const mode = packaged ? 'all' : process.argv[2] ?? 'all'
+// Only the TypeScript desktop runs as a local workspace. The standalone
+// relay also ships this source file, but keeps its configured data root.
+const development = import.meta.filename.endsWith('.ts') && mode !== 'relay'
 const local = '127.0.0.1'
 let team: Server | undefined
 let studio: { close(): Promise<void> } | undefined
@@ -43,7 +46,8 @@ async function start() {
     process.once('disconnect', () => void stop())
   }
   const { relay: env, studio: client } = configuration()
-  const home = resolve(env.SPARK_HOME || join(homedir(), '.spark-harness'))
+  const root = resolve(env.SPARK_HOME || join(homedir(), '.spark-harness'))
+  const home = development ? join(root, 'development') : root
   const remote = mode === 'relay' ? undefined : remoteRelayUrl(client)
   let relayPort = port(env.SPARK_RELAY_PORT, 6667)
   const host = !env.SPARK_RELAY_HOST || env.SPARK_RELAY_HOST === 'localhost' ? local : env.SPARK_RELAY_HOST
@@ -61,10 +65,11 @@ async function start() {
     else if (!packaged) console.log('Spark Harness 本机中转端口：' + relayPort)
   }
   if (mode === 'relay') return
-  const { startDesktopStudio } = await import('./studio/entry.ts')
+  const entry = await import('./studio/entry.ts')
+  const launch = development ? entry.startDevelopmentStudio : entry.startDesktopStudio
   const relay = remote || 'http://' + (host === '::1' ? '[::1]' : local) + ':' + relayPort
   const views = new EventEmitter<{ view: [string] }>()
-  const app = await startDesktopStudio({
+  const app = await launch({
     home, relay, port: port(client.SPARK_PORT, { preferred: 6666 }), env: client, signal: interrupt.signal,
     onView(view) {
       if (!packaged) views.emit('view', view)

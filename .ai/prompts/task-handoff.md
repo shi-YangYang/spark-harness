@@ -1,3 +1,6 @@
+# Spec 027 · 开发桌面免团队登录
+独立验收 PASS。源码使用独立 development/ 目录，个人工作区直接打开，团队操作按需登录；编译与安装版仍有登录门禁。见 Decision 037。dev 按功能本地提交，不推送、不部署。
+
 # Spec 026 · 将 dsh-unregulated 核心内置到内核
 独立验收 PASS。默认内核现已包含 dsh-unregulated 1.4.1 的完整宿主补丁表、随包提示词、拒绝重试（含洗稿与调参/排除）和审计；不再只是只读诊断。
 内核默认通过 dsh-base 插件行绑定 `spark-harness-unregulated`，无 Unregulated 页面、工具、路由、启停、换包或自更新；旧 prompt-state/state 关闭状态不能关闭内置行为。DSH 0.3.0 的结构化消息内容、真实用户文本提取、Cordis `next()` 不可改写参数及补丁 #40 保留 Spark 程序规则均已处理。

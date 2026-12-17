@@ -11,7 +11,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type { Duplex } from 'node:stream'
 import { test } from 'node:test'
 import { createRelay } from '../src/relay/index.ts'
-import { startDesktopStudio } from '../src/studio/entry.ts'
+import { startDesktopStudio, startDevelopmentStudio } from '../src/studio/entry.ts'
 import { releaseFixture } from './release-fixture.ts'
 import { adminToken, createAccount } from './team-account.ts'
 
@@ -31,15 +31,16 @@ function upgrade(origin: string, cookie: string) {
   })
 }
 
-async function desktop(home: string, relay: string, publicKey: string, workspace?: string) {
+async function desktop(home: string, relay: string, publicKey: string, workspace?: string, launch = startDesktopStudio) {
   const views: string[] = []
   const options = {
     home, relay, port: 0,
     onView(view: string) { views.push(view) },
-    env: { HOME: home, SPARK_WORKSPACE: workspace, SPARK_UPDATE_PUBLIC_KEY: publicKey, SPARK_MODEL: 'private-model' },
+    env: { HOME: home, SPARK_WORKSPACE: workspace, SPARK_UPDATE_PUBLIC_KEY: publicKey, NODE_ENV: 'development' },
   }
-  const app = await startDesktopStudio(options)
+  const app = await launch(options)
   const target = new URL(app.url).origin
+  assert.equal((await fetch(target + '/spark/events')).status, 403)
   const exchange = await fetch(app.url, { redirect: 'manual' })
   assert.equal(exchange.status, 303)
   assert.equal(exchange.headers.get('location'), './')
@@ -65,6 +66,33 @@ async function desktop(home: string, relay: string, publicKey: string, workspace
   const close = async () => { renderer.close(); await app.close() }
   return { origin, local, page, post, state, enter, close, views }
 }
+
+test('the source workspace keeps local access separate from optional team sign-in', { timeout: 60_000 }, async t => {
+  const home = mkdtempSync(join(tmpdir(), 'spark-development-'))
+  const server = createRelay({ database: ':memory:', adminToken }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const relay = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+  const app = await desktop(home, relay, '', undefined, startDevelopmentStudio)
+  t.after(async () => {
+    await app.close()
+    await server[Symbol.asyncDispose]()
+    rmSync(home, { recursive: true, force: true })
+  })
+  const state = async () => (await app.post('state')).json()
+  assert.doesNotMatch(await (await app.page()).text(), /entry\/(login|monitor)\.js/)
+  assert.equal((await state()).team.user, null)
+  assert.deepEqual(app.views, ['workspace'])
+  assert.equal((await app.post('modelApi')).status, 200)
+  assert.equal((await app.post('friend', { action: 'request', handle: 'amy' })).status, 401)
+  assert.equal((await app.post('login', credentials)).status, 401)
+  await createAccount(relay, { ...credentials, displayName: '开发成员' })
+  assert.equal((await app.post('login', credentials)).status, 200)
+  assert.equal((await state()).team.user.handle, credentials.handle)
+  assert.equal((await app.post('logout')).status, 200)
+  assert.equal((await state()).team.user, null)
+  assert.equal((await app.post('modelApi')).status, 200)
+  assert.deepEqual(app.views, ['workspace'])
+})
 
 test('desktop login gates native HTTP, WS and event streams across logout, restart, outage and revocation',
   { timeout: 90_000 }, async t => {

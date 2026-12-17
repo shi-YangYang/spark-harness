@@ -41,8 +41,20 @@ async function envelope(reply: IncomingMessage, res: ServerResponse, index: bool
   }
 }
 
-export async function connectNative(app: Host, agent: string, signal: AbortSignal,
+export function connectNative(app: Host, agent: string, signal: AbortSignal,
   updates: () => UpdateState, expired: () => void, failed: () => void, legacy = false) {
+  return connect(app, agent, signal, failed, { updates, expired, legacy })
+}
+
+// The standalone workbench owns its team session. A team 401 is a normal
+// response for the sign-in page, not a reason to lock the personal workspace.
+export function connectDevelopment(app: Host, signal: AbortSignal, failed: () => void) {
+  return connect(app, 'Spark Harness Development', signal, failed)
+}
+
+async function connect(app: Host, agent: string, signal: AbortSignal, failed: () => void,
+  gate?: { updates: () => UpdateState; expired: () => void; legacy: boolean }) {
+  const legacy = gate?.legacy
   const target = new URL(app.url)
   const stop = new AbortController()
   const observers = new Set<ServerResponse>()
@@ -89,8 +101,8 @@ export async function connectNative(app: Host, agent: string, signal: AbortSigna
   }
 
   function forward(req: IncomingMessage, res: ServerResponse, path: string) {
-    const index = req.method === 'GET' && (path === '/' || path === '/index.html')
-    const state = req.method === 'POST' && path === '/spark/state'
+    const index = !!gate && req.method === 'GET' && (path === '/' || path === '/index.html')
+    const state = !!gate && req.method === 'POST' && path === '/spark/state'
     const stream = legacy && req.method === 'GET' && path === '/spark/events'
     const remote = upstream(req, false, index || state || stream)
     requests.add(res)
@@ -102,12 +114,12 @@ export async function connectNative(app: Host, agent: string, signal: AbortSigna
     remote.on('error', () => res.destroy())
     remote.on('response', reply => {
       reply.on('error', () => res.destroy())
-      if (reply.statusCode === 401 && path.startsWith('/spark/')) {
+      if (gate && reply.statusCode === 401 && path.startsWith('/spark/')) {
         reply.resume()
-        return expired()
+        return gate.expired()
       }
-      if (reply.statusCode === 200 && (index || state)) {
-        void envelope(reply, res, index, updates, expired).catch(() => res.destroy())
+      if (gate && reply.statusCode === 200 && (index || state)) {
+        void envelope(reply, res, index, gate.updates, gate.expired).catch(() => res.destroy())
         return
       }
       if (stream && reply.statusCode === 200) return legacyEvents(reply, res)

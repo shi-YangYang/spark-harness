@@ -36,12 +36,14 @@ npm ci
 npm run dev
 ```
 
-This opens a standalone **Spark Harness desktop window** directly from source. No production build, browser or sign-in link is needed. If the Electron runtime is missing, the first launch downloads it.
+This opens the **Spark Harness desktop workbench** from source without a team account. Sign in only when you need team features. Signing out leaves your personal workspace open. If the Electron runtime is missing, the first launch downloads it.
+
+The development desktop and its local relay use `SPARK_HOME/development/` (default: `~/.spark-harness/development/`). They do not reuse the production account, conversations or window data. Existing data stays in place. `npm start`, `npm run studio` and installed apps still require sign-in.
 The desktop uses local port `6666` internally. Its local relay uses `6667`. Close the window or press Ctrl+C in the terminal to stop the services started with it.
 If the default port is busy during development, the workbench switches to a free port. Set `SPARK_PORT` to pin a port, or use `0` to request a free port on every launch.
 Set `SPARK_PUBLIC_HOST` or `SPARK_RELAY_URL` to connect to an existing relay instead of starting a local one.
 
-**First local run without a team:** Set a local-only `SPARK_ADMIN_TOKEN` (generate it with `openssl rand -hex 32`) and `SPARK_RELAY_PORT=16667` in the project's `.env`. After startup, create a member account in the [local console](http://127.0.0.1:16667/admin/) and sign in to the app with that account. Members connecting to an existing team do not need an admin token.
+**Optional: test team features locally.** Set a local-only `SPARK_ADMIN_TOKEN` (generate it with `openssl rand -hex 32`) and `SPARK_RELAY_PORT=16667` in the project's `.env`. After startup, create a member account in the [local console](http://127.0.0.1:16667/admin/) and sign in from the team section of the workbench. Members connecting to an existing team do not need an admin token.
 
 ### Build and run
 
@@ -64,7 +66,7 @@ The app in the DMG is ad hoc signed for local testing. The Windows installer is 
 
 ### Getting started
 
-On first launch, a compact sign-in window opens. Sign in with the account your administrator created or choose **DingTalk** (钉钉一键登录) if your team enabled it. Complete DingTalk authorization in your system browser. Once authenticated, the [workbench](https://github.com/deepseek-ai/deepseek-harness) restores its previous window size and position. Friends uses the same sign-in.
+On first launch, compiled and installed apps open a compact sign-in window. Sign in with the account your administrator created or choose **DingTalk** (钉钉一键登录) if your team enabled it. Complete DingTalk authorization in your system browser. Once authenticated, the [workbench](https://github.com/deepseek-ai/deepseek-harness) restores its previous window size and position. Friends uses the same sign-in.
 
 Closing the window does not sign you out. On each launch Spark verifies the saved session with the relay. The updated relay renews active sessions on a rolling 30-day window. Sign in again after extended inactivity, sign-out, account deactivation or a password reset. If the relay is unavailable at launch, check your connection and relay address, then retry.
 

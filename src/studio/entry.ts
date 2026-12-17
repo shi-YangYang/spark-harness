@@ -11,10 +11,11 @@ import { TeamError } from '../shared/team.ts'
 import { DesktopAccess } from './desktop-access.ts'
 import { json, readBody } from './http.ts'
 import { claimHome } from './home.ts'
-import type { StudioOptions } from './index.ts'
+import { startNativeStudio, type StudioOptions } from './index.ts'
+import { connectDevelopment, type NativeConnection } from './native-connection.ts'
 import { credentials, dingTalkAttempt, empty, updateRoutes } from './routes.ts'
 
-const source = import.meta.url.endsWith('.ts')
+const source = import.meta.filename.endsWith('.ts')
 const hostname = '127.0.0.1'
 const secret = () => randomBytes(32).toString('base64url')
 const attributes = '; HttpOnly; SameSite=Strict; Path=/'
@@ -22,6 +23,8 @@ const loginMethods = new Set(['login', 'loginMethods', 'resume', 'loginDingTalk'
 const forbidden = () => new TeamError(403, 'forbidden', '请从本机工作台重新打开页面。')
 const locked = () => new TeamError(401, 'locked', '请先登录。')
 type DesktopView = DesktopAccessState['status'] | 'workspace'
+type DesktopOptions = StudioOptions & { onView?(view: DesktopView): void }
+type Backend = { access: DesktopAccess; workspace?: never } | { access?: never; workspace: NativeConnection }
 
 function valid(req: IncomingMessage, upgrade = false) {
   const host = hostname + ':' + req.socket.localPort
@@ -50,13 +53,13 @@ function loginAssets() {
   return new Map(paths.map(([url, path, type]) => [url, { type, data: readFileSync(new URL(path, root)) }]))
 }
 
-function attach(server: Server, access: DesktopAccess, show: (view: DesktopView) => void) {
-  const files = loginAssets()
-  const updates = updateRoutes(access.updates)
+function attach(server: Server, { access, workspace }: Backend, show: (view: DesktopView) => void) {
+  const files = access && loginAssets()
+  const updates = updateRoutes(access?.updates)
   let token: string | undefined = secret()
   const local = secret()
   const owner = (req: IncomingMessage) => cookie(req, 'spark-local') === local
-  const authorized = (req: IncomingMessage) => access.native(cookie(req, 'spark-session'))
+  const authorized = (req: IncomingMessage) => access ? access.native(cookie(req, 'spark-session')) : workspace
 
   async function route(req: IncomingMessage, res: ServerResponse) {
     res.setHeader('Cache-Control', 'no-store')
@@ -74,7 +77,7 @@ function attach(server: Server, access: DesktopAccess, show: (view: DesktopView)
     if (!owner(req) || new URL(url!, 'http://localhost').searchParams.has('token')) throw forbidden()
     const path = url!.split('?')[0]
     const native = authorized(req)
-    if (method === 'GET') {
+    if (files && method === 'GET') {
       if (path === '/entry/live') {
         if (native) return native.observe(res)
         return res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end('data: locked\n\n')
@@ -86,7 +89,7 @@ function attach(server: Server, access: DesktopAccess, show: (view: DesktopView)
         return res.writeHead(200, { 'Content-Type': file.type }).end(file.data)
       }
     }
-    if (method === 'POST' && path.startsWith('/spark/')) {
+    if (access && method === 'POST' && path.startsWith('/spark/')) {
       if (req.headers['x-spark-client'] !== '1') throw forbidden()
       const name = path.slice('/spark/'.length)
       const input = async () => {
@@ -138,8 +141,8 @@ function attach(server: Server, access: DesktopAccess, show: (view: DesktopView)
       }
     }
     if (!native) throw locked()
-    // Only a successful, authenticated native state envelope can unlock the
-    // window. The renderer has no access to the service's parent IPC.
+    // Only a successful native state response can open the full window.
+    // Production additionally verifies team identity in connectNative.
     if (method === 'POST' && path === '/spark/state') {
       res.once('finish', () => {
         if (res.statusCode === 200 && native === authorized(req)) show('workspace')
@@ -179,16 +182,26 @@ async function listen(server: Server, port: StudioOptions['port']) {
   }
 }
 
-/** The only listener exposed to the desktop. Before online authentication
- * neither a native profile nor a model gateway nor any agent is started. */
-export async function startDesktopStudio({ onView, ...options }: StudioOptions & { onView?(view: DesktopView): void }) {
+/** Compiled and installed desktops always enter through the team gate. */
+export function startDesktopStudio(options: DesktopOptions) {
+  return startEntry(options, 'team')
+}
+
+export async function startDevelopmentStudio(options: DesktopOptions) {
+  if (!source) throw new Error('开发工作区仅支持从源码启动')
+  return startEntry(options, 'development')
+}
+
+/** Both entries require the one-time local handoff and keep the native
+ * credential behind the private HTTP and WebSocket proxy. */
+async function startEntry({ onView, ...options }: DesktopOptions, mode: 'team' | 'development') {
   options.signal?.throwIfAborted()
   const home = resolve(options.home)
   const lock = claimHome(home)
   const server = createServer()
   const stopped = Promise.withResolvers<void>()
   let db: ReturnType<typeof openDatabase> | undefined
-  let access: DesktopAccess | undefined
+  let backend: Backend | undefined
   let closing: Promise<void> | undefined
   let view: DesktopView | undefined
   function show(next: DesktopView) {
@@ -201,7 +214,7 @@ export async function startDesktopStudio({ onView, ...options }: StudioOptions &
     options.signal?.removeEventListener('abort', abort)
     server.close()
     server.closeAllConnections()
-    try { await access?.close() }
+    try { await (backend?.access ?? backend?.workspace)?.close() }
     finally {
       db?.close()
       lock.close()
@@ -209,9 +222,20 @@ export async function startDesktopStudio({ onView, ...options }: StudioOptions &
     }
   })()
   try {
-    db = openDatabase(join(home, 'studio.sqlite'))
-    access = new DesktopAccess({ ...options, home }, db, show)
-    const token = attach(server, access, show)
+    if (mode === 'development') {
+      const app = await startNativeStudio({ ...options, home, port: 0 })
+      try {
+        backend = { workspace: await connectDevelopment(app, options.signal ?? new AbortController().signal, abort) }
+      } catch (error) {
+        await app.close()
+        throw error
+      }
+      void app.stopped.then(close)
+    } else {
+      db = openDatabase(join(home, 'studio.sqlite'))
+      backend = { access: new DesktopAccess({ ...options, home }, db, show) }
+    }
+    const token = attach(server, backend, show)
     const fallbackFrom = await listen(server, options.port)
     options.signal?.throwIfAborted()
     options.signal?.addEventListener('abort', abort, { once: true })
