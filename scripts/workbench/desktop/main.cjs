@@ -3,7 +3,10 @@ const { createInterface } = require('node:readline')
 const { app, dialog } = require('electron')
 const { launchDesktop } = require('./desktop.cjs')
 
-if (app.isPackaged) {
+// Renaming electron.exe can make isPackaged true. Only Electron's default
+// CLI loader sets process.defaultApp; installed builds load app.asar directly.
+const windowsCli = process.platform === 'win32' && process.defaultApp === true
+if (app.isPackaged && !windowsCli) {
   try {
     for (const name of ['remote-debugging-port', 'remote-debugging-pipe']) app.commandLine.removeSwitch(name)
     const { packagedDesktop } = require('./packaged.cjs')
@@ -20,6 +23,7 @@ if (app.isPackaged) {
 } else {
   // In CLI mode Node owns the services. EOF ends the GUI even when the parent dies.
   launchDesktop({
+    local: true,
     profile: app.commandLine.getSwitchValue('user-data-dir'),
     icon: join(__dirname, '../../../dist/web/spark.png'),
     start({ close, onView }) {

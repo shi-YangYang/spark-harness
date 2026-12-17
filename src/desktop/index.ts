@@ -56,6 +56,13 @@ export async function runDesktop(home: string, login: string, signal: AbortSigna
     catch (cause) {
       throw new Error('无法准备 macOS 桌面，请检查项目的 .spark-desktop 目录和系统签名工具', { cause })
     }
+  } else if (process.platform === 'win32') {
+    const helper = pathToFileURL(join(root, 'scripts/workbench/windows-local.mjs')).href
+    const { localWindowsElectron } = await import(helper)
+    try { executable = await localWindowsElectron(root, executable, signal) }
+    catch (cause) {
+      throw new Error('无法准备 Windows 桌面，请检查项目的 .spark-desktop 目录和 Electron 依赖', { cause })
+    }
   }
   signal.throwIfAborted()
   const profile = join(home, 'desktop')

@@ -3,7 +3,7 @@ import { packager } from '@electron/packager'
 import { execFileSync } from 'node:child_process'
 import { mkdir, readdir, rename, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import sharp from 'sharp'
+import { windowsIcon } from './desktop-icon.mjs'
 import { electronZip } from './distribution-inputs.mjs'
 import { stageShell } from './distribution-runtime.mjs'
 import { macIcon } from './mac-icon.mjs'
@@ -14,28 +14,8 @@ const name = 'Spark Harness'
 async function iconFor(work, platform) {
   const source = readSource('web/public/spark.png')
   if (platform === 'darwin') return macIcon(work, source)
-  const resize = size => sharp(source).resize(size, size).ensureAlpha().png()
-
-  // ICO directory followed by self-contained 32-bit PNG frames (0 = 256px).
-  const sizes = [16, 24, 32, 48, 64, 128, 256]
-  const header = Buffer.alloc(6 + sizes.length * 16)
-  header.writeUInt16LE(1, 2)
-  header.writeUInt16LE(sizes.length, 4)
-  const frames = []
-  let offset = header.length
-  for (const [index, size] of sizes.entries()) {
-    const frame = await resize(size).toBuffer()
-    const start = 6 + index * 16
-    header[start] = header[start + 1] = size % 256
-    header.writeUInt16LE(1, start + 4)
-    header.writeUInt16LE(32, start + 6)
-    header.writeUInt32LE(frame.length, start + 8)
-    header.writeUInt32LE(offset, start + 12)
-    frames.push(frame)
-    offset += frame.length
-  }
   const icon = join(work, 'spark.ico')
-  await writeFile(icon, Buffer.concat([header, ...frames]))
+  await writeFile(icon, await windowsIcon(source))
   return icon
 }
 

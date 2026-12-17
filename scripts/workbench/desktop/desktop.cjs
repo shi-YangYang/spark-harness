@@ -11,7 +11,7 @@ const background = () => nativeTheme.shouldUseDarkColors ? '#18181a' : '#fefefe'
 
 // start() runs only in the primary process and returns a private login URL.
 // stop() must also handle an aborted, still-starting service and wait for its exit.
-function launchDesktop({ profile, icon, start, stop, ready, activation = false }) {
+function launchDesktop({ profile, icon, start, stop, ready, activation = false, local = false }) {
   const lifetime = new AbortController()
   const { signal } = lifetime
   const initialView = Promise.withResolvers()
@@ -36,7 +36,7 @@ function launchDesktop({ profile, icon, start, stop, ready, activation = false }
     try {
       // A modal error box during activation would keep the old installation
       // locked. The runner reports the failure after restoring it instead.
-      if (message && app.isPackaged && !activation) dialog.showErrorBox(name, message)
+      if (message && !local && !activation) dialog.showErrorBox(name, message)
     } finally { app.exit(code) }
   }
   function present() {
@@ -101,7 +101,9 @@ function launchDesktop({ profile, icon, start, stop, ready, activation = false }
   async function open() {
     app.setName(name)
     app.enableSandbox()
-    if (process.platform === 'win32') app.setAppUserModelId('com.sparkharness.desktop')
+    if (process.platform === 'win32') {
+      app.setAppUserModelId(local ? 'com.sparkharness.desktop.local' : 'com.sparkharness.desktop')
+    }
     mkdirSync(profile, { recursive: true, mode: 0o700 })
     app.setPath('userData', profile)
     app.setPath('sessionData', profile)
@@ -114,8 +116,6 @@ function launchDesktop({ profile, icon, start, stop, ready, activation = false }
     installStartupMenu()
     const image = nativeImage.createFromPath(icon)
     if (image.isEmpty()) throw new IntegrityError()
-    // macOS uses the bundle's native icon. The transparent workbench mark
-    // would otherwise replace it in the Dock as soon as Electron is ready.
     nativeTheme.themeSource = 'system'
 
     failure = '无法启动本机工作台，请检查数据目录权限和端口占用。'
@@ -127,7 +127,9 @@ function launchDesktop({ profile, icon, start, stop, ready, activation = false }
     signal.throwIfAborted()
     geometry = windowGeometry(profile, screen)
     window = new BrowserWindow({
-      ...geometry.options, title: name, icon: process.platform === 'darwin' ? undefined : image,
+      ...geometry.options, title: name,
+      // Use the native bundle/EXE icon for the Dock and Windows taskbar.
+      icon: process.platform === 'linux' ? image : undefined,
       show: false, backgroundColor: background(),
       webPreferences: {
         session: workbench.partition, sandbox: true, contextIsolation: true, webSecurity: true,
