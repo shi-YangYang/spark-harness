@@ -17,7 +17,7 @@ test('team login: optional DingTalk, cancel and retry, expired settings and pass
   }
 
   const methods = page.waitForResponse('**/spark/loginMethods')
-  await button('好友').click()
+  await button('团队/好友').click()
   expect(await (await methods).json()).toEqual({ password: true, dingtalk: false })
   await expect(handle).toBeFocused()
   await expect(dialog).not.toContainText(/注册|创建团队账号|邀请码|昵称|钉钉/)

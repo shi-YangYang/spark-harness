@@ -35,7 +35,7 @@ export function Friends({ client, openApi }: { client: Team; openApi: () => void
   const connection = warning && <div role="alert" className="spark-error">
     {warning} {retry && <Button size="sm" variant="outline" onClick={retry}>立即重试</Button>}
   </div>
-  return <section className="spark-team" aria-label="好友">
+  return <section className="spark-team" aria-label="团队/好友">
     {alert && <Toast text={alert} holdMs={4500} onDone={() => client.alert()} />}
     {(!team || team.user) && connection}
     {!team ? !issue && <StateDot state="ongoing" />

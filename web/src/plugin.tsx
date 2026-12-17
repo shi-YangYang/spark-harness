@@ -160,7 +160,7 @@ export function apply(ctx: ClientContext) {
   }, props => <FriendDock {...props} ctx={ctx} client={client} handoff={handoff}
     showFriends={() => ctx.layout.selectPanel(panel)} />))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-    name: 'sidebar.panellist', id: panel, order: 5, label: '好友',
+    name: 'sidebar.panellist', id: panel, order: 5, label: '团队/好友',
   }, ({ size }) => <IconUsersOutlineRegular size={size} />))
   ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register({
     name: 'sidebar.panellist.trailing', id: panel,

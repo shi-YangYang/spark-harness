@@ -102,8 +102,8 @@ async function inbox(page: Page, open = true) {
   const beta = await add('beta', '何知夏')
   const coco = await add('coco', '小周')
   if (open) {
-    if (!await button(page, '好友').isVisible()) await button(page, '打开侧边栏').click()
-    await button(page, '好友').click()
+    if (!await button(page, '团队/好友').isVisible()) await button(page, '打开侧边栏').click()
+    await button(page, '团队/好友').click()
   }
   return { beta, coco, state, add }
 }
@@ -128,7 +128,7 @@ test('first contact: copy only my account, recover from a blocked write and add 
   const beta = await member('beta', '小林')
   const writes = await allowFirstCopy(alice)
   const handle = 'design_team_and_qa_members_v2001'
-  await button(alice, '好友').click()
+  await button(alice, '团队/好友').click()
   await createAccount(pair.relay, { handle, displayName: '林雪', password: 'fixture-password' })
   await alice.getByLabel('账号', { exact: true }).fill(handle)
   await alice.getByLabel('密码', { exact: true }).fill('fixture-password')
@@ -193,7 +193,7 @@ test('accepted requests: only an explicit action opens chat for the same friends
   const coco = await member('coco', '小夏')
   await beta.friend('request', 'alpha')
   await coco.friend('request', 'alpha')
-  await button(alice, '好友').click()
+  await button(alice, '团队/好友').click()
   await button(alice, '好友申请').click()
   const requests = alice.getByRole('dialog', { name: '好友申请' })
   const row = (handle: string) => requests.getByRole('group', { name: '@' + handle })
@@ -299,7 +299,7 @@ test('share recipients show complete accounts for namesakes in the picker and ch
   const first = await add(prefix + '1', name)
   const other = await add(prefix + '2', name)
   await first.allow(true)
-  await button(alice, '好友').click()
+  await button(alice, '团队/好友').click()
   await agentEntry(alice, prefix + '1').click()
   await alice.getByLabel('消息', { exact: true }).fill('原来的草稿')
   await button(alice, '新建会话').last().click()
@@ -426,7 +426,7 @@ function desktopSession(home: string, summary: string) {
 }
 
 async function enableSummaries(page: Page) {
-  await button(page, '好友').click()
+  await button(page, '团队/好友').click()
   await button(page, '我的账号').click()
   const account = page.getByRole('dialog', { name: '我的账号' })
   const toggle = account.getByRole('switch', { name: '好友模式带入本机 DSH 摘要' })
@@ -606,7 +606,7 @@ test('friend handoff: keep the unsent question and change recipients only in the
   await expect(editor).toHaveText('@beta ' + question)
   await expect(editor).toBeFocused()
 
-  await button(alice, '好友').click()
+  await button(alice, '团队/好友').click()
   await agentEntry(alice, 'beta').click()
   const direct = alice.getByLabel('消息', { exact: true })
   await expect(direct).toBeEnabled()
@@ -2241,7 +2241,7 @@ test('a missed workbench refresh catches up on the next checkpoint without recon
     if (path === '/spark/state') reads++
   })
   await alice.reload()
-  await button(alice, '好友').click()
+  await button(alice, '团队/好友').click()
   const entry = agentEntry(alice, 'beta')
   await expect(entry).toBeVisible()
   reads = 0
@@ -2273,7 +2273,7 @@ test('a stalled first event still loads friends and late recovery cancels the re
   const retry = button(alice, '立即重试')
   try {
     await alice.reload()
-    await button(alice, '好友').click()
+    await button(alice, '团队/好友').click()
     await expect.poll(() => reads).toBe(1)
     await alice.clock.install()
     await alice.clock.pauseAt(new Date(Date.now() + 1000))
@@ -2312,7 +2312,7 @@ test('a closed stream still shows a valid snapshot and stops retrying on an auth
   })
   try {
     await alice.reload()
-    await button(alice, '好友').click()
+    await button(alice, '团队/好友').click()
     await alice.clock.install()
     await alice.clock.pauseAt(new Date(Date.now() + 1000))
   } finally { release.resolve() }
@@ -2641,7 +2641,7 @@ test('a quick return through chat and a brief dialog never count as continuous r
   await expect.poll(beta.unread).toBe(1)
   await alice.clock.install()
   await alice.clock.pauseAt(new Date(Date.now() + 1000))
-  await button(alice, '好友').click()
+  await button(alice, '团队/好友').click()
   await expect(log.getByText(first.text)).toBeInViewport()
   await alice.clock.fastForward(180)
   await agentEntry(alice, 'coco').click()

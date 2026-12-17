@@ -23,7 +23,7 @@ export function useAccessConnection(client: Team, team: TeamState) {
 }
 
 export function accessGuide(handle: string) {
-  return '请在 Spark Harness 的「好友」里选择我的账号 @' + handle + '，打开「聊天设置」，开启「' + accessLabel + '」。'
+  return '请在 Spark Harness 的「团队/好友」里选择我的账号 @' + handle + '，打开「聊天设置」，开启「' + accessLabel + '」。'
     + '请只向信任的好友开放。这是单向授权，我可以直接交办任务。你的 Agent 可用工具读写你的工作区，模型费用由你承担。'
 }
 

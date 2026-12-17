@@ -45,7 +45,7 @@ function installMenu(window) {
       command('new-session', '新建会话', 'N'),
       separator,
       command('conversation', '当前会话', '1'),
-      command('friends', '好友', '2'),
+      command('friends', '团队/好友', '2'),
       ...(mac ? [] : [separator, preferences, ...updates]),
       separator, { role: 'close', label: '关闭窗口', accelerator: 'CmdOrCtrl+W' },
       ...(mac ? [] : [quit]),

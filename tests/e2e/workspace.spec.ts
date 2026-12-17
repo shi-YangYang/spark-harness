@@ -27,7 +27,7 @@ async function navigate(page: Page, label: string) {
 }
 
 async function signIn(relay: string, page: Page, handle: string, displayName: string) {
-  await navigate(page, '好友')
+  await navigate(page, '团队/好友')
   await finishSignIn(relay, page, handle, displayName)
 }
 
@@ -208,7 +208,7 @@ test('two devices: official shell, direct Agent chat, native tools, sharing and 
   await capture(alice, 'home')
   await button(bob, '打开侧边栏').click()
   await expect(button(bob, '收起侧边栏')).toBeVisible()
-  await navigate(bob, '好友')
+  await navigate(bob, '团队/好友')
   await field(bob, '账号').fill('bob')
   await field(bob, '密码').fill('login-only')
   const login = bob.getByRole('dialog', { name: '登录团队' })
@@ -381,7 +381,7 @@ test('friend access changes in another tab cannot revive a task, rebind a draft 
   const other = await browser.newPage({ storageState: await bob.context().storageState() })
   try {
     await other.goto(new URL(bob.url()).origin)
-    await navigate(other, '好友')
+    await navigate(other, '团队/好友')
     await agentEntry(other, 'alice').click()
     await button(other, '聊天设置').click()
     await access(other).click()
@@ -396,7 +396,7 @@ test('friend access changes in another tab cannot revive a task, rebind a draft 
     await expect(button(alice, '选择 @bob')).toBeDisabled()
     await alice.keyboard.press('Escape')
   } finally { await other.close() }
-  await navigate(alice, '好友')
+  await navigate(alice, '团队/好友')
   await expect(editor).toHaveValue(draft)
   await expect(editor).toBeDisabled()
   await expect(sendTask).toBeDisabled()

@@ -267,3 +267,32 @@
 @media (max-width: 600px), (pointer: coarse) {
   .spark-contact-search input { font-size: 16px; }
 }
+
+.spark-contacts > [role="tablist"] { flex: none; margin-inline: 16px; }
+.spark-contacts [role="tab"]:focus-visible { outline-offset: -2px; }
+.spark-contact-panel { flex: 1; min-height: 0; }
+.spark-members .spark-member {
+  flex: none;
+  min-height: 64px;
+  padding-inline: 10px;
+  gap: 12px;
+}
+.spark-member + .spark-member { border-top: var(--spark-line, 1px solid var(--dsw-alias-border-l2)); }
+.spark-member button { flex: none; min-height: 32px; font-size: 13px; }
+.spark-member button[aria-haspopup] { color: var(--spark-accent, var(--dsw-alias-state-business-primary)); }
+.spark-member-pages { flex: none; justify-content: space-between; padding-inline: 16px; }
+.spark-member-pages span { font-variant-numeric: tabular-nums; }
+
+/* A member search doesn't need an empty conversation pane. Keep an open chat
+   mounted alongside it, so looking someone up never interrupts a draft. */
+@container spark-friends (width >= 760px) {
+  .spark-friend-pages[data-chat="false"] .spark-contacts:has(.spark-members) {
+    --directory-bg: var(--dsw-alias-bg-base);
+    flex: 1;
+    margin-inline: auto;
+    max-width: 620px;
+    border-inline-end: 0;
+    background: transparent;
+  }
+  .spark-contacts:has(.spark-members) + .spark-chat-placeholder { display: none; }
+}

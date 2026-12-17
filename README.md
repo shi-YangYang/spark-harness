@@ -66,7 +66,7 @@ The app in the DMG is ad hoc signed for local testing. The Windows installer is 
 
 ### Getting started
 
-On first launch, compiled and installed apps open a compact sign-in window. Sign in with the account your administrator created or choose **DingTalk** (钉钉一键登录) if your team enabled it. Complete DingTalk authorization in your system browser. Once authenticated, the [workbench](https://github.com/deepseek-ai/deepseek-harness) restores its previous window size and position. Friends uses the same sign-in.
+On first launch, compiled and installed apps open a compact sign-in window. Sign in with the account your administrator created or choose **DingTalk** (钉钉一键登录) if your team enabled it. Complete DingTalk authorization in your system browser. Once authenticated, the [workbench](https://github.com/deepseek-ai/deepseek-harness) restores its previous window size and position. Team/Friends uses the same sign-in.
 
 Closing the window does not sign you out. On each launch Spark verifies the saved session with the relay. The updated relay renews active sessions on a rolling 30-day window. Sign in again after extended inactivity, sign-out, account deactivation or a password reset. If the relay is unavailable at launch, check your connection and relay address, then retry.
 
@@ -98,17 +98,17 @@ Choose **Save and set as default** (保存并设为默认) for new personal chat
 
 ### Workbench
 
-Use the Session menu to switch between a conversation and Friends. Hold ⌘ on Mac or Ctrl on Windows, then press `N` for a new session, `1` for the current conversation, `2` for Friends, or `,` for Settings. Reopening the window restores its size and position.
+Use the Session menu to switch between a conversation and Team/Friends. Hold ⌘ on Mac or Ctrl on Windows, then press `N` for a new session, `1` for the current conversation, `2` for Team/Friends, or `,` for Settings. Reopening the window restores its size and position.
 
 - **General**: choose light, dark or system colors for the native DeepSeek Harness theme.
 - **Runtime checks** (运行检查): check storage, relay connectivity, team sign-in and default model configuration. If the model isn't configured, select **Configure API** (去配置 API). The check doesn't call the model or test its availability.
 - **Open configuration file** (打开配置文件): select it in the Settings sidebar to open the file in your local text editor.
 - **Token usage** (Token 用量): compare personal chats and tasks from friends. Sort by tokens, request count or estimated cost. Search for a model or session code, or click a request count to see that group’s requests. Use **Back to models** (返回模型列表) or **Back to sessions** (返回会话列表) to return to the same filters and row. Filtering affects only the details. The summary and CSV still cover the whole selected source and time range, without message content.
 
-### Friends
+### Team and friends
 
-1. Open **Friends** (好友) in the sidebar. Check that you both use the same team relay.
-2. Search for the full `@handle` and select **Add as friend** (添加为好友), or enter it under **Add friend** (添加好友). Check the handle and select **Send request** (发送申请). If a request already exists, open it here. To share your own handle, use **My account → Copy handle** (我的账号 → 复制账号).
+1. Open **Team/Friends** (团队/好友) in the sidebar. After signing in with DingTalk, search **Team** (团队) by name or `@handle`, then choose **Add friend → Send request** (添加好友 → 发送申请). Only other active accounts that have signed in through your DingTalk organization on this relay appear. Spark doesn't read your corporate address book, add friends automatically or grant Agent access.
+2. You can also search **Friends** (好友) for the full `@handle` and select **Add as friend** (添加为好友), or enter it under **Add friend** (添加好友). Check the handle and select **Send request** (发送申请). If a request already exists, open it here. To share your own handle, use **My account → Copy handle** (我的账号 → 复制账号).
 3. Accept or decline under **Friend requests → Received** (好友申请 → 收到的). Withdraw outgoing requests under **Sent** (已发送). Once accepted, you can select **Open Agent chat** (打开 Agent 聊天) from the open receipt.
 
 #### Chat directly with a friend's Agent
@@ -146,7 +146,7 @@ Full access still follows local tool policies. It doesn't expose arbitrary remot
 Access is tied to this team login and local workspace. Each friend has a separate task session that can resume after a restart under the same grant.
 Open **My account → Manage Agent access** (我的账号 → 管理 Agent 访问) to review grants and devices. To revoke access, open the friend’s **Chat settings** from that list and turn off the switch.
 To change devices or workspaces, turn access off, then back on in the target workbench. A new grant doesn't restore old tasks or their context. If access changes while you're drafting a task, edit the draft before sending.
-**My account → Sign out** (我的账号 → 退出登录) returns to the sign-in screen and revokes grants tied to this login. Removing a friend closes the conversation and revokes access in both directions.
+**My account → Sign out** (我的账号 → 退出登录) revokes grants tied to this login. Compiled and installed apps return to sign-in; the source development workspace stays open. Removing a friend closes the conversation and revokes access in both directions.
 
 Your workbench runs tasks one at a time while online, starting up to six per minute. Closing the desktop interrupts local tasks. Check the **Task queue** (任务队列) in Agent chat:
 
@@ -168,7 +168,7 @@ New local sessions for incoming tasks are named **My Agent · @handle** (我的 
 - Hover over a message and click **Copy message** (复制消息), or focus the bubble and press ⌘C / Ctrl+C. If you selected some text, the shortcut copies only your selection.
 - Beside a personal reply, select **Send to a friend's Agent** (发给好友 Agent) and choose a friend. **Append to draft** (追加到草稿) keeps your question and adds the answer text in a new paragraph. You can also replace the draft. Review it before sending.
 
-**Optional local summaries.** After signing in, open **Friends → My account** (好友 → 我的账号) and enable 好友模式带入本机 DSH 摘要.
+**Optional local summaries.** After signing in, open **Team/Friends → My account** (团队/好友 → 我的账号) and enable 好友模式带入本机 DSH 摘要.
 This is separate from friend access, off by default and reset on sign-out or restart.
 When you can assign tasks, the first turn of each new Friend mode chat you start can bring in the latest completed DSH summary per local session across projects.
 Spark skips sessions without summaries rather than using raw messages. Up to 1,024 summaries (16,384 characters total) are saved in this chat and sent to your model, not automatically to friends. They may contain private details. Incoming tasks never trigger this scan.
@@ -238,7 +238,7 @@ Each member sets the same `SPARK_PUBLIC_HOST` in their own [configuration file](
 The relay stores account relationships and one shared record of each friend Agent request and final text reply for offline delivery, history and deduplication. Messages aren't end-to-end encrypted. Trust its operator.
 Personal conversations, tool logs, private settings and model keys aren't synced to the team relay. Content intentionally shared or included in a reply is transmitted.
 Upgrade both the relay and the desktop. A missed notification can be caught on the next healthy heartbeat; a disconnected client catches up when it reconnects. This does not rerun a claimed task.
-Sign-out locks the application, not the files on disk. People sharing a machine should use separate operating-system accounts and data directories.
+In compiled and installed apps, sign-out locks the application, not the files on disk. People sharing a machine should use separate operating-system accounts and data directories.
 
 ### Publish a version update
 

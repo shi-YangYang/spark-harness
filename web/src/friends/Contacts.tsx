@@ -2,7 +2,7 @@ import { memo, useId, useLayoutEffect, useRef, useState } from 'react'
 import {
   Button, IconCheckCircleOutlineRegular, IconCheckOutlineRegular, IconCloseOutlineRegular, IconCopyOutlineRegular,
   IconMailReadOutlineRegular, IconMailUnreadOutlineRegular, IconPlusOutlineRegular, IconQueueOutlineRegular,
-  IconSearchOutlineRegular, IconUserOutlineRegular, IconUsersOutlineRegular, Input, isBehindModal, Modal,
+  IconUserOutlineRegular, IconUsersOutlineRegular, isBehindModal, Modal,
   SegmentedControl, StateDot, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../../src/shared/studio.ts'
@@ -10,6 +10,8 @@ import type { Friend, User } from '../../../src/shared/team.ts'
 import { accountHandle, handleFormat, HandleInput, RelayAddress } from './AccountFields.tsx'
 import { AccountAccess, DraftLossWarning, FriendSummaries, reasons, useAccessConnection } from './AgentAccess.tsx'
 import { taskRevision, type DraftStatus } from './drafts.ts'
+import { CompanyDirectory } from './CompanyDirectory.tsx'
+import { DirectoryRows, DirectorySearch } from './DirectoryControls.tsx'
 import { friendQuery } from './FriendChoices.tsx'
 import { FriendAvatar, Identity } from './FriendIdentity.tsx'
 import { useCopy } from './useCopy.ts'
@@ -221,7 +223,7 @@ function Account({ client, user, team, close }: Props & { close: () => void }) {
         {confirm ? <small className="spark-subtle">@{user.handle}</small> : <MyHandle handle={user.handle} />}
       </div>
       {confirm ? <>
-        <span>将返回登录页，停止工作台和好友任务，并撤销本次登录的授权。已发生的操作不会撤销。</span>
+        <span>将停止好友任务并撤销本次登录的授权。正式版还会关闭工作区并返回登录页。已执行的操作不会撤销。</span>
         <DraftLossWarning client={client} />
         {error && <div ref={feedback} tabIndex={-1} role="alert" className="spark-error">{error}</div>}
         <div className="spark-row spark-logout">
@@ -305,7 +307,7 @@ function useDirectoryFilter(client: Team, team: TeamState) {
     }
     return { ref: pressed ? activeFilter : undefined, 'aria-pressed': pressed, onClick }
   }
-  return { mode, setMode, activeFilter, search, toggle, available, unavailable, showAvailable }
+  return { mode, setMode, activeFilter, search, toggle, available, unavailable, showAvailable, online }
 }
 
 function Directory({ client, team, selected, onOpen, friends, filter, onRequest }: Navigation & {
@@ -356,28 +358,9 @@ function Directory({ client, team, selected, onOpen, friends, filter, onRequest 
     }
   }, [friends, selected, unreadOnly, draftsOnly, availableOnly, available, statuses, activeFilter, search, setMode])
 
-  const clear = () => {
-    setQuery('')
-    search.current?.focus()
-  }
   return <section aria-label="通讯录" className="spark-stack spark-directory">
     <div className="spark-row spark-contact-controls">
-      <div className="spark-grow spark-contact-search">
-        <Input ref={search} icon={<IconSearchOutlineRegular size={16} />} aria-label="搜索好友"
-          autoCapitalize="none" autoCorrect="off" autoComplete="off" placeholder="搜索好友"
-          value={query} onChange={event => setQuery(event.target.value)}
-          onKeyDown={event => {
-            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
-            if (event.key === 'Escape' && query) {
-              event.preventDefault()
-              clear()
-            } else if (event.key === 'ArrowDown') {
-              event.preventDefault()
-              rows.current?.querySelector('button')?.focus()
-            }
-          }} />
-        {query && <Button aria-label="清空搜索" title="清空搜索" onClick={clear}><IconCloseOutlineRegular size={16} /></Button>}
-      </div>
+      <DirectorySearch search={search} rows={rows} label="搜索好友" query={query} onQuery={setQuery} />
       {statuses.size > 0 && <Button {...toggle('drafts')} aria-description={statuses.size + ' 个会话，含发送中和发送未确认'}
         title={draftsOnly ? '显示全部好友' : '只看草稿、发送中和发送未确认的会话'}
         className="spark-contact-filter spark-draft-filter">
@@ -389,15 +372,7 @@ function Directory({ client, team, selected, onOpen, friends, filter, onRequest 
         未读{unread > 0 && <span>{shortCount(unread)}</span>}
       </Button>
     </div>
-    <div ref={rows} className="spark-stack spark-scroll spark-contact-list" onKeyDown={event => {
-      const button = event.target
-      if (!(button instanceof HTMLButtonElement) || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
-      event.preventDefault()
-      const buttons = Array.from(event.currentTarget.querySelectorAll('button'))
-      const next = buttons[buttons.indexOf(button) + (event.key === 'ArrowDown' ? 1 : -1)]
-      if (next) next.focus()
-      else if (event.key === 'ArrowUp') search.current?.focus()
-    }}>
+    <DirectoryRows rows={rows} search={search}>
       {result ? <div className="spark-stack spark-search-result">
         <div role="status">
           <bdi>@{result}</bdi>
@@ -417,31 +392,63 @@ function Directory({ client, team, selected, onOpen, friends, filter, onRequest 
       {matches.map(friend => <Contact key={friend.friendshipId} friend={friend}
         current={selected === friend.friendshipId} status={statuses.get(friend.friendshipId)}
         pending={team.pendingByFriend[friend.friendshipId]?.length ?? 0} onOpen={onOpen} />)}
-    </div>
+    </DirectoryRows>
   </section>
 }
+
+const sections = [{ value: 'members', label: '团队' }, { value: 'friends', label: '好友' }] as const
+type Section = typeof sections[number]['value']
 
 export function Contacts({ client, team, user, ...navigation }: Props & Navigation) {
   const [view, setView] = useState<RequestView | 'account'>()
   const { snapshot } = team
+  const id = useId()
+  const revision = snapshot?.teamRevision
+  const [section, setSection] = useState<Section>(navigation.selected || snapshot?.friends.length ? 'friends' : 'members')
+  const members = revision && section === 'members'
   const count = snapshot?.incoming.length ?? 0
   const filter = useDirectoryFilter(client, team)
   const total = snapshot?.friends.length ?? 0
   const Mail = count ? IconMailUnreadOutlineRegular : IconMailReadOutlineRegular
   const close = () => setView(undefined)
-  const empty = snapshot?.friends.length === 0
+  const empty = !members && snapshot?.friends.length === 0
   const add = <Button aria-label="添加好友" title="添加好友" aria-haspopup="dialog" className="spark-add"
     variant={empty ? 'primary' : 'ghost'} onClick={() => setView({ page: 'add' })}>
     <IconPlusOutlineRegular size={20} />{empty && '添加好友'}
   </Button>
+
+  function open(friend: Friend) {
+    setSection('friends')
+    navigation.onOpen(friend)
+  }
+
+  function memberAction({ handle }: User) {
+    const friend = snapshot?.friends.find(item => item.handle === handle)
+    if (friend) return <Button size="sm" variant="outline" onClick={() => open(friend)}>打开会话</Button>
+    const page = requestHint(team, handle)?.page ?? 'add'
+    return <Button size="sm" variant={page === 'outgoing' ? 'ghost' : 'outline'} aria-haspopup="dialog"
+      onClick={() => setView({ page, handle })}>
+      {page === 'incoming' ? '查看申请' : page === 'outgoing' ? '已发送' : '添加好友'}
+    </Button>
+  }
+
+  const content = !snapshot ? <div className="spark-row spark-contacts-empty"><StateDot state="ongoing" />正在同步通讯录</div>
+    : members ? <CompanyDirectory revision={revision} online={filter.online} action={memberAction} />
+      : empty ? <div className="spark-stack spark-scroll spark-contacts-empty">
+        <IconUsersOutlineRegular size={36} />
+        <h2>暂无好友</h2>
+        <span>{revision ? '从团队中添加同事，或输入对方的账号。' : '把你的账号发给朋友，或输入对方的账号。'}</span>
+        <MyHandle handle={user.handle} />
+        {add}
+      </div> : <Directory {...navigation} client={client} team={team} friends={snapshot.friends} filter={filter} onRequest={setView} />
   return <div className="spark-contacts">
     <header className="spark-row spark-contacts-header">
-      <h1 className="spark-grow" aria-label={total > 99 && filter.showAvailable ? '好友 ' + total : undefined}>
-        好友{total > 0 && <small className="spark-subtle" title={total + ' 位好友'}>
+      <h1 className="spark-grow" aria-label={!members && total > 99 && filter.showAvailable ? '好友 ' + total : undefined}>
+        {revision ? '通讯录' : '好友'}{!members && total > 0 && <small className="spark-subtle" title={total + ' 位好友'}>
           {filter.showAvailable ? shortCount(total) : total}
         </small>}
       </h1>
-      {filter.showAvailable && <Button {...filter.toggle('available')} className="spark-contact-filter spark-available-filter"
+      {!members && filter.showAvailable && <Button {...filter.toggle('available')} className="spark-contact-filter spark-available-filter"
         aria-description={availableHint} title={filter.mode === 'available' ? '显示全部好友' : availableHint}>
         可委托
       </Button>}
@@ -455,15 +462,12 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
       </Button>
       {!empty && add}
     </header>
-    {!snapshot ? <div className="spark-row spark-contacts-empty"><StateDot state="ongoing" />正在同步通讯录</div>
-      : empty ? <div className="spark-stack spark-scroll spark-contacts-empty">
-        <IconUsersOutlineRegular size={36} />
-        <h2>暂无好友</h2>
-        <span>把你的账号发给朋友，或输入对方的账号。</span>
-        <MyHandle handle={user.handle} />
-        {add}
-      </div> : <Directory {...navigation} client={client} team={team} friends={snapshot.friends} filter={filter} onRequest={setView} />}
+    {revision ? <>
+      <SegmentedControl id={id} options={sections} label="通讯录" value={section} onChange={setSection} />
+      <div className="spark-stack spark-contact-panel" role="tabpanel" id={id + '-' + section + '-panel'}
+        aria-labelledby={id + '-' + section}>{content}</div>
+    </> : content}
     {view === 'account' ? <Account client={client} team={team} user={user} close={close} />
-      : view && <Requests team={team} initial={view} close={close} onOpen={navigation.onOpen} />}
+      : view && <Requests team={team} initial={view} close={close} onOpen={open} />}
   </div>
 }
