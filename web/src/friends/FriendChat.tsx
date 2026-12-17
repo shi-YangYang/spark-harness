@@ -6,7 +6,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../../src/shared/studio.ts'
 import type { Friend } from '../../../src/shared/team.ts'
-import { accessGuide, accessLabel, ChatSettings, reasons, useAccessConnection } from './AgentAccess.tsx'
+import { accessGuide, ChatSettings, reasons, useAccessConnection } from './AgentAccess.tsx'
 import { FriendAvatar, Identity } from './FriendIdentity.tsx'
 import { maxDraftLength, staleDraft, taskRevision } from './drafts.ts'
 import { History } from './History.tsx'
@@ -73,8 +73,10 @@ function MessageDraft({ client, friend, team, restriction }: Props & { restricti
   const retry = canSend && error?.kind === 'unconfirmed'
   const action = retry ? '原样重试' : '发送消息'
   const noteId = useId()
+  const { displayName, handle } = friend
+  const name = displayName && displayName !== handle && displayName !== '@' + handle ? displayName : '对方'
   const note = restriction === 'locked'
-    ? <>请 <bdi>@{friend.handle}</bdi> 在与你的「聊天设置」中开启「{accessLabel}」。</>
+    ? <><bdi>{name}</bdi>未开启权限</>
     : restriction ? reasons[restriction]
       : error?.kind === 'access' ? '请修改草稿后再发送。'
         : stale ? '对方的授权已变化，请修改草稿后再发送。' : retry && retryHint
