@@ -1,0 +1,124 @@
+import './admin.css'
+import './console.css'
+import { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import type { ReleaseState } from '../../../src/relay/releases.ts'
+import { type AdminAPI, allReleases, openSession, secure } from './api.ts'
+import { Icon } from './icons.tsx'
+import { Releases } from './Releases.tsx'
+import { Accounts } from './Accounts.tsx'
+import { Login } from './Login.tsx'
+import { Audit } from './Audit.tsx'
+
+type Session = { api: AdminAPI; initial: ReleaseState }
+const sections = {
+  releases: { label: '版本管理', icon: 'package' },
+  accounts: { label: '账号管理', icon: 'users' },
+  login: { label: '登录管理', icon: 'shield' },
+  audit: { label: '操作记录', icon: 'clock' },
+} as const
+type Section = keyof typeof sections
+
+function Console({ session, logout }: { session: Session; logout(): void }) {
+  const [section, setSection] = useState<Section>('releases')
+  const [seed, setSeed] = useState<ReleaseState | undefined>(session.initial)
+  const { api } = session
+  useEffect(() => {
+    document.title = sections[section].label + ' · 星火中转'
+    window.scrollTo(0, 0)
+    document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
+  }, [section])
+  return <div className="console">
+    <aside>
+      <div className="brand">
+        <img width="36" height="36" alt="" src="/admin/spark.svg" />
+        <strong>星火中转</strong>
+      </div>
+      <nav aria-label="管理控制台">
+        {(Object.keys(sections) as Section[]).map(key =>
+          <button key={key} aria-current={section === key ? 'page' : undefined}
+            onClick={() => { setSeed(undefined); setSection(key) }}>
+            <Icon name={sections[key].icon} size={19} />{sections[key].label}
+          </button>)}
+      </nav>
+      <div className="identity">
+        <span className="avatar"><Icon name="person" size={19} /></span>
+        <div><strong>管理员</strong><small title={location.host}>{location.host}</small></div>
+        <button className="icon-button plain" title="退出登录" aria-label="退出登录" onClick={logout}>
+          <Icon name="logout" />
+        </button>
+      </div>
+    </aside>
+    <main>
+      {section === 'releases' && <Releases api={api} seed={seed} />}
+      {section === 'accounts' && <Accounts api={api} />}
+      {section === 'login' && <Login api={api} />}
+      {section === 'audit' && <Audit api={api} />}
+    </main>
+  </div>
+}
+
+function Admin() {
+  const credential = useRef<HTMLInputElement>(null)
+  const connection = useRef<AdminAPI | null>(null)
+  const [session, setSession] = useState<Session>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  function logout(message = '') {
+    connection.current?.close()
+    connection.current = null
+    if (credential.current) credential.current.value = ''
+    setSession(undefined)
+    setBusy(false)
+    setError(message)
+    document.title = '管理控制台 · 星火中转'
+  }
+
+  useEffect(() => {
+    const clear = () => logout()
+    window.addEventListener('pagehide', clear)
+    return () => window.removeEventListener('pagehide', clear)
+  }, [])
+
+  async function signIn() {
+    if (connection.current || !credential.current) return
+    const token = credential.current.value.trim()
+    credential.current.value = ''
+    setError('')
+    setBusy(true)
+    try {
+      const api = openSession(token, () => logout('管理令牌无效或已失效，请重新登录'))
+      connection.current = api
+      const initial = await api.channel('workbench').releases(allReleases)
+      if (connection.current === api) setSession({ api, initial })
+    } catch (reason) {
+      logout(reason instanceof Error ? reason.message : '登录失败，请重试')
+      credential.current?.focus()
+    } finally { setBusy(false) }
+  }
+
+  if (session) return <Console session={session} logout={() => logout()} />
+  return <main className="entrance">
+    <form className="sign-in" autoComplete="off" onSubmit={event => { event.preventDefault(); void signIn() }}>
+      <img width="58" height="58" alt="" src="/admin/spark.svg" />
+      <h1>星火中转控制台</h1>
+      <p>仅限管理员访问，团队账号请在工作台登录。</p>
+      {secure ? <>
+        <label htmlFor="credential">管理令牌</label>
+        <div className="credential">
+          <Icon name="key" size={19} />
+          <input type="password" id="credential" ref={credential} readOnly={busy} maxLength={256}
+            autoFocus autoComplete="off" required placeholder="输入管理令牌" />
+        </div>
+        {error && <p className="field-error" role="alert">{error}</p>}
+        <button className="primary" disabled={busy}>
+          {busy ? '登录中…' : '登录控制台'}<Icon name="arrow" />
+        </button>
+        <small><Icon name="shield" size={16} />令牌仅在本页使用，刷新后需重新登录</small>
+      </> : <p role="alert" className="notice error">请通过 HTTPS 访问控制台</p>}
+    </form>
+  </main>
+}
+
+createRoot(document.getElementById('admin')!).render(<Admin />)

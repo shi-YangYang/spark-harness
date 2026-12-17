@@ -1,0 +1,95 @@
+name: Draft Release
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spark-harness-draft-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+      - name: Check main, version and unused release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-draft.mjs prepare
+
+  package:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            platform: darwin
+            target: darwin-arm64
+          - runner: windows-2025
+            platform: win32
+            target: win32-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Prepare NSIS
+        if: matrix.platform == 'win32'
+        shell: pwsh
+        run: |
+          choco install nsis --version=3.12.0 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "${env:ProgramFiles(x86)}\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - run: npm ci --no-audit --no-fund
+      - name: Build complete Spark Harness installer
+        run: npm run dist -- ${{ matrix.platform }}
+      - name: Verify installer and checksum
+        run: node scripts/release-draft.mjs verify ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spark-harness-${{ matrix.target }}
+          path: dist/installers/*
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    needs: [prepare, package]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: spark-harness-*
+          path: dist/installers
+          merge-multiple: true
+      - name: Create unpublished draft with both installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-draft.mjs create

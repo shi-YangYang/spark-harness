@@ -1,0 +1,115 @@
+import { z } from 'zod'
+import {
+  TeamError, channelSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
+  loginSchema, messageText, taskAccessInput, taskUpgradeRequired, teamMemberQuery,
+} from '../shared/team.ts'
+import type { FriendRecipient, StudioApi, UsageQuery, UsageReport } from '../shared/studio.ts'
+import type { createUpdates } from '../updates/client.ts'
+import type { createRuntimeInspector } from './inspection.ts'
+import type { ModelApi } from './model-api.ts'
+import type { Social } from './social.ts'
+
+export const empty = z.strictObject({})
+const updateId = z.string().regex(/^[0-9a-f]{64}$/)
+const updateTarget = z.strictObject({ id: updateId })
+const updateConfirmation = updateTarget.extend({ confirmed: z.literal(true) })
+const modelChange = z.strictObject({ ifMatch: z.string().regex(/^[a-f0-9]{64}$/) })
+const modelKey = modelChange.extend({
+  model: z.string().trim().min(1).max(256).refine(id => id.isWellFormed() && !/\p{Cc}/u.test(id)),
+  key: z.string().trim().max(8192).regex(/^[!-~]+$/).optional(),
+})
+const saveModelApi = z.discriminatedUnion('kind', [
+  modelChange.extend({ kind: z.literal('launch') }),
+  modelKey.extend({ kind: z.enum(['go', 'deepseek']) }),
+  modelKey.extend({ kind: z.literal('custom'), baseUrl: z.string().trim().min(1).max(2048) }),
+])
+const clearModelKey = modelChange.extend({ provider: z.string().max(96) })
+const usageQuery = z.strictObject({ channel: z.enum(['personal', 'peer']), days: z.literal([0, 1, 7, 30]) })
+const friendSummaries = z.strictObject({ enabled: z.boolean(), ifMatch: z.uuid() })
+const recipientQuery = z.strictObject({ sessionId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) })
+export const credentials = loginSchema()
+export const dingTalkAttempt = z.strictObject({ attempt: z.uuid() })
+const friend = z.discriminatedUnion('action', [friendRequest, friendRemoval])
+const peer = z.strictObject({ peer: handleSchema, friendshipId: z.uuid() })
+const history = peer.extend({ before: idSchema.optional(), channel: channelSchema.optional() })
+const read = peer.extend({ through: idSchema, channel: channelSchema.optional() })
+const question = peer.extend({ id: idSchema })
+const answer = question.extend({ resendId: z.uuid() })
+const cancelAnswer = question.extend({ runId: z.uuid() })
+const send = peer.extend({
+  text: messageText, kind: z.literal('ask'), clientId: messageInput.shape.clientId, taskRevision: idSchema.optional(),
+})
+type Methods = {
+  [K in keyof StudioApi]: (input: unknown, signal?: AbortSignal) => StudioApi[K][1] | Promise<StudioApi[K][1]>
+}
+export function updateRoutes(updates: ReturnType<typeof createUpdates> | undefined) {
+  function updater() {
+    if (!updates) throw new TeamError(409, 'update_disabled', '请重新启动 Spark 工作台。')
+    return updates
+  }
+  return {
+    checkUpdate(input: unknown) {
+      empty.parse(input)
+      return updater().check()
+    },
+    installUpdate: (input: unknown) => updater().install(updateConfirmation.parse(input).id),
+    restartUpdate: (input: unknown) => updater().restart(updateConfirmation.parse(input).id),
+    cancelUpdate: (input: unknown) => updater().cancel(updateTarget.parse(input).id),
+  }
+}
+
+/** Only explicitly enumerated methods are reachable; there is no generic SDK dispatch surface. */
+export function studioRoutes(social: Social, friendRecipient: (sessionId: string) => FriendRecipient,
+  model: () => string, api: ModelApi,
+  inspect: ReturnType<typeof createRuntimeInspector>, updates: ReturnType<typeof createUpdates> | undefined,
+  usage: (query: UsageQuery) => UsageReport | Promise<UsageReport>, developmentHandle?: string) {
+  const login = loginSchema(developmentHandle)
+  const methods: Methods = {
+    state(input) {
+      empty.parse(input)
+      return { model: model(), ...(api.configuredModel() ? {} : { modelNeedsSetup: true }), team: social.state(),
+        updates: updates?.state() }
+    },
+    ...updateRoutes(updates),
+    inspectRuntime(input) {
+      empty.parse(input)
+      return inspect()
+    },
+    modelApi(input) {
+      empty.parse(input)
+      return api.state()
+    },
+    saveModelApi: input => api.save(saveModelApi.parse(input)),
+    clearModelKey: input => api.clear(clearModelKey.parse(input)),
+    usage: input => usage(usageQuery.parse(input)),
+    setFriendSummaries: input => social.setFriendSummaries(friendSummaries.parse(input)),
+    friendRecipient: input => friendRecipient(recipientQuery.parse(input).sessionId),
+    async loginMethods(input) {
+      empty.parse(input)
+      const methods = await social.loginMethods()
+      return developmentHandle ? { ...methods, developmentHandle } : methods
+    },
+    login: input => social.login(login.parse(input)),
+    loginDingTalk: (input, signal) => social.loginDingTalk(dingTalkAttempt.parse(input).attempt, signal),
+    cancelDingTalk: input => social.cancelDingTalk(dingTalkAttempt.parse(input).attempt),
+    logout(input) {
+      empty.parse(input)
+      return social.logout()
+    },
+    teamMembers: (input, signal) => social.teamMembers(teamMemberQuery.parse(input), signal),
+    friend: input => social.friend(friend.parse(input)),
+    history: input => social.history(history.parse(input)),
+    read: input => social.read(read.parse(input)),
+    taskAccess: input => social.taskAccess(taskAccessInput.parse(input)),
+    agentAccess: () => { throw taskUpgradeRequired() },
+    auto: () => { throw taskUpgradeRequired() },
+    pendingQuestion: input => social.pendingQuestion(question.parse(input)),
+    answer: input => social.answer(answer.parse(input)),
+    cancelAnswer: input => social.cancelAnswer(cancelAnswer.parse(input)),
+    send: input => social.send(send.parse(input)),
+  }
+  return (name: string, input: unknown, signal?: AbortSignal) => {
+    if (!Object.hasOwn(methods, name)) throw new TeamError(404, 'not_found', '接口不存在')
+    return methods[name as keyof StudioApi](input, signal)
+  }
+}

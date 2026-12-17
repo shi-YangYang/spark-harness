@@ -1,0 +1,201 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { z } from 'zod'
+import { MAX_RELEASE_BYTES, parseReleasePublicKey } from '../shared/release.ts'
+import { displayNameSchema, handleSchema, passwordSchema, TeamError } from '../shared/team.ts'
+import type { Accounts } from './accounts.ts'
+import type { AdminAudit } from './audit.ts'
+import { DesktopReleases } from './desktop-releases.ts'
+import type { DingTalkLogin } from './dingtalk.ts'
+import { json, Limits, parse, readBody, readJson } from './http.ts'
+import { loginInput, type LoginOptions, type LoginSettings } from './login.ts'
+import { releaseStatuses } from './release-catalog.ts'
+import type { Releases } from './releases.ts'
+
+export type AdminOptions = LoginOptions & { adminToken?: string; updatePublicKey?: string }
+type AdminServices = {
+  releases: Releases; audit: AdminAudit; accounts: Accounts; login: LoginSettings; dingtalk: DingTalkLogin
+  desktop: Map<string, DesktopReleases>
+}
+const assets = new URL(import.meta.url.endsWith('.ts') ? '../../dist/admin/' : '../../admin/', import.meta.url)
+const files = new Map([
+  ['/admin/', ['index.html', 'text/html; charset=utf-8']],
+  ['/admin/admin.js', ['admin.js', 'text/javascript; charset=utf-8']],
+  ['/admin/admin.css', ['admin.css', 'text/css; charset=utf-8']],
+  ['/admin/spark.svg', ['spark.svg', 'image/svg+xml']],
+])
+const withdrawal = z.strictObject({ id: z.string().regex(/^[a-f0-9]{64}$/) })
+const pagination = z.strictObject({
+  page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+})
+const releaseQuery = pagination.extend({
+  q: z.string().trim().max(128).default(''), status: z.enum([...releaseStatuses, 'all']).default('all'),
+})
+const auditQuery = pagination.extend({ category: z.enum(['all', 'release', 'account', 'login']).default('all') })
+const accountQuery = pagination.extend({
+  q: z.string().trim().max(128).default(''), source: z.enum(['all', 'local', 'dingtalk']).default('all'),
+  status: z.enum(['all', 'enabled', 'disabled']).default('all'),
+})
+const reset = z.strictObject({ password: passwordSchema.refine(value => value.isWellFormed()) })
+const account = reset.extend({ handle: handleSchema, displayName: displayNameSchema.refine(value => value.isWellFormed()) })
+const activation = z.strictObject({ enabled: z.boolean() })
+const text = (max: number) => z.string().trim().max(max).refine(value => value.isWellFormed() && !value.includes('\0'))
+const metadata = z.strictObject({ title: text(80).refine(value => !/[\r\n]/.test(value)), remark: text(512) })
+const metadataHelp = '内部标题限单行 80 字，备注限 512 字；签名内容只能通过重新签名的整包替换'
+const digest = (value: string) => createHash('sha256').update(value).digest()
+
+// Optional URI-encoded JSON in a header keeps the signed body byte-for-byte unchanged.
+function draftMetadata(req: IncomingMessage) {
+  const header = req.headers['x-spark-release-metadata']
+  if (header === undefined) return
+  let data: unknown
+  try { data = JSON.parse(decodeURIComponent(String(header))) }
+  catch { throw new TeamError(400, 'invalid_input', metadataHelp) }
+  return parse(metadata, data, metadataHelp)
+}
+
+function revisionResponse(res: ServerResponse, data: { revision: string }, status = 200) {
+  res.setHeader('ETag', '"' + data.revision + '"')
+  json(res, data, status)
+}
+
+async function serveAdmin(res: ServerResponse, path: string) {
+  if (path === '/admin') return res.writeHead(308, { Location: '/admin/' }).end()
+  const entry = files.get(path)
+  if (!entry) throw new TeamError(404, 'not_found', '页面不存在')
+  const data = await readFile(new URL(entry[0], assets))
+  res.writeHead(200, {
+    'Content-Type': entry[1],
+    'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
+  }).end(data)
+}
+
+export function createAdmin({ adminToken, dingtalkKey, updatePublicKey }: AdminOptions) {
+  if (adminToken && (adminToken.length < 32 || adminToken.length > 256 || !/^[A-Za-z0-9._~+/-]+={0,2}$/.test(adminToken))) {
+    throw new Error('请用 openssl rand -hex 32 生成 SPARK_ADMIN_TOKEN（32 至 256 个 Bearer 字符）')
+  }
+  if (adminToken && (adminToken.toLowerCase() === dingtalkKey?.toLowerCase() || adminToken === updatePublicKey)) {
+    throw new Error('请为 SPARK_ADMIN_TOKEN 设置独立的随机令牌，不要复用钉钉加密密钥或公钥')
+  }
+  if (updatePublicKey) parseReleasePublicKey(updatePublicKey)
+  const token = adminToken && digest(adminToken)
+  const limits = new Limits()
+
+  return async (req: IncomingMessage, res: ServerResponse, url: URL, services: AdminServices) => {
+    const path = url.pathname
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+    const route = req.method + ' ' + path
+    const { releases, desktop, audit, accounts, login, dingtalk } = services
+    if (req.method === 'GET' && !path.startsWith('/v1/')) return serveAdmin(res, path)
+    const update = /^\/v1\/updates\/desktop\/([^/]+)\/(?:latest|packages\/([a-f0-9]{64}))$/.exec(path)
+    if (req.method === 'GET' && update) {
+      const channel = desktop.get(update[1])
+      if (!channel) throw new TeamError(404, 'not_found', '不支持此平台')
+      if (update[2]) {
+        limits.take('desktop-download:' + req.socket.remoteAddress, 60)
+        return channel.download(update[2], res)
+      }
+      limits.take('desktop-latest:' + req.socket.remoteAddress, 600)
+      const manifest = await channel.latest()
+      if (!manifest) return res.writeHead(204).end()
+      return json(res, manifest)
+    }
+    if (route === 'GET /v1/updates/latest') {
+      if (!releases.active) return res.writeHead(204).end()
+      return json(res, releases.active.manifest)
+    }
+    if (route.startsWith('GET /v1/updates/packages/')) {
+      const current = releases.active
+      if (!current || path !== '/v1/updates/packages/' + current.id) {
+        throw new TeamError(404, 'not_found', '更新包不存在或已撤回')
+      }
+      return res.writeHead(200, {
+        'Content-Type': 'application/octet-stream', 'Content-Length': current.bytes.length,
+        'Content-Disposition': 'attachment; filename="spark-harness-' + current.manifest.version + '.spark"',
+      }).end(current.bytes)
+    }
+    if (!path.startsWith('/v1/admin/')) throw new TeamError(404, 'not_found', '接口不存在')
+
+    // Never use forwarded client addresses or accept a team session as an administrator.
+    const peer = req.socket.remoteAddress
+    const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization ?? '')?.[1]
+    if (!token || !bearer || !timingSafeEqual(token, digest(bearer))) {
+      limits.take('admin-auth:' + peer, 60)
+      throw new TeamError(401, 'admin_auth', '管理令牌无效或中转未开启管理访问')
+    }
+    if (req.method === 'GET') limits.take('admin-read:' + peer, 600)
+    else limits.take('admin-write:' + peer, 60)
+
+    const expected = req.headers['if-match']
+    if (route === 'GET /v1/admin/accounts') {
+      return json(res, accounts.list(parse(accountQuery, Object.fromEntries(url.searchParams))))
+    }
+    if (route === 'POST /v1/admin/accounts') {
+      const input = parse(account, await readJson(req), '账号需为 3 至 32 位小写字母、数字、下划线或短横线，昵称 1 至 48 位，密码 8 至 256 位')
+      return revisionResponse(res, await accounts.create(input), 201)
+    }
+    const member = /^\/v1\/admin\/accounts\/([a-z0-9_-]{3,32})(\/password)?$/.exec(path)
+    if (member && !member[2] && req.method === 'PATCH') {
+      const { enabled } = parse(activation, await readJson(req))
+      const updated = accounts.setEnabled(member[1], enabled, expected)
+      if (updated.source === 'dingtalk') dingtalk.clear()
+      return revisionResponse(res, updated)
+    }
+    if (member?.[2] && req.method === 'POST') {
+      const { password } = parse(reset, await readJson(req), '密码需为 8 至 256 位')
+      return revisionResponse(res, await accounts.resetPassword(member[1], password, expected))
+    }
+    if (route === 'PUT /v1/admin/login') {
+      const input = parse(loginInput, await readJson(req), '请检查钉钉应用、企业 ID 与密钥格式')
+      if (login.save(input, expected)) dingtalk.clear()
+      return revisionResponse(res, login.status())
+    }
+    if (route === 'GET /v1/admin/login') return revisionResponse(res, login.status())
+    if (route === 'GET /v1/admin/audit') {
+      return json(res, audit.list(parse(auditQuery, Object.fromEntries(url.searchParams))))
+    }
+    const platform = /^\/v1\/admin\/desktop\/([^/]+)\/(.+)$/.exec(path)
+    const channel = platform ? desktop.get(platform[1]) : releases
+    if (!channel) throw new TeamError(404, 'not_found', '不支持此平台')
+    const resource = platform ? platform[2] : path.slice('/v1/admin/'.length)
+    if (req.method === 'GET' && resource === 'releases') {
+      return revisionResponse(res, await channel.status(parse(releaseQuery, Object.fromEntries(url.searchParams))))
+    }
+    const record = /^(drafts|releases)\/([a-f0-9]{64})$/.exec(resource)
+    const publishDraft = req.method === 'POST' && /^drafts\/([a-f0-9]{64})\/publish$/.exec(resource)
+    if ((req.method === 'POST' && resource === 'drafts') || (req.method === 'PUT' && record?.[1] === 'drafts')) {
+      const fields = draftMetadata(req)
+      const id = channel instanceof DesktopReleases
+        ? await channel.saveDraft(req, expected, record?.[2], fields)
+        : channel.saveDraft(await readBody(req, 'application/octet-stream', MAX_RELEASE_BYTES), expected, record?.[2], fields)
+      return revisionResponse(res, await channel.detail(id), record ? 200 : 201)
+    }
+    if (record) {
+      const kind = record[1] === 'drafts' ? 'draft' : 'release'
+      const id = record[2]
+      if (req.method === 'GET' && kind === 'release') return revisionResponse(res, await channel.detail(id))
+      if (req.method === 'PATCH') {
+        channel.edit(id, kind, parse(metadata, await readJson(req), metadataHelp), expected)
+        return revisionResponse(res, await channel.detail(id))
+      }
+      if (req.method !== 'DELETE') throw new TeamError(404, 'not_found', '接口不存在')
+      await channel.remove(id, kind, expected)
+    } else if (req.method === 'POST' && resource === 'releases') {
+      if (channel instanceof DesktopReleases) await channel.publish(req, expected)
+      else channel.publish(await readBody(req, 'application/octet-stream', MAX_RELEASE_BYTES), expected)
+    } else if (publishDraft) {
+      await channel.publish(publishDraft[1], expected)
+    } else if (req.method === 'POST' && resource === 'withdraw') {
+      const { id } = parse(withdrawal, await readJson(req))
+      await channel.withdraw(id, expected)
+    } else {
+      throw new TeamError(404, 'not_found', '接口不存在')
+    }
+    return revisionResponse(res, await channel.status(), resource === 'releases' ? 201 : 200)
+  }
+}

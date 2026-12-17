@@ -1,0 +1,311 @@
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { test, type TestContext } from 'node:test'
+import { AdminAudit, type AuditPage } from '../src/relay/audit.ts'
+import { createRelay, type RelayOptions } from '../src/relay/index.ts'
+import { Releases, type ReleaseDetail, type ReleaseMetadata, type ReleaseState } from '../src/relay/releases.ts'
+import { MAX_RELEASE_BYTES, releaseId, verifyRelease } from '../src/shared/release.ts'
+import { releaseFixture } from './release-fixture.ts'
+import { provision } from './team-account.ts'
+
+const token = randomBytes(32).toString('hex')
+const admin = { Authorization: 'Bearer ' + token }
+const endpoint = '/v1/admin/releases'
+const latest = '/v1/updates/latest'
+const packages = '/v1/updates/packages/'
+
+async function start(t: TestContext, config: Partial<RelayOptions>) {
+  const server = createRelay({ database: ':memory:', ...config })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(async () => {
+    if (server.listening) await server[Symbol.asyncDispose]()
+  })
+  const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+  const get = (path: string) => fetch(url + path)
+  return {
+    server, url, get,
+    async status() {
+      const response = await fetch(url + endpoint, { headers: admin })
+      assert.equal(response.status, 200)
+      const state = await response.json() as ReleaseState
+      assert.equal(response.headers.get('etag'), '"' + state.revision + '"')
+      return state
+    },
+    publish(bytes: Buffer, revision = 'none') {
+      return fetch(url + endpoint, {
+        method: 'POST', body: new Uint8Array(bytes),
+        headers: { ...admin, 'If-Match': '"' + revision + '"', 'Content-Type': 'application/octet-stream' },
+      })
+    },
+    withdraw(id: string, revision = id) {
+      return fetch(url + '/v1/admin/withdraw', {
+        method: 'POST', body: JSON.stringify({ id }),
+        headers: { ...admin, 'If-Match': '"' + revision + '"', 'Content-Type': 'application/json' },
+      })
+    },
+  }
+}
+
+test('admin: independent credentials, closed by default, no team privileges or unbounded guesses', async t => {
+  const { publicKey, pack } = releaseFixture()
+  const options = { database: ':memory:', adminToken: token }
+  assert.throws(() => createRelay({ ...options, adminToken: 'short' }), /SPARK_ADMIN_TOKEN/)
+  assert.throws(() => createRelay({ ...options, dingtalkKey: token }), /SPARK_ADMIN_TOKEN/)
+  assert.throws(() => createRelay({ ...options, updatePublicKey: 'invalid' }), /SPARK_UPDATE_PUBLIC_KEY/)
+  const disabled = await start(t, {})
+  assert.equal((await disabled.get(latest)).status, 204)
+  assert.equal((await disabled.publish(pack())).status, 401)
+  const unconfigured = await start(t, options)
+  assert.equal((await unconfigured.status()).configured, false)
+  assert.equal((await unconfigured.publish(pack())).status, 409)
+  const instance = await start(t, { ...options, updatePublicKey: publicKey })
+  const { url } = instance
+  const session = await provision(url, { handle: 'alice', displayName: '测试', password: 'test-password' }, token)
+  assert.equal((await fetch(url + endpoint, { headers: { Authorization: 'Bearer ' + session.token } })).status, 401)
+  assert.equal((await fetch(url + '/v1/snapshot', { headers: admin })).status, 401)
+  assert.equal((await fetch(url + endpoint, { method: 'POST', body: 'not json' })).status, 401)
+  assert.equal((await fetch(url + endpoint, { method: 'POST', headers: admin, body: 'not a package' })).status, 415)
+  assert.equal((await instance.get(endpoint)).status, 401)
+  let result = 401
+  for (let count = 0; count < 61 && result === 401; count++) result = (await instance.get(endpoint)).status
+  assert.equal(result, 429)
+  assert.equal((await instance.status()).configured, true)
+})
+
+test('releases: signed, bounded uploads, compare-and-swap, current package only, withdrawal and version floor', async t => {
+  const { publicKey, pack } = releaseFixture()
+  const { status, publish, get, withdraw } = await start(t, { adminToken: token, updatePublicKey: publicKey })
+  const first = pack()
+  const second = pack({ version: '0.3.0' })
+  const broken = Buffer.from(first)
+  broken[broken.length - 1] ^= 1
+  for (const invalid of [releaseFixture().pack(), broken, Buffer.from('not a release')]) {
+    assert.equal((await publish(invalid)).status, 422)
+  }
+  assert.equal((await publish(Buffer.alloc(MAX_RELEASE_BYTES + 1))).status, 413)
+  assert.deepEqual((await status()).history, [])
+  const race = await Promise.all([publish(first), publish(first)])
+  assert.deepEqual(race.map(response => response.status).sort(), [201, 412])
+  const current = (await status()).active!
+  assert.equal(current.size, first.length)
+  const summary = await get(latest)
+  assert.equal(summary.headers.get('cache-control'), 'no-store')
+  const manifest = verifyRelease(first, publicKey).manifest
+  assert.deepEqual(await summary.json(), manifest)
+  assert.equal(current.id, releaseId(manifest))
+  const response = await get(packages + current.id)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  assert.equal(response.headers.get('content-type'), 'application/octet-stream')
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), first)
+  assert.equal((await publish(second, current.id)).status, 201)
+  assert.equal((await get(packages + current.id)).status, 404)
+  const active = (await status()).active!
+  assert.notEqual(active.id, current.id)
+  assert.equal((await withdraw(current.id)).status, 412)
+  assert.equal((await withdraw(current.id, active.id)).status, 409)
+  assert.equal((await publish(first, active.id)).status, 409)
+  assert.equal((await withdraw(active.id)).status, 200)
+  assert.equal((await get(packages + active.id)).status, 404)
+  assert.equal((await get(latest)).status, 204)
+  const withdrawn = await status()
+  assert.equal(withdrawn.active, null)
+  assert.ok(withdrawn.history[0].withdrawnAt)
+  assert.equal((await publish(second, withdrawn.revision)).status, 409)
+  const next = pack({ version: '0.4.0' })
+  assert.equal((await publish(next)).status, 412)
+  assert.equal((await publish(next, withdrawn.revision)).status, 201)
+})
+
+test('releases: bounded metadata, reverify persisted binary after key change or corruption, retain withdrawals', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'spark-releases-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const { publicKey, pack } = releaseFixture()
+  const config = { database: join(dir, 'relay.sqlite'), adminToken: token, updatePublicKey: publicKey }
+  const first = await start(t, config)
+  let revision = 'none'
+  for (let i = 0; i < 21; i++) {
+    const posted = await first.publish(pack({ version: '1.0.' + i }), revision)
+    assert.equal(posted.status, 201)
+    revision = (await posted.json() as ReleaseState).revision
+  }
+  await first.server[Symbol.asyncDispose]()
+  const rotated = await start(t, { ...config, updatePublicKey: releaseFixture().publicKey })
+  assert.equal((await rotated.get(latest)).status, 204)
+  assert.equal((await rotated.get(packages + revision)).status, 404)
+  assert.equal((await rotated.status()).items.find(item => item.id === revision)?.status, 'paused')
+  await rotated.server[Symbol.asyncDispose]()
+  const restored = await start(t, config)
+  const state = await restored.status()
+  assert.equal(state.history.length, 20)
+  assert.equal(state.total, 21)
+  const page = await fetch(restored.url + endpoint + '?page=2', { headers: admin })
+  assert.equal((await page.json() as ReleaseState).items.length, 1)
+  assert.equal(state.active?.id, revision)
+  assert.equal((await restored.get(latest)).status, 200)
+  await restored.server[Symbol.asyncDispose]()
+  const db = new DatabaseSync(config.database)
+  try {
+    assert.equal(db.prepare('SELECT count(package) AS count FROM releases').get()?.count, 1)
+    db.exec('UPDATE releases SET package = zeroblob(64) WHERE package IS NOT NULL')
+  } finally { db.close() }
+  const damaged = await start(t, config)
+  assert.equal((await damaged.get(latest)).status, 204)
+  assert.equal((await damaged.get(packages + revision)).status, 404)
+  const repaired = await damaged.publish(pack({ version: '1.1.0' }), revision)
+  const id = (await repaired.json() as ReleaseState).revision
+  assert.equal((await damaged.withdraw(id)).status, 200)
+  await damaged.server[Symbol.asyncDispose]()
+  const reopened = await start(t, config)
+  assert.equal((await reopened.get(latest)).status, 204)
+  assert.ok((await reopened.status()).history[0].withdrawnAt)
+})
+
+function management(url: string) {
+  return (path: string, method = 'GET', revision?: string, data?: unknown, fields?: ReleaseMetadata) => {
+    const headers = new Headers(admin)
+    if (revision) headers.set('If-Match', '"' + revision + '"')
+    if (fields) headers.set('X-Spark-Release-Metadata', encodeURIComponent(JSON.stringify(fields)))
+    if (data !== undefined) headers.set('Content-Type', Buffer.isBuffer(data) ? 'application/octet-stream' : 'application/json')
+    const body = Buffer.isBuffer(data) ? new Uint8Array(data) : JSON.stringify(data)
+    return fetch(url + '/v1/admin/' + path, { method, headers, body })
+  }
+}
+
+test('drafts: signed replacement, private metadata, publication, deletion and redacted audit', async t => {
+  const { publicKey, pack } = releaseFixture()
+  const { url, get, status, withdraw } = await start(t, { adminToken: token, updatePublicKey: publicKey })
+  const api = management(url)
+  const fields = { title: '内部 Beta', remark: '小组评审\n第二轮' }
+  assert.equal((await get('/v1/admin/audit')).status, 401)
+  assert.equal((await api('drafts', 'POST', undefined, pack())).status, 412)
+  assert.equal((await api('drafts', 'POST', 'none', pack(), { ...fields, title: 'a\nb' })).status, 400)
+  const created = await api('drafts', 'POST', 'none', pack(), fields)
+  assert.equal(created.status, 201)
+  const draft = await created.json() as ReleaseDetail
+  assert.equal(created.headers.get('etag'), '"' + draft.revision + '"')
+  assert.equal(draft.item.status, 'draft')
+  assert.equal(draft.item.remark, fields.remark)
+  assert.equal((await get(latest)).status, 204)
+  assert.equal((await get(packages + draft.item.id)).status, 404)
+  const path = 'drafts/' + draft.item.id
+  assert.equal((await api(path, 'PATCH', 'none', fields)).status, 412)
+  assert.equal((await api(path, 'PATCH', draft.revision, { ...fields, notes: '改写' })).status, 400)
+  assert.equal((await api('drafts', 'POST', draft.revision, pack())).status, 409)
+  assert.equal((await api('releases', 'POST', draft.revision, pack({ notes: '同版本不同签名' }))).status, 409)
+  assert.equal((await api(path, 'PUT', draft.revision, releaseFixture().pack())).status, 422)
+  const edited = await api(path, 'PATCH', draft.revision, { ...fields, title: '待发布' })
+  const saved = await edited.json() as ReleaseDetail
+  assert.equal(saved.item.title, '待发布')
+  assert.equal(saved.item.id, draft.item.id)
+  const signed = pack({ notes: '新签名说明' })
+  const replacement = await api(path, 'PUT', saved.revision, signed)
+  assert.equal(replacement.status, 200)
+  const next = await replacement.json() as ReleaseDetail
+  assert.notEqual(next.item.id, draft.item.id)
+  assert.equal(next.item.title, '待发布')
+  assert.equal(next.item.notes, '新签名说明')
+  assert.equal((await api('releases/' + draft.item.id)).status, 404)
+  const filtered = await api('releases?q=' + encodeURIComponent('小组') + '&status=draft&limit=1')
+  const state = await filtered.json() as ReleaseState
+  assert.deepEqual(state.items, [next.item])
+  assert.equal(state.draftCount, 1)
+  assert.equal(state.floor, null)
+  assert.equal((await api('releases?limit=101')).status, 400)
+  const id = next.item.id
+  const publish = 'drafts/' + id + '/publish'
+  const results = await Promise.all([api(publish, 'POST', next.revision), api(publish, 'POST', next.revision)])
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 412])
+  const active = await status()
+  assert.equal(active.active?.id, id)
+  assert.equal(active.draftCount, 0)
+  assert.equal(active.items[0].status, 'active')
+  assert.equal(active.items[0].remark, fields.remark)
+  const record = 'releases/' + id
+  assert.equal((await api(record, 'DELETE', active.revision)).status, 409)
+  const changed = await api(record, 'PATCH', active.revision, fields)
+  const internal = await changed.json() as ReleaseDetail
+  assert.equal(internal.item.title, fields.title)
+  assert.deepEqual(await (await get(latest)).json(), verifyRelease(signed, publicKey).manifest)
+  assert.deepEqual(Buffer.from(await (await get(packages + id)).arrayBuffer()), signed)
+  assert.equal((await withdraw(id, active.revision)).status, 412)
+  assert.equal((await withdraw(id, internal.revision)).status, 200)
+  const detail = await (await api(record)).json() as ReleaseDetail
+  assert.equal(detail.item.status, 'withdrawn')
+  assert.equal((await api(record, 'DELETE', detail.revision)).status, 200)
+  assert.equal((await status()).total, 0)
+  const audit = await api('audit?category=release&limit=10')
+  assert.equal(audit.headers.get('cache-control'), 'no-store')
+  const page = await audit.json() as AuditPage
+  assert.deepEqual(page.items.map(item => item.action),
+    ['delete', 'withdraw', 'edit', 'publish', 'draft-replace', 'draft-edit', 'draft-create'])
+  assert.equal(page.items[4].previousId, draft.item.id)
+  assert.equal(page.items[0].target, id)
+  for (const secret of [token, '小组', '新签名说明', fields.title]) {
+    assert.ok(!JSON.stringify(page).includes(secret))
+  }
+})
+
+test('drafts: capacity, stale draft, revalidation and failure to audit all preserve state', t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const { publicKey, pack } = releaseFixture()
+  const releases = new Releases(db, new AdminAudit(db), publicKey)
+  const etag = () => '"' + releases.status().revision + '"'
+  const { maxDrafts } = releases.status()
+  const ids: string[] = []
+  for (let i = 0; i < maxDrafts; i++) ids.push(releases.saveDraft(pack({ version: '1.0.' + i }), etag()))
+  assert.throws(() => releases.saveDraft(pack(), etag()), /草稿/)
+  releases.remove(ids[0], 'draft', etag())
+  assert.equal(releases.status().draftCount, maxDrafts - 1)
+  db.prepare('UPDATE release_drafts SET package = zeroblob(64) WHERE id = ?').run(ids[1])
+  assert.throws(() => releases.publish(ids[1], etag()), /校验失败/)
+  releases.publish(pack({ version: '2.0.0' }), etag())
+  assert.throws(() => releases.publish(ids[2], etag()), /高于/)
+  const before = releases.status()
+  db.exec("CREATE TRIGGER deny_audit BEFORE INSERT ON admin_audit BEGIN SELECT raise(ABORT, 'no audit'); END")
+  assert.throws(() => releases.publish(pack({ version: '3.0.0' }), etag()), /no audit/)
+  assert.deepEqual(releases.status(), before)
+  assert.equal(releases.active?.id, before.active?.id)
+})
+
+test('legacy publications: deleting newest withdrawn history cannot lower the version floor on restart', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'spark-legacy-releases-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const { publicKey, pack } = releaseFixture()
+  const config = { database: join(dir, 'relay.sqlite'), adminToken: token, updatePublicKey: publicKey }
+  const bytes = pack({ version: '1.2.10' })
+  const { id, manifest } = verifyRelease(bytes, publicKey)
+  const legacy = new DatabaseSync(config.database)
+  try {
+    legacy.exec(`
+      CREATE TABLE releases (
+        seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, version TEXT NOT NULL, notes TEXT NOT NULL,
+        size INTEGER NOT NULL, publishedAt INTEGER NOT NULL, withdrawnAt INTEGER, package BLOB
+      ) STRICT
+    `)
+    legacy.prepare('INSERT INTO releases (id, version, notes, size, publishedAt, package) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, manifest.version, manifest.notes, bytes.length, Date.now(), bytes)
+  } finally { legacy.close() }
+  const first = await start(t, config)
+  assert.equal((await first.status()).active?.id, id)
+  const withdrawn = await (await first.withdraw(id)).json() as ReleaseState
+  const remove = await management(first.url)('releases/' + id, 'DELETE', withdrawn.revision)
+  assert.equal(remove.status, 200)
+  await first.server[Symbol.asyncDispose]()
+  const reopened = await start(t, config)
+  const state = await reopened.status()
+  assert.equal(state.floor, '1.2.10')
+  assert.equal(state.active, null)
+  assert.equal(state.total, 0)
+  assert.notEqual(state.revision, 'none')
+  assert.equal((await reopened.publish(bytes, state.revision)).status, 409)
+  assert.equal((await reopened.publish(pack({ version: '1.2.9' }), state.revision)).status, 409)
+  assert.equal((await reopened.publish(pack({ version: '1.2.11' }), state.revision)).status, 201)
+})

@@ -1,0 +1,39 @@
+# 技术栈
+
+Node.js 24.24.0（.nvmrc），npm 锁文件，TypeScript ESM。src/relay 使用 node:http、node:sqlite；
+src/studio 组装原生 Web 宿主、模型配置、用量与团队服务，src/sdk 接入独立 SDK 子进程，src/shared 放协议与客户端。
+桌面由 src/desktop 启动 Electron 44.8.0，固定入口 scripts/workbench/desktop/main.cjs 管理窗口和登录。锁定的 Web Profile 只用于应用内渲染；6666 由桌面主进程提供限本次会话的回环连接，保持原生宿主认证。web/src/plugin.tsx 只向原生 Client 提供界面扩展，复用宿主 React、
+UI 原语与插槽，不渲染应用外壳。src/plugins 下的模板和计量代码作为库编译，不另装插件。
+本机 SQLite 保存自定义接口与模型元数据、好友任务用量、团队授权、认领位置和受托会话指针。旧个人提示覆盖不再读写；显式启动配置和原生预设独立保留。会话内容使用原生持久化。
+团队中转的聊天接口只提供 Agent 对话的历史与已读，旧私信不参与查询或模型输入。问答正文在中转由 messages 单表保存；通知使用每条 SSE 连接独立的刷新序号，心跳只校对进度。任务授权绑定收件登录、好友关系和授权版本，接收工作台还须有对应工作区的本机同意。旧问答授权不迁移。tests 使用 node:test 与 Playwright。
+web/src/team.ts 的单一事件流复用不变快照。好友历史由 web/src/friends/History.tsx 维护全量已加载消息、搜索和已读；useHistoryWindow.tsx 控制长日志挂载、滚动位置、选区及焦点，不替换上游个人会话。
+docs 存放产品资料。
+web/src/plugin.tsx 是原生扩展入口。brand、friends、settings、usage 按功能归档界面与配套样式，team.ts 维护共享连接。
+scripts/workbench 负责开发准备、工作台打包和分阶段发布。根目录 npm ci 安装依赖；npm run dev 准备运行资源与内核后直接运行 src/main.ts，不生成 dist/src。
+npm run build 编译工作台和 SDK 到 dist/，npm start 运行编译版。开发和编译版打开同一桌面，内部工作台默认使用本机 6666，中转默认 6667。设置 SPARK_PUBLIC_HOST 或 SPARK_RELAY_URL 后直接连接指定的中转。
+npm run build:web 只更新内置界面扩展和图标，npm run build:relay 单独打包中转到 dist/relay。生产构建后 npm run studio 只启动桌面，npm run relay 只启动无窗口的中转。远程中转必须使用 TLS 反代。
+macOS 和 Windows 本地桌面由 scripts/workbench/mac-local.mjs 和 windows-local.mjs 在项目 .spark-desktop/ 按指纹缓存独立的 Electron 运行时。Mac 使用本机临时签名的 Spark Harness.app，Windows 用 resedit 写入 Spark Harness.exe 的名称与图标，开发与安装版使用不同的任务栏标识。desktop-icon.mjs 为 ICNS 和多尺寸 ICO 提供相同底板，工作台仍使用原始透明标识。
+scripts/workbench/desktop/ 共用窗口、菜单、隔离会话及退出逻辑。每个 SPARK_HOME 只保留一个主窗口；关闭即退出，不驻留。安装版先锁定个人目录，再以 IPC 启动应用内的 Node 服务。窗口正常尺寸与最大化状态保存在 SPARK_HOME/desktop/window.json。
+macOS 使用 hiddenInset 和原生窗口按钮。preload 只标记 data-spark-platform 和全屏状态；web/src/plugin.tsx 等 Web Profile 快捷键服务初始化后再设置 data-platform，避免误选 DSH 桌面键盘接口。其他平台保留系统标题栏。
+npm run dist 按本机构建；dist:mac 生成 Apple Silicon DMG，dist:win 在 Mac 或 Windows 使用 NSIS 生成 Windows x64 安装程序。scripts/workbench/distribution-*.mjs 通过隔离的 npm ci 组装一份生产内核，打包器和 Fuses 用于封装 ASAR 及设置完整性检查。Electron、Node、内核和宿主编译产物随应用交付；安装包与校验值在 dist/installers/。此命令不使用发行证书、不公证、不上传。
+compose.yaml 让 Caddy 终止 HTTPS、持久化 certs/，代理到单实例中转及其 relay-data 卷。入口从安装目录的 .env 或 SPARK_ENV_FILE 选择配置，进程值优先，Docker 只传服务所需变量。
+web/src/admin 是独立的 React 管理页，通过 Radix 确认操作；scripts/build-admin.mjs 用 esbuild 生成静态资源，不向中转引入 DSH。独立包 dist/relay 的运行依赖只有 zod。版本、账号、登录设置与审计只接受独立管理令牌，不接受团队会话。relay.sqlite 保存已验签的草稿、发行记录、版本下限、账号与审计；管理员可改管理信息，签名内容只能由发行机重新打包。
+团队不提供自助注册。管理员创建本地密码账号；可开启限定 CorpId 的钉钉企业登录。中转以独立的 SPARK_DINGTALK_KEY 加密应用密钥，从固定公网 HTTPS 回调验证企业和用户身份。桌面通过系统浏览器授权，以回环端口、随机挑战和一次性票据完成登录。团队令牌不经过浏览器，后台令牌不进入工作台。
+企业名册复用 dingtalk_identities 和现有账号状态。GET /v1/team-members 只按当前会话查询本企业其他启用成员，按需搜索和分页。支持该功能的客户端在快照中协商 teamRevision，通过现有 SSE 刷新打开的名册。成员关系不产生好友关系或 Agent 授权。
+源码桌面自带的回环中转默认从 scripts/workbench/dev-member.env 读取公开测试身份。macOS 和 Windows 直接运行 npm run dev 即可使用。SPARK_HOME/development/.env 中的 SPARK_DEV_HANDLE 和初始 SPARK_DEV_PASSWORD 可指定其他测试身份。只为选定成员接受三位起的口令，不覆盖已有账号。默认数据不随独立中转或正式桌面交付，外部连接不创建成员。
+src/studio/entry.ts 管理桌面入口，web/src/entry 提供登录界面。源码桌面仅用本机一次性入口直接打开个人工作区，团队功能另行登录；源码桌面和随行中转使用 SPARK_HOME/development/，不沿用正式目录。编译桌面和安装版未登录时只展示原生小窗，工作区尺寸单独保存。一次性本机凭据不等于团队登录；校验已保存的团队身份或完成登录后才启动原生宿主。src/studio/desktop-access.ts 管理工作区授权和在线复核，GET /v1/session 仅返回当前账号。中转给有效的活跃会话滚动续期 30 天，按小时合并写入。退出、停用、重置密码不能续期。独立 SDK 和中转不启动桌面入口。
+npm run update:keys、update:pack、update:desktop 在发行机管理仓库外的 Ed25519 密钥和 dist/releases/ 的签名包。src/shared/release.ts 和 desktop-release.ts 是发行、分发与本机共用的校验契约。工作台、macOS arm64 和 Windows x64 使用独立的发布通道。格式 2 包由一行签名清单和原始 DMG 或 NSIS 安装文件构成；中转以文件流收发整包，SQLite 记录签名元数据，数据库与相邻的 relay.sqlite.desktop/ 一起持久化。
+src/updates 管理版本。开发模式仍用源码；格式 1 工作台包保存在 SPARK_HOME/updates.sqlite，在单实例保护下重新校验、展开并复用原有宿主、依赖和内核，不改写应用安装包。安装版以 runtime/package.json 的 sparkRuntime: desktop-v1 标识使用独立布局，从 SPARK_HOME/.env 读取配置。
+仅安装版检查对应平台的完整更新。由登录入口控制更新，在原生确认后下载，重启时复核签名、文件、版本与发布状态，退出后由原安装内的更新程序接手。macOS 挂载只读磁盘映像，验证应用身份、架构与签名后切换；Windows 以当前用户运行 NSIS，在注册目录执行替换。只有已认证的原生工作区就绪后才能提交切换。只允许升级，待装可取消，激活失败自动恢复不提供用户降级入口。个人数据、配置和可选的 HTTPS 中转专用 SPARK_RELAY_CA_FILE 均置于安装目录之外。
+安装版的 app.asar 单独携带构建摘要。服务启动前验证 kernel.json 及其所列文件、内置 Node、应用清单和 dist；不把未列入内核清单的第三方文件算作已校验。完整性保护与发行签名、源码保密是不同问题。
+src/program-paths.ts 和 src/sdk/program-files.ts 负责本地运行时的工作区、原生文件工具目标检查。宿主从基础安装加载，SDK 经静态配置加载；编译和桌面打包共用 stageSdkPolicy。受托任务另保留原登录、授权和工作区约束，不对任意系统命令或外部插件作沙箱承诺。
+程序文件保护的行为要求通过原生 systemPrompt.section 注册。完整预设由内置补丁 #40 在 systemPrompt 组装中保留该 section，不改个人预设文件或外发的用户文本。终端行为要求不替代工具执行权限。
+检查入口：npm run lint（ESLint）、npm run typecheck、npm test、npm run test:e2e。GitHub Verify 只在 PR 合并后检出合并 SHA，按分页文件清单校验代码和测试同步；测试用锁内 yaml 解析工作流。
+GitHub Draft Release 独立使用 workflow_dispatch，只允许 main，固定事件 SHA。npm run dist -- darwin / win32 生成项目完整 DSH 桌面，版本取 package.json；两平台安装包和校验文件齐全后才创建 Draft。只有草稿作业有 contents: write，不自动公开、覆盖或部署，本地开发命令不变。
+
+DSH 系列精确锁定 0.3.0-rc.2。vendor/dsh-unregulated 保存内核所需的 1.4.1 补丁引擎、提示词、拒绝重试及配套模块、测试和来源哈希；SOURCE.json 记录范围、来源、派生改动和逐文件哈希，构建不依赖邻接源仓库。scripts/kernel-patch.mjs 在隔离 HOME、DSH_HOME 和 Node 权限模式的子进程中向临时内核应用完整补丁表与宿主修补，并报告真实结果。
+scripts/build-kernel.mjs 用 kernel-runtime.mjs 按锁文件、依赖嵌套及目标平台精简运行包，在无上级依赖的目录核验内核版本、入口契约及本机 SDK 握手，通过后发布 dist/kernel；kernel-cache.mjs 只在构建时校验产物缓存。构建把 spark-harness-unregulated 运行时包装入内核，在 dsh-base 的默认补丁行和 package.json 依赖中绑定它。运行时始终注册随包提示词（忽略旧 prompt-state），并在 llm/stream 上用注入的 llm 服务执行带标记的拒绝重试；DSH 0.3.0 的结构化消息内容在重试前规范成文本内容块。内核清单覆盖补丁目标、运行时文件、提示词和 base 绑定；旧诊断-only 缓存或清单不复用。无 Unregulated 页面、工具、路由、换包或自更新，默认权限与沙箱跟随内置补丁表，Spark 的本人/好友授权、工作区与程序文件边界仍由宿主强制执行。
+个人桌面、openSparkHarness 及 SparkHarness 默认加载同一内核。工作台通过原生 spark-friends 预设注册发件工具，不另建好友 SDK/profile。运行时无内核启停页或每用户内核副本。
+接收端用 sessionController / agents 维护按好友授权隔离的标准会话。只注入有明确来源的任务文本，不展开本机引用，不接受对方指定的工具或会话。沿用本机默认模型、显式启动配置和工具策略，已授权任务不增加逐条审批；只有当次已完成回合的最终文字可以回传。
+好友模式在原生主人输入时绑定身份及好友授权版本，调用 ask_friend_agent 直接交办。本人可在「好友 → 我的账号」选择让新好友模式会话带入本机摘要；开关只存于本次登录的内存中，默认关闭。启用后的首次摘要使用原生 agent/pre-step 与独立消息来源 spark-dsh-summaries。桌面日志由 src/studio/desktop-summaries.ts 和 desktop-summary-log.ts 流式只读解析，支持 JSONL 及 Node Zstd 多帧，不通过中转同步。
+原依赖及本机DSH不变；旧版每用户数据保留但不再决定内核。构建执行语法与真实SDK握手预检后发布，输入不变且产物校验通过时复用。

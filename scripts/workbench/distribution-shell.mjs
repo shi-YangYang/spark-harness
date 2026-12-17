@@ -1,0 +1,71 @@
+import { flipFuses, FuseVersion, FuseV1Options } from '@electron/fuses'
+import { packager } from '@electron/packager'
+import { execFileSync } from 'node:child_process'
+import { mkdir, readdir, rename, symlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { windowsIcon } from './desktop-icon.mjs'
+import { electronZip } from './distribution-inputs.mjs'
+import { stageShell } from './distribution-runtime.mjs'
+import { macIcon } from './mac-icon.mjs'
+import { readSource } from './publish.mjs'
+
+const name = 'Spark Harness'
+
+async function iconFor(work, platform) {
+  const source = readSource('web/public/spark.png')
+  if (platform === 'darwin') return macIcon(work, source)
+  const icon = join(work, 'spark.ico')
+  await writeFile(icon, await windowsIcon(source))
+  return icon
+}
+
+export async function packageDesktop(work, project, target, runtime) {
+  const dir = join(work, 'shell')
+  await stageShell(dir, project, runtime, target)
+  const icon = await iconFor(work, target.platform)
+  const electronVersion = project.devDependencies.electron
+  const [bundle] = await packager({
+    ...target, dir, name, icon, electronVersion, appVersion: project.version,
+    appBundleId: 'com.sparkharness.desktop', appCategoryType: 'public.app-category.productivity',
+    appCopyright: 'Copyright © 2026 小洋', darwinDarkModeSupport: true,
+    win32metadata: { CompanyName: name, ProductName: name, FileDescription: name },
+    electronZipDir: await electronZip(work, target, electronVersion),
+    out: join(work, 'packaged'), tmpdir: work, asar: true, prune: false, extraResource: runtime,
+    osxSign: false, osxNotarize: false, windowsSign: false,
+  })
+  const executable = join(bundle, name + (target.platform === 'darwin' ? '.app' : '.exe'))
+  await flipFuses(executable, {
+    version: FuseVersion.V1,
+    [FuseV1Options.RunAsNode]: false,
+    [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+    [FuseV1Options.EnableNodeCliInspectArguments]: false,
+    [FuseV1Options.OnlyLoadAppFromAsar]: true,
+    [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
+  })
+  return bundle
+}
+
+export async function makeDmg(work, bundle, output) {
+  const volume = join(work, 'volume')
+  await mkdir(volume)
+  const app = join(volume, name + '.app')
+  await rename(join(bundle, name + '.app'), app)
+  for (const file of ['LICENSE', 'LICENSES.chromium.html']) {
+    await rename(join(bundle, file), join(app, 'Contents', 'Resources', file))
+  }
+
+  // Seal Electron's changed framework and helper bundles first. Never deep
+  // sign the app: the Node runtime and third-party native files are resources.
+  const codesign = args => execFileSync('/usr/bin/codesign', args, { stdio: 'inherit' })
+  const local = ['--force', '--sign', '-', '--timestamp=none']
+  const frameworks = join(app, 'Contents', 'Frameworks')
+  for (const file of await readdir(frameworks)) {
+    if (/\.(?:app|framework)$/.test(file)) codesign([...local, '--deep', join(frameworks, file)])
+  }
+  codesign([...local, app])
+  codesign(['--verify', '--deep', '--strict', app])
+  await symlink('/Applications', join(volume, 'Applications'))
+  execFileSync('/usr/bin/hdiutil', [
+    'create', '-volname', name, '-srcfolder', volume, '-fs', 'HFS+', '-format', 'UDZO', output,
+  ], { stdio: 'inherit' })
+}

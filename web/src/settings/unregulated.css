@@ -1,0 +1,213 @@
+/* The native notice is a zero-height overlay. Keep our persistent shortcuts in
+   the footer flow so the final conversation remains clickable. */
+div:has(> div > [data-slot="settings.notice"] .spark-settings-shortcuts) { height: auto; }
+div:has(> [data-slot="settings.notice"] .spark-settings-shortcuts) { position: static; }
+.spark-settings-shortcuts { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.spark-settings-shortcuts > button {
+  display: flex;
+  justify-content: flex-start;
+  gap: var(--dsh-sidebar-label-gap);
+  margin-inline: var(--dsh-sidebar-paint-inset);
+  padding-inline: calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset));
+  width: calc(100% - 2 * var(--dsh-sidebar-paint-inset));
+  height: 34px;
+}
+
+/* Exactly one setup action: the visible sidebar, or the composer's own dock. */
+[data-slot="conversation.input.dock"] .spark-api-shortcut { display: none; }
+[data-sidebar-collapsed] [data-slot="conversation.input.dock"] .spark-api-shortcut {
+  display: flex;
+  align-self: center;
+  width: calc(100% - 2 * var(--dsh-composer-side-clearance));
+  max-width: var(--dsh-composer-card-max-width);
+  min-height: 40px;
+  gap: 8px;
+}
+@media (width < 768px) {
+  .spark-settings-shortcuts > button,
+  [data-sidebar-collapsed] [data-slot="conversation.input.dock"] .spark-api-shortcut {
+    color: var(--dsw-alias-state-business-primary);
+    background: var(--dsw-alias-button-ghost-active-fill);
+  }
+  .spark-settings-shortcuts > button:hover,
+  [data-sidebar-collapsed] [data-slot="conversation.input.dock"] .spark-api-shortcut:hover {
+    background: var(--dsw-alias-button-ghost-active-hover);
+  }
+}
+@media (min-width: 768px) {
+  .spark-settings-shortcuts {
+    border-top: var(--dsh-hairline-width, 1px) solid var(--spark-rule);
+    padding-top: var(--spark-gap);
+  }
+  .spark-settings-shortcuts > button { color: var(--spark-ink); min-height: 36px; }
+  .spark-settings-shortcuts .spark-api-shortcut,
+  [data-conversation-variant="main"] .spark-api-shortcut {
+    color: var(--spark-accent);
+    background: var(--spark-surface);
+    font-weight: 500;
+    box-shadow: inset 0 0 0 var(--dsh-hairline-width, 1px) var(--spark-rule);
+  }
+  .spark-api-shortcut .spark-subtle { color: var(--spark-secondary); font-weight: 400; }
+  .spark-settings-shortcuts .spark-api-shortcut .spark-subtle { margin-inline-start: auto; }
+  .spark-api-shortcut:hover:not(:disabled) { background: var(--spark-selection); }
+}
+
+/* Hide the shell's wrappers for the native models navigation row and the
+   intentionally empty upstream updates group. Both identities are slot IDs. */
+[data-shortcut-modal="settings"] > nav button:has(.spark-advanced-models),
+[data-shortcut-modal="settings"] section[aria-labelledby$="-updates"] { display: none; }
+
+.spark-settings-document { flex: none; }
+.spark-settings-document > button {
+  justify-content: flex-start;
+  width: 100%;
+  height: 40px;
+  gap: 8px;
+  padding: 9px 16px 9px 12px;
+  border-radius: var(--dsw-radius-md);
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 400;
+  color: var(--dsw-alias-label-primary);
+}
+.spark-settings-document > button:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.spark-settings-document [role="alert"] {
+  display: block;
+  padding-inline: 12px;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+}
+
+.spark-inspection {
+  width: 100%;
+  gap: 16px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.spark-inspection h2 { margin: 0; font-size: 18px; font-weight: 500; line-height: 28px; }
+.spark-inspection-context, .spark-inspection-details {
+  gap: 6px;
+  padding: 14px 16px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+}
+.spark-inspection [role="alert"] { color: var(--dsw-alias-state-error-primary); }
+
+.spark-inspection { font-variant-numeric: tabular-nums; }
+.spark-inspection h3 { margin: 0; font-size: 15px; font-weight: 500; }
+.spark-inspection-context {
+  gap: 12px;
+  background: color-mix(in srgb, var(--dsw-alias-chart-tools) 8%, var(--dsw-alias-settings-card-fill));
+}
+.spark-inspection-context > svg { flex: none; color: var(--dsw-alias-state-warn-primary); }
+.spark-inspection-context .spark-row { font-weight: 500; margin-bottom: 2px; }
+.spark-inspection-context .spark-subtle { display: block; }
+.spark-inspection-details { margin: 0; padding-block: 0; }
+.spark-inspection-details > div, .spark-inspection-details dt, .spark-inspection-log li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.spark-inspection-details > div { justify-content: space-between; padding-block: 11px; }
+.spark-inspection-details > div + div, .spark-inspection-log li + li {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+.spark-inspection-details dt { flex: none; }
+.spark-inspection-details dt svg, .spark-inspection-log time { color: var(--dsw-alias-label-tertiary); }
+.spark-inspection-details dd {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  text-align: end;
+  text-wrap: balance;
+}
+.spark-inspection-model { justify-content: flex-end; flex-wrap: wrap; row-gap: 4px; }
+.spark-inspection-model button { white-space: nowrap; }
+.spark-inspection-log, .spark-inspection-empty {
+  margin: 0;
+  padding: 6px 16px;
+  background: var(--dsw-alias-card-fill);
+  border-radius: var(--dsw-radius-md);
+  font-size: 13px;
+}
+.spark-inspection-empty { padding-block: 16px; text-align: center; }
+.spark-inspection-log li { padding-block: 7px; gap: 16px; }
+.spark-inspection-log time { font-size: 12px; }
+.spark-inspection button:focus-visible, .spark-settings-shortcuts > button:focus-visible,
+.spark-api-shortcut:focus-visible {
+  outline: 2px solid var(--spark-focus, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+@media (min-width: 768px) {
+  /* Keep the native two independently scrolling panes; tint only the two
+     navigation seats, so the separator survives page and height changes. */
+  [data-shortcut-modal="settings"][role="dialog"] {
+    --dsw-alias-settings-card-stroke: var(--spark-rule);
+    --dsw-alias-settings-card-fill: var(--spark-surface);
+    --dsw-alias-border-l2: var(--spark-rule);
+    --dsw-alias-label-tertiary: var(--spark-secondary);
+    --dsw-alias-bg-module-platform: var(--spark-control);
+    --dsh-button-outline-color: var(--spark-field-border);
+    background: color-mix(in srgb, var(--spark-surface) 54%, var(--spark-nav));
+  }
+  [data-shortcut-modal="settings"] > :is(nav, div:has(> [data-slot="settings.header"])) {
+    background: var(--spark-nav);
+    border-inline-end: var(--spark-line);
+  }
+  [data-shortcut-modal="settings"] > div:has(> [data-slot="settings.header"]) {
+    font-size: 18px;
+    font-weight: 600;
+  }
+  [data-shortcut-modal="settings"] > nav button[aria-current] {
+    color: var(--spark-accent);
+    font-weight: 600;
+  }
+  [data-shortcut-modal="settings"] > nav button:focus-visible { outline-offset: -2px; }
+  [data-shortcut-modal="settings"] [data-slot="settings.section"] h2 {
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -.02em;
+  }
+  [data-shortcut-modal="settings"] [data-plugin="@deepseek-ai/dsh-client-ui-theme"] button[aria-pressed] {
+    gap: 6px;
+    padding-block: 16px;
+    border-radius: var(--dsw-radius-lg);
+  }
+  [data-shortcut-modal="settings"] [data-plugin="@deepseek-ai/dsh-client-ui-theme"] button[aria-pressed="true"] {
+    color: var(--spark-accent);
+    font-weight: 600;
+  }
+  :is(.spark-inspection, .spark-api) .spark-subtle { font-size: 13px; }
+  :is(.spark-inspection, .spark-api) span[data-tone="warning"] {
+    color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 52%, var(--spark-ink));
+  }
+  :is(.spark-inspection, .spark-api) span[data-tone="success"] {
+    color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 54%, var(--spark-ink));
+  }
+  .spark-inspection h3, .spark-inspection-context .spark-row { font-weight: 600; }
+  .spark-inspection-context { background: var(--spark-surface); }
+  .spark-inspection-context > svg { color: var(--spark-accent); }
+  .spark-inspection-model button { color: var(--spark-accent); font-weight: 600; }
+  .spark-inspection-empty, .spark-inspection-log { background: var(--spark-control); }
+}
+
+@media (max-width: 600px), (max-height: 480px) {
+  .spark-inspection { gap: 10px; }
+  .spark-inspection > div.spark-stack { gap: 8px; }
+  .spark-inspection-context { padding: 10px 12px; }
+  .spark-inspection-details, .spark-inspection-log { padding-inline: 12px; }
+  .spark-inspection-details > div { padding-block: 6px; }
+  .spark-inspection-log li { padding-block: 4px; gap: 12px; }
+  .spark-inspection-empty { padding-block: 10px; }
+  .spark-modal.spark-settings-confirm { gap: 12px; padding-bottom: 16px; }
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .spark-inspection button, .spark-settings-confirm button { min-height: 40px; }
+  .spark-settings-confirm button { min-width: 40px; }
+}
+@media (pointer: coarse) {
+  .spark-settings-shortcuts > button { min-height: 38px; }
+}

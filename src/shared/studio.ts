@@ -1,0 +1,192 @@
+import type {
+  AgentAccessInput, ConnectionState, Credentials, FriendAction, HistoryPage, LoginMethods, Message, Snapshot,
+  TaskAccessInput, TeamChannel, TeamMemberPage, TeamMemberQuery, User,
+} from './team.ts'
+
+export type Preferences = {
+  baseUrl: string
+  model: string
+  workspace: string
+  persona: string
+  personaEnabled: boolean
+  maxTokens: number
+  contextWindow: number
+  effort: '' | 'low' | 'medium' | 'high' | 'max'
+  vision: boolean
+}
+
+export type ModelKeySource = 'dsh' | 'environment' | 'missing'
+
+export type ModelEndpoint = {
+  kind: 'go' | 'deepseek' | 'custom'
+  provider: string
+  baseUrl: string
+  models: string[]
+  /** A key entered in Spark only. The launch credential is separate. */
+  configured: boolean
+}
+
+export type ModelApiState = {
+  current: { provider: string; model: string }
+  launch: { provider: 'spark-model'; model: string; go: boolean; source: ModelKeySource }
+  subscriptions: ModelEndpoint[]
+  custom: ModelEndpoint[]
+  revision: string
+}
+
+export type ModelApiChange = { ifMatch: string } & (
+  | { kind: 'launch' }
+  | { kind: 'go' | 'deepseek'; model: string; key?: string }
+  | { kind: 'custom'; model: string; baseUrl: string; key?: string }
+)
+
+export type AnswerStage =
+  | { phase: 'generating'; runId: string }
+  | { phase: 'stopping' | 'sending' }
+
+export type TeamState = {
+  user: User | null
+  relay: string
+  status: ConnectionState | 'signed-out'
+  snapshot: Snapshot | null
+  taskAccessSupported: boolean
+  /** Ephemeral owner preference. A new login never accepts the previous window's revision. */
+  friendSummaries: { enabled: boolean; revision: string } | null
+  /** Friendship IDs with matching relay and local consent for this workspace. */
+  localTaskAccess: string[]
+  /** @deprecated Old clients cannot grant task access. Always empty. */
+  auto: string[]
+  pending: number[]
+  /** Queued, active or awaiting result delivery. Failed and stopped tasks are not queued. */
+  pendingByFriend: Record<string, number[]>
+  answering: number[]
+  /** The host runs one answer at a time. Only the generation step can be stopped. */
+  answerStage: AnswerStage | null
+  stopped: number[]
+  failures: Record<number, string>
+  /** Opaque handles for unconfirmed deliveries. Their text stays in this login's host memory. */
+  resendIds: Record<number, string>
+  error: string | null
+}
+
+export type UpdateVersion = { id: string; version: string }
+export type UpdateState = {
+  version: string
+  desktopVersion?: string
+  mode: 'production' | 'development'
+  status: 'disabled' | 'checking' | 'current' | 'available' | 'installing' | 'pending' | 'restarting' | 'error'
+  available?: UpdateVersion & { kind?: 'desktop'; notes: string; size: number }
+  progress?: number
+  pending?: UpdateVersion & { kind?: 'desktop' }
+  message?: string
+  startup?: string
+}
+
+export type StudioState = {
+  model: string
+  modelNeedsSetup?: boolean
+  updates?: UpdateState
+  team: TeamState
+}
+
+/** The pre-login page has no access to StudioState or team details. */
+export type DesktopAccessState = {
+  status: 'signin' | 'resume' | 'offline' | 'expired' | 'failed'
+  message?: string
+}
+
+/** The native thread's recipient, not a grant to send a task. */
+export type FriendRecipient =
+  | { status: 'unbound' }
+  | { status: 'bound'; friendshipId: string }
+  | { status: 'unavailable' }
+
+export type RuntimeReport = {
+  time: number
+  webVersion: string
+  nodeVersion: string
+  storage: 'readable' | 'error'
+  relay: 'healthy' | 'unavailable' | 'invalid' | 'timeout'
+  team: TeamState['status']
+  model: 'configured' | 'missing'
+}
+
+export type Counts = {
+  uncachedInputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+}
+
+export type UsageQuery = {
+  channel: 'personal' | 'peer'
+  days: 0 | 1 | 7 | 30
+}
+export type UsageRow = Counts & {
+  label: string
+  requests: number
+  costUsd: number | null
+  unpriced: number
+}
+export type UsageRequest = Counts & {
+  time: number
+  session: string
+  model: string
+  speed: number | null
+  firstToken: number | null
+  costUsd: number | null
+}
+
+export type UsageReport = {
+  totals: UsageRow
+  days: UsageRow[]
+  hours: UsageRow[]
+  models: UsageRow[]
+  sessions: UsageRow[]
+  /** All billed attempts in the selected window, newest first. */
+  recent: UsageRequest[]
+  partial: number
+  pricingDate: string
+}
+type Result = { ok: true }
+type Peer = { peer: string; friendshipId: string }
+type FriendChange =
+  | { handle: string; action: Exclude<FriendAction, 'remove'>; friendshipId?: never }
+  | { handle: string; action: 'remove'; friendshipId: string }
+type Question = Peer & { id: number }
+type Empty = Record<string, never>
+
+/** Local owner RPC. Manually entered model keys are write-only; responses never carry credentials. */
+export type StudioApi = {
+  state: [Empty, StudioState]
+  checkUpdate: [Empty, UpdateState]
+  installUpdate: [{ id: string; confirmed: true }, UpdateState]
+  restartUpdate: [{ id: string; confirmed: true }, UpdateState]
+  cancelUpdate: [{ id: string }, UpdateState]
+  inspectRuntime: [Empty, RuntimeReport]
+  modelApi: [Empty, ModelApiState]
+  saveModelApi: [ModelApiChange, ModelApiState]
+  clearModelKey: [{ provider: string; ifMatch: string }, ModelApiState]
+  usage: [UsageQuery, UsageReport]
+  setFriendSummaries: [{ enabled: boolean; ifMatch: string }, Result]
+  friendRecipient: [{ sessionId: string }, FriendRecipient]
+  loginMethods: [Empty, LoginMethods & { developmentHandle?: string }]
+  login: [Credentials, Result]
+  loginDingTalk: [{ attempt: string }, Result]
+  cancelDingTalk: [{ attempt: string }, Result]
+  logout: [Empty, Result]
+  teamMembers: [TeamMemberQuery, TeamMemberPage]
+  friend: [FriendChange, Result]
+  history: [Peer & { before?: number; channel?: TeamChannel }, HistoryPage]
+  read: [Peer & { through: number; channel?: TeamChannel }, Result]
+  send: [Peer & { text: string; kind: 'ask'; clientId: string; taskRevision?: number }, Message]
+  taskAccess: [TaskAccessInput, Result]
+  /** @deprecated Returns task_upgrade_required. */
+  agentAccess: [AgentAccessInput, Result]
+  /** @deprecated Returns task_upgrade_required. */
+  auto: [Peer & { enabled: boolean; revision?: number }, Result]
+  pendingQuestion: [Question, Pick<Message, 'id' | 'text' | 'createdAt'>]
+  /** Only an existing resendId can deliver the original result; never starts a task. */
+  answer: [Question & { resendId: string }, Result]
+  cancelAnswer: [Question & { runId: string }, Result]
+}

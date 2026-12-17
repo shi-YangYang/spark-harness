@@ -1,0 +1,36 @@
+import { build } from 'esbuild'
+import { copyFileSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+
+export async function buildAdmin(stage) {
+  const out = join(stage, 'admin')
+  const root = 'web/src/admin/'
+  const sources = [
+    'admin.tsx', 'api.ts', 'admin.css', 'index.html', 'icons.tsx', 'controls.tsx', 'dialogs.tsx',
+    'Releases.tsx', 'ReleaseDrawer.tsx', 'Accounts.tsx', 'Login.tsx', 'Audit.tsx', 'console.css',
+  ].map(file => root + file)
+  const icon = 'web/public/spark.svg'
+  for (const file of [...sources, icon]) {
+    if (!lstatSync(file).isFile() || realpathSync(file) !== resolve(file)) {
+      throw new Error('Expected a regular file with no symlinks: ' + file)
+    }
+  }
+  const result = await build({
+    entryPoints: [root + 'admin.tsx'], bundle: true, write: false, metafile: true, preserveSymlinks: true,
+    target: 'es2022', platform: 'browser', jsx: 'automatic', minify: true, legalComments: 'inline',
+    tsconfigRaw: { compilerOptions: { alwaysStrict: true } },
+    outfile: join(out, 'admin.js'),
+  })
+  for (const file of Object.keys(result.metafile.inputs)) {
+    if (!file.startsWith('node_modules/') && !sources.includes(file)) throw new Error('Unexpected admin input: ' + file)
+  }
+  mkdirSync(out, { recursive: true })
+  for (const name of ['admin.js', 'admin.css']) {
+    const path = resolve(out, name)
+    const file = result.outputFiles.find(file => file.path === path)
+    if (!file?.contents.length) throw new Error('Missing admin output: ' + name)
+    writeFileSync(path, file.contents)
+  }
+  copyFileSync(icon, join(out, 'spark.svg'))
+  copyFileSync(root + 'index.html', join(out, 'index.html'))
+}

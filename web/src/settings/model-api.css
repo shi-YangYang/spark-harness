@@ -1,0 +1,111 @@
+.spark-api-advanced {
+  margin-top: 16px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+.spark-api-advanced summary {
+  cursor: pointer;
+  padding-block: 14px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  font-weight: 500;
+}
+.spark-api-advanced summary:focus-visible {
+  outline: 2px solid var(--spark-focus, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+.spark-api {
+  --api-control: 36px;
+  width: 100%;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 1.6;
+  gap: 16px;
+}
+.spark-api h2, .spark-api h3 { margin: 0; font-weight: 500; }
+.spark-api h2 { font-size: 18px; line-height: 28px; }
+.spark-api h3 { font-size: 15px; }
+.spark-api-default { margin-top: 6px; }
+.spark-api button { flex-shrink: 0; white-space: nowrap; }
+.spark-api-title { flex-wrap: wrap; gap: 4px 6px; }
+.spark-api-title h3 { user-select: text; }
+.spark-api section {
+  padding: 14px 16px;
+  border-radius: var(--dsw-radius-xl);
+  border: .5px solid var(--dsw-alias-settings-card-stroke);
+  background: var(--dsw-alias-settings-card-fill);
+  gap: 6px;
+}
+.spark-api-editor { padding-top: 4px; gap: 10px; scroll-margin-block: 12px; }
+.spark-api-editor label { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }
+.spark-api-editor label > span, .spark-api-editor select {
+  box-sizing: border-box;
+  height: var(--api-control);
+}
+.spark-api-editor input { box-sizing: border-box; height: 100%; }
+.spark-api-hint { flex-wrap: wrap; gap: 6px 10px; }
+.spark-api-hint small { flex: 1 1 18em; }
+.spark-api-hint strong { display: block; font-weight: 500; color: var(--dsw-alias-label-primary); }
+.spark-api-editor select {
+  min-width: 0;
+  border: 1px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  padding-inline: 8px;
+  font: inherit;
+  color: inherit;
+  background: var(--dsw-alias-bg-layer-1);
+}
+.spark-api-actions { flex-wrap: wrap; justify-content: flex-end; }
+.spark-api-actions button.spark-api-clear {
+  color: var(--dsw-alias-state-error-primary);
+  margin-inline-end: auto;
+}
+.spark-api-feedback { scroll-margin-block: 12px; font-size: 13px; }
+.spark-api-feedback[role="alert"] { color: var(--dsw-alias-state-error-primary); }
+.spark-api :is(button, select):focus-visible {
+  outline: 2px solid var(--spark-focus, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+.spark-api-removal { overflow-wrap: anywhere; font-size: 14px; line-height: 22px; }
+.spark-api-removal bdi { display: block; margin-top: 8px; font-weight: 500; user-select: text; }
+@media (min-width: 768px) {
+  .spark-api-default { margin-block: 12px 2px; font-weight: 500; user-select: text; }
+  .spark-api h3 { font-weight: 600; letter-spacing: -.01em; }
+  .spark-api section:has(.spark-api-editor) { box-shadow: var(--spark-control-shadow); border-color: transparent; }
+  .spark-api-title + button, .spark-api section > .spark-row > .spark-subtle + button, .spark-api-hint button {
+    color: var(--spark-accent);
+    font-weight: 600;
+    font-size: 13px;
+    --dsh-button-outline-color: var(--spark-rule);
+  }
+  .spark-api [role="tab"]:focus-visible { outline-offset: -2px; }
+  .spark-api-editor { gap: 12px; }
+  .spark-api-editor label { font-size: 13px; font-weight: 500; }
+  .spark-api-editor label > span, .spark-api-editor select {
+    padding-inline: 10px;
+    border: 1px solid var(--spark-field-border);
+    background: color-mix(in srgb, var(--spark-control) 54%, var(--spark-surface));
+    font-size: 14px;
+    font-weight: 400;
+  }
+  .spark-api-editor label > span:focus-within, .spark-api-editor select:focus {
+    background: var(--spark-surface);
+    border-color: var(--spark-focus);
+    box-shadow: var(--spark-halo);
+  }
+  .spark-api-editor .spark-api-actions { margin-top: 4px; }
+}
+@media (max-width: 600px), (max-height: 480px) {
+  .spark-api, .spark-api [role="tabpanel"] { gap: 10px; }
+  .spark-api-default { margin-top: 2px; }
+  .spark-api section { padding: 10px 12px; gap: 4px; }
+  .spark-api-editor { gap: 8px; }
+  .spark-api-actions { gap: 6px; }
+  .spark-api-actions button { padding-inline: 9px; }
+  .spark-modal.spark-api-confirm { gap: 12px; padding-bottom: 16px; }
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .spark-api { --api-control: 40px; }
+  .spark-api-editor input, .spark-api-editor select { font-size: 16px; }
+  .spark-api button, .spark-api-confirm button { min-height: 40px; }
+  .spark-api-confirm button { min-width: 40px; }
+}

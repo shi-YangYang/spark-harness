@@ -1,0 +1,477 @@
+import { expect, test as base, type Page } from '@playwright/test'
+import { createHash, randomBytes } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { Accounts } from '../../src/relay/accounts.ts'
+import { AdminAudit } from '../../src/relay/audit.ts'
+import { RelayServer } from '../../src/relay/events.ts'
+import type { createRelay } from '../../src/relay/index.ts'
+import type { ReleaseDetail, ReleaseState } from '../../src/relay/releases.ts'
+import { openDatabase } from '../../src/shared/database.ts'
+import { releaseFixture } from '../release-fixture.ts'
+import { adminToken, createAccount } from '../team-account.ts'
+
+type Relay = { origin: string; publisher: ReturnType<typeof releaseFixture> }
+const desktop = { width: 1440, height: 900 }
+const mobile = { width: 390, height: 844 }
+const admin = { Authorization: 'Bearer ' + adminToken }
+const test = base.extend<{ configured: boolean; relay: Relay }>({
+  configured: [true, { option: true }],
+  relay: async ({ page, configured }, use) => {
+    const module: { createRelay: typeof createRelay } = await import(pathToFileURL(resolve('dist/src/relay/index.js')).href)
+    const dir = mkdtempSync(join(tmpdir(), 'spark-admin-ui-'))
+    const database = join(dir, 'relay.sqlite')
+    const publisher = releaseFixture()
+    if (configured) {
+      // Seed an already-verified identity without contacting the enterprise provider.
+      const db = openDatabase(database)
+      try {
+        const accounts = new Accounts(db, new AdminAudit(db), new RelayServer())
+        accounts.enterpriseLogin({ corpId: 'corp-demo', unionId: 'test-member', displayName: '周予安' })
+      } finally { db.close() }
+    }
+    const server = module.createRelay({
+      database, adminToken,
+      ...(configured && { updatePublicKey: publisher.publicKey, publicHost: 'relay.example', dingtalkKey: randomBytes(32).toString('hex') }),
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+    const problems: string[] = []
+    page.on('pageerror', err => problems.push(err.name))
+    page.on('console', entry => {
+      if (/violates.*content security policy|not a valid regular expression/i.test(entry.text())) problems.push('browser policy')
+    })
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url())
+      if (url.origin === origin && !url.href.includes(adminToken)) return route.continue()
+      problems.push('unexpected destination or token in URL')
+      return route.abort()
+    })
+    try {
+      await page.setViewportSize(desktop)
+      const response = await page.goto(origin + '/admin/')
+      expect(response?.headers()['content-security-policy']).toContain("connect-src 'self'; frame-ancestors 'none'")
+      await use({ origin, publisher })
+      expect(problems).toEqual([])
+    } finally {
+      await server[Symbol.asyncDispose]()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  },
+})
+
+function controls(page: Page) {
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const label = (name: string) => page.getByLabel(name, { exact: true })
+  const dialog = page.getByRole('dialog')
+  const rows = page.locator('tbody tr')
+  const capture = async (name: string) => {
+    // The drawer translates in from the right. Measure the settled layout.
+    await expect.poll(() => page.evaluate(() => {
+      const el = document.documentElement
+      return el.scrollWidth <= el.clientWidth && Array.from(document.querySelectorAll('[role="dialog"], .drawer, .drawer-body'))
+        .every(node => node.scrollWidth <= node.clientWidth)
+    }), { message: name + ' fits the viewport' }).toBe(true)
+    if (process.env.SPARK_SHOTS) await page.screenshot({
+      path: join(process.env.SPARK_SHOTS, 'admin-' + name + '.png'), animations: 'disabled',
+    })
+  }
+  const signIn = async () => {
+    await label('管理令牌').fill(adminToken)
+    await label('管理令牌').press('Enter')
+    await expect(page.getByRole('heading', { name: '版本管理' })).toBeVisible()
+  }
+  const upload = (buffer: Buffer) => label('选择更新包').setInputFiles({ name: 'spark-harness.spark', mimeType: 'application/octet-stream', buffer })
+  return { button, label, rows, dialog, capture, signIn, upload }
+}
+
+async function seedVersions({ origin, publisher }: Relay) {
+  const root = origin + '/v1/admin/'
+  const files = new Map(publisher.files)
+  let revision = 'none'
+  for (const [version, title, notes] of [
+    ['1.0.0', '桌面工作台首发', '在独立桌面应用中使用个人工作台。'],
+    ['1.1.0', '好友协作', '增加团队好友与受托任务，支持查看任务记录。'],
+    ['1.2.0', '桌面体验调整', '优化应用启动和窗口恢复，改进长消息阅读体验。'],
+    ['1.2.1', '消息提醒修复', '修复桌面从休眠中恢复后可能错过通知的问题。'],
+    ['1.3.0', '协作体验更新', '新增好友对话搜索，优化长对话加载速度与消息同步。'],
+  ]) {
+    files.set('dist/web/spark.png', randomBytes(930000 + Number(version[2]) * 170000))
+    const created = await fetch(root + 'drafts', {
+      method: 'POST', body: new Uint8Array(publisher.pack({ version, notes }, files)),
+      headers: {
+        ...admin, 'If-Match': '"' + revision + '"', 'Content-Type': 'application/octet-stream',
+        'X-Spark-Release-Metadata': encodeURIComponent(JSON.stringify({ title, remark: '' })),
+      },
+    })
+    expect(created.status).toBe(201)
+    const draft = await created.json() as ReleaseDetail
+    const published = await fetch(root + 'drafts/' + draft.item.id + '/publish', {
+      method: 'POST', headers: { ...admin, 'If-Match': '"' + draft.revision + '"' },
+    })
+    expect(published.ok).toBe(true)
+    revision = (await published.json() as ReleaseState).revision
+    if (version === '1.2.1') {
+      const withdrawn = await fetch(root + 'withdraw', {
+        method: 'POST', headers: { ...admin, 'If-Match': '"' + revision + '"', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: draft.item.id }),
+      })
+      expect(withdrawn.ok).toBe(true)
+      revision = (await withdrawn.json() as ReleaseState).revision
+    }
+  }
+}
+
+test('relay admin: desktop channels keep drafts, filters, current versions and withdrawals separate', async ({ page, relay }) => {
+  const { signIn, button, label, rows, dialog, upload, capture } = controls(page)
+  const current = page.getByRole('region', { name: '当前分发' })
+  const { publisher, origin } = relay
+  const mac = publisher.desktop('darwin-arm64', { notes: '升级 Mac 内核和工作台' })
+  const win = publisher.desktop('win32-x64', { notes: '更新 Windows 桌面' })
+  await signIn()
+  await button('macOS').click()
+  await button('新建版本').click()
+  await expect(dialog).toContainText('Apple Silicon')
+  await upload(win)
+  await expect(dialog.getByRole('alert')).toContainText('切换到「Windows」')
+  await expect(button('保存草稿')).toBeDisabled()
+  await upload(mac)
+  await expect(dialog).toContainText('升级 Mac 内核')
+  await expect(dialog).toContainText('待验签')
+  await capture('desktop-preview')
+  await button('保存草稿').click()
+  await expect(dialog).toContainText('签名校验通过')
+  await expect(dialog).not.toContainText('运行时指纹')
+  await button('关闭').click()
+  await label('版本状态').selectOption('draft')
+  await expect(rows).toHaveCount(1)
+  await button('Windows').click()
+  await expect(label('版本状态')).toHaveValue('all')
+  await expect(page.getByText('还没有版本记录')).toBeVisible()
+  await button('新建版本').click()
+  await upload(win)
+  await button('保存草稿').click()
+  await button('发布版本').click()
+  await expect(page.getByRole('alertdialog')).toContainText('Windows')
+  await button('确认发布').click()
+  await expect(current).toContainText('更新 Windows 桌面')
+  await button('macOS').click()
+  await expect(current).toContainText('暂无分发')
+  await button('查看 0.2.0 详情').click()
+  await button('发布版本').click()
+  await button('确认发布').click()
+  await expect(current).toContainText('升级 Mac 内核')
+  await capture('desktop-published')
+  await page.setViewportSize(mobile)
+  await capture('desktop-mobile')
+  await button('查看详情').click()
+  await button('撤回版本').click()
+  await button('确认撤回').click()
+  await expect(current).toContainText('暂无分发')
+  await button('Windows').click()
+  await expect(current).toContainText('更新 Windows 桌面')
+  await button('工作台').click()
+  await expect(page.getByText('还没有版本记录')).toBeVisible()
+  await button('操作记录').click()
+  await expect(rows.first()).toContainText('macOS')
+  await expect(rows.filter({ hasText: 'Windows' })).toHaveCount(2)
+  for (const [target, status] of [['darwin-arm64', 204], ['win32-x64', 200]] as const) {
+    expect((await fetch(origin + '/v1/updates/desktop/' + target + '/latest')).status).toBe(status)
+  }
+})
+
+test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, delete and audit pages', async ({ page, relay }) => {
+  const { button, label, rows, dialog, capture, signIn, upload } = controls(page)
+  const { origin, publisher } = relay
+  const versions = origin + '/v1/admin/releases'
+  const latest = () => fetch(origin + '/v1/updates/latest')
+  const version = '1.4.0'
+  const runtime = createHash('sha256').update('isolated desktop runtime').digest('hex')
+  const notes = '新增企业登录，优化团队成员的登录体验。'
+  const revised = '支持钉钉企业登录，提升网络恢复后的消息同步速度。'
+  const title = '企业登录与消息同步'
+  const detail = button('查看 1.4.0 详情')
+  const remark = dialog.getByRole('textbox', { name: '内部备注', exact: true })
+  await expect(label('管理令牌')).toBeFocused()
+  await capture('sign-in')
+  await label('管理令牌').fill('invalid-token')
+  await button('登录控制台').click()
+  await expect(page.getByRole('alert')).toContainText('管理令牌无效')
+  await expect(label('管理令牌')).toHaveValue('')
+  await signIn()
+  await expect(page.getByText('还没有版本记录')).toBeVisible()
+  await capture('empty')
+  await seedVersions(relay)
+  await button('刷新').click()
+  await expect(rows).toHaveCount(5)
+  await button('新建版本').click()
+  await expect(dialog).toBeVisible()
+  await capture('new')
+  await upload(Buffer.from('malformed'))
+  await expect(dialog.getByRole('alert')).toContainText('无法读取')
+  await expect(button('保存草稿')).toBeDisabled()
+  await upload(releaseFixture().pack({ version, notes }))
+  await button('保存草稿').click()
+  await expect(dialog.getByRole('alert')).toContainText('校验失败')
+  publisher.files.set('dist/web/spark.png', randomBytes(1550000))
+  await upload(publisher.pack({ version, notes, runtime }))
+  await label('内部标题').fill('企业登录')
+  await remark.fill('仅供内部验收，不对成员展示。')
+  await button('保存草稿').click()
+  await expect(dialog).toContainText('签名校验通过')
+  expect((await (await latest()).json()).version).toBe('1.3.0')
+  await button('编辑').click()
+  await label('内部标题').fill(title)
+  await button('保存更改').click()
+  await expect(dialog).toContainText('管理信息已更新')
+  await expect(dialog).toContainText(title)
+  await button('编辑').click()
+  await remark.fill('陈旧输入')
+  const state = await (await fetch(versions, { headers: admin })).json() as ReleaseState
+  const draft = state.items.find(item => item.version === version)!
+  const other = await fetch(origin + '/v1/admin/drafts/' + draft.id, {
+    method: 'PATCH', headers: { ...admin, 'If-Match': '"' + state.revision + '"', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title, remark: '已完成桌面端回归，待团队确认发布时间。' }),
+  })
+  expect(other.ok).toBe(true)
+  await button('保存更改').click()
+  await expect(dialog.getByRole('alert')).toContainText('版本列表已变化')
+  await expect(button('保存更改')).toBeDisabled()
+  await button('重新加载').click()
+  await detail.click()
+  await expect(dialog).toContainText('已完成桌面端回归')
+  await expect(dialog).not.toContainText('陈旧输入')
+  await capture('detail')
+  await button('编辑').click()
+  await capture('edit')
+  await upload(publisher.pack({ version, notes: revised, runtime }))
+  await button('保存更改').click()
+  await button('确认替换').click()
+  await expect(dialog).toContainText('签名校验通过')
+  await expect(dialog).toContainText(revised)
+  await page.keyboard.press('Escape')
+  await expect(detail).toBeFocused()
+  await expect(rows).toHaveCount(6)
+  await capture('versions')
+  await page.setViewportSize(mobile)
+  await capture('versions-mobile')
+  await detail.click()
+  await expect(dialog).toContainText('内容 SHA-256')
+  await capture('detail-mobile')
+  await button('关闭').click()
+  await page.setViewportSize(desktop)
+  await label('版本状态').selectOption('draft')
+  await expect(rows).toHaveCount(1)
+  await label('搜索版本、标题或说明').fill('未匹配')
+  await expect(page.getByText('没有匹配的版本')).toBeVisible()
+  await button('清除筛选').click()
+  await expect(rows).toHaveCount(6)
+  await detail.click()
+  await button('发布版本').click()
+  await expect(button('取消')).toBeFocused()
+  await button('确认发布').click()
+  const current = page.getByRole('region', { name: '当前分发' })
+  await expect(current).toContainText(version)
+  const manifest = await (await latest()).json()
+  expect(manifest.notes).toBe(revised)
+  expect(manifest.title).toBeUndefined()
+  await button('查看详情').click()
+  await expect(button('删除')).toHaveCount(0)
+  await button('编辑').click()
+  await expect(label('选择更新包')).toHaveCount(0)
+  await remark.fill('已分发给全体成员')
+  await button('保存更改').click()
+  await expect(dialog).toContainText('已分发给全体成员')
+  expect(await (await latest()).json()).toEqual(manifest)
+  await button('撤回版本').click()
+  await button('确认撤回').click()
+  await expect(current).toContainText('暂无分发')
+  expect((await latest()).status).toBe(204)
+  await detail.click()
+  await button('删除').click()
+  await button('确认删除').click()
+  await expect(detail).toHaveCount(0)
+  await expect(current).toContainText('须高于 1.4.0')
+  await button('新建版本').click()
+  await upload(publisher.pack({ version, notes: revised }))
+  await expect(dialog).toContainText('版本号须高于')
+  await expect(button('保存草稿')).toBeDisabled()
+  await upload(publisher.pack({ version: '1.5.0', notes: revised }))
+  await button('保存草稿').click()
+  await button('删除').click()
+  await button('确认删除').click()
+  await expect(dialog).toHaveCount(0)
+  await button('操作记录').click()
+  await label('操作类别').selectOption('release')
+  await expect(rows.first()).toContainText('删除草稿')
+  await button('下一页').click()
+  await expect(rows.last()).toContainText('1.0.0')
+  await button('上一页').click()
+  await expect(rows.first()).toContainText('删除草稿')
+})
+
+test('relay admin: account lifecycle, enterprise settings, protected secrets, category filters and logout', async ({ page, relay }) => {
+  const { origin } = relay
+  const { button, label, rows, dialog, capture, signIn } = controls(page)
+  const password = randomBytes(12).toString('hex')
+  const replacement = randomBytes(12).toString('hex')
+  const secret = randomBytes(24).toString('hex')
+  const rotated = randomBytes(24).toString('hex')
+  const member = rows.filter({ hasText: '@lin' })
+  const app = page.getByRole('switch', { name: '钉钉企业登录' })
+  const save = button('保存设置')
+  const appSecret = label('应用密钥（Client Secret）')
+  const callback = page.getByRole('textbox', { name: '回调地址', exact: true })
+  const methods = () => fetch(origin + '/v1/auth/methods').then(result => result.json())
+  const login = async (value: string) => (await fetch(origin + '/v1/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ handle: 'lin', password: value }),
+  })).status
+  async function saveSettings() {
+    await save.click()
+    const completed = page.waitForResponse(response =>
+      response.url() === origin + '/v1/admin/login' && response.request().method() === 'GET')
+    await button('确认保存').click()
+    expect((await completed).ok()).toBe(true)
+    await expect(appSecret).toHaveValue('')
+  }
+  await signIn()
+  for (const [handle, displayName] of [['chen', '陈晓'], ['xuyue', '许悦'], ['wzhang', '张文远']]) {
+    await createAccount(origin, { handle, displayName, password: randomBytes(12).toString('hex') })
+  }
+  await button('账号管理').click()
+  await button('新建账号').click()
+  await expect(label('账号')).toBeFocused()
+  await label('账号').fill('lin')
+  await label('昵称').fill('林清禾')
+  await label('初始密码').fill(password)
+  await label('确认密码').fill(password)
+  await button('创建账号').click()
+  await expect(member).toContainText('已启用')
+  expect(await login(password)).toBe(200)
+  await member.getByRole('button', { name: '重置密码' }).click()
+  await label('新密码').fill(replacement)
+  await label('确认密码').fill(replacement)
+  await dialog.getByRole('button', { name: '重置密码' }).click()
+  await expect(page.getByRole('alertdialog')).toContainText('关联授权')
+  await button('确认重置').click()
+  await expect(dialog).toHaveCount(0)
+  expect(await login(password)).toBe(401)
+  expect(await login(replacement)).toBe(200)
+  await member.getByRole('button', { name: '停用' }).click()
+  await button('确认停用').click()
+  await expect(member).toContainText('已停用')
+  expect(await login(replacement)).toBe(401)
+  await label('账号状态').selectOption('disabled')
+  await expect(rows).toHaveCount(1)
+  await button('恢复').click()
+  await button('确认恢复').click()
+  await expect(rows).toHaveCount(0)
+  expect(await login(replacement)).toBe(200)
+  await button('清除筛选').click()
+  await label('账号来源').selectOption('dingtalk')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText('周予安')
+  await expect(button('重置密码')).toHaveCount(0)
+  await label('账号来源').selectOption('all')
+  await label('搜索账号或昵称').fill('清禾')
+  await expect(rows).toHaveCount(1)
+  await expect(member).toContainText('林清禾')
+  await label('搜索账号或昵称').clear()
+  await expect(rows).toHaveCount(5)
+  await expect(button('新建账号')).toBeEnabled()
+  await capture('accounts')
+  await page.setViewportSize(mobile)
+  await capture('accounts-mobile')
+  await page.setViewportSize(desktop)
+  await button('登录管理').click()
+  await expect(page.getByText('始终开启')).toBeVisible()
+  await expect(app).toBeDisabled()
+  await expect(callback).toHaveValue('https://relay.example/v1/auth/dingtalk/callback')
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
+  await button('复制回调地址').click()
+  await expect(page.getByRole('status')).toHaveText('已复制')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await callback.inputValue())
+  await label('应用 ID（Client ID）').fill('ding-app')
+  await label('企业 ID（CorpId）').fill('corp-demo')
+  await expect(app).toBeDisabled()
+  await appSecret.fill(secret)
+  await app.check()
+  await saveSettings()
+  await expect(app).toBeChecked()
+  expect(await methods()).toEqual({ password: true, dingtalk: true })
+  await app.uncheck()
+  await saveSettings()
+  expect(await methods()).toEqual({ password: true, dingtalk: false })
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+  await app.check()
+  await saveSettings()
+  await label('企业 ID（CorpId）').fill('corp-different')
+  await expect(save).toBeDisabled()
+  await expect(page.getByRole('alert')).toContainText('更换应用或企业')
+  await label('企业 ID（CorpId）').fill('corp-demo')
+  await appSecret.fill(rotated)
+  await saveSettings()
+  await button('刷新').click()
+  await expect(app).toBeChecked()
+  await capture('settings')
+  await page.setViewportSize(mobile)
+  await capture('settings-mobile')
+  await app.uncheck()
+  await label('清除已保存的密钥').check()
+  await saveSettings()
+  await expect(app).toBeDisabled()
+  expect(await methods()).toEqual({ password: true, dingtalk: false })
+  await expect(label('清除已保存的密钥')).toHaveCount(0)
+  await page.setViewportSize(desktop)
+  await button('操作记录').click()
+  await expect(rows.first()).toContainText('关闭登录')
+  await capture('audit')
+  await label('操作类别').selectOption('login')
+  await expect(rows.filter({ hasText: '停用账号' })).toHaveCount(0)
+  await expect(rows.filter({ hasText: '更换密钥' })).toHaveCount(1)
+  await expect(rows.filter({ hasText: '清除密钥' })).toHaveCount(1)
+  await label('操作类别').selectOption('account')
+  await expect(rows.filter({ hasText: '重置密码' })).toHaveCount(1)
+  await expect(rows.filter({ hasText: '重新登录' })).toHaveCount(0)
+  await page.setViewportSize(mobile)
+  await capture('audit-mobile')
+  const log = await (await fetch(origin + '/v1/admin/audit', { headers: admin })).text()
+  const settings = await (await fetch(origin + '/v1/admin/login', { headers: admin })).text()
+  for (const value of [adminToken, secret, rotated, password, replacement]) {
+    expect((settings + log + page.url()).includes(value)).toBe(false)
+  }
+  expect(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])).toEqual([0, 0, ''])
+  await button('退出登录').click()
+  await expect(label('管理令牌')).toHaveValue('')
+  await capture('sign-in-mobile')
+  await signIn()
+  await page.reload()
+  await expect(label('管理令牌')).toHaveValue('')
+})
+
+test.describe('without release or enterprise keys', () => {
+  test.use({ configured: false })
+  test('relay admin: account management remains available, a rejected credential ends the session', async ({ page, relay }) => {
+    const { button, label, signIn } = controls(page)
+    await signIn()
+    await expect(button('新建版本')).toBeDisabled()
+    await expect(page.getByText(/尚未配置发行公钥/)).toBeVisible()
+    await button('登录管理').click()
+    await expect(page.getByRole('switch')).toBeDisabled()
+    await expect(label('应用密钥（Client Secret）')).toBeDisabled()
+    await button('账号管理').click()
+    await expect(button('新建账号')).toBeEnabled()
+    await expect(page.getByText('还没有团队账号')).toBeVisible()
+    await page.route(relay.origin + '/v1/admin/accounts**', route =>
+      route.continue({ headers: { ...route.request().headers(), authorization: 'Bearer invalid' } }))
+    await button('刷新').click()
+    await expect(label('管理令牌')).toHaveValue('')
+    await expect(page.getByRole('alert')).toContainText('重新登录')
+    await expect(button('新建账号')).toHaveCount(0)
+  })
+})

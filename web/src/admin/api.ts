@@ -1,0 +1,147 @@
+import type { Account, Accounts } from '../../../src/relay/accounts.ts'
+import type { AdminAudit, AuditPage } from '../../../src/relay/audit.ts'
+import type { LoginSettings } from '../../../src/relay/login.ts'
+import type { DesktopTarget } from '../../../src/shared/desktop-release.ts'
+import type {
+  ReleaseDetail, ReleaseItem, ReleaseMetadata, ReleaseQuery, ReleaseState,
+} from '../../../src/relay/releases.ts'
+
+export type AccountQuery = Parameters<Accounts['list']>[0]
+export type AuditQuery = Parameters<AdminAudit['list']>[0]
+export type LoginState = ReturnType<LoginSettings['status']>
+export type AdminAPI = ReturnType<typeof openSession>
+export type ReleaseAPI = ReturnType<AdminAPI['channel']>
+export type ReleaseChannel = 'workbench' | DesktopTarget
+export const channelNames = { workbench: '工作台', 'darwin-arm64': 'macOS', 'win32-x64': 'Windows' }
+export const channelDetails = {
+  workbench: '工作台更新', 'darwin-arm64': '整应用 · macOS Apple Silicon', 'win32-x64': '整应用 · Windows x64',
+}
+export type Preview = { file: File; version: string; notes: string; size: number }
+export const firstPage = { page: 1, limit: 20 }
+export const allReleases: ReleaseQuery = { ...firstPage, q: '', status: 'all' }
+export const secure = location.protocol === 'https:' ||
+  (location.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname))
+
+// A local preview is not a signature check. Only a saved draft can be published.
+export async function preview(file: File, state: ReleaseState, channel: ReleaseChannel): Promise<Preview> {
+  if (!file.name.toLowerCase().endsWith('.spark')) throw new Error('请选择 .spark 更新包')
+  const bytes = new Uint8Array(await file.slice(0, state.maxManifestBytes + 1).arrayBuffer())
+  const end = bytes.indexOf(10)
+  const invalid = new Error('无法读取版本信息，请选择完整的星火更新包')
+  if (end <= 0) throw invalid
+  let data
+  try { data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, end))) }
+  catch { throw invalid }
+  if (data?.app !== 'spark-harness' || data.size !== file.size - end - 1 || data.size <= 0 ||
+    typeof data.version !== 'string' || !/^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(data.version) ||
+    typeof data.notes !== 'string' || !data.notes.trim() || data.notes.length > 2048) throw invalid
+  const target = data.format === 1 ? 'workbench' : data.format === 2 && data.kind === 'desktop' &&
+    (data.target === 'darwin-arm64' || data.target === 'win32-x64') ? data.target as DesktopTarget : undefined
+  if (!target) throw invalid
+  if (target !== channel) throw new Error('请选择「' + channelNames[channel] + '」更新包，或切换到「' + channelNames[target] + '」后再上传')
+  if (file.size > state.maxBytes) throw new Error('更新包过大，请重新打包')
+  if (target !== 'workbench' && (data.version.split('.').some((n: string) => Number(n) > 65535) ||
+    typeof data.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(data.sha256) ||
+    typeof data.signature !== 'string' || data.signature.length !== 88)) throw invalid
+  return { file, version: data.version, notes: data.notes, size: file.size }
+}
+
+export class AdminError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+type Write = {
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  revision?: string
+  json?: object
+  upload?: { file: File; metadata: ReleaseMetadata; cancel?: AbortSignal }
+}
+
+function params(query: Record<string, string | number>) {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) search.set(key, String(value))
+  return '?' + search
+}
+
+const resource = (item: ReleaseItem) => (item.status === 'draft' ? 'drafts/' : 'releases/') + item.id
+
+export function openSession(token: string, expired: () => void) {
+  if (!secure) throw new Error('请通过 HTTPS 访问控制台')
+  if (!/^[A-Za-z0-9._~+/-]+={0,2}$/.test(token)) throw new Error('请检查管理令牌格式')
+  const controller = new AbortController()
+  function close() {
+    token = ''
+    controller.abort()
+  }
+
+  async function request<T>(path: string, write?: Write): Promise<T> {
+    const headers = new Headers({ Authorization: 'Bearer ' + token })
+    if (write?.revision) headers.set('If-Match', '"' + write.revision + '"')
+    if (write?.json) headers.set('Content-Type', 'application/json')
+    if (write?.upload) {
+      headers.set('Content-Type', 'application/octet-stream')
+      headers.set('X-Spark-Release-Metadata', encodeURIComponent(JSON.stringify(write.upload.metadata)))
+    }
+    const upload = write?.upload?.cancel
+    const deadline = AbortSignal.timeout(upload ? 30 * 60 * 1000 : 30000)
+    try {
+      const response = await fetch('/v1/admin/' + path, {
+        method: write?.method ?? 'GET', body: write?.upload?.file ?? JSON.stringify(write?.json), headers,
+        redirect: 'error', cache: 'no-store', mode: 'same-origin', credentials: 'omit',
+        signal: AbortSignal.any([controller.signal, deadline, ...(upload ? [upload] : [])]),
+      })
+      if (response.status === 401) {
+        if (token) expired()
+        close()
+        throw new AdminError(401, '管理令牌无效或中转未开启管理访问')
+      }
+      const data = await response.json()
+      if (!response.ok) throw new AdminError(response.status, data.message || '操作失败，请重试')
+      return data
+    } catch (error) {
+      if (error instanceof AdminError) throw error
+      if (upload?.aborted) throw new AdminError(0, '已停止上传，请重新加载并核对草稿')
+      if (upload && deadline.aborted) throw new AdminError(0, '上传超时，请重新加载并核对草稿')
+      throw new AdminError(0, write ? '无法确认操作结果，请重新加载并核对后再操作' : '无法连接中转，请检查网络后重试')
+    }
+  }
+
+  function channel(target: ReleaseChannel) {
+    const root = target === 'workbench' ? '' : 'desktop/' + target + '/'
+    return {
+      target,
+      releases: (query: ReleaseQuery) => request<ReleaseState>(root + 'releases' + params(query)),
+      detail: (id: string) => request<ReleaseDetail>(root + 'releases/' + id),
+      saveDraft: (revision: string, file: File, metadata: ReleaseMetadata, previousId?: string, cancel?: AbortSignal) =>
+        request<ReleaseDetail>(root + (previousId ? 'drafts/' + previousId : 'drafts'), {
+          method: previousId ? 'PUT' : 'POST', revision, upload: { file, metadata, cancel },
+        }),
+      edit: ({ item, revision }: ReleaseDetail, json: ReleaseMetadata) =>
+        request<ReleaseDetail>(root + resource(item), { method: 'PATCH', revision, json }),
+      remove: ({ item, revision }: ReleaseDetail) =>
+        request<ReleaseState>(root + resource(item), { method: 'DELETE', revision }),
+      publish: ({ item, revision }: ReleaseDetail) =>
+        request<ReleaseState>(root + 'drafts/' + item.id + '/publish', { method: 'POST', revision }),
+      withdraw: ({ item, revision }: ReleaseDetail) =>
+        request<ReleaseState>(root + 'withdraw', { method: 'POST', revision, json: { id: item.id } }),
+    }
+  }
+
+  return {
+    close, channel,
+    accounts: (query: AccountQuery) => request<ReturnType<Accounts['list']>>('accounts' + params(query)),
+    create: (json: Parameters<Accounts['create']>[0]) => request<Account>('accounts', { method: 'POST', json }),
+    reset: ({ handle, revision }: Account, password: string) =>
+      request<Account>('accounts/' + handle + '/password', { method: 'POST', revision, json: { password } }),
+    toggle: ({ handle, revision, enabled }: Account) =>
+      request<Account>('accounts/' + handle, { method: 'PATCH', revision, json: { enabled: !enabled } }),
+    login: () => request<LoginState>('login'),
+    saveLogin: (revision: string, json: Parameters<LoginSettings['save']>[0]) =>
+      request<LoginState>('login', { method: 'PUT', revision, json }),
+    audit: (query: AuditQuery) => request<AuditPage>('audit' + params(query)),
+  }
+}
