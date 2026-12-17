@@ -16,11 +16,15 @@ function readSettings(file?: string, fallback: string | URL = defaultFile) {
   }
 }
 
-// The optional member is local to one development profile. Never read its
-// initial password from the process, the project or the production settings.
+// Only the source desktop's loopback relay calls this. The public fixture
+// lives with the development tools, outside both production builds.
 export function developmentMember(home: string) {
   const { SPARK_DEV_HANDLE: handle, SPARK_DEV_PASSWORD: password } = readSettings(undefined, join(home, '.env'))
-  if (handle || password) return { handle, password: password || undefined }
+  if (password) return { handle, password }
+  const defaults = readSettings(undefined, new URL('../../scripts/workbench/dev-member.env', import.meta.url))
+  // Never apply the public password to a different, explicitly configured member.
+  if (handle && handle !== defaults.SPARK_DEV_HANDLE) return { handle }
+  if (defaults.SPARK_DEV_HANDLE) return { handle: defaults.SPARK_DEV_HANDLE, password: defaults.SPARK_DEV_PASSWORD }
 }
 
 function settings(env: NodeJS.ProcessEnv, fallback?: string) {

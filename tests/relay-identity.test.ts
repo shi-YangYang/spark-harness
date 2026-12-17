@@ -123,6 +123,28 @@ function provider(t: TestContext) {
   return upstream
 }
 
+test('default development member: only the local source relay provisions an empty profile', async t => {
+  const database = storage(t)
+  const credentials = { handle: '111', password: '111' }
+  for (const host of [undefined, '0.0.0.0']) {
+    const other = await start(t, { database }, host)
+    assert.equal((await other.admin('accounts')).total, 0)
+    await assert.rejects(new TeamClient(other.url).login(credentials), { status: 400 })
+    await other.server[Symbol.asyncDispose]()
+  }
+  const local = await start(t, { database }, '127.0.0.1')
+  const client = new TeamClient(local.url)
+  await assert.rejects(client.login({ ...credentials, password: '112' }), { status: 401 })
+  assert.equal((await client.login(credentials)).user.handle, credentials.handle)
+  const account = (await local.admin('accounts')).items[0]
+  await local.admin('accounts/111/password', 'POST', { password: alice.password }, account.revision)
+  await local.server[Symbol.asyncDispose]()
+  const restarted = await start(t, { database }, '::1')
+  const next = new TeamClient(restarted.url)
+  await assert.rejects(next.login(credentials), { status: 401 })
+  assert.equal((await next.login({ ...credentials, password: alice.password })).user.handle, credentials.handle)
+})
+
 test('local development member: one login, isolated policy, no password reset or reactivation on restart', async t => {
   const database = storage(t)
   const handle = 'local-test'
@@ -139,7 +161,10 @@ test('local development member: one login, isolated policy, no password reset or
 
   const first = await dev()
   const guest = new TeamClient(first.url)
-  const account = (await first.admin('accounts')).items[0]
+  const accounts = await first.admin('accounts')
+  assert.equal(accounts.total, 1)
+  const account = accounts.items[0]
+  assert.equal(account.handle, handle)
   assert.equal(account.source, 'local')
   await assert.rejects(guest.login({ handle: 'someone', password }), invalid)
   await assert.rejects(guest.login({ handle, password: other }), { status: 401 })

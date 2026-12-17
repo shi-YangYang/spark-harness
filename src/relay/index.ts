@@ -53,14 +53,13 @@ export async function createDevelopmentRelay(options: RelayOptions, host: string
   const { handle, password } = parse(z.object({ handle: handleSchema, password: developmentPassword.optional() }),
     member, '请检查开发目录中的测试账号和初始密码（3 至 256 位）')
   const { server, accounts } = initialize(options, handle)
-  if (password) {
-    try { await accounts.create({ handle, displayName: handle, password }) }
-    catch (error) {
-      // The unique insert never changes an existing account, including a disabled one.
-      if (!(error instanceof TeamError && error.code === 'taken')) {
-        server.close()
-        throw error
-      }
+  try {
+    // Avoid repeating scrypt at every startup. A concurrent launch can still win the insert.
+    if (password && !accounts.has(handle)) await accounts.create({ handle, displayName: handle, password })
+  } catch (error) {
+    if (!(error instanceof TeamError && error.code === 'taken')) {
+      server.close()
+      throw error
     }
   }
   return { server, developmentHandle: handle }

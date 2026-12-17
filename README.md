@@ -43,7 +43,9 @@ The desktop uses local port `6666` internally. Its local relay uses `6667`. Clos
 If the default port is busy during development, the workbench switches to a free port. Set `SPARK_PORT` to pin a port, or use `0` to request a free port on every launch.
 Set `SPARK_PUBLIC_HOST` or `SPARK_RELAY_URL` to connect to an existing relay instead of starting a local one.
 
-**Optional local test account.** In the development data directory's `.env` (default: `~/.spark-harness/development/.env`, or `%USERPROFILE%\.spark-harness\development\.env` on Windows), set `SPARK_DEV_HANDLE` and an initial `SPARK_DEV_PASSWORD`. Run `npm run dev` and sign in from **Team/Friends**. Once the account exists you can remove the password setting and keep the handle. Restarts never reset a password or re-enable a disabled account. Only the source desktop's bundled loopback relay supports this option, and only the designated member can use a password as short as three characters. Don't reuse a real password.
+**Local test account.** On macOS and Windows, run `npm run dev` and sign in from **Team/Friends** with username `111` and password `111`. No configuration is needed. Only the source desktop's built-in loopback relay creates this account. Production builds and standalone relays do not.
+
+To use a different test member, set `SPARK_DEV_HANDLE` and an initial `SPARK_DEV_PASSWORD` in the development data directory's `.env`. You can remove the password setting after creation. Restarts never reset a password or re-enable a disabled account.
 
 To test additional accounts, set a local-only `SPARK_ADMIN_TOKEN` (generate it with `openssl rand -hex 32`) and `SPARK_RELAY_PORT=16667` in the project's `.env`. After startup, create members in the [local console](http://127.0.0.1:16667/admin/). Members connecting to an existing team do not need an admin token.
 

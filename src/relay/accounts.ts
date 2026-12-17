@@ -139,6 +139,10 @@ export class Accounts {
     `).run(handle, Number(enabled), randomUUID())
   }
 
+  has(handle: string) {
+    return !!this.#db.prepare('SELECT 1 FROM users WHERE handle = ?').get(handle)
+  }
+
   async create({ handle, displayName, password }: Credentials & User) {
     const salt = randomBytes(16)
     const verifier = await this.#derive(password, salt)
