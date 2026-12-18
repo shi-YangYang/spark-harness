@@ -55,9 +55,16 @@ export class TeamLogin {
     this.#db.prepare('DELETE FROM local_team WHERE relay = ?').run(this.relay)
   }
 
-  async methods() {
-    try { return await this.#guest.loginMethods(AbortSignal.timeout(4000)) }
-    catch { return { password: true, dingtalk: false } as const }
+  async methods({ reportUnavailable = false } = {}) {
+    const deadline = AbortSignal.timeout(4000)
+    try { return await this.#guest.loginMethods(deadline) }
+    catch (error) {
+      // Legacy relays may not support discovery. Only transient failures need a retry.
+      const fallback = { password: true, dingtalk: false } as const
+      const unavailable = deadline.aborted ||
+        (error instanceof TeamError && error.status >= 500 && error.code !== 'protocol')
+      return reportUnavailable && unavailable ? { ...fallback, unavailable: true } : fallback
+    }
   }
 
   async signIn<T>(input: SignIn, signal: AbortSignal, prepare: (login: TeamIdentity, snapshot: Snapshot | null) => T) {

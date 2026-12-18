@@ -40,7 +40,8 @@ function SwitchAccount({ submit }: { submit(): void }) {
 function Login() {
   const [status, setStatus] = useState<Status>('opening')
   const [error, setError] = useState('')
-  const [enabled, setEnabled] = useState(false)
+  const [provider, setProvider] = useState<'password' | 'dingtalk' | 'unavailable' | 'retrying'>('password')
+  const [attempt, setAttempt] = useState(0)
   const [processing, setProcessing] = useState(false)
   const account = useRef<HTMLInputElement>(null)
   const password = useRef<HTMLInputElement>(null)
@@ -49,6 +50,7 @@ function Login() {
   const cancelButton = useRef<HTMLButtonElement>(null)
   const form = status === 'signin' || status === 'expired'
   const waiting = status === 'dingtalk'
+  const retrying = provider === 'retrying'
 
   function fail() {
     setStatus('disconnected')
@@ -113,10 +115,12 @@ function Login() {
     if (!form || processing) return
     const check = new AbortController()
     void post('loginMethods', {}, check.signal).then(methods => {
-      if (!check.signal.aborted) setEnabled(methods.dingtalk === true)
-    }).catch(() => { if (!check.signal.aborted) setEnabled(false) })
+      if (check.signal.aborted) return
+      if (methods.unavailable) setProvider('unavailable')
+      else setProvider(methods.dingtalk === true ? 'dingtalk' : 'password')
+    }).catch(() => { if (!check.signal.aborted) setProvider('unavailable') })
     return () => check.abort()
-  }, [form, processing])
+  }, [form, processing, attempt])
   useEffect(() => {
     if (waiting) cancelButton.current?.focus()
     else if (error) feedback.current?.focus()
@@ -142,9 +146,16 @@ function Login() {
       {form && error && <p role="alert" ref={feedback} tabIndex={-1}>{error}</p>}
       <button className="submit" type="submit" disabled={processing} aria-busy={processing}>
         {processing ? '正在登录…' : '登录'}</button>
-      {enabled && <button type="button" disabled={processing} className="secondary" onClick={() => void enter('loginDingTalk')}>
+      {provider === 'dingtalk' && <button type="button" disabled={processing} className="secondary" onClick={() => void enter('loginDingTalk')}>
         钉钉一键登录</button>}
-      <small>没有账号？请联系管理员开通或配置团队。</small>
+      {provider === 'unavailable' || retrying ? <>
+        <button type="button" className="secondary" disabled={processing || retrying} aria-busy={retrying}
+          onClick={() => {
+            setProvider('retrying')
+            setAttempt(n => n + 1)
+          }}>重试获取登录方式</button>
+        <small role="status">{retrying ? '正在获取登录方式…' : '暂时无法获取登录方式，请检查网络。'}</small>
+      </> : <small>没有账号？请联系管理员开通或配置团队。</small>}
     </form>
     {waiting ? <div className="progress">
       <p role="status">请在系统浏览器中完成授权，5 分钟内有效。</p>
