@@ -1,14 +1,11 @@
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { createPrivateKey, createPublicKey, generateKeyPairSync } from 'node:crypto'
+import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
-import { gzipSync } from 'node:zlib'
 import { publisherEnvironment } from '../../src/shared/environment.ts'
-import {
-  compareVersions, manifestBytes, releaseNotes, releaseWebFiles, verifyRelease,
-} from '../../src/shared/release.ts'
-import { runtimeFingerprint } from '../../src/updates/runtime.ts'
+import { compareVersions, releaseNotes } from '../../src/shared/release.ts'
+import { signWorkbench, workbenchPayload } from './workbench-payload.mjs'
 import { directory, readSource } from './publish.mjs'
 
 const publicValue = key => key.export({ type: 'spki', format: 'der' }).toString('base64')
@@ -53,14 +50,6 @@ function signingKey(file, publicKey) {
   return { key, actual }
 }
 
-function releasePayload() {
-  const files = readdirSync('dist/src', { withFileTypes: true, recursive: true })
-    .filter(entry => entry.isFile() && entry.name.endsWith('.js'))
-    .map(entry => relative('.', join(entry.parentPath, entry.name)).split(sep).join('/')).sort()
-  const records = [...files, ...releaseWebFiles].map(path => path + '\t' + readSource(path).toString('base64'))
-  return gzipSync(records.join('\n'))
-}
-
 function argumentsForPack(args) {
   let values
   try {
@@ -82,14 +71,7 @@ async function pack(args, file, publicKey) {
 
   const { prepareWorkbench } = await import('./build.mjs')
   await prepareWorkbench({ production: true })
-  const payload = releasePayload()
-  const metadata = {
-    format: 1, app: 'spark-harness', version, notes, runtime: runtimeFingerprint(process.cwd()),
-    size: payload.length, sha256: createHash('sha256').update(payload).digest('hex'),
-  }
-  const signature = sign(null, manifestBytes(metadata), key).toString('base64')
-  const bytes = Buffer.concat([manifestBytes({ ...metadata, signature }), Buffer.from('\n'), payload])
-  verifyRelease(bytes, actual)
+  const { bytes } = signWorkbench(workbenchPayload(version, notes), { key, actual })
   if (!directory('dist/releases')) mkdirSync('dist/releases')
   try { writeFileSync(out, bytes, { flag: 'wx' }) }
   catch (error) {

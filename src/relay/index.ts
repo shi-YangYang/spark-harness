@@ -17,6 +17,7 @@ import { RelayServer } from './events.ts'
 import { conditionalJson, json, limitBodyTime, Limits, parse, readJson, respondError, TRANSFER_TIMEOUT } from './http.ts'
 import { LoginSettings } from './login.ts'
 import { Messages } from './messages.ts'
+import { createReleaseBundle } from './release-bundle.ts'
 import { Releases } from './releases.ts'
 
 const credentials = loginSchema()
@@ -72,6 +73,7 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
   const audit = new AdminAudit(db)
   const releases = new Releases(db, audit, options.updatePublicKey)
   const desktop = createDesktopReleases(db, audit, options.database, options.updatePublicKey)
+  const bundle = createReleaseBundle(db, releases, desktop, options.updatePublicKey)
   const limits = new Limits()
 
   async function route(req: IncomingMessage, res: ServerResponse) {
@@ -83,7 +85,7 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
     if (url.pathname.startsWith('/v1/auth/')) return dingtalk.route(req, res, url)
     if (url.pathname === '/admin' || url.pathname.startsWith('/admin/') ||
       url.pathname.startsWith('/v1/admin/') || url.pathname.startsWith('/v1/updates/')) {
-      return admin(req, res, url, { releases, desktop: desktop.channels, audit, accounts, login, dingtalk })
+      return admin(req, res, url, { releases, desktop: desktop.channels, bundle, audit, accounts, login, dingtalk })
     }
     const body = req.method === 'POST' ? await readJson(req) : undefined
     if (route === 'POST /v1/login') {

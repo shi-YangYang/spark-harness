@@ -2,6 +2,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import { type DesktopManifest, desktopManifestBytes, type DesktopTarget } from '../src/shared/desktop-release.ts'
 import { manifestBytes, type ReleaseManifest } from '../src/shared/release.ts'
+import { bundleManifestBytes } from '../src/shared/release-bundle.ts'
 
 // Just the container markers. Neither fixture is an installable or executable application.
 export function installerFixture(target: DesktopTarget, size = 2048) {
@@ -48,5 +49,21 @@ export function releaseFixture() {
     const signature = sign(null, desktopManifestBytes(metadata), keys.privateKey).toString('base64')
     return Buffer.concat([desktopManifestBytes({ ...metadata, signature }), Buffer.from('\n'), body])
   }
-  return { publicKey, files, pack, desktop }
+  function joinBundle(workbench: Buffer, macos: Buffer, windows: Buffer) {
+    const parts = [workbench, macos, windows].map(bytes => {
+      const end = bytes.indexOf(10)
+      return { manifest: JSON.parse(bytes.subarray(0, end).toString()), payload: bytes.subarray(end + 1) }
+    })
+    const metadata = {
+      format: 3 as const, app: 'spark-harness' as const, kind: 'bundle' as const,
+      workbench: parts[0].manifest, macos: parts[1].manifest, windows: parts[2].manifest,
+    }
+    const signature = sign(null, bundleManifestBytes(metadata), keys.privateKey).toString('base64')
+    return Buffer.concat([bundleManifestBytes({ ...metadata, signature }), Buffer.from('\n'), ...parts.map(p => p.payload)])
+  }
+  function bundle({ version = '0.2.0', notes = '星火更新' }: { version?: string; notes?: string } = {}) {
+    const fields = { version, notes }
+    return joinBundle(pack(fields), desktop('darwin-arm64', fields), desktop('win32-x64', fields))
+  }
+  return { publicKey, files, pack, desktop, bundle, joinBundle }
 }

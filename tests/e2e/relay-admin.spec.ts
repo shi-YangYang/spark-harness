@@ -12,7 +12,7 @@ import { RelayServer } from '../../src/relay/events.ts'
 import type { createRelay } from '../../src/relay/index.ts'
 import type { ReleaseDetail, ReleaseState } from '../../src/relay/releases.ts'
 import { openDatabase } from '../../src/shared/database.ts'
-import { releaseFixture } from '../release-fixture.ts'
+import { installerFixture, releaseFixture } from '../release-fixture.ts'
 import { adminToken, createAccount } from '../team-account.ts'
 
 type Relay = { origin: string; publisher: ReturnType<typeof releaseFixture> }
@@ -127,6 +127,140 @@ async function seedVersions({ origin, publisher }: Relay) {
   }
 }
 
+test('relay admin: one confirmed bundle publishes online updates and both installer downloads', async ({ page, relay }) => {
+  const { signIn, button, label, upload, capture, dialog } = controls(page)
+  const { origin, publisher } = relay
+  const installers = page.getByRole('region', { name: '新版本安装包' })
+  const updates = page.getByRole('region', { name: '在线更新' })
+  const confirm = button('确认发布')
+  const version = '1.3.7'
+  const notes = '修复登录问题。\n' + '改善消息同步体验。'.repeat(12)
+  const bundle = publisher.bundle({ version, notes })
+  const resume = Promise.withResolvers<void>()
+  let posts = 0
+  await page.route(origin + '/v1/admin/bundle', async route => {
+    if (route.request().method() === 'POST') {
+      posts++
+      await resume.promise
+    }
+    await route.fallback()
+  })
+  await signIn()
+  await expect(page.getByRole('heading', { name: '版本管理', exact: true })).toBeFocused()
+  await expect(installers.getByText('暂无安装包')).toHaveCount(2)
+  await expect(page.getByRole('group', { name: '更新通道' })).toHaveCount(0)
+  await expect(page.locator('input')).toHaveCount(1)
+  await expect(confirm).toHaveCount(0)
+  await capture('bundle')
+  await upload(publisher.pack())
+  await expect(page.getByRole('alert')).toContainText('合并 .spark')
+  await expect(page.getByRole('alert')).toBeFocused()
+  await upload(bundle.subarray(0, -1))
+  await expect(page.getByRole('alert')).toContainText('无法读取')
+  await expect(confirm).toHaveCount(0)
+  await upload(bundle)
+  await expect(updates).toContainText(version)
+  await expect(updates).toContainText(notes)
+  await expect(updates).toContainText('待验签')
+  await button('移除').click()
+  await expect(label('选择更新包')).toBeFocused()
+  await expect(confirm).toHaveCount(0)
+  await page.setViewportSize(mobile)
+  await upload(bundle)
+  await expect(confirm).toBeEnabled()
+  await capture('bundle-preview-mobile')
+  expect(posts).toBe(0)
+  expect((await fetch(origin + '/v1/updates/latest')).status).toBe(204)
+  try {
+    await confirm.click()
+    await expect(confirm).toBeDisabled()
+    await expect(button('历史版本管理')).toBeDisabled()
+    await expect(label('选择更新包')).toBeDisabled()
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByRole('alertdialog')).toHaveCount(0)
+  } finally { resume.resolve() }
+  await expect(updates).toContainText('当前版本 ' + version)
+  await expect(confirm).toHaveCount(0)
+  await expect(installers.getByRole('link')).toHaveCount(2)
+  expect(posts).toBe(1)
+  expect(await (await fetch(origin + '/v1/updates/latest')).json()).toMatchObject({ version, notes })
+  for (const [platform, target] of [['macOS Apple Silicon', 'darwin-arm64'], ['Windows x64', 'win32-x64']] as const) {
+    const link = installers.getByRole('link', { name: '下载 ' + platform + ' 安装包' })
+    const path = await link.getAttribute('href')
+    expect(path).toMatch(new RegExp('^/v1/updates/desktop/' + target + '/packages/[a-f0-9]{64}$'))
+    await expect(link).toHaveAttribute('download', 'Spark-Harness-' + version + '-' + target +
+      (target === 'darwin-arm64' ? '.dmg' : '.exe'))
+    const response = await fetch(origin + path)
+    expect(response.status).toBe(200)
+    expect(Buffer.from(await response.arrayBuffer()).equals(installerFixture(target))).toBe(true)
+  }
+  await expect(installers.getByText(version + ' · 2.0 KB', { exact: true })).toHaveCount(2)
+  await capture('bundle-published-mobile')
+  await button('历史版本管理').click()
+  await expect(page.getByRole('heading', { name: '历史版本管理' })).toBeFocused()
+  await button('macOS').click()
+  await button('查看详情').click()
+  await button('撤回版本').click()
+  await button('确认撤回').click()
+  await expect(page.getByRole('region', { name: '当前分发' })).toContainText('暂无分发')
+  await button('返回版本管理').click()
+  await expect(installers.getByRole('link')).toHaveCount(1)
+  await expect(installers.getByRole('link')).toHaveAccessibleName(/Windows/)
+  await upload(bundle)
+  await expect(page.getByRole('alert')).toContainText('版本号须高于 ' + version)
+  await expect(confirm).toHaveCount(0)
+})
+
+test('relay admin: bad signature, stale revision, cancelled upload and expired token never silently retry', async ({ page, relay }) => {
+  const { signIn, button, label, upload } = controls(page)
+  const { origin, publisher } = relay
+  const api = origin + '/v1/admin/bundle'
+  const alert = page.getByRole('alert')
+  const confirm = button('确认发布')
+  await signIn()
+  await upload(releaseFixture().bundle())
+  await confirm.click()
+  await expect(alert).toContainText('校验失败')
+  await expect(page.getByRole('link')).toHaveCount(0)
+  const next = publisher.bundle({ version: '1.0.1' })
+  await upload(next)
+  await expect(alert).toHaveCount(0)
+  const { revision } = await (await fetch(api, { headers: admin })).json()
+  const other = await fetch(api, {
+    method: 'POST', body: new Uint8Array(publisher.bundle({ version: '1.0.0' })),
+    headers: { ...admin, 'If-Match': '"' + revision + '"', 'Content-Type': 'application/octet-stream' },
+  })
+  expect(other.status).toBe(201)
+  await confirm.click()
+  await expect(alert).toContainText('版本列表已变化')
+  await expect(confirm).toHaveCount(0)
+  await button('重新加载').click()
+  await expect(page.getByText('当前版本 1.0.0')).toBeVisible()
+  await upload(next)
+  const started = Promise.withResolvers<void>()
+  const pending = Promise.withResolvers<void>()
+  await page.route(api, async route => {
+    started.resolve()
+    await pending.promise
+    await route.abort()
+  }, { times: 1 })
+  try {
+    await confirm.click()
+    await started.promise
+    await button('取消上传').click()
+    await expect(alert).toContainText('已停止上传')
+    await expect(confirm).toHaveCount(0)
+  } finally { pending.resolve() }
+  await button('重新加载').click()
+  await expect(page.getByText('当前版本 1.0.0')).toBeVisible()
+  await page.route(api, route => route.continue({ headers: { ...route.request().headers(), authorization: 'Bearer invalid' } }))
+  await upload(next)
+  await confirm.click()
+  await expect(label('管理令牌')).toHaveValue('')
+  await expect(alert).toContainText('重新登录')
+  expect((await (await fetch(origin + '/v1/updates/latest')).json()).version).toBe('1.0.0')
+})
+
 test('relay admin: desktop channels keep drafts, filters, current versions and withdrawals separate', async ({ page, relay }) => {
   const { signIn, button, label, rows, dialog, upload, capture } = controls(page)
   const current = page.getByRole('region', { name: '当前分发' })
@@ -134,6 +268,7 @@ test('relay admin: desktop channels keep drafts, filters, current versions and w
   const mac = publisher.desktop('darwin-arm64', { notes: '升级 Mac 内核和工作台' })
   const win = publisher.desktop('win32-x64', { notes: '更新 Windows 桌面' })
   await signIn()
+  await button('历史版本管理').click()
   await button('macOS').click()
   await button('新建版本').click()
   await expect(dialog).toContainText('Apple Silicon')
@@ -204,6 +339,7 @@ test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, d
   await expect(page.getByRole('alert')).toContainText('管理令牌无效')
   await expect(label('管理令牌')).toHaveValue('')
   await signIn()
+  await button('历史版本管理').click()
   await expect(page.getByText('还没有版本记录')).toBeVisible()
   await capture('empty')
   await seedVersions(relay)
@@ -473,6 +609,9 @@ test.describe('without release or enterprise keys', () => {
   test('relay admin: account management remains available, a rejected credential ends the session', async ({ page, relay }) => {
     const { button, label, signIn } = controls(page)
     await signIn()
+    await expect(label('选择更新包')).toBeDisabled()
+    await expect(page.getByText(/尚未配置发行公钥/)).toBeVisible()
+    await button('历史版本管理').click()
     await expect(button('新建版本')).toBeDisabled()
     await expect(page.getByText(/尚未配置发行公钥/)).toBeVisible()
     await button('登录管理').click()

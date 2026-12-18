@@ -36,7 +36,9 @@ function configuration() {
   const file = process.env.SPARK_ENV_FILE
   if (!home || !isAbsolute(home) || (file && !isAbsolute(file))) throw new Error('桌面配置须使用绝对路径')
   // The Electron lock already belongs to this home. The file cannot redirect it.
-  return sparkEnvironment(process.env, join(home, '.env'))
+  const environment = sparkEnvironment(process.env, join(home, '.env'))
+  environment.studio.SPARK_UPDATE_PUBLIC_KEY ||= runtime?.packagedUpdatePublicKey
+  return environment
 }
 
 async function start() {

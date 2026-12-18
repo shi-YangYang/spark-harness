@@ -50,7 +50,7 @@ export function useData<Q extends object, T>(load: (query: Q) => Promise<T>, ini
     setNotice(message)
     setQuery(previous => ({ ...previous, ...change }))
   }
-  return { data, query, loading, refresh, notice, error }
+  return { data, setData, query, loading, refresh, notice, error }
 }
 
 // Lock on the event itself, not on the next render. A stale write must never retry silently.

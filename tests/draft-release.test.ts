@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { parse } from 'yaml'
 import { desktopVersion, installerName } from '../src/shared/desktop-release.ts'
 
-const { releasePlan, assertUnusedRelease, verifyAssets, createDraft } = await import(
+const { releasePlan, assertUnusedRelease, verifyAssets, createDraft, assetFingerprint } = await import(
   new URL('../scripts/release-draft.mjs', import.meta.url).href
 )
 const sha = 'a'.repeat(40)
@@ -18,7 +18,11 @@ const environment = {
 const project = { version: '0.1.1' }
 const plan = releasePlan(project, environment, () => sha)
 
-function artifacts(t: TestContext, files: string[] = plan.installers) {
+const names: string[] = [...plan.installers, plan.bundle]
+const fingerprint = assetFingerprint(project.version, names.map(name =>
+  createHash('sha256').update('test installer ' + name).digest('hex')))
+
+function artifacts(t: TestContext, files: string[] = names) {
   const directory = mkdtempSync(join(tmpdir(), 'spark-draft-test-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   for (const name of files) {
@@ -29,17 +33,24 @@ function artifacts(t: TestContext, files: string[] = plan.installers) {
   return directory
 }
 
-test('draft workflow is manual main only and grants write access only after both builds', () => {
+test('draft workflow is manual main only and grants write access only after protected signing', () => {
   const workflow = parse(readFileSync('.github/workflows/release.yml', 'utf8'))
   assert.deepEqual(workflow.on, { workflow_dispatch: null })
   assert.deepEqual(workflow.permissions, { contents: 'read' })
   assert.deepEqual(workflow.concurrency, { group: 'spark-harness-draft-release', 'cancel-in-progress': false })
-  const { prepare, package: build, draft } = workflow.jobs
+  const { prepare, package: build, workbench, sign, draft } = workflow.jobs
   const gate = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
   assert.equal(prepare.if, gate)
   assert.equal(draft.if, gate)
   assert.equal(build.needs, 'prepare')
-  assert.deepEqual(draft.needs, ['prepare', 'package'])
+  assert.equal(workbench.needs, 'prepare')
+  assert.deepEqual(sign.needs, ['prepare', 'package', 'workbench'])
+  assert.equal(sign.if, gate)
+  assert.equal(draft.needs, 'sign')
+  assert.equal(prepare.environment, 'spark-release')
+  assert.equal(sign.environment, 'spark-release')
+  assert.equal(workbench.permissions, undefined)
+  assert.equal(sign.permissions, undefined)
   assert.equal(prepare.permissions, undefined)
   assert.equal(build.permissions, undefined)
   assert.deepEqual(draft.permissions, { contents: 'write' })
@@ -48,13 +59,27 @@ test('draft workflow is manual main only and grants write access only after both
     { runner: 'macos-15', platform: 'darwin', target: 'darwin-arm64' },
     { runner: 'windows-2025', platform: 'win32', target: 'win32-x64' },
   ])
-  for (const job of [prepare, build, draft]) {
+  for (const job of [prepare, build, workbench, sign, draft]) {
     const checkout = job.steps.find((step: { uses?: string }) => step.uses?.startsWith('actions/checkout@'))
     assert.equal(checkout.with.ref, '${{ github.sha }}')
     assert.equal(checkout.with['persist-credentials'], false)
   }
   const installer = build.steps.find((step: { run?: string }) => step.run === 'npm run dist -- ${{ matrix.platform }}')
-  assert.deepEqual(installer?.env, { SPARK_INSTALLER_RELAY_URL: '${{ vars.SPARK_INSTALLER_RELAY_URL }}' })
+  const publicKey = '${{ needs.prepare.outputs.public_key }}'
+  assert.deepEqual(installer?.env, {
+    SPARK_INSTALLER_RELAY_URL: '${{ vars.SPARK_INSTALLER_RELAY_URL }}', SPARK_INSTALLER_UPDATE_PUBLIC_KEY: publicKey,
+  })
+  const secret = '${{ secrets.SPARK_UPDATE_PRIVATE_KEY }}'
+  assert.deepEqual(prepare.steps.at(-1).env, { SPARK_UPDATE_PRIVATE_KEY: secret })
+  assert.equal(prepare.steps.at(-1).run, 'node scripts/workbench/release-key.mjs')
+  assert.equal(prepare.outputs.public_key, '${{ steps.key.outputs.public_key }}')
+  assert.deepEqual(sign.steps.at(-2).env, { SPARK_UPDATE_PRIVATE_KEY: secret, SPARK_INSTALLER_UPDATE_PUBLIC_KEY: publicKey })
+  assert.equal(sign.steps.at(-2).run, 'node scripts/workbench/sign-bundle.mjs')
+  assert.equal(sign.outputs.assets_sha256, '${{ steps.bundle.outputs.assets_sha256 }}')
+  assert.equal(JSON.stringify(workflow).split('secrets.').length - 1, 2)
+  assert.doesNotMatch(JSON.stringify(workflow), /self-hosted/)
+  assert.ok(workbench.steps.some((step: { run?: string }) => step.run === 'node scripts/workbench/workbench-payload.mjs'))
+  assert.equal(draft.steps.at(-1).env.SPARK_RELEASE_ASSETS_SHA256, '${{ needs.sign.outputs.assets_sha256 }}')
   assert.ok(build.steps.some((step: { run?: string }) => step.run === 'node scripts/release-draft.mjs verify ${{ matrix.target }}'))
   assert.ok(!draft.steps.some((step: { run?: string }) => step.run?.includes('npm ')))
   assert.equal(draft.steps.at(-1).run, 'node scripts/release-draft.mjs create')
@@ -119,9 +144,10 @@ test('gh reduces large release histories and tag prefixes to exact match counts 
   assert.throws(() => assertUnusedRelease(plan, () => { throw new Error('HTTP 403') }), /403/)
 })
 
-test('all four exact assets and each platform pair must be nonempty files with matching checksums', async t => {
+test('all six exact assets and each platform pair must be nonempty files with matching checksums', async t => {
   const directory = artifacts(t)
-  assert.equal((await verifyAssets(plan, directory)).length, 4)
+  assert.equal((await verifyAssets(plan, directory)).length, 6)
+  await assert.rejects(verifyAssets(plan, artifacts(t, plan.installers)), /必须只包含/)
   assert.equal((await verifyAssets(plan, artifacts(t, [plan.installers[0]]), 'darwin-arm64')).length, 2)
   assert.equal((await verifyAssets(plan, artifacts(t, [plan.installers[1]]), 'win32-x64')).length, 2)
   await assert.rejects(verifyAssets(plan, artifacts(t, [plan.installers[0]])), /必须只包含/)
@@ -155,28 +181,39 @@ test('creation sends only verified assets, fixed SHA and draft flag, then observ
     assert.equal(args[1], 'view')
     return JSON.stringify({ isDraft: true, targetCommitish: sha, tagName: plan.tag, assets: expected })
   }
-  assert.match(await createDraft(plan, directory, execute), /untagged-test/)
+  assert.match(await createDraft(plan, directory, execute, fingerprint), /untagged-test/)
   const create = calls.find(args => args[1] === 'create')!
   assert.ok(create.includes('--draft'))
   assert.equal(create[create.indexOf('--target') + 1], sha)
   assert.equal(create[create.indexOf('--title') + 1], `Spark Harness ${plan.tag}`)
   assert.match(create[create.indexOf('--notes') + 1], /Complete Spark Harness desktop build/)
+  assert.match(create[create.indexOf('--notes') + 1], /one signed \.spark/)
   assert.doesNotMatch(create.join(' '), /Native DSH/)
-  assert.deepEqual(create.slice(3, 7).map(file => basename(file)).sort(), expected.map((asset: { name: string }) => asset.name).sort())
+  assert.deepEqual(create.slice(3, 9).map(file => basename(file)).sort(), expected.map((asset: { name: string }) => asset.name).sort())
   assert.ok(!create.includes('--clobber'))
   assert.ok(!calls.some(args => ['edit', 'upload', 'delete'].includes(args[1])))
 })
 
+test('the writer requires the independent signing job digest even for matching sidecars', async t => {
+  const directory = artifacts(t)
+  const execute = () => assert.fail('must fail before invoking gh')
+  await assert.rejects(createDraft(plan, directory, execute, ''), /缺少签名作业/)
+  const path = join(directory, plan.bundle)
+  writeFileSync(path, 'changed')
+  writeFileSync(path + '.sha256', createHash('sha256').update('changed').digest('hex') + '  ' + plan.bundle + '\n')
+  await assert.rejects(createDraft(plan, directory, execute, fingerprint), /摘要不一致/)
+})
+
 test('bad artifacts, duplicate versions or failed readback never trigger an overwrite or publication', async t => {
   let called = false
-  await assert.rejects(createDraft(plan, artifacts(t, [plan.installers[0]]), () => { called = true }), /必须只包含/)
+  await assert.rejects(createDraft(plan, artifacts(t, [plan.installers[0]]), () => { called = true }, fingerprint), /必须只包含/)
   assert.equal(called, false)
   const directory = artifacts(t)
   for (const response of ['0\n1', '']) {
     await assert.rejects(createDraft(plan, directory, (_command: string, args: string[]) => {
       assert.equal(args[0], 'api')
       return response
-    }), response ? /版本已存在/ : /无法核对/)
+    }, fingerprint), response ? /版本已存在/ : /无法核对/)
   }
   const calls: string[][] = []
   await assert.rejects(createDraft(plan, directory, (_command: string, args: string[]) => {
@@ -184,6 +221,6 @@ test('bad artifacts, duplicate versions or failed readback never trigger an over
     if (args[0] === 'api') return '0'
     if (args[1] === 'create') return 'draft-url'
     return JSON.stringify({ isDraft: false })
-  }), /回读与预期/)
+  }, fingerprint), /回读与预期/)
   assert.ok(calls.every(args => args[0] === 'api' || ['create', 'view'].includes(args[1])))
 })

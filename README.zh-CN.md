@@ -71,6 +71,17 @@ npm run dev
 
 **只向信任的人授权。** 完全访问默认关闭。你开启后，对方就能让你的 AI 读写工作区文件，无需你逐次确认，模型费用也由你承担。团队服务器会保存发给好友 AI 的问题和回复，不提供端到端加密。
 
+<details>
+<summary>团队管理员：如何发布新版？</summary>
+
+1. 更新项目版本号并合入 `main`。打开 GitHub **Actions → Draft Release**，选择 `main`，运行一次。
+2. 从同一份 Release 草稿下载 **一个 `.spark` 更新包**。在中转站「版本管理 → 在线更新」选择它，核对版本后确认发布。
+3. 老用户可以在应用里检查更新。新用户用「新版本安装包」里的 Mac 或 Windows 下载链接，不必再上传安装包。GitHub 草稿不会自动公开。
+
+首次使用请先升级中转站。在 GitHub 为 `main` 配置受保护的 `spark-release` 环境，把发行私钥（Ed25519 PKCS#8 PEM）保存为环境 Secret `SPARK_UPDATE_PRIVATE_KEY`。仓库变量 `SPARK_INSTALLER_RELAY_URL` 填团队 HTTPS 地址。首次运行后，把 Actions 运行摘要里的 `SPARK_UPDATE_PUBLIC_KEY` 配到中转站。中转站只需要公钥。已有用户应沿用原签名密钥；未配置过公钥的旧客户端需先安装一次新版。
+
+</details>
+
 ## 参与贡献
 
 使用中遇到问题？欢迎在 [Issues](https://github.com/shi-YangYang/spark-harness/issues) 反馈，请勿附上密钥或私人对话。也欢迎提交 PR，修改代码时请附上对应测试。

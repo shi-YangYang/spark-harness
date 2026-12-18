@@ -10,13 +10,14 @@ import { DesktopReleases } from './desktop-releases.ts'
 import type { DingTalkLogin } from './dingtalk.ts'
 import { json, Limits, parse, readBody, readJson } from './http.ts'
 import { loginInput, type LoginOptions, type LoginSettings } from './login.ts'
+import type { createReleaseBundle } from './release-bundle.ts'
 import { releaseStatuses } from './release-catalog.ts'
 import type { Releases } from './releases.ts'
 
 export type AdminOptions = LoginOptions & { adminToken?: string; updatePublicKey?: string }
 type AdminServices = {
   releases: Releases; audit: AdminAudit; accounts: Accounts; login: LoginSettings; dingtalk: DingTalkLogin
-  desktop: Map<string, DesktopReleases>
+  desktop: Map<string, DesktopReleases>; bundle: ReturnType<typeof createReleaseBundle>
 }
 const assets = new URL(import.meta.url.endsWith('.ts') ? '../../dist/admin/' : '../../admin/', import.meta.url)
 const files = new Map([
@@ -132,6 +133,11 @@ export function createAdmin({ adminToken, dingtalkKey, updatePublicKey }: AdminO
     else limits.take('admin-write:' + peer, 60)
 
     const expected = req.headers['if-match']
+    if (route === 'GET /v1/admin/bundle') return revisionResponse(res, await services.bundle.status())
+    if (route === 'POST /v1/admin/bundle') {
+      await services.bundle.publish(req, expected)
+      return revisionResponse(res, await services.bundle.status(), 201)
+    }
     if (route === 'GET /v1/admin/accounts') {
       return json(res, accounts.list(parse(accountQuery, Object.fromEntries(url.searchParams))))
     }

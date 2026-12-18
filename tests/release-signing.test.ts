@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { createHash, generateKeyPairSync } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { test } from 'node:test'
+import { desktopTargets, installerName } from '../src/shared/desktop-release.ts'
+import { manifestBytes } from '../src/shared/release.ts'
+import { verifyBundleManifest } from '../src/shared/release-bundle.ts'
+import { installerFixture, releaseFixture } from './release-fixture.ts'
+
+const { releasePlan, verifyAssets } = await import(new URL('../scripts/release-draft.mjs', import.meta.url).href)
+
+test('the hosted signer binds all three payloads to one key, one version and the exact draft bytes', async t => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'spark-release-')))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const version = '1.2.3'
+  const project = { name: 'spark-harness', version }
+  const sha = 'a'.repeat(40)
+  const plan = releasePlan(project, {
+    GITHUB_REPOSITORY: 'example/project', GITHUB_SHA: sha, GITHUB_REF: 'refs/heads/main',
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+  }, () => sha)
+  writeFileSync(join(cwd, 'package.json'), JSON.stringify(project))
+  const installs = join(cwd, 'dist/installers')
+  mkdirSync(installs, { recursive: true })
+  mkdirSync(join(cwd, 'dist/update-input'))
+  const path = join(cwd, 'dist/update-input/workbench.bin')
+  const notes = 'Spark Harness ' + version
+  const fixture = releaseFixture()
+  const packed = fixture.pack({ version, notes })
+  const end = packed.indexOf(10)
+  const metadata = JSON.parse(packed.subarray(0, end).toString())
+  delete metadata.signature
+  const unsigned = Buffer.concat([manifestBytes(metadata), packed.subarray(end)])
+  writeFileSync(path, unsigned)
+  function installer(target: typeof desktopTargets[number], bytes: Buffer) {
+    const name = installerName(version, target)
+    writeFileSync(join(installs, name), bytes)
+    const sha = createHash('sha256').update(bytes).digest('hex')
+    writeFileSync(join(installs, name + '.sha256'), sha + '  ' + name + '\n')
+  }
+  const [mac, win] = desktopTargets
+  installer(mac, installerFixture(mac))
+  installer(win, installerFixture(win))
+
+  const pair = generateKeyPairSync('ed25519')
+  const key = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+  const publicKey = pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
+  const output = join(cwd, 'output')
+  const summary = join(cwd, 'summary')
+  const run = (script: string, secret: string, expected = publicKey) => {
+    const env = {
+      GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary,
+      SPARK_UPDATE_PRIVATE_KEY: secret, SPARK_INSTALLER_UPDATE_PUBLIC_KEY: expected,
+    }
+    const result = spawnSync(process.execPath, [resolve('scripts/workbench', script + '.mjs')],
+      { env, cwd, encoding: 'utf8', timeout: 10000 })
+    assert.doesNotMatch(result.stdout + result.stderr, /BEGIN PRIVATE KEY|private-fixture/)
+    return result
+  }
+  assert.match(run('release-key', 'private-fixture').stderr, /PKCS#8/)
+  const prepared = run('release-key', key)
+  assert.equal(prepared.status, 0, prepared.stderr)
+  assert.equal(readFileSync(output, 'utf8'), 'public_key=' + publicKey + '\n')
+  assert.match(readFileSync(summary, 'utf8'), /SPARK_UPDATE_PUBLIC_KEY=/)
+  assert.doesNotMatch(readFileSync(summary, 'utf8'), /PRIVATE KEY/)
+  writeFileSync(output, '')
+  const sign = () => run('sign-bundle', key)
+  assert.match(run('sign-bundle', '').stderr, /PKCS#8/)
+  assert.match(run('sign-bundle', key, fixture.publicKey).stderr, /公钥不一致/)
+  writeFileSync(path, Buffer.concat([manifestBytes({ ...metadata, version: '1.2.4' }), packed.subarray(end)]))
+  assert.match(sign().stderr, /版本不符/)
+  writeFileSync(path, unsigned.subarray(0, -1))
+  assert.match(sign().stderr, /摘要不符/)
+  writeFileSync(path, unsigned)
+  installer(win, installerFixture(mac))
+  assert.notEqual(sign().status, 0)
+  assert.equal(readFileSync(output, 'utf8'), '')
+  installer(win, installerFixture(win))
+  const signed = sign()
+  assert.equal(signed.status, 0, signed.stderr)
+  const digest = readFileSync(output, 'utf8').trim()
+  assert.match(digest, /^assets_sha256=[a-f0-9]{64}$/)
+  assert.equal((await verifyAssets(plan, installs, undefined, digest.split('=')[1])).length, 6)
+  const bytes = readFileSync(join(installs, plan.bundle))
+  const line = bytes.indexOf(10)
+  const manifest = verifyBundleManifest(JSON.parse(bytes.subarray(0, line).toString()), publicKey)
+  assert.equal(manifest.workbench.notes, notes)
+  assert.equal(manifest.workbench.version, version)
+  assert.deepEqual(bytes.subarray(line + 1), Buffer.concat([packed.subarray(end + 1), installerFixture(mac), installerFixture(win)]))
+  assert.match(sign().stderr, /不能覆盖/)
+  assert.deepEqual(readFileSync(join(installs, plan.bundle)), bytes)
+})

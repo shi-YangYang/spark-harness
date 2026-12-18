@@ -98,6 +98,35 @@ nav button[aria-current] svg { color: var(--accent); }
 .page-header h1 { margin-right: auto; }
 .page-header button { min-height: 39px; }
 .page-header .refresh { color: var(--body); }
+.bundle-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: var(--pad); }
+.bundle-panel .line { flex-wrap: wrap; }
+.bundle-history { justify-self: start; font-size: var(--small); color: var(--muted); }
+.installer-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; }
+.installer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 16px;
+  background: var(--subtle);
+  border-radius: 12px;
+}
+.installer small { display: block; margin-top: 3px; }
+.installer a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 38px;
+  padding: 6px 12px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  text-decoration: none;
+  font-weight: 500;
+}
+.installer a:hover { background: var(--hover); }
 .channels { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
 .channels [role="group"] {
   display: flex;
