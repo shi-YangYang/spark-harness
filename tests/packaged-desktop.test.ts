@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { desktopRuntime } from './desktop-runtime.ts'
+import { releaseFixture } from './release-fixture.ts'
 
 const { installerManifest } = await import(new URL('../scripts/workbench/distribution-runtime.mjs', import.meta.url).href)
 
@@ -18,7 +19,11 @@ test('installed service uses only the bundled entry and private IPC, including c
     t.after(() => rmSync(resources, { recursive: true, force: true }))
     const { root, shell, stage, entry, project } = desktopRuntime(resources)
     const team = 'https://192.0.2.10'
-    const manifest = installerManifest(project, { GITHUB_ACTIONS: 'true', SPARK_INSTALLER_RELAY_URL: team })
+    const { publicKey } = releaseFixture()
+    const override = releaseFixture().publicKey
+    const manifest = installerManifest(project, {
+      GITHUB_ACTIONS: 'true', SPARK_INSTALLER_RELAY_URL: team, SPARK_INSTALLER_UPDATE_PUBLIC_KEY: publicKey,
+    })
     writeFileSync(join(root, 'package.json'), JSON.stringify(manifest))
     const home = join(resources, 'user data')
     const src = join(root, 'dist/src')
@@ -45,6 +50,7 @@ test('installed service uses only the bundled entry and private IPC, including c
           throw new Error('untrusted configuration')
         }
         writeFileSync('connected', relay)
+        writeFileSync('trusted', env.SPARK_UPDATE_PUBLIC_KEY)
         writeFileSync('started', env.SPARK_MODEL)
         if (env.SPARK_MODEL === 'pending') {
           await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
@@ -69,10 +75,11 @@ test('installed service uses only the bundled entry and private IPC, including c
 
     // Fresh installs and unrelated settings use the bundled origin. A member's
     // explicit host or full relay URL must still take precedence.
-    for (const [config, expected] of [
-      [undefined, team],
-      ['SPARK_HTTPS_PORT=8443', team],
-      ['SPARK_PUBLIC_HOST=other.example\nSPARK_HTTPS_PORT=8443', 'https://other.example:8443'],
+    for (const [config, expected, key] of [
+      [undefined, team, publicKey],
+      ['SPARK_HTTPS_PORT=8443', team, publicKey],
+      ['SPARK_UPDATE_PUBLIC_KEY=' + override, team, override],
+      ['SPARK_PUBLIC_HOST=other.example\nSPARK_HTTPS_PORT=8443', 'https://other.example:8443', publicKey],
     ] as const) {
       if (config) writeFileSync(join(home, '.env'), config)
       const app = packagedDesktop(resources, { ...input, SPARK_MODEL: 'setup' })
@@ -80,6 +87,7 @@ test('installed service uses only the bundled entry and private IPC, including c
       try {
         await app.start({ signal: controller.signal, fail: () => controller.abort() })
         assert.equal(readFileSync(join(home, 'connected'), 'utf8'), expected)
+        assert.equal(readFileSync(join(home, 'trusted'), 'utf8'), key)
       } finally {
         controller.abort()
         await app.stop()

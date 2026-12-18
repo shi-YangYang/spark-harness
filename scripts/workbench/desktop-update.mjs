@@ -32,14 +32,12 @@ function checksum(path, name) {
   return hash
 }
 
-export async function packDesktop(args, signingKey) {
-  const { target, version, notes } = options(args)
+// The single-target publisher and the combined release use the same verified
+// descriptor. Recheck the bytes while copying, without reopening a path.
+export async function signedInstaller({ target, version, notes }, signingKey) {
   const name = installerName(version, target)
   const source = join('dist/installers', name)
-  const out = 'dist/releases/spark-harness-' + version + '-' + target + '.spark'
-  const collision = '发行包已存在，请更改版本号或先移走旧包：' + out
   if (!directory('dist') || !directory('dist/installers')) throw new Error('请先构建 ' + source)
-  if (directory('dist/releases') && lstatSync(out, { throwIfNoEntry: false })) throw new Error(collision)
   const sha256 = checksum(source + '.sha256', name)
   const installer = await openInstaller(source)
   try {
@@ -50,16 +48,33 @@ export async function packDesktop(args, signingKey) {
     const signature = sign(null, desktopManifestBytes(metadata), key).toString('base64')
     const manifest = verifyDesktopManifest({ ...metadata, signature }, actual, target)
 
-    // Copy from the same descriptor and check again before the exclusive, same-volume publication.
-    async function *envelope() {
-      yield desktopManifestBytes(manifest)
-      yield Buffer.from('\n')
+    async function *contents() {
       const hash = createHash('sha256')
       for await (const chunk of installer.createReadStream({ start: 0, end: size - 1, autoClose: false })) {
         hash.update(chunk)
         yield chunk
       }
       if (hash.digest('hex') !== sha256) throw new Error('签名期间安装包已更改')
+    }
+    return { manifest, contents, close: () => installer.close() }
+  } catch (error) {
+    await installer.close()
+    throw error
+  }
+}
+
+export async function packDesktop(args, signingKey) {
+  const release = options(args)
+  const { target, version } = release
+  const out = 'dist/releases/spark-harness-' + version + '-' + target + '.spark'
+  const collision = '发行包已存在，请更改版本号或先移走旧包：' + out
+  if (directory('dist/releases') && lstatSync(out, { throwIfNoEntry: false })) throw new Error(collision)
+  const installer = await signedInstaller(release, signingKey)
+  try {
+    async function *envelope() {
+      yield desktopManifestBytes(installer.manifest)
+      yield Buffer.from('\n')
+      yield* installer.contents()
     }
     if (!directory('dist/releases')) mkdirSync('dist/releases')
     const stage = await mkdtemp('dist/releases/.desktop-')

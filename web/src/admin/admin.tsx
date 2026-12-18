@@ -2,29 +2,35 @@ import './admin.css'
 import './console.css'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { ReleaseState } from '../../../src/relay/releases.ts'
-import { type AdminAPI, allReleases, openSession, secure } from './api.ts'
+import type { BundleState } from '../../../src/relay/release-bundle.ts'
+import { type AdminAPI, openSession, secure } from './api.ts'
 import { Icon } from './icons.tsx'
+import { ReleaseBundle } from './ReleaseBundle.tsx'
 import { Releases } from './Releases.tsx'
 import { Accounts } from './Accounts.tsx'
 import { Login } from './Login.tsx'
 import { Audit } from './Audit.tsx'
 
-type Session = { api: AdminAPI; initial: ReleaseState }
+type Session = { api: AdminAPI; initial: BundleState }
 const sections = {
   releases: { label: '版本管理', icon: 'package' },
   accounts: { label: '账号管理', icon: 'users' },
   login: { label: '登录管理', icon: 'shield' },
   audit: { label: '操作记录', icon: 'clock' },
 } as const
-type Section = keyof typeof sections
+type Section = keyof typeof sections | 'history'
 
 function Console({ session, logout }: { session: Session; logout(): void }) {
   const [section, setSection] = useState<Section>('releases')
-  const [seed, setSeed] = useState<ReleaseState | undefined>(session.initial)
+  const [seed, setSeed] = useState<BundleState | undefined>(session.initial)
+  const [publishing, setPublishing] = useState(false)
   const { api } = session
+  function navigate(next: Section) {
+    setSeed(undefined)
+    setSection(next)
+  }
   useEffect(() => {
-    document.title = sections[section].label + ' · 星火中转'
+    document.title = (section === 'history' ? '历史版本管理' : sections[section].label) + ' · 星火中转'
     window.scrollTo(0, 0)
     document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
   }, [section])
@@ -35,9 +41,9 @@ function Console({ session, logout }: { session: Session; logout(): void }) {
         <strong>星火中转</strong>
       </div>
       <nav aria-label="管理控制台">
-        {(Object.keys(sections) as Section[]).map(key =>
-          <button key={key} aria-current={section === key ? 'page' : undefined}
-            onClick={() => { setSeed(undefined); setSection(key) }}>
+        {(Object.keys(sections) as (keyof typeof sections)[]).map(key =>
+          <button key={key} aria-current={(section === 'history' ? 'releases' : section) === key ? 'page' : undefined}
+            disabled={publishing} onClick={() => navigate(key)}>
             <Icon name={sections[key].icon} size={19} />{sections[key].label}
           </button>)}
       </nav>
@@ -50,7 +56,9 @@ function Console({ session, logout }: { session: Session; logout(): void }) {
       </div>
     </aside>
     <main>
-      {section === 'releases' && <Releases api={api} seed={seed} />}
+      {section === 'releases' && <ReleaseBundle api={api} seed={seed}
+        history={() => navigate('history')} publishing={setPublishing} />}
+      {section === 'history' && <Releases api={api} back={() => navigate('releases')} />}
       {section === 'accounts' && <Accounts api={api} />}
       {section === 'login' && <Login api={api} />}
       {section === 'audit' && <Audit api={api} />}
@@ -90,7 +98,7 @@ function Admin() {
     try {
       const api = openSession(token, () => logout('管理令牌无效或已失效，请重新登录'))
       connection.current = api
-      const initial = await api.channel('workbench').releases(allReleases)
+      const initial = await api.bundle()
       if (connection.current === api) setSession({ api, initial })
     } catch (reason) {
       logout(reason instanceof Error ? reason.message : '登录失败，请重试')

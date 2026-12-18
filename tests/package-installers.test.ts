@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { desktopRuntime } from './desktop-runtime.ts'
+import { releaseFixture } from './release-fixture.ts'
 
 const scripts = new URL('../scripts/workbench/', import.meta.url)
 const { installerManifest } = await import(new URL('distribution-runtime.mjs', scripts).href)
@@ -19,7 +20,7 @@ function fixture(t: TestContext) {
   return root
 }
 
-test('only a dedicated HTTPS origin can set the installer relay; Actions requires one', () => {
+test('only dedicated installer variables supply an HTTPS relay and public key; Actions requires both', () => {
   const project = { name: 'spark-harness', sparkRelayUrl: 'https://ignored.example' }
   const local = { SPARK_PUBLIC_HOST: 'ignored.example', SPARK_RELAY_URL: 'https://ignored.example' }
   assert.equal(installerManifest(project, local).sparkRelayUrl, undefined)
@@ -32,9 +33,18 @@ test('only a dedicated HTTPS origin can set the installer relay; Actions require
   ]) {
     assert.equal(installerManifest(project, { SPARK_INSTALLER_RELAY_URL: value }).sparkRelayUrl, expected)
   }
-  const actions = { GITHUB_ACTIONS: 'true', ...local, SPARK_ADMIN_TOKEN: 'not-for-the-client' }
+  const { publicKey } = releaseFixture()
+  assert.equal(installerManifest({ ...project, sparkUpdatePublicKey: publicKey }, { SPARK_UPDATE_PUBLIC_KEY: publicKey }).sparkUpdatePublicKey, undefined)
+  const actions = {
+    GITHUB_ACTIONS: 'true', ...local, SPARK_ADMIN_TOKEN: 'not-for-the-client',
+    SPARK_INSTALLER_UPDATE_PUBLIC_KEY: publicKey, SPARK_UPDATE_PRIVATE_KEY: 'never-ship-this',
+  }
+  for (const value of [undefined, '', 'bad-key', publicKey + ' ']) {
+    assert.throws(() => installerManifest(project, { ...actions, ...team, SPARK_INSTALLER_UPDATE_PUBLIC_KEY: value }),
+      /SPARK_INSTALLER_UPDATE_PUBLIC_KEY/)
+  }
   assert.deepEqual(JSON.parse(JSON.stringify(installerManifest(project, { ...actions, ...team }))), {
-    name: project.name, sparkRuntime: 'desktop-v1', sparkRelayUrl: 'https://192.0.2.10',
+    name: project.name, sparkRuntime: 'desktop-v1', sparkRelayUrl: 'https://192.0.2.10', sparkUpdatePublicKey: publicKey,
   })
   for (const value of [
     undefined, '', ' ', 'bad', 'http://relay.example', 'https://user:secret@relay.example',

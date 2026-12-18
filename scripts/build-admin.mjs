@@ -7,7 +7,7 @@ export async function buildAdmin(stage) {
   const root = 'web/src/admin/'
   const sources = [
     'admin.tsx', 'api.ts', 'admin.css', 'index.html', 'icons.tsx', 'controls.tsx', 'dialogs.tsx',
-    'Releases.tsx', 'ReleaseDrawer.tsx', 'Accounts.tsx', 'Login.tsx', 'Audit.tsx', 'console.css',
+    'Releases.tsx', 'ReleaseBundle.tsx', 'ReleaseDrawer.tsx', 'Accounts.tsx', 'Login.tsx', 'Audit.tsx', 'console.css',
   ].map(file => root + file)
   const icon = 'web/public/spark.svg'
   for (const file of [...sources, icon]) {

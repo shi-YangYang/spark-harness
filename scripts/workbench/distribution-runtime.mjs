@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertKernelLock, readKernelManifest } from '../../src/kernel-contract.ts'
 import { isDnsHostname } from '../../src/shared/environment.ts'
+import { parseReleasePublicKey } from '../../src/shared/release.ts'
 import { buildAdmin } from '../build-admin.mjs'
 import { prepareKernel } from '../build-kernel.mjs'
 import { buildExtension } from './build-extension.mjs'
@@ -67,8 +68,13 @@ export function installerManifest(project, env = process.env) {
     }
     sparkRelayUrl = url.origin
   }
+  const sparkUpdatePublicKey = env.SPARK_INSTALLER_UPDATE_PUBLIC_KEY
+  if (sparkUpdatePublicKey !== undefined || env.GITHUB_ACTIONS === 'true') {
+    try { parseReleasePublicKey(sparkUpdatePublicKey) }
+    catch { throw new Error('SPARK_INSTALLER_UPDATE_PUBLIC_KEY 必须是发行用 Ed25519 公钥') }
+  }
   const { name, version, type, license, exports, dsh, dependencies } = project
-  return { name, version, type, license, exports, dsh, dependencies, sparkRuntime: 'desktop-v1', sparkRelayUrl }
+  return { name, version, type, license, exports, dsh, dependencies, sparkRuntime: 'desktop-v1', sparkRelayUrl, sparkUpdatePublicKey }
 }
 
 // This tree is shared by the host, the SDK, DSH and the signed workbench.

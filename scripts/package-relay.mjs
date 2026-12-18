@@ -8,11 +8,12 @@ import { buildAdmin } from './build-admin.mjs'
 // The relay is a separate trust boundary. Ship neither the SDK nor the workbench.
 const files = [
   'LICENSE', 'src/main.ts', 'src/shared/team.ts', 'src/shared/database.ts', 'src/shared/environment.ts',
-  'src/shared/desktop-release.ts', 'src/shared/notifications.ts', 'src/shared/relay-http.ts', 'src/shared/release.ts',
+  'src/shared/desktop-release.ts', 'src/shared/notifications.ts', 'src/shared/relay-http.ts',
+  'src/shared/release.ts', 'src/shared/release-bundle.ts',
   'src/relay/accounts.ts', 'src/relay/desktop-files.ts', 'src/relay/desktop-releases.ts',
   'src/relay/admin.ts', 'src/relay/audit.ts', 'src/relay/contacts.ts', 'src/relay/dingtalk.ts',
   'src/relay/dingtalk-provider.ts', 'src/relay/events.ts', 'src/relay/http.ts', 'src/relay/index.ts',
-  'src/relay/login.ts', 'src/relay/messages.ts', 'src/relay/release-catalog.ts', 'src/relay/releases.ts',
+  'src/relay/login.ts', 'src/relay/messages.ts', 'src/relay/release-bundle.ts', 'src/relay/release-catalog.ts', 'src/relay/releases.ts',
 ]
 
 function source(file) {

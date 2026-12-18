@@ -14,6 +14,7 @@ import { TeamError } from '../shared/team.ts'
 import { checkBody, limitBodyTime, TRANSFER_TIMEOUT } from './http.ts'
 
 export type DesktopPackage = { id: string; file: string; manifest: DesktopManifest }
+export type StageInstaller = (receive: (file: FileHandle) => Promise<DesktopManifest>) => Promise<DesktopPackage>
 const filename = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.bin$/
 const invalid = () => new TeamError(422, 'release_invalid', '整应用更新包校验失败，请检查平台、文件、签名和发行公钥')
 const busy = () => new TeamError(429, 'transfer_limit', '同时传输的安装包过多，请稍后重试')
@@ -52,9 +53,6 @@ async function receive(req: IncomingMessage, file: FileHandle, key: string, targ
     if (bytes.length) await file.writeFile(bytes)
   }
   if (!req.complete || !manifest || written !== manifest.size) throw invalid()
-  await file.sync()
-  try { await verifyDesktopInstaller(file, manifest) }
-  catch { throw invalid() }
   return manifest
 }
 
@@ -111,24 +109,38 @@ export class DesktopFiles {
   }
 
   async upload(req: IncomingMessage, key: string, target: DesktopTarget, commit: (next: DesktopPackage) => string[]) {
-    checkBody(req, 'application/octet-stream', MAX_DESKTOP_BYTES)
+    const next = await this.stageUpload(req, MAX_DESKTOP_BYTES, stage => stage(file => receive(req, file, key, target)), commit)
+    return next.id
+  }
+
+  // Single-channel and combined uploads share admission, disk verification and
+  // cleanup. Only a successful synchronous DB commit transfers ownership.
+  async stageUpload<T>(req: IncomingMessage, limit: number, read: (stage: StageInstaller) => Promise<T>,
+    commit: (next: T) => string[]) {
+    checkBody(req, 'application/octet-stream', limit)
     if (this.#writers >= 2) throw busy()
     limitBodyTime(req, TRANSFER_TIMEOUT)
     this.#writers++
-    const name = randomUUID() + '.bin'
-    let pending = false
-    try {
+    const pending: string[] = []
+    const stage: StageInstaller = async receiveFile => {
+      const name = randomUUID() + '.bin'
       const file = await open(this.#path(name), 'wx+', 0o600)
-      pending = true
-      let manifest: DesktopManifest
-      try { manifest = await receive(req, file, key, target) }
-      finally { await file.close() }
-      if (req.socket.destroyed) throw invalid()
-      const id = desktopReleaseId(manifest)
-      const retired = commit({ file: name, id, manifest })
-      pending = false
+      pending.push(name)
+      try {
+        const manifest = await receiveFile(file)
+        await file.sync()
+        try { await verifyDesktopInstaller(file, manifest) }
+        catch { throw invalid() }
+        return { file: name, id: desktopReleaseId(manifest), manifest }
+      } finally { await file.close() }
+    }
+    try {
+      const next = await read(stage)
+      if (!req.complete || req.socket.destroyed) throw invalid()
+      const retired = commit(next)
+      pending.length = 0
       await Promise.all(retired.map(old => this.remove(old)))
-      return id
+      return next
     } catch (error) {
       if (!req.complete && !req.destroyed) limitBodyTime(req)
       req.resume()
@@ -137,7 +149,7 @@ export class DesktopFiles {
       }
       throw error
     } finally {
-      if (pending) await this.remove(name)
+      await Promise.all(pending.map(name => this.remove(name)))
       this.#writers--
     }
   }

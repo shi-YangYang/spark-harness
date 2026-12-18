@@ -18,17 +18,21 @@ test('standalone relay: publish a fresh package from the Docker inputs without l
     'src/relay/audit.ts', 'src/relay/contacts.ts', 'src/relay/dingtalk.ts', 'src/relay/dingtalk-provider.ts',
     'src/relay/desktop-files.ts', 'src/relay/desktop-releases.ts', 'src/shared/desktop-release.ts',
     'src/relay/events.ts', 'src/relay/http.ts', 'src/relay/index.ts', 'src/relay/login.ts',
-    'src/relay/messages.ts', 'src/relay/release-catalog.ts',
+    'src/relay/messages.ts', 'src/relay/release-bundle.ts', 'src/relay/release-catalog.ts',
     'src/relay/releases.ts', 'src/shared/database.ts', 'src/shared/environment.ts', 'src/shared/notifications.ts',
-    'src/shared/relay-http.ts', 'src/shared/release.ts', 'src/shared/team.ts',
+    'src/shared/relay-http.ts', 'src/shared/release.ts', 'src/shared/release-bundle.ts', 'src/shared/team.ts',
   ]
   assert.deepEqual(inputs.sort(), [
     ...runtime, script, 'scripts/build-admin.mjs', 'web/public/spark.svg', 'web/src/admin/index.html',
     'web/src/admin/admin.css', 'web/src/admin/admin.tsx', 'web/src/admin/api.ts',
     'web/src/admin/icons.tsx', 'web/src/admin/controls.tsx', 'web/src/admin/dialogs.tsx',
-    'web/src/admin/Releases.tsx', 'web/src/admin/ReleaseDrawer.tsx', 'web/src/admin/Accounts.tsx',
-    'web/src/admin/Login.tsx', 'web/src/admin/Audit.tsx', 'web/src/admin/console.css',
+    'web/src/admin/Releases.tsx', 'web/src/admin/ReleaseBundle.tsx', 'web/src/admin/ReleaseDrawer.tsx',
+    'web/src/admin/Accounts.tsx', 'web/src/admin/Login.tsx', 'web/src/admin/Audit.tsx', 'web/src/admin/console.css',
   ].sort())
+  const docker = readFileSync('Dockerfile', 'utf8').replace(/\\\r?\n/g, ' ')
+  const shared = docker.split(/\r?\n/).filter(line => /^COPY .* src\/shared\/$/.test(line))
+    .flatMap(line => line.split(/\s+/).slice(1, -1))
+  assert.deepEqual(shared.sort(), inputs.filter(name => name.startsWith('src/shared/')).sort())
   symlinkSync(resolve('node_modules'), join(cwd, 'node_modules'), 'junction')
   for (const name of inputs) {
     mkdirSync(dirname(join(cwd, name)), { recursive: true })

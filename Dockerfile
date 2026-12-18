@@ -14,7 +14,7 @@ COPY scripts/package-relay.mjs scripts/build-admin.mjs scripts/
 COPY src/main.ts src/
 COPY src/relay/ src/relay/
 COPY src/shared/database.ts src/shared/desktop-release.ts src/shared/environment.ts src/shared/notifications.ts src/shared/relay-http.ts \
-     src/shared/release.ts src/shared/team.ts src/shared/
+     src/shared/release.ts src/shared/release-bundle.ts src/shared/team.ts src/shared/
 COPY web/public/spark.svg web/public/
 COPY web/src/admin/ web/src/admin/
 RUN node scripts/package-relay.mjs && cd dist/relay && npm ci --ignore-scripts --omit=dev --no-audit --no-fund

@@ -59,7 +59,7 @@ export function createDesktopReleases(db: DatabaseSync, audit: AdminAudit, datab
   }
   const indexed = db.prepare('SELECT file FROM desktop_releases WHERE file IS NOT NULL').all()
   files.clean(new Set(indexed.map(row => String(row.file))))
-  return { channels, close: () => files.close() }
+  return { channels, files, close: () => files.close() }
 }
 
 export class DesktopReleases {
@@ -77,12 +77,12 @@ export class DesktopReleases {
     this.#key = key
   }
 
-  #control() {
+  control() {
     return this.#db.prepare('SELECT revision, floor FROM desktop_control WHERE target = ?').get(this.#target) as Control
   }
 
   #match(expected?: string) {
-    const { revision, floor } = this.#control()
+    const { revision, floor } = this.control()
     if (expected !== '"' + revision + '"') throw new TeamError(412, 'release_changed', '版本列表已变化，请刷新后重试')
     return floor
   }
@@ -146,7 +146,7 @@ export class DesktopReleases {
       WHERE target = ? AND publishedAt IS NOT NULL ORDER BY publishedAt DESC LIMIT 20
     `).all(this.#target) as ReleaseRecord[]
     return {
-      ...listCatalog(this.#db, catalog, [id, this.#target], query), ...this.#control(),
+      ...listCatalog(this.#db, catalog, [id, this.#target], query), ...this.control(),
       configured: !!this.#key, history, active: history[0]?.id === id ? history[0] : null,
       maxBytes: MAX_DESKTOP_BYTES, maxManifestBytes: MAX_MANIFEST_BYTES, maxDrafts, draftCount: this.#draftCount(),
     }
@@ -161,7 +161,7 @@ export class DesktopReleases {
 
   async detail(id: string): Promise<ReleaseDetail> {
     const live = await this.latest()
-    return { revision: this.#control().revision, item: this.#item(id, undefined, live && desktopReleaseId(live)) }
+    return { revision: this.control().revision, item: this.#item(id, undefined, live && desktopReleaseId(live)) }
   }
 
   #draft(id: string) {
@@ -174,52 +174,60 @@ export class DesktopReleases {
   // All slow operations happen before BEGIN. Compare the same revision again inside
   // the transaction; return only files that became unreachable in that commit.
   #save(next: DesktopPackage, action: 'draft' | 'publish', expected?: string, previousId?: string, fields?: ReleaseMetadata) {
-    return transaction(this.#db, () => {
-      const { id, manifest, file } = next
-      const { version } = manifest
-      requireNewer(version, this.#match(expected))
-      const duplicate = this.#db.prepare('SELECT id FROM desktop_releases WHERE target = ? AND version = ? AND publishedAt IS NULL')
-        .get(this.#target, version)?.id
-      if (action === 'publish') {
-        if (duplicate && duplicate !== id) {
-          throw new TeamError(409, 'draft_conflict', '该版本已有不同签名的草稿，请先替换或删除草稿')
-        }
-        if (duplicate) previousId = id
-      } else {
-        if (duplicate && (duplicate !== previousId || duplicate === id)) {
-          throw new TeamError(409, 'draft_duplicate', '已有相同版本的草稿，请选择其他版本或用重新签名的文件替换')
-        }
-        if (!previousId && this.#draftCount() >= maxDrafts) {
-          throw new TeamError(409, 'draft_limit', '最多保留 ' + maxDrafts + ' 份草稿，请先清理不需要的草稿')
-        }
+    return transaction(this.#db, () => this.#write(next, action, this.#match(expected), previousId, fields))
+  }
+
+  // The caller has matched the combined validator inside this transaction.
+  publishStaged(next: DesktopPackage) {
+    if (!this.#db.isTransaction || next.manifest.target !== this.#target) throw new Error('无效的安装包发布事务')
+    return this.#write(next, 'publish', this.control().floor)
+  }
+
+  #write(next: DesktopPackage, action: 'draft' | 'publish', floor: string | null, previousId?: string, fields?: ReleaseMetadata) {
+    const { id, manifest, file } = next
+    const { version } = manifest
+    requireNewer(version, floor)
+    const duplicate = this.#db.prepare('SELECT id FROM desktop_releases WHERE target = ? AND version = ? AND publishedAt IS NULL')
+      .get(this.#target, version)?.id
+    if (action === 'publish') {
+      if (duplicate && duplicate !== id) {
+        throw new TeamError(409, 'draft_conflict', '该版本已有不同签名的草稿，请先替换或删除草稿')
       }
-      const retired: string[] = []
-      const old = previousId ? this.#draft(previousId) : undefined
-      if (old) {
-        this.#db.prepare('DELETE FROM desktop_releases WHERE target = ? AND id = ?').run(this.#target, old.id)
-        if (old.file !== file) retired.push(old.file)
+      if (duplicate) previousId = id
+    } else {
+      if (duplicate && (duplicate !== previousId || duplicate === id)) {
+        throw new TeamError(409, 'draft_duplicate', '已有相同版本的草稿，请选择其他版本或用重新签名的文件替换')
       }
-      let publishedAt: number | null = null
-      if (action === 'publish') {
-        const active = this.#db.prepare(`SELECT file FROM desktop_releases WHERE target = ? AND ${current}`).get(this.#target)
-        if (active) {
-          this.#db.prepare(`UPDATE desktop_releases SET file = NULL WHERE target = ? AND ${current}`).run(this.#target)
-          retired.push(String(active.file))
-        }
-        const last = this.#db.prepare('SELECT max(publishedAt) AS stamp FROM desktop_releases WHERE target = ?').get(this.#target)
-        publishedAt = Math.max(Date.now(), Number(last!.stamp) + 1)
+      if (!previousId && this.#draftCount() >= maxDrafts) {
+        throw new TeamError(409, 'draft_limit', '最多保留 ' + maxDrafts + ' 份草稿，请先清理不需要的草稿')
       }
-      const now = publishedAt ?? Date.now()
-      const info = fields ?? old
-      this.#db.prepare(`
-        INSERT INTO desktop_releases (id, target, manifest, file, title, remark, createdAt, updatedAt, publishedAt)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(id, this.#target, desktopManifestBytes(manifest).toString(), file, info?.title ?? '', info?.remark ?? '',
-        publishedAt ?? old?.createdAt ?? now, now, publishedAt)
-      if (action === 'publish') this.#record('publish', id, version)
-      else this.#record(old ? 'draft-replace' : 'draft-create', id, version, previousId)
-      return retired
-    })
+    }
+    const retired: string[] = []
+    const old = previousId ? this.#draft(previousId) : undefined
+    if (old) {
+      this.#db.prepare('DELETE FROM desktop_releases WHERE target = ? AND id = ?').run(this.#target, old.id)
+      if (old.file !== file) retired.push(old.file)
+    }
+    let publishedAt: number | null = null
+    if (action === 'publish') {
+      const active = this.#db.prepare(`SELECT file FROM desktop_releases WHERE target = ? AND ${current}`).get(this.#target)
+      if (active) {
+        this.#db.prepare(`UPDATE desktop_releases SET file = NULL WHERE target = ? AND ${current}`).run(this.#target)
+        retired.push(String(active.file))
+      }
+      const last = this.#db.prepare('SELECT max(publishedAt) AS stamp FROM desktop_releases WHERE target = ?').get(this.#target)
+      publishedAt = Math.max(Date.now(), Number(last!.stamp) + 1)
+    }
+    const now = publishedAt ?? Date.now()
+    const info = fields ?? old
+    this.#db.prepare(`
+      INSERT INTO desktop_releases (id, target, manifest, file, title, remark, createdAt, updatedAt, publishedAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, this.#target, desktopManifestBytes(manifest).toString(), file, info?.title ?? '', info?.remark ?? '',
+      publishedAt ?? old?.createdAt ?? now, now, publishedAt)
+    if (action === 'publish') this.#record('publish', id, version)
+    else this.#record(old ? 'draft-replace' : 'draft-create', id, version, previousId)
+    return retired
   }
 
   saveDraft(req: IncomingMessage, expected: string | undefined, previousId?: string, fields?: ReleaseMetadata) {

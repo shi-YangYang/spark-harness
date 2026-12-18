@@ -73,7 +73,7 @@ export class Releases {
     if (row && row.id === latest?.id) {
       try {
         const active = verified(Buffer.from(row.package as Uint8Array), key)
-        if (active.id === row.id && active.manifest.version === this.#control().floor) this.#active = active
+        if (active.id === row.id && active.manifest.version === this.control().floor) this.#active = active
       } catch (error) {
         if (!(error instanceof TeamError)) throw error
       }
@@ -82,7 +82,7 @@ export class Releases {
 
   get active() { return this.#active }
 
-  #control() {
+  control() {
     return this.#db.prepare('SELECT revision, floor FROM release_control WHERE singleton = 1').get() as Control
   }
 
@@ -101,7 +101,7 @@ export class Releases {
     `).all() as ReleaseRecord[]
     const last = history[0]
     return {
-      ...listReleases(this.#db, this.#active?.id ?? null, query), ...this.#control(),
+      ...listReleases(this.#db, this.#active?.id ?? null, query), ...this.control(),
       configured: !!this.#key, history, maxDrafts, draftCount: this.#draftCount(),
       active: this.#active && this.#active.id === last?.id ? last : null,
       maxBytes: MAX_RELEASE_BYTES, maxManifestBytes: MAX_MANIFEST_BYTES,
@@ -117,12 +117,12 @@ export class Releases {
   }
 
   detail(id: string): ReleaseDetail {
-    return { revision: this.#control().revision, item: this.#item(id) }
+    return { revision: this.control().revision, item: this.#item(id) }
   }
 
   #change<T>(expected: string | undefined, change: (floor: string | null) => T) {
     return transaction(this.#db, () => {
-      const { revision, floor } = this.#control()
+      const { revision, floor } = this.control()
       if (expected !== '"' + revision + '"') {
         throw new TeamError(412, 'release_changed', '版本列表已变化，请刷新后重试')
       }
@@ -197,28 +197,45 @@ export class Releases {
     return next
   }
 
+  #writePublication(next: Active, floor: string | null, fromDraft: boolean) {
+    const { id, manifest: { version, notes }, bytes } = next
+    requireNewer(version, floor)
+    if (!fromDraft) {
+      const draft = this.#draftId(version)
+      if (draft && draft !== id) {
+        throw new TeamError(409, 'draft_conflict', '该版本已有不同签名的草稿，请先替换或删除草稿')
+      }
+    }
+    const now = Date.now()
+    this.#db.exec('UPDATE releases SET package = NULL WHERE package IS NOT NULL')
+    this.#db.prepare(`
+      INSERT INTO releases (id, version, notes, size, publishedAt, package) VALUES (?, ?, ?, ?, ?, ?)
+    `).run(id, version, notes, bytes.length, now, bytes)
+    this.#db.prepare('DELETE FROM release_drafts WHERE id = ?').run(id)
+    this.#saveMetadata(next, now)
+    this.#record('publish', id, version)
+  }
+
   publish(source: Buffer | string, expected?: string) {
     const published = this.#change(expected, floor => {
       const next = typeof source === 'string' ? this.#readDraft(source) : this.#verify(source)
-      const { id, manifest: { version, notes }, bytes } = next
-      requireNewer(version, floor)
-      if (typeof source !== 'string') {
-        const draft = this.#draftId(version)
-        if (draft && draft !== id) {
-          throw new TeamError(409, 'draft_conflict', '该版本已有不同签名的草稿，请先替换或删除草稿')
-        }
-      }
-      const now = Date.now()
-      this.#db.exec('UPDATE releases SET package = NULL WHERE package IS NOT NULL')
-      this.#db.prepare(`
-        INSERT INTO releases (id, version, notes, size, publishedAt, package) VALUES (?, ?, ?, ?, ?, ?)
-      `).run(id, version, notes, bytes.length, now, bytes)
-      this.#db.prepare('DELETE FROM release_drafts WHERE id = ?').run(id)
-      this.#saveMetadata(next, now)
-      this.#record('publish', id, version)
+      this.#writePublication(next, floor, typeof source === 'string')
       return next
     })
     this.#active = published
+  }
+
+  // Verify before writing. A failed desktop publication must never change
+  // the in-memory package served by /v1/updates/latest.
+  prepareBundle(bytes: Buffer) {
+    const next = this.#verify(bytes)
+    return {
+      write: () => {
+        if (!this.#db.isTransaction) throw new Error('无效的工作台发布事务')
+        this.#writePublication(next, this.control().floor, false)
+      },
+      activate: () => { this.#active = next },
+    }
   }
 
   withdraw(id: string, expected?: string) {

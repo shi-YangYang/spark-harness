@@ -71,15 +71,15 @@ function Records({ items, inspect, loading }: {
   </table>
 }
 
-export function Releases({ api, seed }: { api: AdminAPI; seed?: ReleaseState }) {
-  const [current, select] = useState<{ target: ReleaseChannel; seed?: ReleaseState }>({ target: 'workbench', seed })
-  const channel = useMemo(() => api.channel(current.target), [api, current.target])
-  // Each channel owns its queries, drafts and optimistic lock. Never reuse the initial snapshot on return.
-  return <Catalog key={current.target} api={channel} seed={current.seed} select={target => select({ target })} />
+export function Releases({ api, back }: { api: AdminAPI; back(): void }) {
+  const [target, select] = useState<ReleaseChannel>('workbench')
+  const channel = useMemo(() => api.channel(target), [api, target])
+  // Each channel owns its queries, drafts and optimistic lock.
+  return <Catalog key={target} api={channel} select={select} back={back} />
 }
 
-function Catalog({ api, seed, select }: { api: ReleaseAPI; seed?: ReleaseState; select(target: ReleaseChannel): void }) {
-  const { data, query, loading, refresh, notice, error } = useData(api.releases, allReleases, seed)
+function Catalog({ api, select, back }: { api: ReleaseAPI; select(target: ReleaseChannel): void; back(): void }) {
+  const { data, query, loading, refresh, notice, error } = useData(api.releases, allReleases)
   const [drawer, setDrawer] = useState<{ state: ReleaseState; id?: string }>()
   const inspect = (id?: string) => { if (data) setDrawer({ state: data, id }) }
   const filtered = !!query.q.trim() || query.status !== 'all' || query.page > 1
@@ -87,12 +87,13 @@ function Catalog({ api, seed, select }: { api: ReleaseAPI; seed?: ReleaseState; 
   const reload = () => refresh()
 
   return <>
-    <PageHeader title="版本管理" reload={reload} loading={loading}>
+    <PageHeader title="历史版本管理" reload={reload} loading={loading}>
       <button className="primary" onClick={() => inspect()} disabled={loading || !!error || !data?.configured || full}>
         <Icon name="plus" />新建版本
       </button>
     </PageHeader>
     <div className="channels">
+      <button className="plain" onClick={back}><Icon name="left" size={16} />返回版本管理</button>
       <div role="group" aria-label="更新通道">
         {(Object.keys(channelNames) as ReleaseChannel[]).map(target =>
           <button key={target} aria-pressed={target === api.target} disabled={!!drawer}

@@ -1,6 +1,7 @@
 import type { Account, Accounts } from '../../../src/relay/accounts.ts'
 import type { AdminAudit, AuditPage } from '../../../src/relay/audit.ts'
 import type { LoginSettings } from '../../../src/relay/login.ts'
+import type { BundleState } from '../../../src/relay/release-bundle.ts'
 import type { DesktopTarget } from '../../../src/shared/desktop-release.ts'
 import type {
   ReleaseDetail, ReleaseItem, ReleaseMetadata, ReleaseQuery, ReleaseState,
@@ -22,9 +23,10 @@ export const allReleases: ReleaseQuery = { ...firstPage, q: '', status: 'all' }
 export const secure = location.protocol === 'https:' ||
   (location.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname))
 
-// A local preview is not a signature check. Only a saved draft can be published.
-export async function preview(file: File, state: ReleaseState, channel: ReleaseChannel): Promise<Preview> {
+// Both previews read only the bounded header. The relay verifies the signed content on upload.
+async function readHeader(file: File, state: ReleaseState | BundleState) {
   if (!file.name.toLowerCase().endsWith('.spark')) throw new Error('请选择 .spark 更新包')
+  if (file.size > state.maxBytes) throw new Error('更新包过大，请重新打包')
   const bytes = new Uint8Array(await file.slice(0, state.maxManifestBytes + 1).arrayBuffer())
   const end = bytes.indexOf(10)
   const invalid = new Error('无法读取版本信息，请选择完整的星火更新包')
@@ -32,14 +34,40 @@ export async function preview(file: File, state: ReleaseState, channel: ReleaseC
   let data
   try { data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, end))) }
   catch { throw invalid }
-  if (data?.app !== 'spark-harness' || data.size !== file.size - end - 1 || data.size <= 0 ||
-    typeof data.version !== 'string' || !/^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(data.version) ||
-    typeof data.notes !== 'string' || !data.notes.trim() || data.notes.length > 2048) throw invalid
+  if (data?.app !== 'spark-harness') throw invalid
+  return { data, payloadSize: file.size - end - 1, invalid }
+}
+
+function validDescription(version: unknown, notes: unknown) {
+  return typeof version === 'string' && /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(version) &&
+    typeof notes === 'string' && !!notes.trim() && notes.length <= 2048
+}
+
+export async function previewBundle(file: File, state: BundleState): Promise<Preview> {
+  const { data, payloadSize, invalid } = await readHeader(file, state)
+  if (data.format !== 3 || data.kind !== 'bundle') throw new Error('请选择包含两个平台安装包的合并 .spark 更新包')
+  const { workbench, macos, windows } = data
+  if (workbench?.format !== 1 || macos?.format !== 2 || windows?.format !== 2 ||
+    macos.target !== 'darwin-arm64' || windows.target !== 'win32-x64' ||
+    typeof data.signature !== 'string' || data.signature.length !== 88) throw invalid
+  const { version, notes } = workbench
+  if (!validDescription(version, notes) || version.split('.').some((n: string) => Number(n) > 65535) ||
+    [workbench, macos, windows].some(item => item.app !== data.app || item.version !== version ||
+      item.notes !== notes || !Number.isSafeInteger(item.size) || item.size <= 0) ||
+    workbench.size + macos.size + windows.size !== payloadSize) throw invalid
+  if (state.floor && version.localeCompare(state.floor, 'en', { numeric: true }) <= 0) {
+    throw new Error('版本号须高于 ' + state.floor + '，请选择更新的发布包')
+  }
+  return { file, version, notes, size: file.size }
+}
+
+export async function preview(file: File, state: ReleaseState, channel: ReleaseChannel): Promise<Preview> {
+  const { data, payloadSize, invalid } = await readHeader(file, state)
+  if (data.size !== payloadSize || data.size <= 0 || !validDescription(data.version, data.notes)) throw invalid
   const target = data.format === 1 ? 'workbench' : data.format === 2 && data.kind === 'desktop' &&
     (data.target === 'darwin-arm64' || data.target === 'win32-x64') ? data.target as DesktopTarget : undefined
   if (!target) throw invalid
   if (target !== channel) throw new Error('请选择「' + channelNames[channel] + '」更新包，或切换到「' + channelNames[target] + '」后再上传')
-  if (file.size > state.maxBytes) throw new Error('更新包过大，请重新打包')
   if (target !== 'workbench' && (data.version.split('.').some((n: string) => Number(n) > 65535) ||
     typeof data.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(data.sha256) ||
     typeof data.signature !== 'string' || data.signature.length !== 88)) throw invalid
@@ -58,7 +86,7 @@ type Write = {
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   revision?: string
   json?: object
-  upload?: { file: File; metadata: ReleaseMetadata; cancel?: AbortSignal }
+  upload?: { file: File; metadata?: ReleaseMetadata; cancel?: AbortSignal }
 }
 
 function params(query: Record<string, string | number>) {
@@ -84,7 +112,7 @@ export function openSession(token: string, expired: () => void) {
     if (write?.json) headers.set('Content-Type', 'application/json')
     if (write?.upload) {
       headers.set('Content-Type', 'application/octet-stream')
-      headers.set('X-Spark-Release-Metadata', encodeURIComponent(JSON.stringify(write.upload.metadata)))
+      if (write.upload.metadata) headers.set('X-Spark-Release-Metadata', encodeURIComponent(JSON.stringify(write.upload.metadata)))
     }
     const upload = write?.upload?.cancel
     const deadline = AbortSignal.timeout(upload ? 30 * 60 * 1000 : 30000)
@@ -104,8 +132,9 @@ export function openSession(token: string, expired: () => void) {
       return data
     } catch (error) {
       if (error instanceof AdminError) throw error
-      if (upload?.aborted) throw new AdminError(0, '已停止上传，请重新加载并核对草稿')
-      if (upload && deadline.aborted) throw new AdminError(0, '上传超时，请重新加载并核对草稿')
+      const check = write?.upload?.metadata ? '草稿' : '发布结果'
+      if (upload?.aborted) throw new AdminError(0, '已停止上传，请重新加载并核对' + check)
+      if (upload && deadline.aborted) throw new AdminError(0, '上传超时，请重新加载并核对' + check)
       throw new AdminError(0, write ? '无法确认操作结果，请重新加载并核对后再操作' : '无法连接中转，请检查网络后重试')
     }
   }
@@ -133,6 +162,9 @@ export function openSession(token: string, expired: () => void) {
 
   return {
     close, channel,
+    bundle: () => request<BundleState>('bundle'),
+    publishBundle: (revision: string, file: File, cancel: AbortSignal) =>
+      request<BundleState>('bundle', { method: 'POST', revision, upload: { file, cancel } }),
     accounts: (query: AccountQuery) => request<ReturnType<Accounts['list']>>('accounts' + params(query)),
     create: (json: Parameters<Accounts['create']>[0]) => request<Account>('accounts', { method: 'POST', json }),
     reset: ({ handle, revision }: Account, password: string) =>

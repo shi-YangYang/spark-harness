@@ -14,6 +14,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    environment: spark-release
+    outputs:
+      public_key: ${{ steps.key.outputs.public_key }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -26,6 +29,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release-draft.mjs prepare
+      - name: Derive the public verification key
+        id: key
+        env:
+          SPARK_UPDATE_PRIVATE_KEY: ${{ secrets.SPARK_UPDATE_PRIVATE_KEY }}
+        run: node scripts/workbench/release-key.mjs
 
   package:
     needs: prepare
@@ -61,21 +69,88 @@ jobs:
       - name: Build complete Spark Harness installer
         env:
           SPARK_INSTALLER_RELAY_URL: ${{ vars.SPARK_INSTALLER_RELAY_URL }}
+          SPARK_INSTALLER_UPDATE_PUBLIC_KEY: ${{ needs.prepare.outputs.public_key }}
         run: npm run dist -- ${{ matrix.platform }}
       - name: Verify installer and checksum
         run: node scripts/release-draft.mjs verify ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         with:
-          name: spark-harness-${{ matrix.target }}
+          name: spark-installer-${{ matrix.target }}
           path: dist/installers/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  workbench:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: node scripts/workbench/workbench-payload.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spark-workbench-input
+          path: dist/update-input/workbench.bin
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: [prepare, package, workbench]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    environment: spark-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      assets_sha256: ${{ steps.bundle.outputs.assets_sha256 }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci --ignore-scripts --omit=dev --no-audit --no-fund
+      - uses: actions/download-artifact@v5
+        with:
+          name: spark-workbench-input
+          path: dist/update-input
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: spark-installer-*
+          path: dist/installers
+          merge-multiple: true
+      - name: Verify and sign the combined update
+        id: bundle
+        env:
+          SPARK_INSTALLER_UPDATE_PUBLIC_KEY: ${{ needs.prepare.outputs.public_key }}
+          SPARK_UPDATE_PRIVATE_KEY: ${{ secrets.SPARK_UPDATE_PRIVATE_KEY }}
+        run: node scripts/workbench/sign-bundle.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spark-signed-update
+          path: |
+            dist/installers/*.spark
+            dist/installers/*.spark.sha256
+          compression-level: 0
           if-no-files-found: error
           retention-days: 7
 
   draft:
-    needs: [prepare, package]
+    needs: sign
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
@@ -88,10 +163,15 @@ jobs:
           node-version-file: .nvmrc
       - uses: actions/download-artifact@v5
         with:
-          pattern: spark-harness-*
+          pattern: spark-installer-*
           path: dist/installers
           merge-multiple: true
-      - name: Create unpublished draft with both installers
+      - uses: actions/download-artifact@v5
+        with:
+          name: spark-signed-update
+          path: dist/installers
+      - name: Create unpublished draft with both installers and one update
         env:
+          SPARK_RELEASE_ASSETS_SHA256: ${{ needs.sign.outputs.assets_sha256 }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release-draft.mjs create

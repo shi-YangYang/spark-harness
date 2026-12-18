@@ -29,7 +29,9 @@ src/updates 管理版本。开发模式仍用源码；格式 1 工作台包保�
 src/program-paths.ts 和 src/sdk/program-files.ts 负责本地运行时的工作区、原生文件工具目标检查。宿主从基础安装加载，SDK 经静态配置加载；编译和桌面打包共用 stageSdkPolicy。受托任务另保留原登录、授权和工作区约束，不对任意系统命令或外部插件作沙箱承诺。
 程序文件保护的行为要求通过原生 systemPrompt.section 注册。完整预设由内置补丁 #40 在 systemPrompt 组装中保留该 section，不改个人预设文件或外发的用户文本。终端行为要求不替代工具执行权限。
 检查入口：npm run lint（ESLint）、npm run typecheck、npm test、npm run test:e2e。GitHub Verify 只在 PR 合并后检出合并 SHA，按分页文件清单校验代码和测试同步；测试用锁内 yaml 解析工作流。
-GitHub Draft Release 独立使用 workflow_dispatch，只允许 main，固定事件 SHA。npm run dist -- darwin / win32 生成项目完整 DSH 桌面，版本取 package.json；两平台安装包和校验文件齐全后才创建 Draft。只有草稿作业有 contents: write，不自动公开、覆盖或部署，本地开发命令不变。
+GitHub Draft Release 仅手动选择 main，绑定事件 SHA 和 package.json 版本。构建两个完整 DSH 安装包，结合工作台生成一个格式 3 的合并签名包。草稿只有 DMG、EXE、.spark 与三份 SHA-256；只有草稿作业有 contents: write，不自动公开、部署或向团队分发。
+受保护的 spark-release 环境仅向直接解析与签名的 Node 步骤提供 SPARK_UPDATE_PRIVATE_KEY。安装包和更新应用前复核都信任内置公钥，显式 SPARK_UPDATE_PUBLIC_KEY 优先。中转需独立设置同一公钥，不能从上传内容获取信任。旧本地打包命令仍可用。
+中转管理接口 GET /v1/admin/bundle 提供组合版本标识和现有安装包链接；POST 同一路径用 If-Match 提交一次合并包。由同一数据库事务切换工作台和两个桌面通道，提交后才替换内存状态和清理旧文件。客户端下载仍使用原格式 1/2 接口。
 两平台打包步骤从仓库变量 SPARK_INSTALLER_RELAY_URL 读取 HTTPS 源站，写入 runtime/package.json 的 sparkRelayUrl。客户端按 SPARK_RELAY_URL、SPARK_PUBLIC_HOST（含可选端口）、安装包默认地址的顺序选择中转。本地 npm run dist 未传打包变量时不内置地址。
 
 DSH 系列精确锁定 0.3.0-rc.2。vendor/dsh-unregulated 保存内核所需的 1.4.1 补丁引擎、提示词、拒绝重试及配套模块、测试和来源哈希；SOURCE.json 记录范围、来源、派生改动和逐文件哈希，构建不依赖邻接源仓库。scripts/kernel-patch.mjs 在隔离 HOME、DSH_HOME 和 Node 权限模式的子进程中向临时内核应用完整补丁表与宿主修补，并报告真实结果。

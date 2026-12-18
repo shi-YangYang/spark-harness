@@ -71,6 +71,17 @@ Your chosen model service receives your question and the material it needs for t
 
 **Only grant access to people you trust.** Full access is off by default. If you turn it on, your friend can ask your AI to read and change workspace files without your approval each time. You pay for the model usage. The team server stores questions sent to friends’ AI assistants and their replies without end-to-end encryption.
 
+<details>
+<summary>Team admins: how do I ship an update?</summary>
+
+1. Bump the project version and merge into `main`. In GitHub **Actions → Draft Release**, select `main` and run the workflow once.
+2. Download the **single `.spark` file** from the draft release. In the relay console, go to **Versions → Online update** (版本管理 → 在线更新), choose the file, review the version and confirm.
+3. Existing users can check for updates in the app. Share the Mac or Windows link under **Installers** (新版本安装包) with new users. No second upload is needed. The GitHub release stays in draft.
+
+For first-time setup, upgrade the relay. Restrict the GitHub environment `spark-release` to `main` and save the signing key (Ed25519 PKCS#8 PEM) as its `SPARK_UPDATE_PRIVATE_KEY` secret. Set the repository variable `SPARK_INSTALLER_RELAY_URL` to the team's HTTPS origin. After the first run, copy `SPARK_UPDATE_PUBLIC_KEY` from the Actions run summary to the relay. The relay only needs this public key. Keep using the existing signing key for established teams. Older clients without a trusted key need a one-time reinstall.
+
+</details>
+
 ## Contributing
 
 Need help? Ask in [Issues](https://github.com/shi-YangYang/spark-harness/issues). Leave out keys and private conversations. Pull requests are welcome. Include matching tests for code changes.
