@@ -1,7 +1,7 @@
 name: Verify
 on:
   pull_request:
-    types: [closed]
+    types: [opened]
 
 permissions:
   contents: read
@@ -9,13 +9,13 @@ permissions:
 
 jobs:
   project:
-    if: github.event.pull_request.merged == true
+    name: CI
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:

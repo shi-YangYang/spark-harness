@@ -1,6 +1,6 @@
 # Acceptance
 
-## A · 合并后 CI — PASS
+## A · 合并后 CI — 历史 PASS（已由首次创建 PR 检查取代）
 
 ### Spec Coverage
 独立审阅通过。Verify 只在 PR 合并后检查事件中的合并提交。保留只读权限及原有检查，代码和用例必须在同一 PR 同步维护。
@@ -107,6 +107,23 @@ S3。55 项定向测试、6 项中转后台浏览器测试、45 文件变更的 
 未操作生产环境或正式私钥，未在 GitHub 实际触发工作流。Windows 只解包核验；Mac 为临时签名、未公证。上线需升级中转、配置受保护的 GitHub 环境并在中转固定对应公钥。旧客户端若没有已信任的公钥需先安装新版。
 
 GitHub Release 草稿不会自动转正式版。公开仓库的 Actions 临时制品在保留期间可由已登录且有仓库读取权限的人下载。
+
+### Required Rework
+无。
+
+## A · 首次创建 PR 时运行 CI
+
+### Result
+PASS（S3，本地独立验收）。
+
+### Spec Coverage
+PR #3 在合并后才出现 project 检查。改为只监听 pull_request.opened，Checks 中的作业显示为 CI；检出 github.sha 所指的合并预览，保留只读权限、代码与测试同步检查及其余完整流程。CD 未改。
+
+### Validation
+S3（CI 触发配置）。actionlint、tests/ci.test.ts 的 6 项定向测试和本次 9 份改动的测试同步检查通过。本地对比 8 种事件，原配置只在合并后运行，新配置仅在创建 PR 时运行。追加提交、重开、转为就绪、关闭、合并、push 和手动调用都不会自动触发 CI。
+
+### Issues / Regression Risks
+未创建远端 PR 或修改分支保护。是否在 GitHub 页面正常显示须在采用新工作流的下一份 PR 上确认。新提交不自动获得之前的结果。
 
 ### Required Rework
 无。

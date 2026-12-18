@@ -1,7 +1,7 @@
-# Spec 030 · 合并后 CI 与手动草稿
-EXISTING，Decision 044。开发基线 dev 2a18b60 与本次核对的 origin/dev 一致；云端 PR #2 已合并，origin/main 8fb9fc2 和 dev 的文件树相同，dev 未包含 main 的两个合并提交。本轮未授权同步、提交、推送或远端发布。
+# Spec 030 · PR 创建时的 CI 与手动草稿
+EXISTING，Decision 044。已核对 PR #3 合并，dev 与 origin/dev 同为 7ce3fcc；origin/main 为 d25df15。两者文件树相同，dev 尚未同步三个合并提交。本轮未授权同步、提交、推送或创建 PR。
 
-本轮改为在 Actions 选 main 手动运行一次，生成两平台完整 DSH 安装包、一个签名 .spark 和三份校验文件，放进同一草稿。中转「版本管理」选择一个 .spark 并确认一次，即可同时提供两平台安装包和在线更新。保留既有历史管理、更新协议和合并后 CI。
+CI 仅在首次创建 PR 时运行一次，Checks 显示 CI。后续提交、重开和合并不会自动重跑。保留同 PR 测试同步检查。CD 不变：手动 main 生成同一草稿中的完整双平台安装包、合并更新包和校验文件。
 
 上线前升级中转。团队 HTTPS 变量 SPARK_INSTALLER_RELAY_URL 已回读；GitHub 只允许 main 使用的 spark-release 环境及其 SPARK_UPDATE_PRIVATE_KEY 还需配置。首次运行从摘要复制对应的 SPARK_UPDATE_PUBLIC_KEY 给中转，沿用已有发行密钥，不在源码或对话保存私钥。实际验证范围见本 Spec 的 acceptance.md。
 
