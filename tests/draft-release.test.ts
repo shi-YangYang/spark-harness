@@ -53,7 +53,8 @@ test('draft workflow is manual main only and grants write access only after both
     assert.equal(checkout.with.ref, '${{ github.sha }}')
     assert.equal(checkout.with['persist-credentials'], false)
   }
-  assert.ok(build.steps.some((step: { run?: string }) => step.run === 'npm run dist -- ${{ matrix.platform }}'))
+  const installer = build.steps.find((step: { run?: string }) => step.run === 'npm run dist -- ${{ matrix.platform }}')
+  assert.deepEqual(installer?.env, { SPARK_INSTALLER_RELAY_URL: '${{ vars.SPARK_INSTALLER_RELAY_URL }}' })
   assert.ok(build.steps.some((step: { run?: string }) => step.run === 'node scripts/release-draft.mjs verify ${{ matrix.target }}'))
   assert.ok(!draft.steps.some((step: { run?: string }) => step.run?.includes('npm ')))
   assert.equal(draft.steps.at(-1).run, 'node scripts/release-draft.mjs create')

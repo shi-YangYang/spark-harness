@@ -59,6 +59,8 @@ jobs:
           "${env:ProgramFiles(x86)}\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - run: npm ci --no-audit --no-fund
       - name: Build complete Spark Harness installer
+        env:
+          SPARK_INSTALLER_RELAY_URL: ${{ vars.SPARK_INSTALLER_RELAY_URL }}
         run: npm run dist -- ${{ matrix.platform }}
       - name: Verify installer and checksum
         run: node scripts/release-draft.mjs verify ${{ matrix.target }}
