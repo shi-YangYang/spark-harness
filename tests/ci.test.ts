@@ -6,24 +6,24 @@ import { parse } from 'yaml'
 
 const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8'))
 
-test('CI only checks merged pull requests, not ordinary closes or pushes', () => {
-  assert.deepEqual(ci.on, { pull_request: { types: ['closed'] } })
+test('CI reports a single read-only check only when a pull request is first opened', () => {
+  assert.deepEqual(ci.on, { pull_request: { types: ['opened'] } })
   assert.deepEqual(ci.permissions, { contents: 'read', 'pull-requests': 'read' })
-  for (const job of Object.values<{ if: string, permissions?: unknown }>(ci.jobs)) {
-    assert.equal(job.if, 'github.event.pull_request.merged == true')
-    assert.equal(job.permissions, undefined)
-  }
+  assert.deepEqual(Object.keys(ci.jobs), ['project'])
+  assert.equal(ci.jobs.project.name, 'CI')
+  assert.equal(ci.jobs.project.if, undefined)
+  assert.equal(ci.jobs.project.permissions, undefined)
 })
 
-test('CI checks the merge result without retaining credentials and runs project tests', () => {
+test('CI checks the opening event merge preview without retaining credentials and runs project tests', () => {
   const steps = ci.jobs.project.steps
   const checkout = steps.find((step: { uses?: string }) => step.uses?.startsWith('actions/checkout@'))
-  assert.equal(checkout.with.ref, '${{ github.event.pull_request.merge_commit_sha }}')
+  assert.equal(checkout.with.ref, '${{ github.sha }}')
   assert.equal(checkout.with['persist-credentials'], false)
   assert.ok(steps.some((step: { run?: string }) => step.run === 'npm test'))
 })
 
-test('CI checks every page of the merged PR for a matching test change before installing', () => {
+test('CI checks every page of the opened PR for a matching test change before installing', () => {
   const steps = ci.jobs.project.steps
   const gate = steps.find((step: { run?: string }) => step.run?.includes('node scripts/ci-test-coverage.mjs'))
   assert.match(gate.run, /gh api --paginate --slurp/)
