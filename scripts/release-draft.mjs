@@ -29,12 +29,17 @@ export function releasePlan(project, env, execute = run) {
 
 export function assertUnusedRelease(plan, execute = run) {
   const base = 'repos/' + plan.repository
-  // List endpoints fail closed on authentication/network errors. Unlike treating
-  // a failed `release view` as absence, this cannot mistake a 403 for a free tag.
-  const releases = JSON.parse(execute('gh', ['api', '--paginate', '--slurp', base + '/releases?per_page=100']))
-  const refs = JSON.parse(execute('gh', ['api', base + '/git/matching-refs/tags/' + plan.tag]))
-  if (releases.flat().some(release => release.tag_name === plan.tag)
-      || refs.some(ref => ref.ref === 'refs/tags/' + plan.tag)) {
+  // Keep release notes and asset metadata out of execFileSync's buffer.
+  // gh emits one count per page. Only an explicit zero on every page is safe.
+  function hasMatch(path, field, value, ...flags) {
+    const filter = `if type == "array" and all(.[]; (.${field} | type) == "string") `
+      + `then map(select(.${field} == ${JSON.stringify(value)})) | length else error("invalid GitHub response") end`
+    const counts = execute('gh', ['api', ...flags, path, '--jq', filter]).trim().split(/\r?\n/)
+    if (counts.some(count => !/^(0|[1-9]\d*)$/.test(count))) throw new Error('无法核对 GitHub 版本占用情况')
+    return counts.some(count => count !== '0')
+  }
+  if (hasMatch(base + '/releases?per_page=100', 'tag_name', plan.tag, '--paginate')
+      || hasMatch(base + '/git/matching-refs/tags/' + plan.tag, 'ref', 'refs/tags/' + plan.tag)) {
     throw new Error('版本已存在（含草稿或标签），请先更新 package.json：' + plan.tag)
   }
 }
