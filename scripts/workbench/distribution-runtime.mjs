@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { isIPv4 } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertKernelLock, readKernelManifest } from '../../src/kernel-contract.ts'
+import { isDnsHostname } from '../../src/shared/environment.ts'
 import { buildAdmin } from '../build-admin.mjs'
 import { prepareKernel } from '../build-kernel.mjs'
 import { buildExtension } from './build-extension.mjs'
@@ -50,9 +52,29 @@ async function dependencies(work, project, lock, { platform, arch }) {
   return root
 }
 
+// Only local builds may omit the team endpoint. Never copy a build host's .env.
+export function installerManifest(project, env = process.env) {
+  const value = env.SPARK_INSTALLER_RELAY_URL
+  let sparkRelayUrl
+  if (value !== undefined || env.GITHUB_ACTIONS === 'true') {
+    const url = URL.parse(value ?? '')
+    // URL.parse normalizes shorthand and octal IPv4. Never ship a different IP.
+    const host = /^https:\/\/(\[[a-f\d:.]+\]|[^\\/:?#@\s]+)(?::\d+)?\/?$/i.exec(value)?.[1]
+    if (!url || !host || url.port === '0' ||
+        (isIPv4(url.hostname) && host !== url.hostname) ||
+        (!host.startsWith('[') && !isDnsHostname(url.hostname.replace(/\.$/, '')))) {
+      throw new Error('SPARK_INSTALLER_RELAY_URL 必须是完整的 HTTPS 地址，不能含凭据、路径、查询参数或片段')
+    }
+    sparkRelayUrl = url.origin
+  }
+  const { name, version, type, license, exports, dsh, dependencies } = project
+  return { name, version, type, license, exports, dsh, dependencies, sparkRuntime: 'desktop-v1', sparkRelayUrl }
+}
+
 // This tree is shared by the host, the SDK, DSH and the signed workbench.
 // Do not run prepareWorkbench: it publishes over a potentially live dist/.
 export async function stageRuntime(work, project, target) {
+  const manifest = installerManifest(project)
   const lock = readSource('package-lock.json')
   const root = await dependencies(work, project, lock, target)
   const runtime = join(work, 'runtime')
@@ -63,10 +85,7 @@ export async function stageRuntime(work, project, target) {
   }
   await rm(join(runtime, 'patch-report.json'))
   if ((await readdir(runtime)).sort().join() !== 'kernel.json,node_modules') throw new Error('内核包含额外构建文件')
-  const { name, version, type, license, exports, dsh, dependencies: runtimeDependencies } = project
-  await writeFile(join(runtime, 'package.json'), JSON.stringify({
-    name, version, type, license, exports, dsh, dependencies: runtimeDependencies, sparkRuntime: 'desktop-v1',
-  }))
+  await writeFile(join(runtime, 'package.json'), JSON.stringify(manifest))
   await writeFile(join(runtime, 'package-lock.json'), lock)
   await writeFile(join(runtime, 'LICENSE'), readSource('LICENSE'))
   await writeFile(join(runtime, 'LICENSE.dsh-unregulated'), readSource('vendor/dsh-unregulated/LICENSE'))

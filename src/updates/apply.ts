@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { lstat, readFile, unlink } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { kernelRoot, packagedRuntime } from '../kernel.ts'
+import { kernelRoot, packagedRelayUrl, packagedRuntime } from '../kernel.ts'
 import { desktopReleaseId, verifyDesktopManifest } from '../shared/desktop-release.ts'
 import { remoteRelayUrl, sparkEnvironment } from '../shared/environment.ts'
 import { relayAuthority } from '../shared/relay-ca.ts'
@@ -109,7 +109,7 @@ async function run() {
   const stage = { nonce: request.nonce, manifest }
   stagePaths(home, stage)
   const { app, executable } = installation(kernelRoot, target, process.env.LOCALAPPDATA)
-  const remote = remoteRelayUrl(studio)
+  const remote = remoteRelayUrl(studio, packagedRelayUrl)
   const committed = receive()
   process.send('ready')
   if (await committed !== 'commit') throw invalid()

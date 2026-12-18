@@ -10,11 +10,16 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { desktopRuntime } from './desktop-runtime.ts'
 
+const { installerManifest } = await import(new URL('../scripts/workbench/distribution-runtime.mjs', import.meta.url).href)
+
 test('installed service uses only the bundled entry and private IPC, including cancellation during startup',
   { timeout: 30_000 }, async t => {
     const resources = realpathSync(mkdtempSync(join(tmpdir(), 'spark desktop ')))
     t.after(() => rmSync(resources, { recursive: true, force: true }))
-    const { root, shell, stage, entry } = desktopRuntime(resources)
+    const { root, shell, stage, entry, project } = desktopRuntime(resources)
+    const team = 'https://192.0.2.10'
+    const manifest = installerManifest(project, { GITHUB_ACTIONS: 'true', SPARK_INSTALLER_RELAY_URL: team })
+    writeFileSync(join(root, 'package.json'), JSON.stringify(manifest))
     const home = join(resources, 'user data')
     const src = join(root, 'dist/src')
     for (const dir of [home, ...['shared', 'studio', 'relay'].map(dir => join(src, dir))]) {
@@ -34,11 +39,12 @@ test('installed service uses only the bundled entry and private IPC, including c
     writeFileSync(join(src, 'studio/entry.js'), `
       import { writeFileSync } from 'node:fs'
       export async function startDesktopStudio({ home, env, relay, port, signal }) {
-        if (process.cwd() !== home || env.SPARK_HOME !== home || port !== 0 || relay !== 'http://127.0.0.1:1' ||
+        if (process.cwd() !== home || env.SPARK_HOME !== home || port !== 0 ||
           process.env.SPARK_UPDATE_PRIVATE_KEY_FILE || process.env.NODE_PATH || process.env.ELECTRON_RUN_AS_NODE ||
           process.env.NODE_EXTRA_CA_CERTS || env.SPARK_RELAY_CA_FILE !== home + '.crt') {
           throw new Error('untrusted configuration')
         }
+        writeFileSync('connected', relay)
         writeFileSync('started', env.SPARK_MODEL)
         if (env.SPARK_MODEL === 'pending') {
           await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
@@ -52,7 +58,6 @@ test('installed service uses only the bundled entry and private IPC, including c
     `)
     const settings = 'SPARK_HOME=wrong\nSPARK_RELAY_URL=http://127.0.0.1:1\nSPARK_PORT=invalid\n'
     writeFileSync(join(root, '.env'), 'SPARK_PORT=invalid')
-    writeFileSync(join(home, '.env'), settings + 'SPARK_MODEL=local')
     await stage()
     const { packagedDesktop } = createRequire(import.meta.url)(join(shell, 'packaged.cjs'))
     const input = { HOME: home, USERPROFILE: home, SPARK_HOME: home, SPARK_PORT: '0', SystemRoot: process.env.SystemRoot,
@@ -62,6 +67,26 @@ test('installed service uses only the bundled entry and private IPC, including c
     assert.equal(existsSync(join(home, 'started')), false)
     assert.throws(() => packagedDesktop(resources, { SPARK_HOME: 'relative' }))
 
+    // Fresh installs and unrelated settings use the bundled origin. A member's
+    // explicit host or full relay URL must still take precedence.
+    for (const [config, expected] of [
+      [undefined, team],
+      ['SPARK_HTTPS_PORT=8443', team],
+      ['SPARK_PUBLIC_HOST=other.example\nSPARK_HTTPS_PORT=8443', 'https://other.example:8443'],
+    ] as const) {
+      if (config) writeFileSync(join(home, '.env'), config)
+      const app = packagedDesktop(resources, { ...input, SPARK_MODEL: 'setup' })
+      const controller = new AbortController()
+      try {
+        await app.start({ signal: controller.signal, fail: () => controller.abort() })
+        assert.equal(readFileSync(join(home, 'connected'), 'utf8'), expected)
+      } finally {
+        controller.abort()
+        await app.stop()
+      }
+    }
+
+    writeFileSync(join(home, '.env'), settings + 'SPARK_MODEL=local')
     const desktop = packagedDesktop(resources, {
       ...input, NODE_OPTIONS: '--invalid', NODE_PATH: home, NODE_EXTRA_CA_CERTS: home + '.ignored',
       SPARK_UPDATE_PRIVATE_KEY_FILE: 'ignored', ELECTRON_RUN_AS_NODE: '1',
@@ -74,6 +99,7 @@ test('installed service uses only the bundled entry and private IPC, including c
       assert.equal(login, 'http://127.0.0.1:43210/?token=fixture')
       assert.throws(() => desktop.start({ signal: first.signal }))
       assert.equal(readFileSync(join(home, 'started'), 'utf8'), 'local')
+      assert.equal(readFileSync(join(home, 'connected'), 'utf8'), 'http://127.0.0.1:1')
     } finally {
       first.abort()
       await desktop.stop()
@@ -87,6 +113,7 @@ test('installed service uses only the bundled entry and private IPC, including c
     const pending = assert.rejects(next.start({ signal: second.signal, fail: () => second.abort() }), /已停止/)
     try {
       await t.waitFor(() => assert.equal(readFileSync(join(home, 'started'), 'utf8'), 'pending'), { timeout: 5000 })
+      assert.equal(readFileSync(join(home, 'connected'), 'utf8'), 'http://127.0.0.1:1')
     } finally {
       second.abort()
       await next.stop()

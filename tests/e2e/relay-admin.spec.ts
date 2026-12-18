@@ -251,10 +251,23 @@ test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, d
   await capture('edit')
   await upload(publisher.pack({ version, notes: revised, runtime }))
   await button('保存更改').click()
-  await button('确认替换').click()
-  await expect(dialog).toContainText('签名校验通过')
-  await expect(dialog).toContainText(revised)
-  await page.keyboard.press('Escape')
+  // Close the drawer while the saved list is still being refreshed.
+  const refresh = Promise.withResolvers<void>()
+  await page.route(url => url.pathname === '/v1/admin/releases', async route => {
+    await refresh.promise
+    await route.fallback()
+  }, { times: 1 })
+  try {
+    await button('确认替换').click()
+    await expect(dialog).toContainText('签名校验通过')
+    await expect(dialog).toContainText(revised)
+    await page.keyboard.press('Escape')
+    await expect(detail).toBeDisabled()
+    await expect(detail).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(dialog).toHaveCount(0)
+  } finally { refresh.resolve() }
+  await expect(detail).toBeEnabled()
   await expect(detail).toBeFocused()
   await expect(rows).toHaveCount(6)
   await capture('versions')
@@ -296,6 +309,7 @@ test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, d
   await button('删除').click()
   await button('确认删除').click()
   await expect(detail).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '版本管理' })).toBeFocused()
   await expect(current).toContainText('须高于 1.4.0')
   await button('新建版本').click()
   await upload(publisher.pack({ version, notes: revised }))

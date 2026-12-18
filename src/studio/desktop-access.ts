@@ -103,7 +103,7 @@ export class DesktopAccess {
     if (grant && grant === this.#live?.grant) return this.#live.host
   }
 
-  methods() { return this.#login.methods() }
+  methods() { return this.#login.methods({ reportUnavailable: true }) }
 
   async #start(signal: AbortSignal) {
     const options = { ...this.#options, port: 0, signal }

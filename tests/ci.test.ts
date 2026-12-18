@@ -58,6 +58,18 @@ test('code changes require non-empty test additions in the same PR, including la
   ]) assert.match(check([[code, file]]).stderr, /必须同步更新/)
 })
 
+test('CI reads through large UTF-8 PRs to validate a test change on the last page', () => {
+  const patch = '+// 团队工作台的新增内容\n'.repeat(200)
+  const pages = Array.from({ length: 5 }, (_, page) =>
+    Array.from({ length: 100 }, (_, index) => ({ filename: `src/模块-${page}-${index}.ts`, patch })))
+  const unit = { filename: 'tests/工作台.test.ts', status: 'modified', additions: 1 }
+  const accepted = check([...pages, [{ ...unit, patch: '+assert.ok(工作台)' }]])
+  assert.equal(accepted.status, 0, accepted.stderr)
+  const rejected = check([...pages, [{ ...unit, patch: '+   ' }]])
+  assert.equal(rejected.status, 1, rejected.stderr)
+  assert.match(rejected.stderr, /必须同步更新/)
+})
+
 test('CI rejects missing and duplicate PR file pages, including responses beyond the API limit', () => {
   const file = { filename: 'README.md' }
   assert.match(check([[file]], 2).stderr, /缺失或重复/)

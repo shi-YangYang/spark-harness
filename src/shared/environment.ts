@@ -64,15 +64,19 @@ export function sparkEnvironment(env: NodeJS.ProcessEnv = process.env, fallback?
   return { relay, studio }
 }
 
-export function remoteRelayUrl(env: NodeJS.ProcessEnv) {
+export function isDnsHostname(host: string) {
+  return host.length <= 253 &&
+    host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
+}
+
+export function remoteRelayUrl(env: NodeJS.ProcessEnv, packagedRelayUrl?: string) {
   if (env.SPARK_RELAY_URL) return env.SPARK_RELAY_URL
   const host = env.SPARK_PUBLIC_HOST?.trim()
-  if (!host) return undefined
+  if (!host) return packagedRelayUrl
 
   const ipv6 = isIPv6(host)
   const url = URL.parse(ipv6 ? `https://[${host}]` : `https://${host}`)
-  if (!url || (!ipv6 && (url.hostname !== host.toLowerCase() || host.length > 253 ||
-    !host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))))) {
+  if (!url || (!ipv6 && (url.hostname !== host.toLowerCase() || !isDnsHostname(host)))) {
     throw new Error('请将 SPARK_PUBLIC_HOST 设为 IP 或域名，不含协议、端口或路径')
   }
   const port = env.SPARK_HTTPS_PORT || '443'

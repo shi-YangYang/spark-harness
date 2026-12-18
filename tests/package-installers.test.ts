@@ -10,6 +10,7 @@ import { test, type TestContext } from 'node:test'
 import { desktopRuntime } from './desktop-runtime.ts'
 
 const scripts = new URL('../scripts/workbench/', import.meta.url)
+const { installerManifest } = await import(new URL('distribution-runtime.mjs', scripts).href)
 const { installerInventory } = await import(new URL('distribution-windows.mjs', scripts).href)
 
 function fixture(t: TestContext) {
@@ -17,6 +18,39 @@ function fixture(t: TestContext) {
   t.after(() => rmSync(root, { recursive: true, force: true }))
   return root
 }
+
+test('only a dedicated HTTPS origin can set the installer relay; Actions requires one', () => {
+  const project = { name: 'spark-harness', sparkRelayUrl: 'https://ignored.example' }
+  const local = { SPARK_PUBLIC_HOST: 'ignored.example', SPARK_RELAY_URL: 'https://ignored.example' }
+  assert.equal(installerManifest(project, local).sparkRelayUrl, undefined)
+  const team = { SPARK_INSTALLER_RELAY_URL: 'https://192.0.2.10:443/' }
+  assert.equal(installerManifest(project, team).sparkRelayUrl, 'https://192.0.2.10')
+  for (const [value, expected] of [
+    ['https://[2001:db8::5]:8443/', 'https://[2001:db8::5]:8443'],
+    ['https://Relay.Example:443', 'https://relay.example'],
+    ['https://例子.测试', 'https://xn--fsqu00a.xn--0zwm56d'],
+  ]) {
+    assert.equal(installerManifest(project, { SPARK_INSTALLER_RELAY_URL: value }).sparkRelayUrl, expected)
+  }
+  const actions = { GITHUB_ACTIONS: 'true', ...local, SPARK_ADMIN_TOKEN: 'not-for-the-client' }
+  assert.deepEqual(JSON.parse(JSON.stringify(installerManifest(project, { ...actions, ...team }))), {
+    name: project.name, sparkRuntime: 'desktop-v1', sparkRelayUrl: 'https://192.0.2.10',
+  })
+  for (const value of [
+    undefined, '', ' ', 'bad', 'http://relay.example', 'https://user:secret@relay.example',
+    'https://relay.example/secret', 'https://relay.example?secret', 'https://relay.example#secret',
+    'https://relay.example:0', 'https://relay.example:65536', 'https://relay.example:',
+    'https://010.1.1.1', 'https://192.1', 'https://0xc0000201',
+    'https://.', 'https://relay..example', 'https://-relay.example', 'https://relay-.example',
+    'https://' + 'a'.repeat(64) + '.example', 'https://' + ('a'.repeat(63) + '.').repeat(3) + 'b'.repeat(63),
+  ]) {
+    assert.throws(() => installerManifest(project, { ...actions, SPARK_INSTALLER_RELAY_URL: value }), (error: Error) => {
+      assert.match(error.message, /SPARK_INSTALLER_RELAY_URL/)
+      assert.doesNotMatch(error.message, /secret|relay\.example/)
+      return true
+    })
+  }
+})
 
 test('the shell binds the target Node and runtime to two independent hashes without copying sources', async t => {
   const { root, shell: dir, project, stage } = desktopRuntime(fixture(t), 'win32')

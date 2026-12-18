@@ -53,7 +53,8 @@ test('draft workflow is manual main only and grants write access only after both
     assert.equal(checkout.with.ref, '${{ github.sha }}')
     assert.equal(checkout.with['persist-credentials'], false)
   }
-  assert.ok(build.steps.some((step: { run?: string }) => step.run === 'npm run dist -- ${{ matrix.platform }}'))
+  const installer = build.steps.find((step: { run?: string }) => step.run === 'npm run dist -- ${{ matrix.platform }}')
+  assert.deepEqual(installer?.env, { SPARK_INSTALLER_RELAY_URL: '${{ vars.SPARK_INSTALLER_RELAY_URL }}' })
   assert.ok(build.steps.some((step: { run?: string }) => step.run === 'node scripts/release-draft.mjs verify ${{ matrix.target }}'))
   assert.ok(!draft.steps.some((step: { run?: string }) => step.run?.includes('npm ')))
   assert.equal(draft.steps.at(-1).run, 'node scripts/release-draft.mjs create')
@@ -95,15 +96,26 @@ test('dependency-free publishing follows the desktop version and installer namin
   }
 })
 
-test('existing releases on later pages, drafts, and exact tags block creation; API failures fail closed', () => {
-  for (const draft of [false, true]) {
-    assert.throws(() => assertUnusedRelease(plan, (_command: string, args: string[]) => args.includes('--paginate')
-      ? JSON.stringify([[], [{ tag_name: plan.tag, draft }]]) : '[]'), /版本已存在/)
+test('gh reduces large release histories and tag prefixes to exact match counts on every page', () => {
+  const check = (releases: string, refs = '0') => assertUnusedRelease(plan, (command: string, args: string[]) => {
+    assert.equal(command, 'gh')
+    assert.equal(args[0], 'api')
+    assert.ok(!args.includes('--slurp'))
+    const history = args.includes('repos/' + plan.repository + '/releases?per_page=100')
+    assert.equal(args.includes('--paginate'), history)
+    const filter = args[args.indexOf('--jq') + 1]
+    const match = history ? `.tag_name == "${plan.tag}"` : `.ref == "refs/tags/${plan.tag}"`
+    assert.ok(filter.includes(`map(select(${match})) | length`))
+    assert.doesNotMatch(filter, /\.draft/)
+    return history ? releases : refs
+  })
+  assert.doesNotThrow(() => check('0\r\n0\r\n'))
+  assert.throws(() => check('0\n1\n0'), /版本已存在/)
+  assert.throws(() => check('0\n0', '1'), /版本已存在/)
+  for (const malformed of ['', '0\n\n0', 'null', '-1', '0\nno data']) {
+    assert.throws(() => check(malformed), /无法核对/)
+    assert.throws(() => check('0', malformed), /无法核对/)
   }
-  assert.throws(() => assertUnusedRelease(plan, (_command: string, args: string[]) => args.includes('--paginate')
-    ? '[[]]' : JSON.stringify([{ ref: 'refs/tags/' + plan.tag }])), /版本已存在/)
-  assert.doesNotThrow(() => assertUnusedRelease(plan, (_command: string, args: string[]) => args.includes('--paginate')
-    ? '[[]]' : JSON.stringify([{ ref: 'refs/tags/' + plan.tag + '0' }])))
   assert.throws(() => assertUnusedRelease(plan, () => { throw new Error('HTTP 403') }), /403/)
 })
 
@@ -138,7 +150,7 @@ test('creation sends only verified assets, fixed SHA and draft flag, then observ
   const execute = (command: string, args: string[]) => {
     assert.equal(command, 'gh')
     calls.push(args)
-    if (args[0] === 'api') return args.includes('--paginate') ? '[[]]' : '[]'
+    if (args[0] === 'api') return '0'
     if (args[1] === 'create') return 'https://github.com/example/spark-harness/releases/tag/untagged-test'
     assert.equal(args[1], 'view')
     return JSON.stringify({ isDraft: true, targetCommitish: sha, tagName: plan.tag, assets: expected })
@@ -160,10 +172,16 @@ test('bad artifacts, duplicate versions or failed readback never trigger an over
   await assert.rejects(createDraft(plan, artifacts(t, [plan.installers[0]]), () => { called = true }), /必须只包含/)
   assert.equal(called, false)
   const directory = artifacts(t)
+  for (const response of ['0\n1', '']) {
+    await assert.rejects(createDraft(plan, directory, (_command: string, args: string[]) => {
+      assert.equal(args[0], 'api')
+      return response
+    }), response ? /版本已存在/ : /无法核对/)
+  }
   const calls: string[][] = []
   await assert.rejects(createDraft(plan, directory, (_command: string, args: string[]) => {
     calls.push(args)
-    if (args[0] === 'api') return args.includes('--paginate') ? '[[]]' : '[]'
+    if (args[0] === 'api') return '0'
     if (args[1] === 'create') return 'draft-url'
     return JSON.stringify({ isDraft: false })
   }), /回读与预期/)

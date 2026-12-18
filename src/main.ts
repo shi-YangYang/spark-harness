@@ -7,7 +7,8 @@ import { createDevelopmentRelay, createRelay } from './relay/index.ts'
 import { remoteRelayUrl, sparkEnvironment } from './shared/environment.ts'
 
 // Standalone relay runs this source file without the desktop or kernel modules.
-const packaged = import.meta.url.endsWith('.js') && (await import('./kernel.ts')).packagedRuntime
+const runtime = import.meta.url.endsWith('.js') ? await import('./kernel.ts') : undefined
+const packaged = runtime?.packagedRuntime
 const mode = packaged ? 'all' : process.argv[2] ?? 'all'
 // Only the TypeScript desktop runs as a local workspace. The standalone
 // relay also ships this source file, but keeps its configured data root.
@@ -48,7 +49,7 @@ async function start() {
   const { relay: env, studio: client } = configuration()
   const root = resolve(env.SPARK_HOME || join(homedir(), '.spark-harness'))
   const home = development ? join(root, 'development') : root
-  const remote = mode === 'relay' ? undefined : remoteRelayUrl(client)
+  const remote = mode === 'relay' ? undefined : remoteRelayUrl(client, runtime?.packagedRelayUrl)
   let relayPort = port(env.SPARK_RELAY_PORT, 6667)
   let developmentHandle: string | undefined
   const host = !env.SPARK_RELAY_HOST || env.SPARK_RELAY_HOST === 'localhost' ? local : env.SPARK_RELAY_HOST
