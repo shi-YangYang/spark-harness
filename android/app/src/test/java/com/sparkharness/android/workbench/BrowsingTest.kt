@@ -169,6 +169,30 @@ class BrowsingTest {
         leave()
     }
 
+    @Test fun archivingAndRestoringLeaveGlobalNoticesUntouched() = exercise {
+        hub.resume()
+        active()
+        val session = desk.sessions.list.rows.single()
+        desk.sessions.archive(session)
+        active()
+        assertNull(desk.error)
+        assertNull(desk.seat.notice)
+
+        val existing = "请重新添加附件。"
+        desk.seat.notice = existing
+        desk.sessions.archive(session.copy(archived = true))
+        active()
+        assertNull(desk.error)
+        assertEquals(existing, desk.seat.notice)
+        val writes = pc.inputs.filter { it["action"].asString == "archive" }
+        assertEquals(listOf(true, false), writes.map { it["archived"].asBoolean })
+        for (write in writes) {
+            assertEquals(target.workspaceId, write["workspaceId"].asString)
+            assertEquals(target.sessionId, write["sessionId"].asString)
+        }
+        leave()
+    }
+
     @Test fun readingADeepSessionPreservesItsSearchAndExplicitArchiveChangeResetsIt() = exercise {
         val default = pc.answer
         pc.answer = { request ->

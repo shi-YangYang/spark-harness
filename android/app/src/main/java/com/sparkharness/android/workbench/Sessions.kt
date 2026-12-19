@@ -59,9 +59,6 @@ internal class Sessions(private val desk: Desktop) {
 
     fun archive(item: Session) {
         val target = Target(desk.workspace?.id ?: return, item.id)
-        desk.write {
-            archive(target, !item.archived)
-            seat.notice = if (item.archived) "已恢复到最近会话。" else "会话已归档，可在「已归档」中恢复。"
-        }
+        desk.write { archive(target, !item.archived) }
     }
 }
