@@ -45,7 +45,7 @@ internal fun Profile(hub: Hub, desk: Desktop, open: (Menu) -> Unit) {
                 ) { open(Menu.COMPUTERS) }
                 HorizontalDivider(Modifier.padding(horizontal = gutter), color = ink.outlineVariant, thickness = .5.dp)
                 RowAction(
-                    "切换工作区", Icons.Outlined.FolderOpen, desk.workspace?.name ?: "未选择", trailing = { Chevron() },
+                    "切换工作区", Icons.Outlined.FolderOpen, desk.workspace?.label ?: "未选择", trailing = { Chevron() },
                 ) { open(Menu.WORKSPACES) }
             }
         }

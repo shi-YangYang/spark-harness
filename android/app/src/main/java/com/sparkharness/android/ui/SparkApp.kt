@@ -146,29 +146,10 @@ private fun WorkbenchScreen(hub: Hub, desk: Desktop, pick: (ImportKind) -> Unit)
         Menu.COMPUTERS -> Sheet("切换电脑", dismiss) { ComputerChoices(hub, dismiss) }
         Menu.WORKSPACES -> WorkspacePicker(desk, dismiss)
         Menu.ACTIONS -> Sheet("更多操作", dismiss) {
-            RowAction("切换工作区", Icons.Outlined.FolderOpen, desk.workspace?.name) { open(Menu.WORKSPACES) }
+            RowAction("切换工作区", Icons.Outlined.FolderOpen, desk.workspace?.label) { open(Menu.WORKSPACES) }
             RowAction("切换电脑", Icons.Outlined.Computer, hub.selected?.name) { open(Menu.COMPUTERS) }
             RowAction("刷新", Icons.Outlined.Refresh) { dismiss(); desk.refresh(catalog = true) }
         }
         null -> Unit
-    }
-}
-
-@Composable
-private fun WorkspacePicker(desk: Desktop, dismiss: () -> Unit) {
-    val workspaces = desk.overview.workspaces
-    Sheet("切换工作区", dismiss) {
-        if (workspaces.isEmpty()) Empty("电脑上还没有工作区", "先在电脑上打开项目文件夹。", Icons.Outlined.FolderOpen)
-        for (item in workspaces) {
-            RowAction(
-                item.name, Icons.Outlined.Folder,
-                detail = if (workspaces.count { it.name == item.name } > 1) "编号 ${item.id.take(8)}" else null,
-                trailing = { if (item.id == desk.workspace?.id) Icon(Icons.Outlined.Check, "当前工作区", tint = ink.primary) },
-            ) {
-                dismiss()
-                desk.changeWorkspace(item.id)
-            }
-        }
-        RowAction("刷新工作区", Icons.Outlined.Refresh) { dismiss(); desk.refresh(catalog = true) }
     }
 }

@@ -29,7 +29,7 @@ internal class Chat(private val desk: Desktop, val target: Target, initial: Atta
     val model get() = desk.overview.models.find { it.id == session?.modelId }
     val draft get() = desk.seat.drafts[target].orEmpty()
     val importing get() = desk.seat.picking?.target == target
-    val editable get() = desk.canWrite && !importing && session?.archived == false
+    val editable get() = desk.chat === this && desk.canWrite && !importing && session?.archived == false
     val idle get() = editable && session?.running == false && prompt == null
     val canSend get() = idle && promptLive && draft.isNotBlank() && model != null &&
         (attachment !is LocalInput.Photo || model?.vision == true)

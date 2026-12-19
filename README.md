@@ -20,7 +20,7 @@ Open your team’s **download page** (the relay address followed by `/download/`
 
 Open Spark Harness on your computer and sign in with your team account. You can also use DingTalk if your team has enabled it.
 
-**Continue on Android:** Keep the desktop app running and online. Sign in with the same account on your phone. If only one computer is online, it connects automatically. Otherwise, pick a computer. No pairing code or IP address is needed. Resume conversations, switch models, attach a workspace file or a photo, approve individual reads, ask a friend’s Agent or check usage. To stop an answer, tap Stop before leaving the app. Use your computer for system access or API keys. Rename your computer or disconnect phones in **Settings → Phone connections** (手机连接) on the desktop.
+**Continue on Android:** Keep the desktop app running and online. Sign in with the same account on your phone. If only one computer is online, it connects automatically. Otherwise, pick a computer. No pairing code or IP address is needed. Tap the workspace name to find another project. Short IDs distinguish workspaces with the same name. Resume conversations, switch models, attach a workspace file or a photo, approve individual reads, ask a friend’s Agent or check usage. To stop an answer, tap Stop before leaving the app. Use your computer for system access or API keys. Rename your computer or disconnect phones in **Settings → Phone connections** (手机连接) on the desktop.
 
 <details>
 <summary>Changing servers or already set an address manually?</summary>
@@ -80,7 +80,7 @@ Bump the project version and merge into `main`. In GitHub **Actions → Draft Re
 - **Desktop installers and in-app updates:** Under **Online update** (在线更新), choose the single `.spark` file, review the version and confirm. This also publishes both installers. Existing users can check for updates in the app.
 - **Individual installers:** Under **Installers** (新版本安装包), upload the original `.dmg`, `.exe` or `.apk`. Only that platform’s download changes. Android is separate from `.spark`. Users upgrade by installing the new APK over the existing app.
 
-Share the `/download/` page with your team. The GitHub release stays in draft.
+Share `/download/` with your team. If you use your own reverse proxy, forward both `/download` and `/download/*`. Use the same installer file for a given version. Bump the version before rebuilding it. The GitHub release stays in draft.
 
 **First-time setup:** Upgrade the relay and desktop app before connecting a phone. Restrict the GitHub environment `spark-release` to `main` and save the signing key (Ed25519 PKCS#8 PEM) as its `SPARK_UPDATE_PRIVATE_KEY` secret. Set the repository variable `SPARK_INSTALLER_RELAY_URL` to the team's HTTPS origin. Android uses a separate environment secret, `SPARK_ANDROID_SIGNING_BUNDLE` (Base64 of the PKCS#8 private key PEM followed by the matching X.509 certificate PEM), and environment variable `SPARK_ANDROID_CERT_SHA256` (uppercase certificate SHA-256 without colons). GitHub signs updates and the app verifies them. The relay doesn’t check signatures or need a release key, so upload only files from your project’s draft release. Keep each platform’s signing key for upgrades. Older desktop clients without a trusted key need a one-time reinstall.
 

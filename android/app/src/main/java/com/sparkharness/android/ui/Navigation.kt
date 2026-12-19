@@ -25,10 +25,12 @@ import androidx.compose.ui.unit.dp
 import com.sparkharness.android.workbench.Desktop
 import com.sparkharness.android.workbench.Hub
 import com.sparkharness.android.workbench.Page
+import com.sparkharness.android.workbench.WorkspaceChoice
 
 @Composable
 internal fun WorkspaceHeader(hub: Hub, desk: Desktop, open: (Menu) -> Unit, search: () -> Unit) {
     val files = desk.page == Page.FILES
+    val workspace = desk.workspace
     Row(
         Modifier.fillMaxWidth().heightIn(min = 66.dp).padding(start = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -43,16 +45,17 @@ internal fun WorkspaceHeader(hub: Hub, desk: Desktop, open: (Menu) -> Unit, sear
             else Flame(35.dp)
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Heading(desk.workspace?.name ?: "选择工作区", Modifier.weight(1f, fill = false))
+                    Heading(workspace?.name ?: "选择工作区", Modifier.weight(1f, fill = false))
                     Icon(Icons.Outlined.ExpandMore, "切换工作区", Modifier.size(21.dp), tint = ink.onSurfaceVariant)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Dot()
-                    Label("${hub.selected?.name} · 已连接")
+                    val connection = "${hub.selected?.name} · 已连接"
+                    Label(workspace?.qualify(connection) ?: connection)
                 }
             }
         }
-        if (desk.workspace != null) {
+        if (workspace != null) {
             Tool(Icons.Outlined.Search, if (files) "搜索文件" else "搜索会话", !desk.locked, action = search)
         }
         Tool(Icons.Outlined.MoreVert, "更多操作", !desk.locked) { open(Menu.ACTIONS) }
@@ -60,7 +63,9 @@ internal fun WorkspaceHeader(hub: Hub, desk: Desktop, open: (Menu) -> Unit, sear
 }
 
 @Composable
-internal fun SearchHeader(value: String, name: String, edit: (String) -> Unit, dismiss: () -> Unit) {
+internal fun SearchHeader(
+    value: String, name: String, workspace: WorkspaceChoice?, edit: (String) -> Unit, dismiss: () -> Unit,
+) {
     val focus = remember { FocusRequester() }
     val manager = LocalFocusManager.current
     LaunchedEffect(Unit) { focus.requestFocus() }
@@ -76,9 +81,12 @@ internal fun SearchHeader(value: String, name: String, edit: (String) -> Unit, d
             keyboardActions = KeyboardActions(onSearch = { manager.clearFocus() }),
             textStyle = type.bodyLarge.copy(color = ink.onSurface), cursorBrush = SolidColor(ink.primary),
             decorationBox = { field ->
-                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-                    if (value.isEmpty()) Text(name, style = type.bodyLarge, color = ink.onSurfaceVariant)
-                    field()
+                Column(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
+                    if (workspace?.sameName == true) Label(workspace.label)
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (value.isEmpty()) Text(name, style = type.bodyLarge, color = ink.onSurfaceVariant)
+                        field()
+                    }
                 }
             },
         )

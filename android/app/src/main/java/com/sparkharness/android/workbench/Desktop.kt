@@ -1,5 +1,6 @@
 package com.sparkharness.android.workbench
 
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,6 +17,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private val workspacePages = setOf(Page.SESSIONS, Page.CHAT, Page.FILES, Page.PREVIEW)
+
 internal class Desktop(
     val api: Workbench,
     val seat: Seat,
@@ -25,7 +28,8 @@ internal class Desktop(
 ) {
     var overview by mutableStateOf(initial)
         private set
-    val workspace get() = overview.workspaces.find { it.id == seat.workspace }
+    val workspaces by derivedStateOf { workspaceChoices(overview.workspaces) }
+    val workspace get() = workspaces.find { it.id == seat.workspace }
     val page get() = seat.page
     val sessions = Sessions(this)
     val files = Browser(this)
@@ -71,7 +75,7 @@ internal class Desktop(
                 else -> 3_200L
             }
             Page.AGENT -> 2_500L
-            Page.SESSIONS -> if (seat.search.isBlank() && sessions.list.offset <= 30) 6_000L else return
+            Page.SESSIONS -> if (workspace != null && seat.search.isBlank() && sessions.list.offset <= 30) 6_000L else return
             Page.FRIENDS -> if (people.list.offset <= 30) 6_000L else return
             else -> return
         }
@@ -121,14 +125,14 @@ internal class Desktop(
 
     private fun applyOverview(value: Overview) {
         overview = value
-        if (workspace == null) {
-            val previous = seat.workspace
-            val initial = if (previous == null) value.defaultWorkspaceId ?: value.workspaces.firstOrNull()?.id else null
-            if (previous != null) {
-                seat.notice = "原工作区已不可用，请重新选择。"
-                if (page in setOf(Page.CHAT, Page.PREVIEW, Page.FILES)) seat.page = Page.SESSIONS
-            }
-            clearWorkspace(initial)
+        if (workspace != null) return
+        if (seat.workspace != null) {
+            clearWorkspace(null)
+            seat.notice = "原工作区已不可用，请重新选择。"
+            if (page in workspacePages) seat.page = Page.SESSIONS
+        } else if (seat.allowDefaultWorkspace) {
+            val initial = workspaces.find { it.id == value.defaultWorkspaceId } ?: workspaces.firstOrNull() ?: return
+            clearWorkspace(initial.id)
         }
     }
 
@@ -143,6 +147,7 @@ internal class Desktop(
     fun changeWorkspace(id: String) {
         if (locked || id == seat.workspace || overview.workspaces.none { it.id == id }) return
         clearWorkspace(id)
+        seat.notice = null
         seat.page = if (page == Page.FILES) Page.FILES else Page.SESSIONS
         refresh()
     }
@@ -153,6 +158,12 @@ internal class Desktop(
         return requests.start(mode) {
             try {
                 block()
+            } catch (failure: SparkException) {
+                // A missing session or file need not mean its workspace vanished.
+                // Check the catalog, never retry the user's operation.
+                if (failure.problem != Problem.NOT_FOUND || page !in workspacePages || workspace == null) throw failure
+                applyOverview(api.overview())
+                if (workspace != null) throw failure
             } finally {
                 schedulePoll()
             }

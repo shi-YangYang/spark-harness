@@ -46,7 +46,7 @@ scripts/build-kernel.mjs 用 kernel-runtime.mjs 按锁文件、依赖嵌套及�
 android/ 为独立 Kotlin + Jetpack Compose/Material 工程。Android 使用同一个团队的 HTTPS 地址和账号，不存放模型配置或 API 密钥。中转在已有认证后处理 /v1/mobile/：电脑主动轮询，手机通过电脑注册 ID 选择同账号的在线桌面；两端按信道短时加密传送有类型的工作台请求，无回环端口透传。src/shared/mobile*.ts 负责协议，src/relay/mobile.ts 在内存中维护联系与撤销，src/studio/mobile*.ts 以当前账号、工作区和本人会话为界执行。中转负责登录及公钥发现，不能抵抗被恶意控制的中转。桌面关闭连接或退出后不接受新操作；已交给 DSH 的任务由原生控制器管理，网络恢复不自动重放。
 Android APK 不进入 .spark。正式环境单独使用 SPARK_ANDROID_SIGNING_BUNDLE 和 SPARK_ANDROID_CERT_SHA256，见 [Decision 045](../.ai/decisions/045-android-workbench.md)。Android 构建作业无签名私钥；受保护的签发步骤校验版本、包名和证书。设备升级要求包名相同、沿用签名并递增版本。
 
-JDK 17、Gradle Wrapper 9.4.1，应用 ID 为 `com.sparkharness.android`（调试版加 `.debug`）。`versionName` 跟随根目录 package.json 的 X.Y.Z，无前导零；X 为 0–2099，Y、Z 为 0–999，`versionCode = X × 1,000,000 + Y × 1,000 + Z + 1`。当前 0.1.1 对应 1002。不改变既有桌面版本格式。
+JDK 17、Gradle Wrapper 9.4.1，应用 ID 为 `com.sparkharness.android`（调试版加 `.debug`）。`versionName` 跟随根目录 package.json 的 X.Y.Z，无前导零；X 为 0–2099，Y、Z 为 0–999，`versionCode = X × 1,000,000 + Y × 1,000 + Z + 1`。例如 0.1.2 对应 1003。不改变既有桌面版本格式。
 
 入口在 `android/app/`（Kotlin、Compose Material 3、Android Gradle Plugin 9.2.1，最低 API 26，编译和目标 API 36）。本机准备 JDK 17、Android SDK 36，从仓库根目录运行 `./android/gradlew -p android :app:testDebugUnitTest :app:assembleDebug`。调试 APK 在 `android/app/build/outputs/apk/debug/`，默认只连测试回环 `http://127.0.0.1:18849`。对接测试中转可将模拟器的 18849 端口用 adb reverse 转到该中转。显式传入 `SPARK_INSTALLER_RELAY_URL` 时使用与桌面一致的 HTTPS 原点；正式构建必须设置该值，执行 `:app:assembleRelease` 只出经 R8 优化和资源精简的未签名 APK。不要把调试包或未签名包当作发行包上传。
 

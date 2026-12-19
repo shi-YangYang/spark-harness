@@ -19,6 +19,7 @@ class WorkbenchFlowTest {
         val chat get() = checkNotNull(desk.chat)
         val target = Target("w", "s")
         @Volatile var online = listOf(pc.first)
+        @Volatile private var catalog: String? = null
         @Volatile var pending = false
         @Volatile var removed = false
         @Volatile var revoke = false
@@ -41,6 +42,7 @@ class WorkbenchFlowTest {
             pc.answer = { input ->
                 val action = input["action"].asString
                 when {
+                    action == "overview" -> catalog ?: example(input)
                     removed && action in setOf("history", "friendHistory") ->
                         """{"action":"error","code":"not_found"}"""
                     action == "history" -> """{"action":"history","session":$item,"messages":[],"hasMore":false}"""
@@ -52,6 +54,12 @@ class WorkbenchFlowTest {
                     else -> example(input)
                 }
             }
+        }
+
+        fun workspaces(vararg ids: String, default: String? = null) {
+            val rows = ids.joinToString(",") { """{"id":"$it","name":"Studio"}""" }
+            val selected = default?.let { ""","defaultWorkspaceId":"$it"""" }.orEmpty()
+            catalog = """{"action":"overview","workspaces":[$rows],"models":[{"id":"m","name":"模型"}],"presets":[]$selected}"""
         }
 
         fun count(action: String) = pc.inputs.count { it["action"].asString == action }
@@ -104,6 +112,129 @@ class WorkbenchFlowTest {
         leave()
         assertNull(relay.vault.value)
         assertNull(hub.account)
+    }
+
+    @Test fun sameNameWorkspacesKeepDraftsAndPendingFilesBoundToTheSelectedTarget() = exercise {
+        val other = "Abcd1234Other"
+        workspaces(other, "w", default = "w")
+        open()
+        assertEquals("w", desk.workspace?.id)
+        assertEquals(2, desk.workspaces.matching(" stuD ").size)
+        val choice = desk.workspaces.matching(" abcd1234 ").single()
+        assertEquals(other, choice.id)
+        assertEquals("Abcd1234 · Studio", choice.label)
+        assertEquals("w · Studio", desk.workspace?.label)
+        assertTrue(desk.workspaces.matching("missing").isEmpty())
+        chat.edit("工作区一")
+        desk.back()
+        active()
+        desk.openPage(Page.FILES)
+        active()
+        desk.files.open(desk.files.list.rows.single())
+        active()
+        desk.attachFile()
+        active()
+        assertEquals("w", desk.toAttach?.workspaceId)
+        desk.changeWorkspace(choice.id)
+        active()
+        assertEquals(Page.SESSIONS, desk.page)
+        assertEquals(other, pc.inputs.last()["workspaceId"].asString)
+        assertNull(desk.toAttach)
+        assertNull(desk.files.preview)
+        desk.openChat("s")
+        active()
+        assertEquals(Target(other, "s"), chat.target)
+        assertNull(chat.attachment)
+        assertEquals("", chat.draft)
+        chat.edit("工作区二")
+        chat.send()
+        active()
+        val sent = pc.inputs.single { it["action"].asString == "send" }
+        assertEquals(other, sent["workspaceId"].asString)
+        assertFalse(sent.has("attachmentId"))
+        assertEquals("工作区二", sent["text"].asString)
+        desk.back()
+        active()
+        desk.changeWorkspace("w")
+        active()
+        desk.openChat("s")
+        active()
+        assertEquals("工作区一", chat.draft)
+        assertEquals(1, count("send"))
+        leave()
+    }
+
+    @Test fun removedWorkspaceNeedsExplicitChoiceEvenAfterRefreshResumeAndReappearance() = exercise {
+        open()
+        chat.edit("原草稿")
+        val stale = chat
+        assertTrue(stale.canSend)
+        val initial = pc.inputs.size
+        workspaces("other", default = "other")
+        desk.refresh(catalog = true)
+        active()
+        assertEquals(Page.SESSIONS, desk.page)
+        assertNull(desk.workspace)
+        assertNull(desk.chat)
+        assertNull(hub.seat.session)
+        assertFalse(stale.canSend)
+        desk.refresh(catalog = true)
+        active()
+        assertNull(desk.workspace)
+        hub.pause()
+        hub.resume()
+        active()
+        assertNull(desk.workspace)
+        workspaces("w", "other", default = "w")
+        desk.refresh(catalog = true)
+        active()
+        assertNull(desk.workspace)
+        desk.openChat("s")
+        desk.sessions.create("m", null)
+        active()
+        assertTrue(pc.inputs.drop(initial).all { it["action"].asString == "overview" })
+        desk.changeWorkspace("other")
+        active()
+        assertNull(hub.seat.notice)
+        desk.sessions.create("m", null)
+        active()
+        assertEquals(Target("other", "s"), chat.target)
+        assertEquals("", chat.draft)
+        assertEquals("原草稿", hub.seat.drafts[target])
+        assertEquals(1, count("create"))
+        assertEquals(0, count("send"))
+        leave()
+    }
+
+    @Test fun emptyFirstCatalogMayAutoSelectButMissingWorkspaceOnPollCancelsThePicker() = exercise {
+        workspaces()
+        hub.resume()
+        active()
+        assertNull(desk.workspace)
+        assertEquals(0, count("sessions"))
+        workspaces("other", "w", default = "w")
+        desk.refresh(catalog = true)
+        active()
+        assertEquals("w", desk.workspace?.id)
+        desk.openChat("s")
+        active()
+        assertTrue(chat.beginImport(ImportKind.TEXT))
+        removed = true
+        workspaces()
+        desk.refresh(Work.POLL)
+        active()
+        assertEquals(3, count("overview"))
+        assertNull(desk.workspace)
+        assertNull(desk.chat)
+        assertNull(hub.seat.picking)
+        hub.document { error("Result belongs to the removed workspace") }
+        workspaces("other")
+        desk.refresh(catalog = true)
+        active()
+        assertNull(desk.workspace)
+        assertEquals(1, count("sessions"))
+        assertEquals(0, count("send"))
+        leave()
     }
 
     @Test fun multipleSameNameComputersRequireChoiceAndRevocationClearsPrivateContent() = exercise {

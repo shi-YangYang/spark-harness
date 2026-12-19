@@ -18,6 +18,11 @@ internal const val UNKNOWN_RESULT = "上次操作可能已提交。请先核对�
  * File references, pictures, prompts, grants and chat history never belong here. */
 internal class Seat {
     var workspace by mutableStateOf<String?>(null)
+        private set
+    // Only a new seat may enter the first available default. A removed selection
+    // stays unselected across refreshes and new links to this same computer.
+    var allowDefaultWorkspace = true
+        private set
     var page by mutableStateOf(Page.SESSIONS)
     var session by mutableStateOf<Target?>(null)
     var friendId by mutableStateOf<String?>(null)
@@ -41,6 +46,7 @@ internal class Seat {
     }
 
     fun changeWorkspace(id: String?) {
+        allowDefaultWorkspace = false
         workspace = id
         session = null
         picking = null

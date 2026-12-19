@@ -27,11 +27,12 @@ internal fun FilesScreen(hub: Hub, desk: Desktop, open: (Menu) -> Unit) {
     val files = desk.files
     val picking = desk.seat.session != null
     val directory = files.directory
+    val workspace = desk.workspace
     Column(Modifier.fillMaxSize()) {
         when {
-            files.searching -> SearchHeader(files.query, "搜索此目录和子目录", files::search) { desk.back() }
+            files.searching -> SearchHeader(files.query, "搜索此目录和子目录", workspace, files::search) { desk.back() }
             directory != null || picking -> Header(
-                directory?.name ?: "选择工作区文件", directory?.path ?: desk.workspace?.name, desk::back,
+                directory?.name ?: "选择工作区文件", workspace?.qualify(directory?.path ?: workspace.name), desk::back,
             ) {
                 Tool(Icons.Outlined.Search, "搜索文件") { files.searching = true }
                 Tool(Icons.Outlined.Refresh, "刷新目录") { desk.refresh() }
@@ -94,7 +95,8 @@ internal fun PreviewScreen(desk: Desktop) {
     val files = desk.files
     val preview = files.preview
     Column(Modifier.fillMaxSize()) {
-        Header(files.selected?.name ?: "文件预览", preview?.let { "${number(it.bytes)} 字节" }, desk::back) {
+        val detail = preview?.let { desk.workspace?.qualify("${number(it.bytes)} 字节") } ?: desk.workspace?.label
+        Header(files.selected?.name ?: "文件预览", detail, desk::back) {
             if (preview != null && preview.text.isNotEmpty()) Copy(preview.text, "复制文件内容")
         }
         HorizontalDivider(color = ink.outlineVariant)

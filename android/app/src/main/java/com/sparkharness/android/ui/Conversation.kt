@@ -32,7 +32,7 @@ internal fun Conversation(desk: Desktop, chat: Chat, compact: Boolean, pick: (Im
     val dismiss: () -> Unit = { menu = null }
     LaunchedEffect(ticket?.result, item?.id) { if (ticket != null) chat.insert(ticket) }
     Column(Modifier.fillMaxSize()) {
-        Header(item?.title ?: "会话", if (compact) null else desk.workspace?.name, desk::back) {
+        Header(item?.title ?: "会话", desk.workspace?.label, desk::back) {
             if (item != null) Tool(Icons.Outlined.MoreHoriz, "会话操作", !desk.locked) { menu = ChatMenu.MORE }
         }
         HorizontalDivider(thickness = .5.dp, color = ink.outlineVariant)

@@ -47,6 +47,15 @@ class WindowTest {
         assertTrue(log.hasEarlier)
     }
 
+    @Test fun matchingWorkspaceCodesRemainDistinctWhenNamesAndPrefixesMatch() {
+        val items = listOf(Item("abcdefghb", "资料"), Item("abcdefgha", "资料"))
+        val choices = workspaceChoices(items)
+        assertNotEquals(choices.first().label, choices.last().label)
+        val selected = choices.matching(choices.first().code).single()
+        assertEquals(items.first().id, selected.id)
+        assertEquals(selected, workspaceChoices(items.reversed()).last())
+    }
+
     @Test fun pageOffsetsFollowServedWindowsAndReorderedItemsAreNotDuplicated() {
         val list = Pages<Item> { it.id }
         list.accept(listOf(Item("a", "A"), Item("b", "B")), 5, false)

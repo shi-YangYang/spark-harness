@@ -30,12 +30,13 @@ internal fun SessionList(hub: Hub, desk: Desktop, open: (Menu) -> Unit) {
     val sessions = desk.sessions
     val list = sessions.list
     val pendingFile = desk.toAttach
-    var create by remember { mutableStateOf(false) }
-    var item by remember { mutableStateOf<Session?>(null) }
+    var create by remember(seat.workspace) { mutableStateOf(false) }
+    var item by remember(seat.workspace) { mutableStateOf<Session?>(null) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            if (seat.searching) SearchHeader(seat.search, "搜索标题或消息", sessions::search, sessions::endSearch)
-            else WorkspaceHeader(hub, desk, open) { seat.searching = true }
+            if (seat.searching) {
+                SearchHeader(seat.search, "搜索标题或消息", desk.workspace, sessions::search, sessions::endSearch)
+            } else WorkspaceHeader(hub, desk, open) { seat.searching = true }
             if (pendingFile != null) {
                 Banner("选择会话 · ${pendingFile.path}", false, dismiss = desk::removePendingFile)
             } else if (desk.workspace != null) {

@@ -117,6 +117,7 @@ internal fun RowAction(
 internal fun Sheet(
     title: String, dismiss: () -> Unit,
     footer: (@Composable ColumnScope.() -> Unit)? = null,
+    scrollContent: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     ModalBottomSheet(
@@ -127,7 +128,8 @@ internal fun Sheet(
             Heading(title, Modifier.weight(1f))
             Tool(Icons.Outlined.Close, "关闭", action = dismiss)
         }
-        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+        val scroll = if (scrollContent) Modifier.verticalScroll(rememberScrollState()) else Modifier
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).then(scroll).padding(bottom = 12.dp)) {
             content()
         }
         if (footer != null) Column(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 10.dp)) { footer() }

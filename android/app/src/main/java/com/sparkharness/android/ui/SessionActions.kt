@@ -48,7 +48,7 @@ internal fun NewSession(desk: Desktop, dismiss: () -> Unit) {
                 }
             },
         ) {
-            Label("工作区 · ${workspace.name}", Modifier.padding(horizontal = gutter, vertical = 6.dp))
+            Label("工作区 · ${workspace.label}", Modifier.padding(horizontal = gutter, vertical = 6.dp), lines = 2)
             RowAction("模型", Icons.Outlined.Tune, model?.name ?: "选择模型", trailing = { Chevron() }) {
                 choosing = Selection.MODEL
             }
@@ -130,6 +130,9 @@ internal fun SessionActions(desk: Desktop, session: Session, dismiss: () -> Unit
         ) { dismiss(); desk.sessions.archive(session) }
         null -> Sheet(session.title, dismiss) {
             val enabled = desk.canWrite
+            desk.workspace?.takeIf { it.sameName }?.let {
+                Label(it.label, Modifier.padding(horizontal = gutter, vertical = 6.dp))
+            }
             if (desk.page == Page.CHAT) {
                 RowAction("刷新会话", Icons.Outlined.Refresh) { dismiss(); desk.refresh(catalog = true) }
                 if (!session.archived) {
