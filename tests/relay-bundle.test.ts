@@ -471,7 +471,7 @@ test('only fresh installs support HEAD and resuming one byte range of the curren
   assert.deepEqual(Buffer.from(await update.arrayBuffer()), installerFixture(mac))
 })
 
-test('Android only admits this app’s bounded release APK, matching both version fields; no relay signing key', async t => {
+test('Android only admits this app’s release APK with a matching name and bounded code; no relay signing key', async t => {
   const relay = await start(t)
   const current = await relay.status()
   const path = relay.installer('android', '1.2.3')
@@ -496,7 +496,8 @@ test('Android only admits this app’s bounded release APK, matching both versio
   for (const invalid of [
     Buffer.from('PK\x03\x04'), installerFixture(win), valid.subarray(0, -1), badCrc, wrongLocal, large,
     apkFixture({ packageName: 'com.sparkharness.android.debug' }), apkFixture({ debug: true }),
-    apkFixture({ version: '1.2.4', code: 1_002_004 }), apkFixture({ code: 1002 }), apkFixture({ omitDex: true }),
+    apkFixture({ version: '1.2.4', code: 1_002_004 }), apkFixture({ code: 0 }), apkFixture({ code: 2_100_000_001 }),
+    apkFixture({ omitDex: true }),
     apkFixture({ duplicate: 'AndroidManifest.xml' }), apkFixture({ duplicate: 'classes.dex' }),
     apkFixture({ manifest: Buffer.from('<manifest package="com.sparkharness.android"/>') }),
     apkFixture({ manifest: Buffer.alloc(256 * 1024 + 1) }),
@@ -512,6 +513,52 @@ test('Android only admits this app’s bounded release APK, matching both versio
   assert.deepEqual(await relay.status(), current)
   assert.deepEqual(relay.files(), [])
   assert.equal((await relay.audit()).total, 0)
+})
+
+test('Android enforces actual versionCode across old releases, repairs, restarts and withdrawals', async t => {
+  const database = temporary(t)
+  const startRelay = () => start(t, undefined, database)
+  let relay = await startRelay()
+  const publish = async (version: string, code?: number) => relay.post((await relay.status()).revision,
+    apkFixture({ version, code }), relay.installer('android', version))
+  assert.equal((await publish('0.1.2')).status, 201)
+  await relay.stop()
+  const db = new DatabaseSync(database)
+  db.exec("UPDATE desktop_control SET floor = NULL WHERE target = 'android'")
+  db.close()
+
+  relay = await startRelay()
+  const [legacy] = await relay.downloads()
+  assert.equal(legacy.version, '0.1.2')
+  const duplicate = await publish('0.1.3', 1003)
+  assert.equal(duplicate.status, 409)
+  assert.match((await duplicate.json()).message, /1003.*versionCode/)
+  assert.equal((await publish('0.1.3', 1200)).status, 201)
+  assert.equal((await relay.get(legacy.url)).status, 404)
+  await relay.stop()
+
+  relay = await startRelay()
+  const [current] = await relay.downloads()
+  assert.equal(current.version, '0.1.3')
+  assert.equal((await publish('0.1.3', 1300)).status, 409)
+  assert.equal((await publish('0.1.4')).status, 409)
+  assert.equal((await publish('0.1.4', 1200)).status, 409)
+  assert.deepEqual(await relay.downloads(), [current])
+  assert.equal(relay.files().length, 1)
+  writeFileSync(join(database + '.desktop', relay.files()[0]), 'damaged')
+  assert.deepEqual(await relay.downloads(), [])
+  assert.equal((await publish('0.1.3', 1200)).status, 201)
+  assert.deepEqual(await relay.downloads(), [current])
+  assert.equal((await relay.withdraw((await relay.status()).revision, 'android', current.version)).status, 200)
+  await relay.stop()
+
+  relay = await startRelay()
+  assert.equal((await publish('0.1.3', 1201)).status, 409)
+  assert.equal((await publish('0.1.4', 1199)).status, 409)
+  assert.equal((await publish('0.1.4', 1200)).status, 409)
+  assert.deepEqual(await relay.downloads(), [])
+  assert.equal((await publish('0.1.4', 1201)).status, 201)
+  assert.equal((await publish('0.1.5', 2_100_000_000)).status, 201)
 })
 
 test('Android survives relay upgrades and desktop publications, resumes anonymously and withdraws independently', async t => {

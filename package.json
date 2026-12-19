@@ -21,6 +21,7 @@
     "dist": "node scripts/workbench/dist.mjs",
     "dist:mac": "node scripts/workbench/dist.mjs darwin",
     "dist:win": "node scripts/workbench/dist.mjs win32",
+    "dist:android": "node scripts/workbench/dist-android.mjs",
     "start": "node dist/src/main.js",
     "studio": "node dist/src/main.js studio",
     "relay": "node dist/src/main.js relay",

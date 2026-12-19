@@ -11,10 +11,11 @@ import { desktopVersion, installerName } from '../src/shared/desktop-release.ts'
 const { releasePlan, assertUnusedRelease, verifyAssets, createDraft, assetFingerprint } = await import(
   new URL('../scripts/release-draft.mjs', import.meta.url).href
 )
+const { releaseVersion, releaseArguments } = await import(new URL('../scripts/release-version.mjs', import.meta.url).href)
 const sha = 'a'.repeat(40)
 const environment = {
   GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
-  GITHUB_SHA: sha, GITHUB_REPOSITORY: 'example/spark-harness',
+  GITHUB_SHA: sha, GITHUB_REPOSITORY: 'example/spark-harness', SPARK_RELEASE_VERSION: '0.1.3',
 }
 const project = { version: '0.1.1' }
 const plan = releasePlan(project, environment, () => sha)
@@ -22,7 +23,7 @@ const plan = releasePlan(project, environment, () => sha)
 const desktop: string[] = [...plan.installers, plan.bundle]
 const names: string[] = [...desktop, plan.apk]
 const digest = (name: string) => createHash('sha256').update('test installer ' + name).digest('hex')
-const fingerprint = assetFingerprint(project.version, desktop.map(digest))
+const fingerprint = assetFingerprint(plan.version, desktop.map(digest))
 const apkDigest = digest(plan.apk)
 
 function artifacts(t: TestContext, files: string[] = names) {
@@ -38,7 +39,16 @@ function artifacts(t: TestContext, files: string[] = names) {
 
 test('draft workflow is manual main only and grants write access only after protected signing', () => {
   const workflow = parse(readFileSync('.github/workflows/release.yml', 'utf8'))
-  assert.deepEqual(workflow.on, { workflow_dispatch: null })
+  const { inputs } = workflow.on.workflow_dispatch
+  assert.deepEqual(workflow.on, { workflow_dispatch: { inputs } })
+  assert.deepEqual(Object.keys(inputs), ['version', 'android_version_code'])
+  assert.equal(inputs.version.required, true)
+  assert.equal(inputs.version.type, 'string')
+  assert.equal(inputs.android_version_code.required, false)
+  assert.equal(inputs.android_version_code.type, 'string')
+  assert.deepEqual(workflow.env, {
+    SPARK_RELEASE_VERSION: '${{ inputs.version }}', SPARK_ANDROID_VERSION_CODE: '${{ inputs.android_version_code }}',
+  })
   assert.deepEqual(workflow.permissions, { contents: 'read' })
   assert.deepEqual(workflow.concurrency, { group: 'spark-harness-draft-release', 'cancel-in-progress': false })
   const { prepare, package: build, workbench, sign, android, android_sign: signAndroid, draft } = workflow.jobs
@@ -71,6 +81,7 @@ test('draft workflow is manual main only and grants write access only after prot
     { runner: 'windows-2025', platform: 'win32', target: 'win32-x64' },
   ])
   for (const job of [prepare, build, workbench, sign, android, signAndroid, draft]) {
+    for (const step of job.steps) assert.doesNotMatch(step.run ?? '', /inputs\./)
     const checkout = job.steps.find((step: { uses?: string }) => step.uses?.startsWith('actions/checkout@'))
     assert.equal(checkout.with.ref, '${{ github.sha }}')
     assert.equal(checkout.with['persist-credentials'], false)
@@ -125,6 +136,7 @@ test('draft workflow is manual main only and grants write access only after prot
 test('release packaging uses the existing full project entry rather than an alternate kernel', () => {
   const project = JSON.parse(readFileSync('package.json', 'utf8'))
   assert.equal(project.scripts.dist, 'node scripts/workbench/dist.mjs')
+  assert.equal(project.scripts['dist:android'], 'node scripts/workbench/dist-android.mjs')
   assert.equal(project.scripts['dist:official'], undefined)
   const distribute = readFileSync('scripts/workbench/dist.mjs', 'utf8')
   const runtime = readFileSync('scripts/workbench/distribution-runtime.mjs', 'utf8')
@@ -136,7 +148,9 @@ test('release packaging uses the existing full project entry rather than an alte
 
 test('release plan requires manual main and the exact checked-out SHA, never a tag or moving branch', () => {
   assert.equal(plan.sha, sha)
-  assert.equal(plan.tag, 'v0.1.1')
+  assert.equal(plan.tag, 'v0.1.3')
+  assert.equal(plan.androidVersionCode, 1004)
+  assert.equal(plan.bundle, 'Spark-Harness-0.1.3.spark')
   for (const event of ['push', 'pull_request', 'workflow_run', 'release']) {
     assert.throws(() => releasePlan(project, { ...environment, GITHUB_EVENT_NAME: event }, () => sha), /手动选择 main/)
   }
@@ -147,9 +161,34 @@ test('release plan requires manual main and the exact checked-out SHA, never a t
   assert.throws(() => releasePlan(project, { ...environment, GITHUB_SHA: 'main' }, () => 'main'), /提交/)
 })
 
+test('local and Actions release inputs share strict versions, manual codes and automatic defaults', () => {
+  const local = (...args: string[]) => releaseVersion(project, {}, releaseArguments(args))
+  const actions = (code?: string) => releasePlan(project, { ...environment, SPARK_ANDROID_VERSION_CODE: code }, () => sha)
+  assert.deepEqual(local(), { version: project.version, androidVersionCode: 1002 })
+  assert.deepEqual(local('--version', plan.version), { version: plan.version, androidVersionCode: 1004 })
+  for (const code of ['', '1', '1200', '2100000000']) {
+    const expected = code ? Number(code) : 1004
+    assert.equal(actions(code).androidVersionCode, expected)
+    assert.deepEqual(local('--version', plan.version, '--android-version-code', code), {
+      version: plan.version, androidVersionCode: expected,
+    })
+  }
+  for (const code of ['0', '-1', '+1', '01', ' ', '1 ', ' 1', '1\n', '1.0', '1e3', '0x20', '2100000001', '99999999999']) {
+    assert.throws(() => actions(code), /versionCode/)
+    assert.throws(() => local('--android-version-code=' + code), /versionCode/)
+  }
+  for (const version of [undefined, '', '1.2', ' 1.2.3', '1.2.3\n', 'v1.2.3']) {
+    assert.throws(() => releasePlan(project, { ...environment, SPARK_RELEASE_VERSION: version }, () => sha), /发行版本/)
+  }
+  assert.throws(() => local('--version', '1.02.3'), /发行版本/)
+  assert.throws(() => local('--android-version-code', '-1'), /--android-version-code/)
+  assert.throws(() => local('--unknown'))
+  assert.equal(project.version, '0.1.1')
+})
+
 test('the combined draft requires an Android-compatible version without changing desktop formats', () => {
   for (const version of ['0.0.0', '0.1.1', '2099.999.999', '2100.0.0', '0.1000.0', '0.0.1000', '65535.65535.65535', '01.2.3', '1.2', '1.2.3-beta', '65536.0.0', '1.2.3\n']) {
-    const parseVersion = () => releasePlan({ version }, environment, () => sha)
+    const parseVersion = () => releasePlan(project, { ...environment, SPARK_RELEASE_VERSION: version }, () => sha)
     if (!desktopVersion.safeParse(version).success) assert.throws(parseVersion, /发行版本/)
     else if (androidVersionCode(version) === undefined) assert.throws(parseVersion, /Android 发行版本/)
     else {

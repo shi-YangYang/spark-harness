@@ -1,4 +1,4 @@
-import { ANDROID_PACKAGE, androidVersionCode } from '../shared/android-version.ts'
+import { ANDROID_PACKAGE, androidVersionCode, MAX_ANDROID_CODE } from '../shared/android-version.ts'
 
 const none = 0xffffffff
 const android = 'http://schemas.android.com/apk/res/android'
@@ -47,7 +47,7 @@ export function verifyAndroidManifest(xml: Buffer, version: string) {
   check(xml.readUInt32LE() === 0x00080003 && xml.readUInt32LE(4) === xml.length)
   let pool: string[] = []
   let resources: number[] = []
-  let root = false
+  let versionCode: number | undefined
   let application = false
   let sdk = false
   const stack: number[] = []
@@ -64,7 +64,7 @@ export function verifyAndroidManifest(xml: Buffer, version: string) {
       continue
     }
     if (kind === 0x180) {
-      check(header === 8 && !root && !resources.length && size > 8 && size <= 8 + pool.length * 4)
+      check(header === 8 && !versionCode && !resources.length && size > 8 && size <= 8 + pool.length * 4)
       resources = Array.from({ length: (size - 8) / 4 }, (_, i) => chunk.readUInt32LE(8 + 4 * i))
       continue
     }
@@ -101,14 +101,14 @@ export function verifyAndroidManifest(xml: Buffer, version: string) {
       attrs.set(field, { type, value })
     }
     if (depth === 1) {
-      check(!root && name === 'manifest' && !attrs.has('split') && !attrs.has('versionCodeMajor'))
+      check(!versionCode && name === 'manifest' && !attrs.has('split') && !attrs.has('versionCodeMajor'))
       const pkg = attrs.get('package')
       const label = attrs.get('versionName')
       const code = attrs.get('versionCode')
       check(pkg?.type === 3 && pool[pkg.value] === ANDROID_PACKAGE)
-      check(label?.type === 3 && pool[label.value] === version)
-      check(code?.type === 0x10 && code.value === androidVersionCode(version))
-      root = true
+      check(label?.type === 3 && pool[label.value] === version && androidVersionCode(version) !== undefined)
+      check(code?.type === 0x10 && code.value > 0 && code.value <= MAX_ANDROID_CODE)
+      versionCode = code.value
     } else if (name === 'application') {
       check(depth === 2 && !application)
       for (const key of ['debuggable', 'testOnly']) {
@@ -122,5 +122,6 @@ export function verifyAndroidManifest(xml: Buffer, version: string) {
       sdk = true
     }
   }
-  check(!stack.length && root && application && sdk)
+  check(!stack.length && versionCode !== undefined && application && sdk)
+  return versionCode
 }

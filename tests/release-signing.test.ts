@@ -16,11 +16,11 @@ test('the hosted signer binds all three payloads to one key, one version and the
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'spark-release-')))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   const version = '1.2.3'
-  const project = { name: 'spark-harness', version }
+  const project = { name: 'spark-harness', version: '0.1.1' }
   const sha = 'a'.repeat(40)
   const plan = releasePlan(project, {
     GITHUB_REPOSITORY: 'example/project', GITHUB_SHA: sha, GITHUB_REF: 'refs/heads/main',
-    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    GITHUB_EVENT_NAME: 'workflow_dispatch', SPARK_RELEASE_VERSION: version,
   }, () => sha)
   writeFileSync(join(cwd, 'package.json'), JSON.stringify(project))
   const installs = join(cwd, 'dist/installers')
@@ -52,7 +52,7 @@ test('the hosted signer binds all three payloads to one key, one version and the
   const summary = join(cwd, 'summary')
   const run = (script: string, secret: string, expected = publicKey) => {
     const env = {
-      GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary,
+      GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, SPARK_RELEASE_VERSION: version,
       SPARK_UPDATE_PRIVATE_KEY: secret, SPARK_INSTALLER_UPDATE_PUBLIC_KEY: expected,
     }
     const result = spawnSync(process.execPath, [resolve('scripts/workbench', script + '.mjs')],
@@ -110,6 +110,9 @@ test('the hosted signer binds all three payloads to one key, one version and the
   const manifest = verifyBundleManifest(JSON.parse(bytes.subarray(0, line).toString()), publicKey)
   assert.equal(manifest.workbench.notes, notes)
   assert.equal(manifest.workbench.version, version)
+  assert.equal(manifest.macos.version, version)
+  assert.equal(manifest.windows.version, version)
+  assert.deepEqual(JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')), project)
   assert.deepEqual(bytes.subarray(line + 1), Buffer.concat([packed.subarray(end + 1), installerFixture(mac), installerFixture(win)]))
   assert.match(sign().stderr, /不能覆盖/)
   assert.deepEqual(readFileSync(join(installs, plan.bundle)), bytes)

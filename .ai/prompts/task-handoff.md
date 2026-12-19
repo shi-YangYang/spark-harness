@@ -1,4 +1,7 @@
-# 当前 · Spec 031 / 下载页和 Android 首次上架
+# 当前 · Spec 031 / 指定发行版本
+EXISTING，dev，S3。参见 Decision 045 和 Spec 031 末节。Actions 选择 main 后填写 version 和可选 android_version_code，本地用 --version 与 --android-version-code。中转以 APK 内实际编号防止升级倒退，旧包仍可下载。用户仅授权本次部署 neibu 中转服务并提交推送 dev，未授权合并、触发 CD 或上架任何测试包。独立验收通过，中转已部署，现有安装包未变。下方是旧阶段记录。
+
+# Spec 031 / 下载页和 Android 首次上架
 EXISTING，dev，见 Decision 045 和 Spec 031 末节。公开安装说明只提钉钉，不展示校验值。保留管理端校验、认证和已有桌面下载。Android 正式包改为本机和受保护的 spark-release 共用同一新身份（V2），既有签名不覆盖。后续升级必须沿用 V2 并提高版本号。不得提交密钥或密码。
 Android 0.1.2 已上架，公网下载与本地正式包一致；Mac 和 Windows 0.1.1 下载未改。登录方式未改，提示文案不等于已启用钉钉。本次授权为上架正式 APK、部署下载页和提交推送 dev；合并与 GitHub 手动发版由用户操作。以下为历史记录，不沿用当时的操作授权。
 

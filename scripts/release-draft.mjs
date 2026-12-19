@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
-import { androidVersionCode } from '../src/shared/android-version.ts'
+import { releaseVersion } from './release-version.mjs'
 
 const targets = ['darwin-arm64', 'win32-x64']
 const run = (command, args) => execFileSync(command, args, { encoding: 'utf8' }).trim()
@@ -12,9 +12,6 @@ const run = (command, args) => execFileSync(command, args, { encoding: 'utf8' })
 export const bundleName = version => 'Spark-Harness-' + version + '.spark'
 
 export function apkName(version) {
-  if (typeof version !== 'string' || androidVersionCode(version) === undefined) {
-    throw new Error('Android 发行版本须为 X.Y.Z，三段上限分别为 2099、999、999')
-  }
   return 'Spark-Harness-' + version + '-android.apk'
 }
 
@@ -34,13 +31,9 @@ export function releasePlan(project, env, execute = run) {
   }
   const repository = env.GITHUB_REPOSITORY
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '')) throw new Error('无效的 GitHub 仓库')
-  const { version } = project
-  if (typeof version !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)
-      || version.split('.').some(n => Number(n) > 65535)) {
-    throw new Error('发行版本须为 X.Y.Z，每段不得超过 65535')
-  }
+  const { version, androidVersionCode } = releaseVersion(project, env)
   const installers = targets.map(target => `Spark-Harness-${version}-${target}.${target === 'darwin-arm64' ? 'dmg' : 'exe'}`)
-  return { repository, sha, version, tag: 'v' + version, installers, bundle: bundleName(version), apk: apkName(version) }
+  return { repository, sha, version, androidVersionCode, tag: 'v' + version, installers, bundle: bundleName(version), apk: apkName(version) }
 }
 
 export function assertUnusedRelease(plan, execute = run) {
@@ -56,7 +49,7 @@ export function assertUnusedRelease(plan, execute = run) {
   }
   if (hasMatch(base + '/releases?per_page=100', 'tag_name', plan.tag, '--paginate')
       || hasMatch(base + '/git/matching-refs/tags/' + plan.tag, 'ref', 'refs/tags/' + plan.tag)) {
-    throw new Error('版本已存在（含草稿或标签），请先更新 package.json：' + plan.tag)
+    throw new Error('版本已存在（含草稿或标签），请选择其他发行版本：' + plan.tag)
   }
 }
 
@@ -120,7 +113,7 @@ if (import.meta.main) {
   const plan = releasePlan(JSON.parse(readFileSync('package.json', 'utf8')), process.env)
   if (mode === 'prepare') {
     assertUnusedRelease(plan)
-    console.log(`准备 ${plan.tag}，提交 ${plan.sha}，仅创建完整项目的发行草稿。`)
+    console.log(`准备 ${plan.tag}，Android versionCode ${plan.androidVersionCode}，提交 ${plan.sha}，仅创建发行草稿。`)
   } else if (mode === 'verify') {
     console.log((await verifyAssets(plan, 'dist/installers', process.argv[3])).join('\n'))
   } else console.log(await createDraft(plan, 'dist/installers'))

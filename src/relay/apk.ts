@@ -98,7 +98,7 @@ export async function verifyApk(file: FileHandle, { version, size, sha256 }: {
   const { xml, code, offset } = await directory(file, size)
   const xmlLimit = 256 * 1024
   const bytes = await contents(file, xml, offset, xmlLimit, xmlLimit)
-  verifyAndroidManifest(bytes, version)
+  const versionCode = verifyAndroidManifest(bytes, version)
   const header = await contents(file, code, offset, 64 * 1024 * 1024, 44)
   check(code.size >= 112 && /^dex\n0\d\d\0$/.test(header.toString('latin1', 0, 8)))
   check(header.readUInt32LE(32) === code.size && header.readUInt32LE(36) === 112 && header.readUInt32LE(40) === 0x12345678)
@@ -107,4 +107,5 @@ export async function verifyApk(file: FileHandle, { version, size, sha256 }: {
   for await (const chunk of file.createReadStream({ start: 0, end: size - 1, autoClose: false })) hash.update(chunk)
   const after = await file.stat({ bigint: true })
   check(hash.digest('hex') === sha256 && after.ctimeNs === before.ctimeNs && after.size === before.size)
+  return versionCode
 }

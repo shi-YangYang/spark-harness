@@ -37,7 +37,7 @@ test('format 2: signed desktop type, target and strict versions are independent 
   }
 })
 
-test('desktop publisher: only current project installers and matching sidecars, exclusive verified envelopes', t => {
+test('desktop publisher: only selected installers and matching sidecars, exclusive verified envelopes', t => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'spark-desktop-publisher-')))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const cwd = join(home, 'project')
@@ -56,6 +56,15 @@ test('desktop publisher: only current project installers and matching sidecars, 
   writeFileSync(config, 'SPARK_UPDATE_PUBLIC_KEY=' + publicKey)
   assert.notEqual(pack('../update').status, 0)
   assert.notEqual(pack(mac, '--version', '2.0.0').status, 0)
+  const custom = '0.1.3'
+  const name = installerName(custom, mac)
+  const payload = installerFixture(mac)
+  const source = join(cwd, 'dist/installers', name)
+  writeFileSync(source, payload)
+  writeFileSync(source + '.sha256', createHash('sha256').update(payload).digest('hex') + '  ' + name + '\n')
+  assert.equal(pack(mac, '--version', custom).status, 0)
+  const bytes = readFileSync(join(cwd, 'dist/releases/spark-harness-' + custom + '-' + mac + '.spark'))
+  assert.equal(verifyDesktopManifest(JSON.parse(bytes.subarray(0, bytes.indexOf(10)).toString()), publicKey, mac).version, custom)
   for (const target of desktopTargets) {
     const name = installerName(version, target)
     const source = join(cwd, 'dist/installers', name)

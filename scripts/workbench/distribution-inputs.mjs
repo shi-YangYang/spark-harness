@@ -1,10 +1,10 @@
 import { downloadArtifact } from '@electron/get'
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { createReadStream, createWriteStream } from 'node:fs'
+import { createWriteStream } from 'node:fs'
 import { chmod, copyFile, mkdir, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
+import { sha256 } from './installer-files.mjs'
 import { readSource } from './publish.mjs'
 
 const nodeVersion = '24.24.0'
@@ -20,12 +20,6 @@ const nodeInputs = {
     archive: '63d831a5fff0b793b459b5abcfaa7ab58d36956630ae0674d2a58012a70ba7f1',
     binary: '48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e',
   },
-}
-
-export async function sha256(path) {
-  const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path)) hash.update(chunk)
-  return hash.digest('hex')
 }
 
 async function verify(path, digest) {

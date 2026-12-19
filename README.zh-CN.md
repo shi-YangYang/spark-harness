@@ -75,7 +75,7 @@ npm run dev
 <details>
 <summary>团队管理员：如何发布新版？</summary>
 
-更新项目版本号并合入 `main`。在 GitHub **Actions → Draft Release** 选择 `main`，手动运行一次。从生成的草稿下载所需文件，打开中转站 `/admin/` 的「版本管理」：
+合入 `main` 后，在 GitHub **Actions → Draft Release** 选择 `main`，填写版本号（如 `0.1.3`）。Android 的 `versionCode` 留空会自动计算（此例为 `1004`），也可手动填写正整数。每次升级，版本号和编号都要高于已上架的 Android 包。运行一次，从草稿下载文件，打开中转站 `/admin/` 的「版本管理」：
 
 - **桌面安装包和在线更新**：在「在线更新」选择一个 `.spark`，核对版本并确认。Mac 和 Windows 安装包会一起上架，不用再单独上传。已有用户可在应用内检查更新。
 - **单独发布安装包**：在「新版本安装包」上传原文件名的 `.dmg`、`.exe` 或 `.apk`，只更改对应平台的下载。Android 不在 `.spark` 内，升级时下载新版 APK 覆盖安装。
@@ -84,9 +84,9 @@ npm run dev
 
 **首次设置**：升级中转站和电脑版后，手机才能连接。在 GitHub 创建仅允许 `main` 发布的 `spark-release` 环境，把发行私钥（Ed25519 PKCS#8 PEM）保存为环境 Secret `SPARK_UPDATE_PRIVATE_KEY`，把团队 HTTPS 地址保存为仓库变量 `SPARK_INSTALLER_RELAY_URL`。Android 另用环境 Secret `SPARK_ANDROID_SIGNING_BUNDLE_V2`（PKCS#8 私钥和对应的 X.509 证书按顺序拼接 PEM 后做一次 Base64 编码）与环境变量 `SPARK_ANDROID_CERT_SHA256_V2`（证书 SHA-256，大写、无冒号）。GitHub 签名，客户端验证更新。中转站不验签，不需要发行密钥，只上传自己确认过的正式安装包和更新包。升级请沿用各平台原签名；未配置过公钥的旧桌面客户端需先安装一次新版。
 
-**在本地制作同款桌面安装包**：把首次 Actions 摘要中的公钥值保存为仓库变量 `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`。使用同一版本源码，登录有权读取仓库变量的 GitHub CLI 后，运行 `npm run dist:mac`（Apple Silicon Mac）或 `npm run dist:win`（Mac 或 Windows）。安装包在 `dist/installers/`。
+**本地打包**：在同一提交下登录 GitHub CLI。桌面用 `npm run dist:mac -- --version 0.1.3`（Apple Silicon Mac）或 `npm run dist:win -- --version 0.1.3`（Mac 或 Windows）。在已配置 V2 签名、Mac 钥匙串、JDK 17 和 Android SDK 36 的 Mac 上，用 `npm run dist:android -- --version 0.1.3`。手动指定编号可追加 `--android-version-code 1200`。本地省略版本号时默认用 `package.json`，成品在 `dist/installers/`。
 
-不通过 GitHub 读取配置时，可同时设置环境变量 `SPARK_INSTALLER_RELAY_URL` 和 `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`，值与仓库一致即可。无需私钥。缺少任一项会停止打包。
+将首次 Actions 摘要中的桌面公钥保存为仓库变量 `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`。如不通过 GitHub 读取配置，请同时设置 `SPARK_INSTALLER_RELAY_URL` 和对应的校验信息：桌面用 `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`，Android 用 `SPARK_ANDROID_CERT_SHA256_V2`。
 
 </details>
 

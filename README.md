@@ -75,7 +75,7 @@ Your chosen model service receives your question and the material it needs for t
 <details>
 <summary>Team admins: how do I ship an update?</summary>
 
-Bump the project version and merge into `main`. In GitHub **Actions → Draft Release**, select `main` and run the workflow once. Download the files you need from the draft and open **Versions** (版本管理) at `/admin/` on your relay.
+After merging into `main`, choose `main` in GitHub **Actions → Draft Release** and enter a version such as `0.1.3`. Leave Android `versionCode` blank to calculate it (`1004` in this example), or enter a positive integer. For Android upgrades, both the version and the code must be higher than the published values. Run the workflow once, download the files from the draft and open **Versions** (版本管理) at `/admin/` on your relay.
 
 - **Desktop installers and in-app updates:** Under **Online update** (在线更新), choose the single `.spark` file, review the version and confirm. This also publishes both installers. Existing users can check for updates in the app.
 - **Individual installers:** Under **Installers** (新版本安装包), upload the original `.dmg`, `.exe` or `.apk`. Only that platform’s download changes. Android is separate from `.spark`. Users upgrade by installing the new APK over the existing app.
@@ -84,9 +84,9 @@ Share `/download/` with your team. If you use your own reverse proxy, forward bo
 
 **First-time setup:** Upgrade the relay and desktop app before connecting a phone. Restrict the GitHub environment `spark-release` to `main` and save the signing key (Ed25519 PKCS#8 PEM) as its `SPARK_UPDATE_PRIVATE_KEY` secret. Set the repository variable `SPARK_INSTALLER_RELAY_URL` to the team's HTTPS origin. Android uses a separate environment secret, `SPARK_ANDROID_SIGNING_BUNDLE_V2` (Base64 of the PKCS#8 private key PEM followed by the matching X.509 certificate PEM), and environment variable `SPARK_ANDROID_CERT_SHA256_V2` (uppercase certificate SHA-256 without colons). GitHub signs updates and the app verifies them. The relay doesn’t check signatures or need a release key, so upload only verified builds from your own release process. Keep each platform’s signing key for upgrades. Older desktop clients without a trusted key need a one-time reinstall.
 
-**Build the desktop edition locally:** Save the public key value from the first Actions summary as the repository variable `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`. Check out the same version and sign in to GitHub CLI with access to repository variables. Run `npm run dist:mac` (Apple Silicon Mac) or `npm run dist:win` (Mac or Windows). Installers go to `dist/installers/`.
+**Build locally:** Check out the same commit and sign in to GitHub CLI. Run `npm run dist:mac -- --version 0.1.3` (Apple Silicon Mac) or `npm run dist:win -- --version 0.1.3` (Mac or Windows). On a Mac with the V2 signing identity, Keychain, JDK 17 and Android SDK 36 configured, run `npm run dist:android -- --version 0.1.3`. Append `--android-version-code 1200` to set the code manually. Without a version override, local builds use `package.json`. Installers go to `dist/installers/`.
 
-To skip the GitHub lookup, set both `SPARK_INSTALLER_RELAY_URL` and `SPARK_INSTALLER_UPDATE_PUBLIC_KEY` in your shell to the same values used for the release. No private key is needed. A missing value stops the build.
+Save the desktop public key from the first Actions summary as the repository variable `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`. To skip GitHub lookup, set `SPARK_INSTALLER_RELAY_URL` and the corresponding verification value: `SPARK_INSTALLER_UPDATE_PUBLIC_KEY` for desktop or `SPARK_ANDROID_CERT_SHA256_V2` for Android.
 
 </details>
 

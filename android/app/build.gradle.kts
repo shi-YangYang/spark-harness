@@ -9,13 +9,18 @@ plugins {
 }
 
 val manifest = JsonSlurper().parse(rootProject.file("../package.json")) as Map<*, *>
-val sparkVersion = manifest["version"] as String
+val sparkVersion = providers.environmentVariable("SPARK_RELEASE_VERSION").orNull ?: manifest["version"] as String
 val components = sparkVersion.split('.')
 require(components.size == 3 && components.all { it.matches(Regex("0|[1-9][0-9]{0,3}")) }) {
     "Spark version must have three decimal components without leading zeros"
 }
 val (major, minor, patch) = components.map { it.toInt() }
 require(major <= 2099 && minor <= 999 && patch <= 999) { "Spark version exceeds Android versionCode range" }
+val codeInput = providers.environmentVariable("SPARK_ANDROID_VERSION_CODE").orNull.orEmpty()
+val sparkCode = if (codeInput.isEmpty()) major * 1_000_000 + minor * 1_000 + patch + 1 else {
+    codeInput.toIntOrNull()?.takeIf { it in 1..2_100_000_000 && it.toString() == codeInput }
+        ?: throw GradleException("SPARK_ANDROID_VERSION_CODE must be a decimal integer from 1 to 2100000000 without leading zeros")
+}
 
 // Match the desktop installer's HTTPS origin boundary. Never include a rejected
 // value in Gradle diagnostics and never coerce shortened or octal IP literals.
@@ -55,7 +60,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionName = sparkVersion
-        versionCode = major * 1_000_000 + minor * 1_000 + patch + 1
+        versionCode = sparkCode
     }
 
     buildTypes {

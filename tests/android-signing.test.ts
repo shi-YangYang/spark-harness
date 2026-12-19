@@ -40,9 +40,10 @@ function identity(cwd: string) {
 function sdkFixtures(directory: string, fingerprint: string) {
   mkdirSync(directory, { recursive: true })
   const common = `#!${process.execPath}
-const { readFileSync, statSync, writeFileSync } = require('node:fs')
+const { existsSync, readFileSync, statSync, writeFileSync } = require('node:fs')
 if (Object.keys(process.env).some(name => /^(SPARK_|GITHUB_|GH_)/.test(name))) process.exit(2)
-const mode = readFileSync('dist/android-input/app-release-unsigned.apk', 'utf8')
+const input = 'dist/android-input/app-release-unsigned.apk'
+const mode = readFileSync(existsSync(input) ? input : 'android/app/build/outputs/apk/release/app-release-unsigned.apk', 'utf8')
 const args = process.argv.slice(2)
 const original = args.at(-1).endsWith('app-release-unsigned.apk')
 `
@@ -54,8 +55,9 @@ if (args[1] === 'xmltree') {
   if (mode === 'testOnly') console.log(' A: android:testOnly(0x01010272)=true')
 } else {
   const id = mode === 'package' ? 'wrong' : 'com.sparkharness.android'
-  const code = mode === 'code' ? '1001' : '1002'
-  const version = mode === 'version' ? '0.1.0' : '0.1.1'
+  const custom = mode === 'manual' || mode === 'signed-code'
+  const code = mode === 'code' || (mode === 'signed-code' && !original) ? '1001' : custom ? '1200' : '1002'
+  const version = mode === 'version' ? '0.1.0' : custom ? '0.1.3' : '0.1.1'
   console.log("package: name='" + id + "' versionCode='" + code + "' versionName='" + version + "' platformBuildVersionName='16'")
   console.log("minSdkVersion:'26'")
   console.log("targetSdkVersion:'36'")
@@ -65,7 +67,12 @@ if (args[1] === 'xmltree') {
 `)
   tool('apksigner', `
 if (args[0] === 'sign') {
-  for (const arg of ['--key', '--cert']) {
+  if (args.includes('--ks')) {
+    const value = flag => args[args.indexOf(flag) + 1]
+    if (value('--ks') !== '.spark-signing/android-release.p12' || value('--ks-key-alias') !== 'spark-android' ||
+        value('--ks-type') !== 'PKCS12' || value('--ks-pass') !== 'stdin' ||
+        !readFileSync(0).equals(Buffer.alloc(32, 113)) || args.join(' ').includes('q'.repeat(32))) process.exit(4)
+  } else for (const arg of ['--key', '--cert']) {
     if ((statSync(args[args.indexOf(arg) + 1]).mode & 0o777) !== 0o600) process.exit(3)
   }
   if (mode === 'error') { console.error('private-tool-output'); process.exit(1) }
@@ -129,6 +136,11 @@ test('the APK gate checks both manifests, original digest, alignment, signer and
     reject('signed', /未签名 APK/)
     reject('error', /apksigner/)
     reject('wrong-cert', /成品签名或证书指纹不匹配/)
+    const custom = { SPARK_RELEASE_VERSION: '0.1.3', SPARK_ANDROID_VERSION_CODE: '1200' }
+    reject('manual', /正式清单不符/, { ...custom, SPARK_ANDROID_VERSION_CODE: '' })
+    reject('manual', /正式清单不符/, { ...custom, SPARK_ANDROID_VERSION_CODE: '1201' })
+    reject('signed-code', /正式清单不符/, custom)
+    reject('manual', /versionCode/, { ...custom, SPARK_ANDROID_VERSION_CODE: '01200' })
     const signed = run('valid')
     assert.equal(signed.status, 0, signed.stderr)
     const name = 'Spark-Harness-0.1.1-android.apk'
@@ -137,4 +149,74 @@ test('the APK gate checks both manifests, original digest, alignment, signer and
     assert.equal(readFileSync(report, 'utf8'), 'apk_sha256=' + digest('signed') + '\n')
     assert.match(run('valid').stderr, /不能覆盖/)
     assert.equal(readFileSync(join(output, name), 'utf8'), 'signed')
+    rmSync(output, { recursive: true })
+    const override = run('manual', custom)
+    assert.equal(override.status, 0, override.stderr)
+    assert.equal(readFileSync(join(output, 'Spark-Harness-0.1.3-android.apk'), 'utf8'), 'signed')
+  })
+
+test('local Android configuration reads only the public relay and protected environment fingerprint', async () => {
+  const { installerSettings } = await import(new URL('../scripts/workbench/installer-files.mjs', import.meta.url).href)
+  const calls: string[][] = []
+  const settings = installerSettings('SPARK_ANDROID_CERT_SHA256_V2', {}, (command: string, args: string[]) => {
+    calls.push([command, ...args])
+    return JSON.stringify({ value: args[2].includes('CERT') ? 'F'.repeat(64) : 'https://relay.example' })
+  })
+  assert.deepEqual(settings, { SPARK_INSTALLER_RELAY_URL: 'https://relay.example', SPARK_ANDROID_CERT_SHA256_V2: 'F'.repeat(64) })
+  assert.deepEqual(calls, [
+    ['gh', 'variable', 'get', 'SPARK_INSTALLER_RELAY_URL', '--json', 'value'],
+    ['gh', 'variable', 'get', 'SPARK_ANDROID_CERT_SHA256_V2', '--json', 'value', '--env', 'spark-release'],
+  ])
+})
+
+test('local Android signs after Gradle, uses only stdin and never replaces a previous installer',
+  { skip: process.platform === 'win32' }, t => {
+    const cwd = mkdtempSync(join(tmpdir(), 'spark-android-local-'))
+    t.after(() => rmSync(cwd, { recursive: true, force: true }))
+    const certificate = 'F'.repeat(64)
+    sdkFixtures(join(cwd, 'build-tools/36.0.0'), certificate)
+    writeFileSync(join(cwd, 'package.json'), '{"version":"0.1.1"}')
+    mkdirSync(join(cwd, 'android'))
+    mkdirSync(join(cwd, '.spark-signing'), { mode: 0o700 })
+    writeFileSync(join(cwd, '.spark-signing/android-release.p12'), 'fixture', { mode: 0o600 })
+    const output = join(cwd, 'dist/installers')
+    mkdirSync(output, { recursive: true })
+    writeFileSync(join(output, 'previous.exe'), 'keep')
+    writeFileSync(join(cwd, 'android/gradlew'), `#!${process.execPath}
+const { mkdirSync, writeFileSync } = require('node:fs')
+if (process.argv.slice(2).join(' ') !== '-p android --no-daemon :app:assembleRelease' ||
+    process.env.SPARK_RELEASE_VERSION !== '0.1.3' || process.env.SPARK_ANDROID_VERSION_CODE !== '1200' ||
+    process.env.SPARK_INSTALLER_RELAY_URL !== 'https://relay.example' ||
+    Object.keys(process.env).some(name => /SIGNING|KEY|TOKEN|CERT|PASS/.test(name))) process.exit(2)
+const output = 'android/app/build/outputs/apk/release'
+mkdirSync(output, { recursive: true })
+writeFileSync(output + '/app-release-unsigned.apk', 'manual')
+`, { mode: 0o700 })
+    const script = new URL('../scripts/workbench/dist-android.mjs', import.meta.url).href
+    const run = (fingerprint = certificate) => spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import { distributeAndroid } from ${JSON.stringify(script)}
+      const bytes = Buffer.alloc(32, 113)
+      await distributeAndroid(['--version', '0.1.3', '--android-version-code', '1200'], () => bytes)
+      if (!bytes.equals(Buffer.alloc(32))) process.exit(5)
+    `], {
+      cwd, encoding: 'utf8', timeout: 10000,
+      env: {
+        JAVA_HOME: cwd, ANDROID_HOME: cwd, SPARK_INSTALLER_RELAY_URL: 'https://relay.example',
+        SPARK_ANDROID_CERT_SHA256_V2: fingerprint, SPARK_UPDATE_PRIVATE_KEY: 'private-fixture',
+        SPARK_ANDROID_SIGNING_BUNDLE: 'private-fixture', GH_TOKEN: 'private-fixture',
+      },
+    })
+    const wrong = run('0'.repeat(64))
+    assert.match(wrong.stderr, /成品签名或证书指纹不匹配/)
+    assert.deepEqual(readdirSync(output), ['previous.exe'])
+    const success = run()
+    assert.equal(success.status, 0, success.stderr)
+    assert.doesNotMatch(wrong.stdout + wrong.stderr + success.stdout + success.stderr, /private-fixture|q{32}/)
+    const name = 'Spark-Harness-0.1.3-android.apk'
+    assert.deepEqual(readdirSync(output).sort(), [name, name + '.sha256', 'previous.exe'])
+    assert.equal(readFileSync(join(output, name + '.sha256'), 'utf8'), digest('signed') + '  ' + name + '\n')
+    assert.match(run().stderr, /发行文件已存在/)
+    assert.equal(readFileSync(join(output, name), 'utf8'), 'signed')
+    assert.equal(readFileSync(join(output, 'previous.exe'), 'utf8'), 'keep')
+    assert.equal(readFileSync(join(cwd, 'package.json'), 'utf8'), '{"version":"0.1.1"}')
   })

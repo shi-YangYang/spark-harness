@@ -3,7 +3,7 @@ import type { FileHandle } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { androidVersionCode } from '../shared/android-version.ts'
+import { androidVersionCode, parseAndroidVersionCode } from '../shared/android-version.ts'
 import { transaction } from '../shared/database.ts'
 import { desktopVersion, MAX_INSTALLER_BYTES } from '../shared/desktop-release.ts'
 import { compareVersions } from '../shared/release.ts'
@@ -78,6 +78,15 @@ export class Installers {
     return this.#db.prepare('SELECT * FROM installer_uploads WHERE target = ?').get(target) as Upload | undefined
   }
 
+  // Android has no update channel. Its control row stores the last APK code,
+  // including after withdrawal. Only pre-override builds had a NULL floor.
+  #androidFloor(version: string) {
+    const { floor } = this.#db.prepare("SELECT floor FROM desktop_control WHERE target = 'android'").get() as {
+      floor: string | null
+    }
+    return floor === null ? androidVersionCode(version) : parseAndroidVersionCode(floor)
+  }
+
   #current(channel: Channel): Selection | undefined {
     const row = this.#upload(channel.target)
     if (!row) {
@@ -91,7 +100,8 @@ export class Installers {
     } else if (row.file) {
       const { target, version, size, sha256, id, file } = row
       if (!installerVersion(target).safeParse(version).success || id !== installerId(row)) return
-      return { source: 'upload', manifest: { target, version, size, sha256 }, id, file }
+      const versionCode = target === 'android' ? this.#androidFloor(version) : undefined
+      return { source: 'upload', manifest: { target, version, size, sha256 }, id, file, versionCode }
     }
   }
 
@@ -152,6 +162,18 @@ export class Installers {
           // A second identical upload can repair a damaged direct file, but
           // must never replace an online update through this endpoint.
           if (!old) throw new TeamError(409, 'release_invalid', '当前更新包不可用，请发布新版本')
+        }
+        if (target === 'android') {
+          const code = next.versionCode
+          if (!code) throw new TeamError(422, 'release_invalid', '缺少 Android versionCode')
+          if (old) {
+            const minimum = this.#androidFloor(old.version)
+            if (!minimum || (previous && code !== minimum)) throw conflict()
+            if (!previous && code <= minimum) {
+              throw new TeamError(409, 'release_version', '请使用高于 ' + minimum + ' 的 Android versionCode')
+            }
+          }
+          this.#db.prepare("UPDATE desktop_control SET floor = ? WHERE target = 'android'").run(String(code))
         }
         this.#db.prepare(`
           INSERT INTO installer_uploads (target, id, file, version, size, sha256) VALUES (?, ?, ?, ?, ?, ?)

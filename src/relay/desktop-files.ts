@@ -16,7 +16,7 @@ import { checkBody, limitBodyTime, TRANSFER_TIMEOUT } from './http.ts'
 
 export type InstallerTarget = DesktopTarget | 'android'
 export type Installer = Pick<DesktopManifest, 'version' | 'size' | 'sha256'> & { target: InstallerTarget }
-export type InstallerFile<M extends Installer = Installer> = { id: string; file: string; manifest: M }
+export type InstallerFile<M extends Installer = Installer> = { id: string; file: string; manifest: M; versionCode?: number }
 export type DesktopPackage = InstallerFile<DesktopManifest>
 export type Retirement = string | { file: string; replacement: DesktopPackage }
 export type StageInstaller = <M extends Installer>(
@@ -31,9 +31,10 @@ export function downloadName({ target, version }: Installer) {
   return target === 'android' ? 'Spark-Harness-' + version + '-android.apk' : installerName(version, target)
 }
 
-function verifyInstaller(file: FileHandle, manifest: Installer) {
+async function verifyInstaller(file: FileHandle, manifest: Installer) {
   const { target } = manifest
-  return target === 'android' ? verifyApk(file, manifest) : verifyDesktopInstaller(file, { ...manifest, target })
+  if (target === 'android') return verifyApk(file, manifest)
+  await verifyDesktopInstaller(file, { ...manifest, target })
 }
 
 export function readDesktopManifest(line: Buffer, target: DesktopTarget) {
@@ -121,7 +122,7 @@ export class DesktopFiles {
   #root?: string
   #writers = 0
   readonly #downloads = new Map<ServerResponse, InstallerFile>()
-  readonly #checks = new Map<string, { stamp: string; result: Promise<void> }>()
+  readonly #checks = new Map<string, { stamp: string; result: ReturnType<typeof verifyInstaller> }>()
 
   constructor(database: string) {
     this.#memory = database === ':memory:'
@@ -193,14 +194,15 @@ export class DesktopFiles {
       try {
         const manifest = await receiveFile(file)
         await file.sync()
-        try { await verifyInstaller(file, manifest) }
+        let versionCode
+        try { versionCode = await verifyInstaller(file, manifest) }
         catch {
           if (manifest.target === 'android') {
-            throw new TeamError(422, 'release_invalid', 'APK 校验失败，请核对应用、版本和文件完整性，勿上传调试包')
+            throw new TeamError(422, 'release_invalid', 'APK 校验失败，请核对应用、版本、versionCode 和文件完整性，勿上传调试包')
           }
           throw invalid()
         }
-        return { file: name, id: identify(manifest), manifest }
+        return { file: name, id: identify(manifest), manifest, versionCode }
       } finally { await file.close() }
     }
     try {
@@ -225,7 +227,7 @@ export class DesktopFiles {
 
   // On restart or a changed file, the first readers share one full hash operation.
   // Before every draft promotion read and verify again.
-  async #checked({ file, manifest, id }: InstallerFile, current: boolean) {
+  async #checked({ file, manifest, id, versionCode }: InstallerFile, current: boolean) {
     const handle = await openInstaller(this.#path(file))
     try {
       if (!current) {
@@ -239,7 +241,7 @@ export class DesktopFiles {
         check = { stamp, result: verifyInstaller(handle, manifest) }
         this.#checks.set(file, check)
       }
-      await check.result
+      if (await check.result !== versionCode) throw invalid()
       return handle
     } catch (error) {
       await handle.close()

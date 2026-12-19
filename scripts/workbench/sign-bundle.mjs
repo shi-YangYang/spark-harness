@@ -4,6 +4,7 @@ import { link, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { assetFingerprint, bundleName } from '../release-draft.mjs'
+import { releaseVersion } from '../release-version.mjs'
 import { readSource } from './publish.mjs'
 import { takeSigningKey } from './release-key.mjs'
 
@@ -16,14 +17,13 @@ async function signBundle() {
     throw new Error('签名密钥与安装包内置公钥不一致，请重新运行整个工作流')
   }
   const { manifestBytes, MAX_MANIFEST_BYTES, MAX_RELEASE_BYTES } = await import('../../src/shared/release.ts')
-  const { desktopTargets, desktopVersion, installerName } = await import('../../src/shared/desktop-release.ts')
+  const { desktopTargets, installerName } = await import('../../src/shared/desktop-release.ts')
   const { bundleManifestBytes, MAX_BUNDLE_MANIFEST_BYTES, verifyBundleManifest } =
     await import('../../src/shared/release-bundle.ts')
   const { signedInstaller } = await import('./desktop-update.mjs')
   const { signWorkbench } = await import('./workbench-payload.mjs')
 
-  const project = JSON.parse(readSource('package.json'))
-  const version = desktopVersion.parse(project.version)
+  const { version } = releaseVersion(JSON.parse(readSource('package.json')))
   const notes = 'Spark Harness ' + version
   const names = desktopTargets.map(target => installerName(version, target))
   const expected = names.flatMap(name => [name, name + '.sha256']).sort()

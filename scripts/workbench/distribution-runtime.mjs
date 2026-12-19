@@ -11,6 +11,7 @@ import { prepareKernel } from '../build-kernel.mjs'
 import { buildExtension } from './build-extension.mjs'
 import { runtimeIntegrity } from './desktop/integrity.cjs'
 import { installNode } from './distribution-inputs.mjs'
+import { installerSettings } from './installer-files.mjs'
 import { readSource, stageSdkPolicy } from './publish.mjs'
 
 const desktopModules = [
@@ -53,29 +54,8 @@ async function dependencies(work, project, lock, { platform, arch }) {
   return root
 }
 
-// Use a single source for both fields. A partial override must not mix a
-// different team's relay with the repository's verification key.
-export function installerConfig(env = process.env, execute = execFileSync) {
-  const { SPARK_INSTALLER_RELAY_URL, SPARK_INSTALLER_UPDATE_PUBLIC_KEY } = env
-  if (env.GITHUB_ACTIONS === 'true' || SPARK_INSTALLER_RELAY_URL !== undefined ||
-      SPARK_INSTALLER_UPDATE_PUBLIC_KEY !== undefined) {
-    return { SPARK_INSTALLER_RELAY_URL, SPARK_INSTALLER_UPDATE_PUBLIC_KEY }
-  }
-  function variable(name) {
-    try {
-      const output = execute('gh', ['variable', 'get', name, '--json', 'value'], {
-        encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10000,
-      })
-      const { value } = JSON.parse(output)
-      if (typeof value === 'string' && value) return value
-    } catch { /* Do not print CLI output, credentials or invalid input. */ }
-    throw new Error('无法读取仓库变量 ' + name + '。请检查 gh 登录和仓库变量，或同时设置 '
-      + 'SPARK_INSTALLER_RELAY_URL 和 SPARK_INSTALLER_UPDATE_PUBLIC_KEY')
-  }
-  return {
-    SPARK_INSTALLER_RELAY_URL: variable('SPARK_INSTALLER_RELAY_URL'),
-    SPARK_INSTALLER_UPDATE_PUBLIC_KEY: variable('SPARK_INSTALLER_UPDATE_PUBLIC_KEY'),
-  }
+export function installerConfig(env, execute) {
+  return installerSettings('SPARK_INSTALLER_UPDATE_PUBLIC_KEY', env, execute)
 }
 
 export function installerManifest(project, env = process.env) {
@@ -100,7 +80,10 @@ export function installerManifest(project, env = process.env) {
 // Do not run prepareWorkbench: it publishes over a potentially live dist/.
 export async function stageRuntime(work, project, target) {
   const manifest = installerManifest(project, installerConfig())
-  const lock = readSource('package-lock.json')
+  // Change only the staged app's own metadata, never the checkout or dependency versions.
+  const staged = JSON.parse(readSource('package-lock.json'))
+  staged.version = staged.packages[''].version = project.version
+  const lock = JSON.stringify(staged, null, 2) + '\n'
   const root = await dependencies(work, project, lock, target)
   const runtime = join(work, 'runtime')
   await mkdir(runtime)
