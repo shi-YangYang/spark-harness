@@ -9,7 +9,7 @@
 .spark-mobile h3 { margin: 0; font-weight: 600; font-size: 15px; }
 .spark-mobile label { font-weight: 500; }
 .spark-mobile form { gap: 8px; }
-.spark-mobile .spark-row { flex-wrap: wrap; }
+.spark-mobile form .spark-row { flex-wrap: wrap; }
 .spark-mobile input { flex: 1 1 150px; min-width: 0; }
 .spark-mobile p { margin: 0; }
 .spark-mobile .spark-subtle { font-size: 13px; }
@@ -25,6 +25,34 @@
 .spark-device-list li { min-height: 44px; padding: 9px 0; gap: 10px; }
 .spark-device-list li + li { border-top: 1px solid var(--dsw-alias-settings-card-stroke); }
 .spark-device-list svg { flex: none; color: var(--dsw-alias-label-secondary); }
+.spark-device-info {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.spark-device-info .spark-grow { flex-basis: 8em; overflow-wrap: anywhere; }
+.spark-device-presence {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+  font-size: 13px;
+}
+.spark-device-presence::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.spark-device-presence[data-online="true"] {
+  color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 56%, var(--dsw-alias-label-primary));
+}
+.spark-device-presence[data-online="true"]::before { background: var(--dsw-alias-state-success-primary); }
 .spark-device-current {
   padding: 1px 8px;
   border-radius: 12px;

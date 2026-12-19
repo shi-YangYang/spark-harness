@@ -138,7 +138,7 @@ export class Social {
     this.#check(s)
     this.#online(s)
     // Only decorate an actual current session confirmed by the relay. A rename may still be in flight.
-    devices[0] = { current: true, platform: desktopPlatform, name: this.mobileState?.name ?? null }
+    devices[0] = { current: true, platform: desktopPlatform, name: this.mobileState?.name ?? null, online: true }
     return devices
   }
 

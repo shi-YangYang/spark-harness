@@ -25,6 +25,8 @@ function derive(password: string, salt: Uint8Array) {
 }
 
 export type Principal = { handle: string; hash: Uint8Array; expires: number }
+// Internal value key for matching a live connection to one login, never a wire identifier.
+export const loginKey = ({ hash }: Pick<Principal, 'hash'>) => Buffer.from(hash).toString('hex')
 export type Account = User & { source: 'local' | 'dingtalk'; enabled: boolean; revision: string }
 export type DingTalkIdentity = { corpId: string; unionId: string; displayName: string }
 type AccountQuery = {
@@ -304,14 +306,19 @@ export class Accounts {
     `).run(session.hash, platform, name)
   }
 
-  signedDevices(session: Principal): SignedDevice[] {
+  signedDevices(session: Principal, presence = false): SignedDevice[] {
+    const now = Date.now()
     const rows = this.#db.prepare(`
-      SELECT s.hash = ? AS current, d.platform, d.name
+      SELECT s.hash, s.hash = ? AS current, d.platform, d.name
       FROM sessions s LEFT JOIN session_devices d USING(hash)
       WHERE s.handle = ? AND s.expires > ?
       ORDER BY current DESC, s.rowid
-    `).all(session.hash, session.handle, Date.now()) as (Omit<SignedDevice, 'current'> & { current: number })[]
-    return rows.map(({ current, platform, name }) => ({ current: !!current, platform, name }))
+    `).all(session.hash, session.handle, now) as (Pick<SignedDevice, 'platform' | 'name'> & { current: number; hash: Uint8Array })[]
+    const online = presence && this.#server.onlineLogins(session.handle, new Set(rows.map(loginKey)), now)
+    return rows.map(row => ({
+      current: !!row.current, platform: row.platform, name: row.name,
+      ...(online && { online: !!row.current || online.has(loginKey(row)) }),
+    }))
   }
 
   // A different device may be waiting on a mobile request. Recheck it without

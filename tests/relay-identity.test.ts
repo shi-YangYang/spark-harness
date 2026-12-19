@@ -13,6 +13,8 @@ import { Contacts } from '../src/relay/contacts.ts'
 import { RelayServer } from '../src/relay/events.ts'
 import { createDevelopmentRelay, createRelay, type RelayOptions } from '../src/relay/index.ts'
 import { openDatabase } from '../src/shared/database.ts'
+import { connectMobile } from '../src/shared/mobile-client.ts'
+import { mobileKey, mobilePublic } from '../src/shared/mobile-crypto.ts'
 import { TeamClient, type Session } from '../src/shared/team.ts'
 import { adminToken, createAccount, provision } from './team-account.ts'
 
@@ -221,20 +223,71 @@ test('signed devices: only this account’s valid logins, including disconnected
     await assert.rejects(desktop.describeDesktop({ platform: 'Mac', name: invalid }, signal()), { status: 400 })
   }
   const first = { current: true, platform: 'Mac', name }
+  const second = { ...first, current: false }
   const android = { current: false, platform: 'Android', name: null }
   const unknown = { current: false, platform: null, name: null }
-  assert.deepEqual(await desktop.signedDevices(), [first, { ...first, current: false }, android, unknown])
-  assert.deepEqual(await bob.signedDevices(), [{ current: true, platform: 'Windows', name: '其他账号' }])
+  const original = await fetch(url + '/v1/devices', { headers })
+  assert.deepEqual(await original.json(), [{ ...android, current: true }, second, second, unknown])
+  assert.deepEqual(await desktop.signedDevices(), [
+    { ...first, online: true }, { ...second, online: false }, { ...android, online: false }, { ...unknown, online: false },
+  ])
+  assert.deepEqual(await bob.signedDevices(), [{ current: true, platform: 'Windows', name: '其他账号', online: true }])
+  const stop = other.subscribe(() => {})
+  t.after(stop)
+  await t.waitFor(async () => assert.equal((await desktop.signedDevices())[1].online, true))
+  stop()
+  await t.waitFor(async () => assert.equal((await desktop.signedDevices())[1].online, false))
   await other.describeDesktop({ platform: 'Mac', name: '客厅' }, signal())
   assert.equal((await desktop.signedDevices())[1].name, '客厅')
   await other.logout()
   await assert.rejects(other.signedDevices(), sessionDenied)
   db.exec("UPDATE sessions SET expires = 1 WHERE hash IN (SELECT hash FROM session_devices WHERE platform = 'Android')")
-  assert.deepEqual(await desktop.signedDevices(), [first, unknown])
+  assert.deepEqual(await desktop.signedDevices(), [{ ...first, online: true }, { ...unknown, online: false }])
   await assert.rejects(new TeamClient(url, phone.token).signedDevices(), sessionDenied)
   await admin('accounts/alice', 'PATCH', { enabled: false }, revision)
   for (const client of [desktop, legacy]) await assert.rejects(client.signedDevices(), sessionDenied)
   assert.equal(db.prepare('SELECT count(*) AS n FROM session_devices').get()!.n, 1)
+})
+
+test('signed devices: discovery, ready computers and mobile channels follow each login, not the viewer', async t => {
+  const database = storage(t)
+  const { url } = await start(t, { database })
+  const desktop = new TeamClient(url, (await provision(url, alice)).token)
+  const login = () => new TeamClient(url).login({ handle: alice.handle, password: alice.password })
+  const peer = await login()
+  const other = new TeamClient(url, peer.token)
+  const phone = new TeamClient(url, (await login()).token)
+  const states = async () => (await desktop.signedDevices()).map(row => row.online)
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+
+  await phone.mobile.computers()
+  now += 5000
+  await phone.mobile.computers()
+  now += 8000
+  assert.deepEqual(await states(), [true, false, true])
+  now += 5000
+  assert.deepEqual(await states(), [true, false, false])
+
+  const { computerId } = await other.mobile.open({ name: '书房', publicKey: mobilePublic(mobileKey()) })
+  assert.deepEqual(await states(), [true, false, false])
+  await other.mobile.poll(computerId)
+  assert.deepEqual(await states(), [true, true, false])
+  await phone.mobile.computers()
+  const channel = await connectMobile(phone, computerId)
+  assert.deepEqual(await states(), [true, true, true])
+  await phone.mobile.computers()
+  await channel.disconnect()
+  assert.deepEqual(await states(), [true, true, false])
+
+  // The list cannot renew another session or keep its phone online past that session's expiry.
+  await connectMobile(phone, computerId)
+  const db = new DatabaseSync(database)
+  t.after(() => db.close())
+  db.prepare('UPDATE sessions SET expires = ? WHERE hash = ?').run(now + 1000, createHash('sha256').update(peer.token).digest())
+  assert.deepEqual(await states(), [true, true, true])
+  now += 1000
+  assert.deepEqual(await states(), [true, false])
 })
 
 test('accounts: legacy data, search, password reset, session streams, grants, disable and restore', async t => {

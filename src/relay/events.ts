@@ -1,7 +1,7 @@
 import { Server, type ServerResponse } from 'node:http'
 import { NotificationFrames } from '../shared/notifications.ts'
 import { TeamError } from '../shared/team.ts'
-import type { Principal } from './accounts.ts'
+import { loginKey, type Principal } from './accounts.ts'
 import type { MobileRelay } from './mobile.ts'
 
 type Stream = { session: Principal; response: ServerResponse; frames: NotificationFrames }
@@ -47,6 +47,14 @@ export class RelayServer extends Server {
     for (const handle of handles) {
       for (const stream of this.#streams.get(handle) ?? []) this.#write(stream, 'refresh')
     }
+  }
+
+  onlineLogins(handle: string, valid: ReadonlySet<string>, now: number) {
+    const online = this.mobile?.onlineLogins(handle, valid, now) ?? new Set<string>()
+    for (const { session, response } of this.#streams.get(handle) ?? []) {
+      if (!response.destroyed && !response.writableEnded) online.add(loginKey(session))
+    }
+    return online
   }
 
   revoke(session: Principal) {

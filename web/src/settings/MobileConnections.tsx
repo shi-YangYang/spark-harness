@@ -48,7 +48,8 @@ function MobileSettings({ client }: { client: Team }) {
   return <SettingsSection className="spark-mobile" title="设备管理">
     {message ? <p role="status">{message}</p> : <section className="spark-stack">
       <h3>登录中的设备</h3>
-      <SignedDevices key={JSON.stringify([team?.relay, team?.user?.handle, mobile?.revision])} />
+      <SignedDevices key={JSON.stringify([team?.relay, team?.user?.handle, mobile?.revision])}
+        connections={mobile?.connections ?? 0} />
     </section>}
     {mobile && <ComputerName key={mobile.revision} mobile={mobile} client={client} />}
   </SettingsSection>

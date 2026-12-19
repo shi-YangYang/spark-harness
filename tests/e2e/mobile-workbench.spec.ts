@@ -19,10 +19,13 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     await import(pathToFileURL(resolve('dist/src/studio/entry.js')).href)
   const home = mkdtempSync(join(tmpdir(), 'spark-mobile-'))
   const server = createRelay({ database: ':memory:', adminToken }).listen(0, '127.0.0.1')
-  let legacy = false
+  let legacy: 'no-list' | 'no-presence' | undefined
   let claims = 0
   server.prependListener('request', req => {
-    if (legacy && req.url === '/v1/devices') req.url = '/v1/unavailable-on-legacy-relay'
+    if (req.url === '/v1/devices') {
+      if (legacy === 'no-list') req.url = '/v1/unavailable-on-legacy-relay'
+      if (legacy === 'no-presence') delete req.headers['x-spark-device-presence']
+    }
     if (req.url === '/v1/mobile/claim') claims++
   })
   await once(server, 'listening')
@@ -38,6 +41,7 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const panel = page.locator('.spark-mobile')
   const devices = panel.getByRole('list', { name: '登录中的设备' }).getByRole('listitem')
+  const presence = devices.locator('.spark-device-presence')
   const origin = new URL(desktop.url).origin
   const headers = { origin, 'X-Spark-Client': '1' }
   const retired = /手机连接|允许连接|关闭连接|断开并关闭|已关闭|已连接 \d+ 台手机|仅限同一账号/
@@ -93,6 +97,7 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     await expect(devices).toHaveCount(2)
     await expect(devices.first()).toContainText('本机')
     await expect(devices.last()).toContainText('Android 手机')
+    await expect(presence).toHaveText(['在线', '在线'])
     await expect(panel.getByText('查看电脑编号')).toHaveCount(0)
     await expect(panel).not.toContainText(link.computerId.slice(0, 8))
     const state = await page.request.post(origin + '/spark/state', { data: {}, headers })
@@ -204,7 +209,11 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     await expect(panel).not.toContainText(retired)
     await expect(devices.first()).toContainText('会议室')
     await button('模型').click()
-    legacy = true
+    legacy = 'no-presence'
+    await button('设备管理').click()
+    await expect(presence).toHaveText(['在线', '状态未知'])
+    await button('模型').click()
+    legacy = 'no-list'
     await button('设备管理').click()
     await expect(panel).toContainText('升级服务后查看登录设备')
     await expect(devices).toHaveCount(0)
@@ -212,9 +221,10 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     await expect(name).toHaveAccessibleDescription(/断开当前连接/)
     await expect(panel).not.toContainText(retired)
     await button('模型').click()
-    legacy = false
+    legacy = undefined
     await button('设备管理').click()
     await expect(devices).toHaveCount(2)
+    await expect(presence).toHaveText(['在线', '在线'])
     expect(await restored.call({ action: 'history', ...target })).toMatchObject({ messages: [...previous.messages, ...latest.messages] })
     expect(await restored.call({ action: 'rename', ...target, title: '活动备忘' }))
       .toMatchObject({ session: { id: target.sessionId, title: '活动备忘' } })
@@ -223,6 +233,7 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     await expect(panel).not.toContainText(retired)
     await expect(devices).toHaveCount(2)
     await expect(devices.last()).toContainText('Android 手机')
+    await expect(presence).toHaveText(['在线', '离线'])
     await name.fill('会议室电脑')
     await rename.click()
     await expect.poll(first.list).toMatchObject([{ name: '会议室电脑' }])
@@ -233,10 +244,12 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     } finally { saved.close() }
     await button('模型').click()
     for (const label of ['书房', '书房', '书房（1）', null, 'Mac']) await first.signInMac(label)
+    await first.list() // Back at the phone's computer picker, without connecting.
     await button('设备管理').click()
     await expect(devices.locator('.spark-grow')).toHaveText([
       '会议室电脑', 'Android 手机', '书房（2）', '书房（3）', '书房（1）', 'Mac（1）', 'Mac（2）',
     ])
+    await expect(presence).toHaveText(['在线', '在线', '离线', '离线', '离线', '离线', '离线'])
     expect(errors).toEqual([])
   } finally {
     await desktop.close()

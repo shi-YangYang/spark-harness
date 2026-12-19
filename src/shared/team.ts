@@ -59,7 +59,7 @@ export const desktopDevice = z.strictObject({
   name: mobileOpen.shape.name.refine(value => value.isWellFormed()).nullable(),
 })
 const signedDevice = z.strictObject({
-  current: z.boolean(), platform: devicePlatform.nullable(), name: desktopDevice.shape.name,
+  current: z.boolean(), platform: devicePlatform.nullable(), name: desktopDevice.shape.name, online: z.boolean().optional(),
 })
 const signedDevices = z.array(signedDevice).min(1).refine(rows => rows.every((row, i) => row.current === (i === 0)))
 const loginMethods = z.strictObject({ password: z.literal(true), dingtalk: z.boolean() })
@@ -421,6 +421,7 @@ export class TeamClient {
       const headers = new Headers({ Accept: path === '/events' ? 'text/event-stream' : 'application/json' })
       if (path.startsWith('/pending?')) headers.set('X-Spark-Task-Access', '1')
       if (path.startsWith('/snapshot?')) headers.set('X-Spark-Team-Directory', '1')
+      if (path === '/devices') headers.set('X-Spark-Device-Presence', '1')
       if (this.#token) headers.set('Authorization', 'Bearer ' + this.#token)
       if (etag) headers.set('If-None-Match', etag)
       if (body !== undefined) headers.set('Content-Type', 'application/json')

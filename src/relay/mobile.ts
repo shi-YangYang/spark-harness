@@ -5,12 +5,13 @@ import {
   mobileHeader, mobileOpen, type MobileChannel, type MobileEnvelope,
 } from '../shared/mobile-wire.ts'
 import { TeamError } from '../shared/team.ts'
-import type { Accounts, Principal } from './accounts.ts'
+import { loginKey, type Accounts, type Principal } from './accounts.ts'
 import { json, parse, respondError } from './http.ts'
 
 const pollMs = 10_000
 const computerGrace = 6_000
 const phoneLease = 45_000
+const discoveryLease = 12_000 // Android checks for computers every five seconds until connected.
 const offline = () => new TeamError(410, 'computer_offline', '这台电脑已断开，请重新选择')
 const disconnected = () => new TeamError(410, 'channel_closed', '手机连接已结束，请重新连接')
 const expired = () => new TeamError(408, 'request_expired', '请求已超时，请先检查电脑上的结果')
@@ -32,6 +33,7 @@ type Computer = {
 export class MobileRelay {
   readonly #accounts: Accounts
   readonly #computers = new Map<string, Computer>()
+  readonly #discovering = new Map<string, { handle: string; until: number; timer: NodeJS.Timeout }>()
   #pending = 0
 
   constructor(accounts: Accounts) {
@@ -40,6 +42,37 @@ export class MobileRelay {
 
   #mine(handle: string) {
     return [...this.#computers.values()].filter(pc => pc.session.handle === handle)
+  }
+
+  #forgetDiscovery(key: string) {
+    clearTimeout(this.#discovering.get(key)?.timer)
+    this.#discovering.delete(key)
+  }
+
+  #discover(session: Principal) {
+    const key = loginKey(session)
+    this.#forgetDiscovery(key)
+    this.#discovering.set(key, {
+      handle: session.handle, until: Date.now() + discoveryLease,
+      timer: setTimeout(() => this.#discovering.delete(key), discoveryLease).unref(),
+    })
+  }
+
+  // Observe leases without polling, pruning, renewing, or authorizing either endpoint.
+  onlineLogins(handle: string, valid: ReadonlySet<string>, now: number) {
+    const online = new Set<string>()
+    for (const key of valid) {
+      if ((this.#discovering.get(key)?.until ?? 0) > now) online.add(key)
+    }
+    for (const pc of this.#mine(handle)) {
+      const key = loginKey(pc.session)
+      if (!pc.ready || pc.until <= now || !valid.has(key)) continue
+      online.add(key)
+      for (const phone of pc.phones.values()) {
+        if (phone.until > now) online.add(loginKey(phone.session))
+      }
+    }
+    return online
   }
 
   #finish(pc: Computer, call: Call, result: TeamError | MobileEnvelope) {
@@ -69,6 +102,7 @@ export class MobileRelay {
   }
 
   revoke(session: Principal) {
+    this.#forgetDiscovery(loginKey(session))
     for (const pc of this.#mine(session.handle)) {
       if (same(pc.session, session)) this.#drop(pc, unauthorized(), offline())
       else {
@@ -81,10 +115,12 @@ export class MobileRelay {
   }
 
   revokeAccount(handle: string) {
+    for (const [key, item] of this.#discovering) if (item.handle === handle) this.#forgetDiscovery(key)
     for (const pc of this.#mine(handle)) this.#drop(pc, unauthorized())
   }
 
   close() {
+    for (const key of this.#discovering.keys()) this.#forgetDiscovery(key)
     for (const pc of this.#computers.values()) {
       if (pc.poll) pc.poll.response.shouldKeepAlive = false
       for (const call of pc.calls.values()) call.response.shouldKeepAlive = false
@@ -156,6 +192,8 @@ export class MobileRelay {
     try {
       switch (route) {
         case 'GET /v1/mobile/computers':
+          // A manual refresh while connected must not outlive an explicit disconnect.
+          if (!devices.some(pc => [...pc.phones.values()].some(phone => same(phone.session, session)))) this.#discover(session)
           return json(res, { computers: devices.filter(pc => pc.ready && !same(pc.session, session))
             .map(({ id, name }) => ({ id, name })) })
         case 'POST /v1/mobile/open': {
@@ -196,6 +234,7 @@ export class MobileRelay {
             }
           }
           const channelId = randomUUID()
+          this.#forgetDiscovery(loginKey(session))
           pc.phones.set(channelId, { session, publicKey, until: Date.now() + phoneLease })
           pc.changed = true
           return json(res, { channelId, publicKey: pc.publicKey, serverTime: Date.now() })

@@ -136,7 +136,7 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
         return json(res, { ok: true })
       case 'GET /v1/devices':
         if (url.search) throw new TeamError(400, 'invalid_input', '设备列表不接受地址参数')
-        return json(res, accounts.signedDevices(session))
+        return json(res, accounts.signedDevices(session, req.headers['x-spark-device-presence'] === '1'))
       case 'GET /v1/events':
         return server.subscribe(session, res, () => accounts.heartbeat(session))
       case 'GET /v1/snapshot': {
