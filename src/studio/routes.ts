@@ -5,7 +5,7 @@ import {
 } from '../shared/team.ts'
 import { finishMobileCard, presentMobileCard } from '../shared/mobile-prompts.ts'
 import { mobileOpen } from '../shared/mobile-wire.ts'
-import type { FriendRecipient, StudioApi, UsageQuery, UsageReport } from '../shared/studio.ts'
+import { usageQuery, type FriendRecipient, type StudioApi, type UsageQuery, type UsageReport } from '../shared/studio.ts'
 import type { createUpdates } from '../updates/client.ts'
 import type { createRuntimeInspector } from './inspection.ts'
 import type { MobilePrompts } from './mobile-prompts.ts'
@@ -27,7 +27,6 @@ const saveModelApi = z.discriminatedUnion('kind', [
   modelKey.extend({ kind: z.literal('custom'), baseUrl: z.string().trim().min(1).max(2048) }),
 ])
 const clearModelKey = modelChange.extend({ provider: z.string().max(96) })
-const usageQuery = z.strictObject({ channel: z.enum(['personal', 'peer']), days: z.literal([0, 1, 7, 30]) })
 const mobilePreference = z.strictObject({ ifMatch: z.uuid() })
 const setMobile = z.union([
   mobilePreference.extend({ enabled: z.boolean() }),
@@ -81,6 +80,10 @@ export function studioRoutes(social: Social, friendRecipient: (sessionId: string
     presentMobileCard: input => prompts.present(presentMobileCard.parse(input)),
     finishMobileCard: input => prompts.finish(finishMobileCard.parse(input)),
     setMobile: input => social.setMobile(setMobile.parse(input)),
+    signedDevices(input, signal) {
+      empty.parse(input)
+      return social.signedDevices(signal)
+    },
     ...updateRoutes(updates),
     inspectRuntime(input) {
       empty.parse(input)

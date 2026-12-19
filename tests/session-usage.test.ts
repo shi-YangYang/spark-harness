@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import { UsageLedger } from '../src/plugins/usage.ts'
+import { ownerUsageReport } from '../src/plugins/usage-report.ts'
+import { dayKey } from '../src/plugins/vendor/token/shared/dates.ts'
+import { totalTokens } from '../src/plugins/vendor/token/shared/model.ts'
 import type { RawSessionEvent } from '../src/plugins/vendor/token/host/types.ts'
 import { createSessionUsage, type UsageStore } from '../src/studio/session-usage.ts'
 import { usageCsv } from '../web/src/usage/usageCsv.ts'
@@ -102,4 +107,100 @@ test('usage CSV protects spreadsheet formulas and represents missing measurement
     cacheReadTokens: 3, cacheWriteTokens: 4, speed: null, firstToken: null, costUsd: null,
   }])
   assert.equal(csv.split('\r\n')[1], `"1970-01-01T00:00:00.000Z","'  +10","'=BAD(""value"",1)",10,1,3,4,2,,,`)
+})
+
+test('owner usage counts native 30 plus ledger 10 once, with measured local turns and no legacy SDK samples', async t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const ledger = new UsageLedger(db)
+  const now = Date.now() - 120_000
+  const peer = { id: 'private-peer', createdAt: now }
+  const self = { id: 'private-owner', createdAt: now }
+  const turn = (type: 'turn/start' | 'turn/end', seq: number, time: number, turn = 1, kind = 'completed') =>
+    ({ type, seq, time, data: { turn, reason: { kind } } })
+  const message = (seq: number, outputTokens: number, turn = 1, step = 1) => ({
+    type: 'assistant/message', time: now + seq, seq, data: {
+      turn, step, usage: { outputTokens }, text: 'private-text',
+      message: { source: { kind: 'model', model: 'deepseek-chat' } },
+    },
+  })
+  const incoming = [turn('turn/start', 0, now), message(1, 90), message(2, 10)]
+  const emit = ledger.observe('', 'peer')
+  for (const event of incoming) emit({ method: 'session.event', params: { sessionId: peer.id, event } })
+  ledger.observe('', 'personal')({ method: 'session.event', params: {
+    sessionId: 'private-retired', event: message(0, 999),
+  } })
+  const logs = [
+    turn('turn/start', 0, now - 99_000, 0), message(1, 333, 0), turn('turn/end', 2, now + 2, 0), // inherited
+    turn('turn/start', 3, now), message(4, 99), message(5, 21),
+    { type: 'llm/retry-started', seq: 6, time: now + 6, data: { turn: 1, step: 1 } },
+    message(7, 8), turn('turn/end', 8, now + 3000),
+    turn('turn/start', 9, now - 99_000, 2), turn('turn/end', 10, now + 10, 2), // no sample
+    turn('turn/start', 11, now - 99_000, 3), message(12, 1, 3), turn('turn/end', 13, now + 13, 4), // mismatch
+    turn('turn/start', 14, now - 99_000, 5), message(15, 0, 5), turn('turn/end', 16, now + 16, 5),
+  ]
+  const reads: (number | undefined)[] = []
+  let fail = false
+  const report = createSessionUsage({
+    async list() { return [{ header: self, revision: '1' }, { header: peer, revision: '2' }] },
+    async open(id) {
+      assert.equal(id, self.id)
+      return { inheritedEventCount: 3, async read() { return { events: logs } }, async close() {} }
+    },
+  }, {
+    list: () => [{
+      header: peer, seq: incoming.length, inheritedEventCount: 0,
+      async readEvents(from, to) {
+        if (fail) throw new Error('private-io-failure')
+        reads.push(from)
+        return incoming.slice(from, to)
+      },
+    }],
+  }, id => ledger.isPeerSession(id))
+  const peers = () => ledger.peerSamples()
+  const [owner, personal] = await Promise.all([report(7, peers), report(7)])
+  assert.equal(totalTokens(personal.totals), 30)
+  assert.equal(totalTokens(ledger.report(7, 'peer').totals), 10)
+  assert.equal(totalTokens(owner.totals), 40)
+  assert.equal(owner.totals.requests, 5)
+  assert.equal(owner.sessions.length, 2)
+  assert.deepEqual(owner.models.map(row => [row.label, totalTokens(row)]), [['deepseek-chat', 40]])
+  assert.equal(owner.activity?.total, 40)
+  assert.equal(owner.activity?.longestTaskMs, 3000)
+  assert.equal(owner.totals.costUsd, personal.totals.costUsd! + ledger.report(7, 'peer').totals.costUsd!)
+  assert.doesNotMatch(JSON.stringify(owner) + usageCsv(owner.recent), /private|durationMs|"key"/)
+  assert.ok(!('activity' in personal))
+  incoming.push(turn('turn/end', 3, now + 9000))
+  const closed = await report(7, peers)
+  assert.equal(closed.activity?.longestTaskMs, 9000)
+  assert.equal(closed.activity?.total, 40)
+  assert.deepEqual(reads, [undefined, 3])
+  incoming.push(turn('turn/start', 4, now + 10_000, 2))
+  fail = true
+  const [partial, unaffected] = await Promise.all([report(7, peers), report(7)])
+  assert.equal(partial.partial, 1)
+  assert.equal(partial.activity?.total, 40)
+  assert.equal(unaffected.partial, 0)
+})
+
+test('owner activity is independent of the detail range; streaks use real local days and ignore zero and future usage', () => {
+  const at = (day: string) => new Date(day + 'T12:00:00').getTime()
+  const sample = (day: string, outputTokens = 1) => ({
+    time: at(day), outputTokens, model: 'demo', session: 'opaque',
+    speed: null, firstToken: null, uncachedInputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
+  })
+  const logs = [
+    sample('2024-02-28'), sample('2024-02-29'), sample('2024-03-01'), sample('2024-03-02', 0),
+    sample('2024-12-31', 10), sample('2024-12-31', 20), sample('2025-01-01', 4), sample('2025-01-02', 999),
+  ]
+  const now = at('2025-01-01')
+  const today = ownerUsageReport(logs, 1, 0, now)
+  assert.deepEqual(today.activity, {
+    today: dayKey(now), total: 37, peak: 30, longestTaskMs: null, longestStreak: 3, currentStreak: 2,
+    daily: { '2024-02-28': 1, '2024-02-29': 1, '2024-03-01': 1, '2024-12-31': 30, '2025-01-01': 4 },
+  })
+  assert.equal(today.recent.length, 1)
+  assert.equal(today.totals.outputTokens, 4)
+  assert.deepEqual(ownerUsageReport(logs, 0, 0, now).activity, today.activity)
+  assert.equal(ownerUsageReport(logs, 7, 0, at('2025-01-03')).activity?.currentStreak, 0)
 })

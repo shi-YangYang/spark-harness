@@ -15,7 +15,7 @@ export function Unread({ client, wide }: { client: Team; wide: boolean }) {
   return wide ? <Tag tone="info">{count}</Tag> : <StateDot state="warning" size={7} />
 }
 
-export function Friends({ client, openApi }: { client: Team; openApi: () => void }) {
+export function Friends({ client, openModels }: { client: Team; openModels: () => void }) {
   const { state, issue, retry, selected, alert } = client.useView()
   const pages = useRef<HTMLDivElement>(null)
   const team = state?.team
@@ -41,7 +41,7 @@ export function Friends({ client, openApi }: { client: Team; openApi: () => void
     {!team ? !issue && <StateDot state="ongoing" />
       : !team.user ? <SignIn relay={team.relay} connection={connection} />
         : <div ref={pages} key={team.relay + '#' + team.user.handle} className="spark-friend-pages" data-chat={!!friend}>
-          <LocalModelSetup value={state?.modelNeedsSetup === true ? openApi : undefined}>
+          <LocalModelSetup value={state?.modelNeedsSetup === true ? openModels : undefined}>
             <Contacts client={client} user={team.user} team={team} selected={friend?.friendshipId} onOpen={enter} />
             {friend ? <FriendChat key={friend.friendshipId} client={client} team={team} friend={friend} />
               : !!team.snapshot?.friends.length && <div className="spark-chat-placeholder">

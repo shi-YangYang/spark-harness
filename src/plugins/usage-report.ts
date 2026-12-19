@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto'
-import type { UsageReport, UsageRequest, UsageRow } from '../shared/studio.ts'
+import type { UsageActivity, UsageReport, UsageRequest, UsageRow } from '../shared/studio.ts'
 import { BUILTIN_PRICE_UPDATED, builtinPriceFor } from './vendor/token/shared/builtin-prices.ts'
-import { dayKey, hourKey, hourLabel, todayKey } from './vendor/token/shared/dates.ts'
+import { addDays, dayKey, hourKey, hourLabel, todayKey } from './vendor/token/shared/dates.ts'
 import { addBuckets, cloneBuckets, emptyBuckets, totalTokens } from './vendor/token/shared/model.ts'
 import { costOf } from './vendor/token/shared/pricing.ts'
 
 export type Sample = Omit<UsageRequest, 'costUsd'>
 
-export function usageStart(days: number) {
+export function usageStart(days: number, now = Date.now()) {
   if (!days) return 0
-  const start = new Date()
+  const start = new Date(now)
   start.setHours(0, 0, 0, 0)
   start.setDate(start.getDate() - days + 1)
   return start.getTime()
@@ -31,8 +31,7 @@ function modelLabel(model: string) {
 }
 
 /** Both sources cross the same allowlist. Never serialize a session header, event or SDK notification. */
-export function usageReport(samples: Iterable<Sample>, partial = 0): UsageReport {
-  const today = todayKey()
+export function usageReport(samples: Iterable<Sample>, partial = 0, today = todayKey()): UsageReport {
   const totals = row('全部')
   const days = new Map<string, UsageRow>()
   const hours = new Map<string, UsageRow>()
@@ -69,4 +68,43 @@ export function usageReport(samples: Iterable<Sample>, partial = 0): UsageReport
     models: [...models.values()].sort(byUsage), sessions: [...sessions.values()].sort(byUsage),
     recent: recent.sort((a, b) => b.time - a.time),
   }
+}
+
+/** One pass over both local sources. Only selected requests reach the detail
+ * report; activity retains neither an identifier nor an individual timestamp. */
+export function ownerUsageReport(
+  samples: Iterable<Sample & { durationMs?: number }>, days: number, partial = 0, now = Date.now(),
+): UsageReport {
+  const today = todayKey(now)
+  const since = usageStart(days, now)
+  const activity: UsageActivity = {
+    today, daily: {}, total: 0, peak: 0, longestTaskMs: null, longestStreak: 0, currentStreak: 0,
+  }
+  function* selected() {
+    for (const sample of samples) {
+      if (!(sample.time >= 0 && sample.time <= now)) continue
+      const tokens = totalTokens(sample)
+      if (tokens > 0) {
+        const day = dayKey(sample.time)
+        const sum = (activity.daily[day] ?? 0) + tokens
+        activity.daily[day] = sum
+        activity.total += tokens
+        activity.peak = Math.max(activity.peak, sum)
+        if (sample.durationMs !== undefined) {
+          activity.longestTaskMs = Math.max(activity.longestTaskMs ?? 0, sample.durationMs)
+        }
+      }
+      if (sample.time >= since) yield sample
+    }
+  }
+  const report = usageReport(selected(), partial, today)
+  let next = ''
+  let streak = 0
+  for (const day of Object.keys(activity.daily).sort()) {
+    streak = day === next ? streak + 1 : 1
+    activity.longestStreak = Math.max(activity.longestStreak, streak)
+    if (day === today) activity.currentStreak = streak
+    next = addDays(day, 1)
+  }
+  return { ...report, activity }
 }

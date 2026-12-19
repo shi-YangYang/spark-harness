@@ -6,6 +6,7 @@
   gap: 20px;
 }
 .spark-mobile h2 { margin: 0; font-weight: 600; font-size: 18px; }
+.spark-mobile h3 { margin: 0; font-weight: 600; font-size: 15px; }
 .spark-mobile label { font-weight: 500; }
 .spark-mobile form { gap: 8px; }
 .spark-mobile .spark-row { flex-wrap: wrap; }
@@ -13,16 +14,26 @@
 .spark-mobile p { margin: 0; }
 .spark-mobile .spark-subtle { font-size: 13px; }
 .spark-mobile [role="alert"] { color: var(--dsw-alias-state-error-primary); }
-.spark-mobile-state {
-  padding: 14px 16px;
-  gap: 6px;
+.spark-mobile-state,
+.spark-device-list {
   border: 1px solid var(--dsw-alias-settings-card-stroke);
   border-radius: var(--dsw-radius-xl);
   background: var(--dsw-alias-settings-card-fill);
 }
+.spark-device-list { margin: 0; padding: 0 16px; list-style: none; }
+.spark-device-list li { min-height: 44px; padding: 9px 0; gap: 10px; }
+.spark-device-list li + li { border-top: 1px solid var(--dsw-alias-settings-card-stroke); }
+.spark-device-list svg { flex: none; color: var(--dsw-alias-label-secondary); }
+.spark-device-current {
+  padding: 1px 8px;
+  border-radius: 12px;
+  color: var(--spark-accent, var(--dsw-alias-state-business-primary));
+  background: var(--spark-selection, var(--dsw-alias-button-ghost-active-fill));
+  font-size: 12px;
+  font-weight: 500;
+}
+.spark-mobile-state { padding: 14px 16px; gap: 6px; }
 .spark-mobile-state [role="status"] { font-weight: 500; }
-.spark-mobile-state summary { cursor: pointer; width: fit-content; }
-.spark-mobile-state code { user-select: text; }
 .spark-mobile-state svg,
 .spark-settings-shortcuts > .spark-mobile-notice,
 [data-slot="conversation.input.dock"] .spark-mobile-notice {

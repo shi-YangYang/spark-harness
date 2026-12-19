@@ -52,6 +52,7 @@ internal class TestRelay : AutoCloseable {
                     val body = if (bytes.isNotEmpty()) parse(bytes) else json()
                     val auth = it.requestHeaders.getFirst("Authorization")
                     if (auth != null) assertTrue(auth == "Bearer " + token)
+                    assertEquals(if (route == "session") "Android" else null, it.requestHeaders.getFirst("X-Spark-Platform"))
                     val record = RequestRecord(route, body, auth != null, it.remoteAddress.port)
                     ledger.add(record)
                     reply(record)

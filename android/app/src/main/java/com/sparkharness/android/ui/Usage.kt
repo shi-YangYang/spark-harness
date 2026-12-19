@@ -6,7 +6,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -19,51 +18,31 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sparkharness.android.team.Counters
-import com.sparkharness.android.team.UsageChannel
 import com.sparkharness.android.workbench.Desktop
 import com.sparkharness.android.workbench.Hub
 
 @Composable
 internal fun UsageScreen(hub: Hub, desk: Desktop) {
-    val choices = desk.seat
+    val selectedDays = desk.seat.days
     val usage = desk.usage
     val report = usage.report
     Column(Modifier.fillMaxSize()) {
         val computer = hub.selectedLabel
-        val detail = if (choices.days == 0) computer else computer?.let { "$it · 电脑本地时间" }
+        val detail = if (selectedDays == 0) computer else computer?.let { "$it · 电脑本地时间" }
         Header("用量", detail, desk::back) {
             Tool(Icons.Outlined.Refresh, "刷新用量") { desk.refresh() }
         }
         if (desk.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        key(choices.days, choices.channel) {
+        key(desk, selectedDays) {
             PagedColumn(desk, usage.position, usage.more, Modifier.fillMaxSize(), PaddingValues(vertical = 8.dp)) {
                 item {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = gutter).clip(shape.medium)
-                            .background(ink.surfaceContainerLow).padding(4.dp),
-                    ) {
-                        for (channel in UsageChannel.entries) {
-                            val chosen = channel == choices.channel
-                            Box(
-                                Modifier.weight(1f).clip(shape.small)
-                                    .background(if (chosen) ink.primaryContainer else ink.surfaceContainerLow)
-                                    .selectable(chosen, role = Role.Tab) { usage.choose(channel = channel) }
-                                    .heightIn(min = 48.dp), contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    if (channel == UsageChannel.PERSONAL) "个人" else "好友任务",
-                                    style = type.titleSmall, color = if (chosen) ink.primary else ink.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = gutter, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         for ((days, label) in listOf(1 to "今天", 7 to "近 7 天", 30 to "近 30 天", 0 to "全部")) {
                             FilterChip(
-                                choices.days == days, { usage.choose(days = days) }, { Text(label) },
+                                selectedDays == days, { usage.choose(days) }, { Text(label) },
                                 modifier = Modifier.heightIn(min = 48.dp),
                             )
                         }
@@ -73,6 +52,8 @@ internal fun UsageScreen(hub: Hub, desk: Desktop) {
                     item {
                         if (report.partial > 0) {
                             Empty("用量读取不完整", "${report.partial} 条记录未能读取。", Icons.Outlined.BarChart)
+                        } else if (usage.incomplete) {
+                            Empty("用量读取不完整", "请刷新后重试。", Icons.Outlined.BarChart)
                         } else Empty("此时段暂无用量", icon = Icons.Outlined.BarChart)
                     }
                 } else if (report != null) {
@@ -97,9 +78,11 @@ internal fun UsageScreen(hub: Hub, desk: Desktop) {
                         HorizontalDivider(Modifier.padding(vertical = space), color = ink.outlineVariant)
                         Text("模型明细", Modifier.padding(horizontal = gutter), style = type.titleMedium)
                     }
-                    if (report.models.isEmpty()) item { Empty("暂无模型明细", icon = Icons.Outlined.BarChart) }
-                    items(report.models) { item ->
-                        var expanded by remember(item) { mutableStateOf(false) }
+                    if (usage.incomplete) item {
+                        Text("模型明细不完整，请刷新。", Modifier.padding(horizontal = gutter), style = type.bodySmall, color = ink.error)
+                    } else if (report.models.isEmpty()) item { Empty("暂无模型明细", icon = Icons.Outlined.BarChart) }
+                    items(report.models, key = { it.label }) { item ->
+                        var expanded by remember { mutableStateOf(false) }
                         Column(
                             Modifier.fillMaxWidth().clickable(role = Role.Button) { expanded = !expanded }
                                 .padding(horizontal = gutter, vertical = 14.dp),

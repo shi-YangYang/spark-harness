@@ -9,7 +9,6 @@ import com.sparkharness.android.team.FriendMessage
 import com.sparkharness.android.team.History
 import com.sparkharness.android.team.Message
 import com.sparkharness.android.team.Target
-import com.sparkharness.android.team.UsageChannel
 
 internal enum class Page { SESSIONS, DRAFT, CHAT, FILES, PREVIEW, FRIENDS, AGENT, PROFILE, USAGE }
 internal const val UNKNOWN_RESULT = "请先核对上次操作的结果，避免重复提交。"
@@ -31,7 +30,6 @@ internal class Seat {
     var search by mutableStateOf("")
     var searching by mutableStateOf(false)
     var days by mutableStateOf(7)
-    var channel by mutableStateOf(UsageChannel.PERSONAL)
     var uncertain by mutableStateOf(false)
     var notice by mutableStateOf<String?>(null)
 

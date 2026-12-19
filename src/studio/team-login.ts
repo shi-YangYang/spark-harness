@@ -7,6 +7,8 @@ import type { OpenBrowser } from './dingtalk-browser.ts'
 
 export type SignIn = Credentials | { attempt: string }
 export type TeamIdentity = { user: User; client: TeamClient }
+export const desktopPlatform = process.platform === 'darwin' ? 'Mac' : process.platform === 'win32' ? 'Windows'
+  : process.platform === 'linux' ? 'Linux' : 'Desktop'
 
 export const staleLogin = () => new TeamError(409, 'session_changed', '团队登录状态已变化')
 

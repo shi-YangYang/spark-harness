@@ -42,7 +42,7 @@ export async function serveModelRoutes(token: string, resolve: (id: string) => P
       const { baseUrl, key } = target
       const go = baseUrl === GO_BASE_URL
       if (key === undefined || go && !key) {
-        const message = key === undefined ? '未配置密钥，请前往设置 → API'
+        const message = key === undefined ? '未配置密钥，请前往设置 → 模型'
           : '未配置 OpenCode Go 密钥，请检查本机 DSH 或设置 OPENCODE_GO_API_KEY。自定义 API 需指定 SPARK_BASE_URL 和 SPARK_MODEL。'
         res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message } }))
         return

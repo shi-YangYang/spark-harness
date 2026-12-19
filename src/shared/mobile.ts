@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { usageQuery as usage } from './studio.ts'
 import { MOBILE_BYTES } from './mobile-wire.ts'
 import { mobileAnswer, mobileCard } from './mobile-prompts.ts'
 import { handleSchema, idSchema, messageText } from './team.ts'
@@ -18,7 +19,6 @@ const event = target.extend({
 export type MobileEvent = z.infer<typeof event>
 const page = z.strictObject({ offset: offset.optional(), limit })
 const friend = z.strictObject({ friendId: id })
-const usage = z.strictObject({ channel: z.enum(['personal', 'peer']), days: z.literal([0, 1, 7, 30]) })
 const promptText = messageText.refine(text => text.isWellFormed() && !/dsh-(?:session|plugin):/i.test(text))
 export const mobileImageBytes = 40 * 1024
 const image = z.strictObject({

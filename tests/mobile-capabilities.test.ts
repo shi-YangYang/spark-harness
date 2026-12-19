@@ -4,15 +4,18 @@ import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import type { Context } from '@deepseek-ai/cordis'
 import sharp from 'sharp'
-import { usageReport } from '../src/plugins/usage-report.ts'
+import { ownerUsageReport, usageReport } from '../src/plugins/usage-report.ts'
 import { mobileAction, mobileOutput } from '../src/shared/mobile.ts'
 import { MOBILE_BYTES } from '../src/shared/mobile-wire.ts'
 import type { MobileScope } from '../src/studio/mobile-access.ts'
 import { safeQuestion } from '../src/studio/mobile-approval.ts'
 import { mobileFiles } from '../src/studio/mobile-files.ts'
 import { mobileImage } from '../src/studio/mobile-image.ts'
+import { mobileModels, modelId } from '../src/studio/mobile-models.ts'
 import { mobileFriends, mobileUsage } from '../src/studio/mobile-team.ts'
+import type { ModelApi } from '../src/studio/model-api.ts'
 import type { Social } from '../src/studio/social.ts'
 
 test('mobile files: resolve only current issued IDs, reject private, binary, changed and linked files', async t => {
@@ -90,6 +93,35 @@ test('mobile JPEG: true bytes, intrinsic size, media and corrupt inputs are vali
     await assert.rejects(mobileImage({ mediaType, data: wrong.toString('base64') }), { code: 'invalid_input' })
   }
   await assert.rejects(mobileImage({ mediaType, data: Buffer.alloc(40961).toString('base64') }), { code: 'too_large' })
+})
+
+test('mobile model labels distinguish namesakes without exposing internal routes or changing selection', async () => {
+  const names = ['lab/model', 'lab/model', 'lab/model（2）', 'https://private.invalid/key', '名'.repeat(160), '名'.repeat(160)]
+  const routes = names.map((_, i) => ({ provider: 'internal-' + i, model: 'private-model' }))
+  const catalog = routes.map(({ provider }, i) => ({ id: provider, name: names[i] }))
+  const ctx = { llm: {
+    listProviders: () => catalog,
+    listModels: async (provider: string) => [{ id: 'private-model', name: catalog.find(row => row.id === provider)!.name }],
+  } } as unknown as Context
+  let current = routes[0]
+  const api = { state: () => ({ current, launch: { provider: 'launch' } }) } as unknown as ModelApi
+  const first = await mobileModels(ctx, api)
+  assert.equal(first.models[0].id, modelId(current))
+  const byId = new Map(first.models.map(row => [row.id, row.name]))
+  assert.equal(new Set(byId.values()).size, routes.length)
+  assert.deepEqual(new Set(first.models.slice(0, 3).map(row => row.name)), new Set(['lab/model（1）', 'lab/model（2）', 'lab/model（3）']))
+  assert.equal(byId.get(modelId(routes[3])), '模型')
+  for (const { id, name } of first.models) {
+    assert.ok(name.length <= 160 && name.isWellFormed())
+    assert.ok(!name.includes(id.slice(0, 6)))
+    assert.doesNotMatch(name, /private|internal|https:/)
+  }
+  current = routes[1]
+  catalog.reverse()
+  const second = await mobileModels(ctx, api)
+  assert.equal(second.models[0].id, modelId(current))
+  assert.deepEqual(second.resolve(second.defaultModelId!), current)
+  assert.deepEqual(new Map(second.models.map(row => [row.id, row.name])), byId)
 })
 
 test('mobile protocol: only explicit one-shot answers and existing Agent grants; correlate and bound data', () => {
@@ -183,4 +215,25 @@ test('mobile usage keeps the computer source, token buckets and model page, but 
     totals: { requests: 2, uncachedInputTokens: 6, cacheWriteTokens: 8, cacheReadTokens: 10, outputTokens: 12 },
     models: [{ label: 'beta', requests: 1, uncachedInputTokens: 3, cacheWriteTokens: 4, cacheReadTokens: 5, outputTokens: 6 }],
   })
+})
+
+test('mobile owner requests share the desktop report but can only return model counts and pagination', async () => {
+  const sample = {
+    session: 'private', time: 8, firstToken: null, speed: null, model: 'demo',
+    uncachedInputTokens: 20, cacheWriteTokens: 0, cacheReadTokens: 3, outputTokens: 7,
+  }
+  const report = ownerUsageReport([sample, { ...sample, session: 'private-peer', uncachedInputTokens: 0 }], 0, 1)
+  const input = { action: 'usage', channel: 'owner', days: 0, offset: 0, limit: 1 } as const
+  assert.deepEqual(mobileAction.parse(input), input)
+  const result = await mobileUsage(query => {
+    assert.deepEqual(query, { channel: 'owner', days: 0 })
+    return report
+  }, { check() {} } as MobileScope, input)
+  const totals = { requests: 2, uncachedInputTokens: 20, cacheWriteTokens: 0, cacheReadTokens: 6, outputTokens: 14 }
+  assert.deepEqual(mobileOutput(input, result), {
+    action: 'usage', channel: 'owner', days: 0, totals, models: [{ label: 'demo', ...totals }], total: 1, partial: 1,
+  })
+  for (const extra of [{ channel: 'peer' }, { activity: report.activity }, { sessions: report.sessions }, { recent: report.recent }]) {
+    assert.deepEqual(mobileOutput(input, { ...result, ...extra }), { action: 'error', code: 'failed' })
+  }
 })

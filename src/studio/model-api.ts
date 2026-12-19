@@ -86,7 +86,7 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
   let version = randomUUID()
   const revision = () => hash(version + JSON.stringify(current()))
   function check(expected: string) {
-    if (expected !== revision()) throw new TeamError(409, 'api_changed', 'API 设置已在其他窗口更改，请刷新后重试')
+    if (expected !== revision()) throw new TeamError(409, 'api_changed', '模型设置已在其他窗口更改，请刷新后重试')
   }
   function state(): ModelApiState {
     const result: ModelApiState = { current: current(), launch, subscriptions: [], custom: [], revision: revision() }
@@ -123,7 +123,7 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
     const custom = change.kind === 'custom' ? customRoute(normalizeModelEndpoint(change.baseUrl)) : undefined
     const provider = custom?.provider ?? (change.kind === 'go' ? go : deepseek)
     const route = routes.get(provider) ?? custom!
-    if (conflicts(route)) throw new TeamError(409, 'api_conflict', '提供商名称与已有模型设置冲突，请检查 API → 高级设置')
+    if (conflicts(route)) throw new TeamError(409, 'api_conflict', '提供商名称与已有模型设置冲突，请在「设置 → 模型」中检查提供商')
     const added = !route.models.includes(change.model)
     if (added && !custom) throw new TeamError(400, 'unknown_model', '请选择订阅提供的模型')
     if (!change.key && !route.registration) throw missingKey()

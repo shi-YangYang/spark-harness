@@ -18,6 +18,10 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     await import(pathToFileURL(resolve('dist/src/studio/entry.js')).href)
   const home = mkdtempSync(join(tmpdir(), 'spark-mobile-'))
   const server = createRelay({ database: ':memory:', adminToken }).listen(0, '127.0.0.1')
+  let legacy = false
+  server.prependListener('request', req => {
+    if (legacy && req.url === '/v1/devices') req.url = '/v1/unavailable-on-legacy-relay'
+  })
   await once(server, 'listening')
   const relay = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
   const model = await startProvider(call => JSON.stringify(call.messages).includes('Generate the session title')
@@ -30,12 +34,17 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
   })
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const panel = page.locator('.spark-mobile')
+  const devices = panel.getByRole('list', { name: '登录中的设备' }).getByRole('listitem')
   const origin = new URL(desktop.url).origin
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.name))
   async function user(handle: string) {
     const password = randomBytes(16).toString('hex')
     const { token } = await provision(relay, { handle, displayName: '同名', password })
+    const identity = await fetch(relay + '/v1/session', {
+      headers: { Authorization: 'Bearer ' + token, 'X-Spark-Platform': 'Android' },
+    })
+    expect(await identity.json()).toEqual({ handle })
     const phone = new TeamClient(relay, token)
     const list = async () => (await phone.mobile.computers()).computers
     async function login() {
@@ -48,7 +57,11 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
       await expect.poll(list).toHaveLength(1)
       return connectMobile(phone, (await list())[0].id)
     }
-    return { login, list, connect }
+    async function signInMac(name: string | null) {
+      const session = await new TeamClient(relay).login({ handle, password })
+      await new TeamClient(relay, session.token).describeDesktop({ platform: 'Mac', name }, AbortSignal.timeout(5000))
+    }
+    return { login, list, connect, signInMac }
   }
   async function logout() {
     const result = await page.request.post(origin + '/spark/logout', {
@@ -66,12 +79,18 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     const link = await first.connect()
     expect(await second.list()).toHaveLength(0)
     await button('1 台手机已连接').click()
+    await expect(button('设备管理')).toHaveAttribute('aria-current', 'true')
+    await expect(panel.getByRole('heading', { name: '设备管理' })).toBeVisible()
+    await expect(button('手机连接')).toHaveCount(0)
+    await expect(button('远程连接')).toHaveCount(0)
+    await expect(button('复制链接')).toHaveCount(0)
     await expect(panel).toContainText('已连接 1 台手机')
     await expect(panel).not.toContainText(/团队账号|中转|127\.0\.0\.1/)
-    const id = panel.getByText(link.computerId.slice(0, 8), { exact: true })
-    await expect(id).toBeHidden()
-    await panel.getByText('查看电脑编号').click()
-    await expect(id).toBeVisible()
+    await expect(devices).toHaveCount(2)
+    await expect(devices.first()).toContainText('本机')
+    await expect(devices.last()).toContainText('Android 手机')
+    await expect(panel.getByText('查看电脑编号')).toHaveCount(0)
+    await expect(panel).not.toContainText(link.computerId.slice(0, 8))
     const overview = await link.call({ action: 'overview' })
     if (overview.action !== 'overview') throw new Error('missing catalog')
     expect(JSON.stringify(overview)).not.toMatch(/PRIVATE_PERSONA|fixture-only|127\.0\.0\.1|spark-mobile-/)
@@ -130,6 +149,7 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     expect(changes).toBe(0)
     await rename.click()
     await expect.poll(first.list).toMatchObject([{ name: '会议室' }])
+    await expect(devices.first()).toContainText('会议室')
     expect(changes).toBe(1)
     const renamed = await first.connect()
     expect(renamed.computerId).not.toBe(link.computerId)
@@ -140,6 +160,8 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     await button('断开并关闭').click()
     await interrupted
     await expect.poll(first.list).toHaveLength(0)
+    await expect(devices).toHaveCount(2)
+    await expect(devices.last()).toContainText('Android 手机')
     await expect(renamed.pulse()).rejects.toMatchObject({ status: 410 })
     await logout()
 
@@ -147,6 +169,9 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     // owner tag nor the other account's connection preference can transfer.
     await second.login()
     const other = await second.connect()
+    await button('1 台手机已连接').click()
+    await expect(devices).toHaveCount(2)
+    await expect(devices.first()).not.toContainText('会议室')
     expect(await other.call({ action: 'watch', cursor: beforeDisable.cursor, background: true }))
       .toMatchObject({ action: 'watch', reset: true, events: [] })
     expect(await other.call({ action: 'history', ...target })).toEqual({ action: 'error', code: 'not_found' })
@@ -155,18 +180,34 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     await expect.poll(second.list).toHaveLength(0)
     await first.login()
     await button('设置').click()
-    await button('手机连接').click()
+    await button('设备管理').click()
     await expect(panel).toContainText('已关闭')
     await expect(name).toHaveValue('会议室')
+    await expect(devices.first()).toContainText('会议室')
     expect(await first.list()).toHaveLength(0)
+    await button('模型').click()
+    legacy = true
+    await button('设备管理').click()
+    await expect(panel).toContainText('升级服务后查看登录设备')
+    await expect(devices).toHaveCount(0)
     await button('允许连接').click()
     const restored = await first.connect()
     await expect(panel).toContainText('已连接 1 台手机')
+    await button('模型').click()
+    legacy = false
+    await button('设备管理').click()
+    await expect(devices).toHaveCount(2)
     expect(await restored.call({ action: 'history', ...target })).toMatchObject({ messages: [...previous.messages, ...latest.messages] })
     expect(await restored.call({ action: 'rename', ...target, title: '活动备忘' }))
       .toMatchObject({ session: { id: target.sessionId, title: '活动备忘' } })
     await restored.disconnect()
     await expect(panel).toContainText('可从手机连接')
+    await button('模型').click()
+    for (const label of ['书房', '书房', '书房（1）', null, 'Mac']) await first.signInMac(label)
+    await button('设备管理').click()
+    await expect(devices.locator('.spark-grow')).toHaveText([
+      '会议室', 'Android 手机', '书房（2）', '书房（3）', '书房（1）', 'Mac（1）', 'Mac（2）',
+    ])
     expect(errors).toEqual([])
   } finally {
     await desktop.close()

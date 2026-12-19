@@ -191,6 +191,52 @@ test('local development member: one login, isolated policy, no password reset or
   await assert.rejects(new TeamClient(standalone.url).login({ handle, password }), invalid)
 })
 
+test('signed devices: only this account’s valid logins, including disconnected and legacy clients', async t => {
+  const database = storage(t)
+  const { url, admin } = await start(t, { database })
+  const { revision } = await createAccount(url, alice)
+  const guest = new TeamClient(url)
+  const login = () => guest.login({ handle: alice.handle, password: alice.password })
+  const desktop = new TeamClient(url, (await login()).token)
+  const other = new TeamClient(url, (await login()).token)
+  const phone = await login()
+  const legacy = new TeamClient(url, (await login()).token)
+  const bob = new TeamClient(url, (await provision(url, { ...alice, handle: 'bob' })).token)
+  const name = '书房电脑'
+  const signal = () => AbortSignal.timeout(5000)
+  for (const client of [desktop, other]) await client.describeDesktop({ platform: 'Mac', name }, signal())
+  await bob.describeDesktop({ platform: 'Windows', name: '其他账号' }, signal())
+  const headers = { Authorization: 'Bearer ' + phone.token, 'X-Spark-Platform': 'Android' }
+  const identity = () => fetch(url + '/v1/session', { headers }).then(res => res.json())
+  assert.deepEqual(await identity(), { handle: 'alice' })
+  const db = new DatabaseSync(database)
+  t.after(() => db.close())
+  const version = () => db.prepare('PRAGMA data_version').get()!.data_version
+  const before = version()
+  assert.deepEqual(await identity(), { handle: 'alice' })
+  assert.equal(version(), before)
+  await assert.rejects(guest.signedDevices(), sessionDenied)
+  assert.equal((await fetch(url + '/v1/devices?handle=bob', { headers })).status, 400)
+  for (const invalid of ['x'.repeat(49), 'a/b', 'a\nname']) {
+    await assert.rejects(desktop.describeDesktop({ platform: 'Mac', name: invalid }, signal()), { status: 400 })
+  }
+  const first = { current: true, platform: 'Mac', name }
+  const android = { current: false, platform: 'Android', name: null }
+  const unknown = { current: false, platform: null, name: null }
+  assert.deepEqual(await desktop.signedDevices(), [first, { ...first, current: false }, android, unknown])
+  assert.deepEqual(await bob.signedDevices(), [{ current: true, platform: 'Windows', name: '其他账号' }])
+  await other.describeDesktop({ platform: 'Mac', name: '客厅' }, signal())
+  assert.equal((await desktop.signedDevices())[1].name, '客厅')
+  await other.logout()
+  await assert.rejects(other.signedDevices(), sessionDenied)
+  db.exec("UPDATE sessions SET expires = 1 WHERE hash IN (SELECT hash FROM session_devices WHERE platform = 'Android')")
+  assert.deepEqual(await desktop.signedDevices(), [first, unknown])
+  await assert.rejects(new TeamClient(url, phone.token).signedDevices(), sessionDenied)
+  await admin('accounts/alice', 'PATCH', { enabled: false }, revision)
+  for (const client of [desktop, legacy]) await assert.rejects(client.signedDevices(), sessionDenied)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM session_devices').get()!.n, 1)
+})
+
 test('accounts: legacy data, search, password reset, session streams, grants, disable and restore', async t => {
   const database = storage(t)
   const db = new DatabaseSync(database)

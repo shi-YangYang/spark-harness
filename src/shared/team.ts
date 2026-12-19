@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { mobileTransport } from './mobile-wire.ts'
+import { mobileOpen, mobileTransport } from './mobile-wire.ts'
 import { notificationCursor } from './notifications.ts'
 import { fetchRelay, isLocalRelayHttp, type RelayAuthority } from './relay-http.ts'
 
@@ -53,6 +53,15 @@ const teamMemberPage = teamMemberQuery.omit({ q: true }).extend({
   total: z.int().nonnegative(), items: z.array(user).max(100),
 })
 const session = z.strictObject({ token: z.string().regex(/^[\w-]{43}$/), user })
+const devicePlatform = z.enum(['Mac', 'Windows', 'Linux', 'Desktop', 'Android'])
+export const desktopDevice = z.strictObject({
+  platform: devicePlatform.exclude(['Android']),
+  name: mobileOpen.shape.name.refine(value => value.isWellFormed()).nullable(),
+})
+const signedDevice = z.strictObject({
+  current: z.boolean(), platform: devicePlatform.nullable(), name: desktopDevice.shape.name,
+})
+const signedDevices = z.array(signedDevice).min(1).refine(rows => rows.every((row, i) => row.current === (i === 0)))
 const loginMethods = z.strictObject({ password: z.literal(true), dingtalk: z.boolean() })
 const dingTalkStart = z.strictObject({
   url: z.string().max(2048), state: z.string().regex(/^[\w-]{43}$/), expiresAt: z.int().positive(),
@@ -86,6 +95,8 @@ export type AgentAccessInput = z.infer<typeof agentAccessInput>
 export type TaskAccessInput = z.infer<typeof taskAccessInput>
 export type AgentReply = z.infer<typeof agentReply>
 export type Session = z.infer<typeof session>
+export type DesktopDevice = z.infer<typeof desktopDevice>
+export type SignedDevice = z.infer<typeof signedDevice>
 export type Message = z.infer<typeof message>
 export type PendingMessage = z.infer<typeof pendingMessage>
 export type SendMessage = z.infer<typeof messageInput>
@@ -265,6 +276,14 @@ export class TeamClient {
   async logout(signal?: AbortSignal) {
     await this.#request('/logout', ok, {}, signal)
     this.#pendingPages.clear()
+  }
+
+  describeDesktop(device: DesktopDevice, signal: AbortSignal) {
+    return this.#request('/session/device', ok, device, signal)
+  }
+
+  signedDevices(signal?: AbortSignal) {
+    return this.#request('/devices', signedDevices, undefined, signal)
   }
 
   /** Access checks do not need a full directory or conversation previews. */

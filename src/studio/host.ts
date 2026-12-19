@@ -174,7 +174,9 @@ export async function apply(ctx: Context, config: HostOptions) {
     source: config.launchSource ?? 'missing',
   }, key, () => http.notify())
   modelHeaders(ctx, { goGateway: config.goGateway, manualGoGateway: api.manualGoGateway })
-  const usage: DesktopUsage = ({ channel, days }) => channel === 'peer' ? ledger.report(days, channel) : sessionUsage(days)
+  const usage: DesktopUsage = ({ channel, days }) => channel === 'peer'
+    ? ledger.report(days, channel)
+    : sessionUsage(days, channel === 'owner' ? () => ledger.peerSamples() : undefined)
   const files = mobileFiles(config.home)
   const prompts = mobilePrompts(ctx, files, () => social.mobileState, () => http.notify())
   social.installMobile(mobileWorkbench(ctx, {

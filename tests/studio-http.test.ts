@@ -169,7 +169,7 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal((await post('usage', usage, { 'x-spark-client': '' })).status, 403)
     for (const invalid of [{}, { ...usage, channel: 'all' }, { ...usage, days: '1' }, { ...usage, days: 31 },
       { ...usage, sessionId: 'private' }]) assert.equal((await post('usage', invalid)).status, 400)
-    for (const channel of ['personal', 'peer']) {
+    for (const channel of ['personal', 'peer', 'owner']) {
       const response = await post('usage', { ...usage, channel })
       assert.equal(response.status, 200)
       assert.equal(response.headers.get('cache-control'), 'no-store')
@@ -177,6 +177,11 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
       assert.equal(report.totals.requests, 0)
       assert.deepEqual(report.recent, [])
       assert.equal(report.partial, 0)
+      if (channel === 'owner') {
+        assert.deepEqual(report.activity?.daily, {})
+        assert.equal(report.activity?.longestTaskMs, null)
+        assert.equal(report.activity?.total, 0)
+      } else assert.ok(!('activity' in report))
     }
 
     const preferences = { enabled: false, prompt: 'private-local-prompt' }

@@ -14,6 +14,23 @@ function display(name: string, fallback: string) {
   return /(?:^[/~]|\\|:\/\/|^[a-z]:\/)/i.test(name) ? fallback : label(name, fallback)
 }
 
+// The default moves to the top, but its display name must not change with the selection.
+function distinguishModels(rows: { name: string; id: string }[]) {
+  const groups = Map.groupBy(rows, item => item.name)
+  const used = new Set(groups.keys())
+  for (const [name, group] of groups) {
+    if (group.length < 2) continue
+    let order = 1
+    for (const item of group.sort((a, b) => a.id.localeCompare(b.id))) {
+      do {
+        const suffix = '（' + order++ + '）'
+        item.name = name.slice(0, 160 - suffix.length).toWellFormed() + suffix
+      } while (used.has(item.name))
+      used.add(item.name)
+    }
+  }
+}
+
 /** Read the registered catalog, not discovery endpoints, API addresses,
  * credential records, descriptions or provider configuration. */
 export async function mobileModels(ctx: Context, api: ModelApi) {
@@ -25,16 +42,14 @@ export async function mobileModels(ctx: Context, api: ModelApi) {
     const models = await ctx.llm.listModels(provider).catch(() => [])
     return models.map(({ id: model, name, inputModalities }) => {
       const id = modelId({ provider, model })
-      return { id, vision: inputModalities?.includes('image'), name: display(name, '模型 · ' + id.slice(0, 6)), route: { provider, model } }
+      return { id, vision: inputModalities?.includes('image'), name: display(name, '模型'), route: { provider, model } }
     })
   }))
   const all = catalogs.flat()
+  distinguishModels(all)
   const defaultModelId = all.find(item => item.id === modelId(current))?.id
   const rows = all.sort((a, b) => Number(b.id === defaultModelId) - Number(a.id === defaultModelId))
-  const models = rows.map(({ id, name, vision }) => ({
-    id, ...(vision && { vision }), name: rows.some(other => other.id !== id && other.name === name)
-      ? name.slice(0, 150).toWellFormed() + ' · ' + id.slice(0, 6) : name,
-  }))
+  const models = rows.map(({ id, name, vision }) => ({ id, ...(vision && { vision }), name }))
   return { models, defaultModelId, resolve: (id: string) => rows.find(item => item.id === id)?.route }
 }
 

@@ -60,6 +60,41 @@ class FirstMessageTest {
 
     private fun WorkbenchFlow.requests(action: String) = pc.inputs.filter { it["action"].asString == action }
 
+    @Test fun legacyModelLabelsHideOnlyTheirOwnCodeAndKeepSelectionAndRouting() = exercise {
+        Computer(this)
+        val usual = pc.answer
+        pc.answer = { request ->
+            if (request["action"].asString != "overview") usual(request)
+            else """{"action":"overview","workspaces":[{"id":"w","name":"项目"}],"presets":[],
+                "defaultModelId":"routeZ2","models":[
+                {"id":"routeZ2","name":"Nova · routeZ"},
+                {"id":"routeA1","name":"Nova · routeA","vision":true},
+                {"id":"named","name":"Nova（1）"},
+                {"id":"hidden-id","name":"模型 · hidden"},
+                {"id":"public-id","name":"Core · routeA"},
+                {"id":"lite","name":"Core · lite"}]}"""
+        }
+        hub.resume()
+        active()
+        assertEquals(
+            listOf("Nova（3）", "Nova（2）", "Nova（1）", "模型", "Core · routeA", "Core · lite"),
+            desk.overview.models.map { it.name },
+        )
+        desk.openDraft()
+        active()
+        assertEquals("routeZ2", first.model?.id)
+        assertEquals("Nova（3）", first.model?.name)
+        first.selectModel("routeA1")
+        assertTrue(checkNotNull(first.model).vision)
+        first.edit("你好")
+        first.send()
+        active()
+        assertEquals("routeA1", requests("create").single()["modelId"].asString)
+        assertEquals("routeA1", requests("send").single()["modelId"].asString)
+        assertEquals("Nova（2）", chat.model?.name)
+        leave()
+    }
+
     @Test fun newAndBackAreReadOnlyAndOneTapCreatesThenSendsToTheAcknowledgedTarget() = exercise {
         startDraft()
         assertEquals(Page.DRAFT, desk.page)

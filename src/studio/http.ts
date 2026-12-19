@@ -96,9 +96,9 @@ export class StudioHttp {
           const query = new URLSearchParams(req.url!.slice(path.length))
           if (query.getAll('channel').some(value => value !== 'agent')) throw agentOnly()
         }
-        // The browser handoff belongs only to this live local owner request.
+        // A handoff or an on-demand device read belongs only to this live owner request.
         let signal: AbortSignal | undefined
-        if (name === 'loginDingTalk') {
+        if (name === 'loginDingTalk' || name === 'signedDevices') {
           if (res.destroyed) return
           const lifetime = new AbortController()
           res.once('close', () => lifetime.abort())

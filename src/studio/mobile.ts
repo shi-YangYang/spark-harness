@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { serveMobile, type MobileHostOptions } from '../shared/mobile-client.ts'
 import type { DesktopMobileState, StudioApi } from '../shared/studio.ts'
 import { TeamError } from '../shared/team.ts'
-import { staleLogin, type TeamIdentity } from './team-login.ts'
+import { desktopPlatform, staleLogin, type TeamIdentity } from './team-login.ts'
 
 type Host = {
   db: DatabaseSync
@@ -15,7 +15,7 @@ type Host = {
   unbind(): void
 }
 
-const platform = process.platform === 'darwin' ? 'Mac' : process.platform === 'win32' ? 'Windows 电脑' : 'Linux 电脑'
+const defaultName = desktopPlatform === 'Mac' ? 'Mac' : desktopPlatform === 'Desktop' ? '电脑' : desktopPlatform + ' 电脑'
 
 /** One outbound registration per verified login. User preference outlives
  * sign-out; the computer ID, active phones, pending work and key never do. */
@@ -49,12 +49,12 @@ export class DesktopMobile {
       try {
         const row = this.#host.db.prepare('SELECT name, enabled FROM local_mobile_preferences WHERE relay = ? AND owner = ?')
           .get(this.#host.relay, user.handle)
-        const name = row ? String(row.name) : platform
+        const name = row ? String(row.name) : defaultName
         const enabled = !row || !!row.enabled
         this.#state = { name, enabled, revision: randomUUID(), status: enabled ? 'offline' : 'disabled', connections: 0 }
         this.#handler = this.#host.bind(user.handle)
       } catch {
-        this.#state = { name: platform, revision: randomUUID(), enabled: false, status: 'storage', connections: 0 }
+        this.#state = { name: defaultName, revision: randomUUID(), enabled: false, status: 'storage', connections: 0 }
       }
     }
     if (this.#ready) return
@@ -111,9 +111,9 @@ export class DesktopMobile {
     this.#controller = undefined
   }
 
-  #publish(status: DesktopMobileState['status'], connections = 0, code?: string) {
+  #publish(status: DesktopMobileState['status'], connections = 0) {
     if (!this.#state) return
-    this.#state = { ...this.#state, status, connections, code }
+    this.#state = { ...this.#state, status, connections }
     this.#host.notify()
   }
 
@@ -133,7 +133,7 @@ export class DesktopMobile {
             onState: update => {
               if (signal.aborted) return
               if (!update) return this.#publish('retrying')
-              this.#publish('online', update.connections, update.computerId.slice(0, 8))
+              this.#publish('online', update.connections)
               backoff = 1000
             },
           })

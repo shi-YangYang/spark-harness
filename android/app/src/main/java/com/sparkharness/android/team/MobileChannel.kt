@@ -110,10 +110,11 @@ private val correlated = listOf("workspaceId", "fileId", "friendId", "clientId",
 
 internal fun <T> decodeReply(request: JsonObject, reply: JsonObject, decode: Wire.() -> T): T {
     if (reply["action"] == JsonPrimitive("error")) {
-        fail(reply.read {
+        val problem = reply.read {
             text("action")
             actionProblem(text("code"))
-        })
+        }
+        throw SparkException(problem, rejectedByDesktop = true)
     }
     protocol(reply["action"] == request["action"])
     if (request.has("sessionId")) {

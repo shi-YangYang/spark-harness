@@ -101,7 +101,7 @@ data class FriendMessage(
 data class FriendHistory(val friendId: String, val messages: List<FriendMessage>, val hasMore: Boolean)
 data class FriendReceipt(val friendId: String, val clientId: String, val messageId: Long)
 
-enum class UsageChannel { PERSONAL, PEER }
+enum class UsageChannel { PERSONAL, PEER, OWNER }
 data class Counters(
     val requests: Long,
     val uncachedInputTokens: Long,
@@ -120,4 +120,7 @@ data class Usage(
     val models: List<ModelUsage>,
     val total: Int,
     val partial: Int,
-)
+) {
+    internal fun sameSummary(other: Usage) =
+        total == other.total && totals == other.totals && partial == other.partial
+}

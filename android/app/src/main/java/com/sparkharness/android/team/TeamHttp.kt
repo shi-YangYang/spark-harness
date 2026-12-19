@@ -71,6 +71,7 @@ internal class TeamHttp(
             .header("Cache-Control", "no-store")
             .apply {
                 if (token != null) header("Authorization", "Bearer " + token)
+                if (route == Route.SESSION && token != null) header("X-Spark-Platform", "Android")
                 if (body != null) post(JsonBody(body))
             }
             .build()

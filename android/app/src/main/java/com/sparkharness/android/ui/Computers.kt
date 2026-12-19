@@ -37,7 +37,7 @@ internal fun Computers(hub: Hub) {
                     val computer = hub.selectedLabel
                     when {
                         hint == null -> {
-                            Empty("暂无在线电脑", "请在电脑上打开 Spark Harness，检查「设置 → 手机连接」。", Icons.Outlined.Computer)
+                            Empty("暂无在线电脑", "请在电脑上打开 Spark Harness，检查「设置 → 设备管理」。", Icons.Outlined.Computer)
                             computer?.let { Label(it, Modifier.padding(horizontal = gutter)) }
                         }
                         computer != null -> Empty(computer, hint, Icons.Outlined.Computer)
@@ -90,12 +90,6 @@ internal fun ComputerChoices(hub: Hub, dismiss: () -> Unit) {
                 hub.select(item)
             }
         }
-    }
-    if (hub.needsComputerCodes) {
-        Text(
-            "有同名电脑，请在电脑版「设置 → 手机连接」核对编号。",
-            Modifier.padding(gutter), style = type.bodySmall, color = ink.onSurfaceVariant,
-        )
     }
     switching?.let { item ->
         Confirmation(

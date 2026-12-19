@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { openDatabase } from '../shared/database.ts'
 import { developmentMember } from '../shared/environment.ts'
 import {
-  TeamError, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
+  TeamError, desktopDevice, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
   agentOnly, channelSchema, developmentPassword, loginSchema, taskAccessInput, taskUpgradeRequired, teamMemberQuery,
 } from '../shared/team.ts'
 import { Accounts } from './accounts.ts'
@@ -126,7 +126,17 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
         return json(res, { ok: true })
       }
       case 'GET /v1/session':
+        if (req.headers['x-spark-platform'] === 'Android') {
+          try { accounts.describeDevice(session, { platform: 'Android', name: null }) }
+          catch { /* Optional display data must not prevent sign-in or restore. */ }
+        }
         return json(res, { handle: me })
+      case 'POST /v1/session/device':
+        accounts.describeDevice(session, parse(desktopDevice, body))
+        return json(res, { ok: true })
+      case 'GET /v1/devices':
+        if (url.search) throw new TeamError(400, 'invalid_input', '设备列表不接受地址参数')
+        return json(res, accounts.signedDevices(session))
       case 'GET /v1/events':
         return server.subscribe(session, res, () => accounts.heartbeat(session))
       case 'GET /v1/snapshot': {

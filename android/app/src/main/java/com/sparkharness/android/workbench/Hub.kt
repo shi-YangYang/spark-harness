@@ -190,21 +190,12 @@ internal class Hub(
     }
 
     // A disconnected selection can still own drafts. Distinguish it from a namesake coming online.
-    private val computerCodes by derivedStateOf {
-        val known = (computers + listOfNotNull(selected)).distinctBy { it.id }
-        val names = known.groupingBy { it.name.lowercase() }.eachCount()
-        val duplicates = known.filter { names.getValue(it.name.lowercase()) > 1 }
-        duplicates.associate { device ->
-            val code = device.id.take(8)
-            val group = duplicates.filter { it.id.startsWith(code) }
-            device.id to if (group.size == 1) code else "$code-${1 + group.count { it.id < device.id }}"
-        }
+    private val computerLabels by derivedStateOf {
+        namesakeLabels((listOfNotNull(selected) + computers).associate { it.id to it.name })
     }
-    val needsComputerCodes get() = computerCodes.isNotEmpty()
     val selectedLabel get() = selected?.let(::computerLabel)
 
-    fun computerLabel(computer: Computer): String =
-        computerCodes[computer.id]?.let { "${computer.name} · $it" } ?: computer.name
+    fun computerLabel(computer: Computer): String = computerLabels[computer.id] ?: computer.name
 
     fun select(computer: Computer) {
         if (auth != Auth.SIGNED_IN || computer !in computers || desk?.locked == true) return

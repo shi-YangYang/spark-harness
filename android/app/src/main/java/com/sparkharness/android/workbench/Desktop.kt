@@ -22,6 +22,18 @@ import kotlinx.coroutines.launch
 
 private val workspacePages = setOf(Page.SESSIONS, Page.DRAFT, Page.CHAT, Page.FILES, Page.PREVIEW)
 
+// Older desktops appended the route's own six-character prefix to duplicate
+// and fallback labels. Keep ordinary model names and the actual routes intact.
+private fun Overview.withModelLabels(): Overview {
+    val names = models.associate { model ->
+        val name = if (model.id.length < 6) model.name else model.name.removeSuffix(" · ${model.id.take(6)}")
+        model.id to name
+    }
+    if (models.all { it.name == names[it.id] }) return this
+    val labels = namesakeLabels(names)
+    return copy(models = models.map { it.copy(name = labels[it.id] ?: names.getValue(it.id)) })
+}
+
 internal class Desktop(
     val api: Workbench,
     val seat: Seat,
@@ -31,8 +43,8 @@ internal class Desktop(
     private val follow: (Target?) -> Unit,
     private val lost: (SparkException) -> Unit,
 ) {
-    var overview by mutableStateOf(initial)
-        private set
+    private var catalog by mutableStateOf(initial)
+    val overview by derivedStateOf { catalog.withModelLabels() }
     val workspaces by derivedStateOf { workspaceChoices(overview.workspaces) }
     val workspace get() = workspaces.find { it.id == seat.workspace }
     val page get() = seat.page
@@ -62,7 +74,7 @@ internal class Desktop(
     val loading get() = work == Work.OPEN || work == Work.SEARCH
 
     fun start(destination: Target? = null) {
-        applyOverview(overview)
+        applyOverview(catalog)
         if (destination != null && seat.picking == null) {
             if (!visit(destination)) {
                 seat.recipient = null
@@ -180,6 +192,7 @@ internal class Desktop(
             }
             Problem.UNAVAILABLE -> if (page == Page.DRAFT) "模型或预设不可用，请刷新后重新选择。" else failure.problem.hint
             Problem.UNSUPPORTED -> if (page == Page.PREVIEW) "仅支持 256 KB 以内的普通 UTF-8 文本。" else failure.problem.hint
+            Problem.TOO_LARGE -> if (page == Page.USAGE) "模型明细过多，请缩短时间范围或更新电脑版。" else failure.problem.hint
             else -> failure.problem.hint
         }
         when (failure.problem) {
@@ -191,7 +204,7 @@ internal class Desktop(
     }
 
     private fun applyOverview(value: Overview) {
-        overview = value
+        catalog = value
         if (workspace != null) return
         if (seat.workspace != null) {
             clearWorkspace(null)

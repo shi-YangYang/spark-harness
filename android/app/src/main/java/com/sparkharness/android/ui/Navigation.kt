@@ -45,13 +45,12 @@ internal fun WorkspaceHeader(hub: Hub, desk: Desktop, open: (Menu) -> Unit, sear
             else Flame(35.dp)
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Heading(workspace?.name ?: "选择工作区", Modifier.weight(1f, fill = false))
+                    Heading(workspace?.label ?: "选择工作区", Modifier.weight(1f, fill = false))
                     Icon(Icons.Outlined.ExpandMore, "切换工作区", Modifier.size(21.dp), tint = ink.onSurfaceVariant)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Dot()
-                    val connection = hub.selectedLabel?.let { "$it · 已连接" } ?: "已连接"
-                    Label(workspace?.qualify(connection) ?: connection)
+                    Label(hub.selectedLabel?.let { "$it · 已连接" } ?: "已连接")
                 }
             }
         }

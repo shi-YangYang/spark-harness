@@ -24,11 +24,6 @@ function chatBaseAddress(input: string) {
   if (url.protocol === 'https:' || ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return base
 }
 
-// Switching from the inspection removes its button. Keep an existing nav focus.
-function focusApiTitle(title: HTMLHeadingElement | null) {
-  if (document.activeElement === document.body) title?.focus()
-}
-
 type EditorProps = {
   route?: ModelEndpoint
   selected?: string
@@ -137,7 +132,7 @@ export function ModelApiSettings() {
     }
   }
   const refresh = () => request(() => api('modelApi', {}, AbortSignal.timeout(10000)),
-    '正在读取 API 设置…', state ? '已刷新' : '')
+    '正在读取模型设置…', state ? '已刷新' : '')
   useEffect(() => { void refresh() }, [])
   useEffect(() => {
     if (!busy) message.current?.focus({ preventScroll: true })
@@ -150,7 +145,7 @@ export function ModelApiSettings() {
     <span className="spark-grow">{feedback.text}</span>
     {issue && <Button size="sm" onClick={refresh}>{state ? '重新加载' : '重试'}</Button>}
   </div>
-  if (!state) return <div className="spark-api spark-stack"><h2>API</h2>{status}</div>
+  if (!state) return <div className="spark-api spark-stack">{status}</div>
 
   const { launch, current, revision: ifMatch } = state
   const fromLaunch = current.provider === launch.provider && current.model === launch.model
@@ -160,7 +155,7 @@ export function ModelApiSettings() {
   const missing = fromLaunch ? !available : active && !active.configured
   const fallback = current.provider === launch.provider && !fromLaunch
   const name = fromLaunch ? (launch.go ? 'OpenCode Go · ' + source : '启动配置')
-    : active ? label(active) : '模型设置'
+    : active ? label(active) : '其他提供商'
   const save = (input: ModelApiChange, target?: string) => request(
     () => api('saveModelApi', input, AbortSignal.timeout(15000)), '正在保存…', '已设为默认', target,
   )
@@ -170,15 +165,14 @@ export function ModelApiSettings() {
   const cancel = () => edit(undefined, editing)
   return <div className="spark-api spark-stack">
     <div>
-      <div className="spark-row">
-        <h2 ref={focusApiTitle} tabIndex={-1} className="spark-grow">API</h2>
+      <div className="spark-row spark-api-default">
+        <div className="spark-grow">默认模型：{missing || fallback ? '未配置' : current.model}</div>
         <Button size="sm" icon={<IconRefreshOutlineRegular />} disabled={busy} onClick={refresh}>刷新</Button>
       </div>
-      <div className="spark-api-default">默认模型：{missing || fallback ? '未配置' : current.model}</div>
       <div className="spark-subtle">{fallback ? '启动模型已更改，请重新选择'
         : missing ? '请配置订阅或自定义 API。' : `${name} · 用于新会话和之后的好友任务。`}</div>
     </div>
-    <SegmentedControl id={id} label="API 类型" options={tabs} value={tab} disabled={busy}
+    <SegmentedControl id={id} label="模型来源" options={tabs} value={tab} disabled={busy}
       onChange={next => { setTab(next); edit() }} />
     {!feedback?.target && status}
     <div className="spark-stack" role="tabpanel" id={id + '-' + tab + '-panel'} aria-labelledby={id + '-' + tab}>

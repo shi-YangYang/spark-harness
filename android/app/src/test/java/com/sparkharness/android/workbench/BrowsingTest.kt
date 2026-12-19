@@ -265,7 +265,7 @@ class BrowsingTest {
             else {
                 val days = request["days"].asInt
                 val rows = if (request["offset"].asInt == 0) """{"label":"模型",$counts}""" else ""
-                """{"action":"usage","channel":"personal","days":$days,"totals":{$counts},"models":[$rows],"total":2,"partial":0}"""
+                """{"action":"usage","channel":"owner","days":$days,"totals":{$counts},"models":[$rows],"total":2,"partial":0}"""
             }
         }
         hub.resume()
@@ -274,10 +274,13 @@ class BrowsingTest {
         active()
         val usage = desk.usage
         assertTrue(usage.more)
+        assertFalse(usage.incomplete)
         val position = usage.position
         desk.more(position, automatic = true)
         active()
         assertFalse(usage.more)
+        assertTrue(usage.incomplete)
+        assertSame(position, usage.position)
         assertEquals(1, usage.report?.models?.size)
         usage.choose(days = 30)
         active()
@@ -287,6 +290,9 @@ class BrowsingTest {
         desk.more(position, automatic = true)
         assertNull(desk.work)
         assertEquals(3, count("usage"))
+        val reads = pc.inputs.filter { it["action"].asString == "usage" }
+        assertTrue(reads.all { it["channel"].asString == "owner" })
+        assertEquals(listOf(0, 1, 0), reads.map { it["offset"].asInt })
         leave()
     }
 }

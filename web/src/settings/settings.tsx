@@ -3,45 +3,45 @@ import { createPortal } from 'react-dom'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-general/client'
 import type { SettingsMirrorSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { Button, IconApiOutlineRegular, IconFolderOpenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type {} from '@deepseek-ai/dsh-client-ui-settings-models/client'
+import { Button, IconFolderOpenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ClientContext } from '../plugin.tsx'
 import { ModelApiSettings } from './ModelApiSettings.tsx'
 
-export const apiSection = 'spark-api'
+export const modelsSection = 'models'
 
-export function registerSettings(ctx: ClientContext, openApi: () => void) {
-  ctx.slots.inject('settings.section', () => ctx.slots.register({
-    name: 'settings.section', id: apiSection, order: 5, label: 'API',
-  }, function ApiSection({ close }) {
-    // The host forbids nesting settings.section.view inside itself. Render it
-    // from the sibling action slot, portalled into this section while mounted.
-    const [advanced, setAdvanced] = useState<HTMLDetailsElement>()
-    useEffect(() => {
-      if (!advanced) return
-      return ctx.slots.inject('settings.action', () => ctx.slots.register({
-        name: 'settings.action', id: 'spark-advanced-models',
-      }, ({ renderFactorySlot }) => createPortal(
-        renderFactorySlot('settings.section.view', { id: 'models', close }), advanced,
-      )))
-    }, [advanced, close])
-    return <>
-      <ModelApiSettings />
-      <details className="spark-api-advanced" onToggle={event => { if (event.currentTarget.open) setAdvanced(event.currentTarget) }}>
-        <summary>高级设置</summary>
-      </details>
-    </>
-  }))
-  ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
-    name: 'settings.section.icon', id: apiSection,
-  }, ({ size }) => <IconApiOutlineRegular size={size} />))
-  // The shell enumerates every section registration, not just priority winners.
-  // Mark only the native nav row; route an old deep link to the visible page.
-  ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
-    name: 'settings.section.icon', id: 'models',
-  }, function ModelsIcon({ active }) {
-    useLayoutEffect(() => { if (active) openApi() }, [active])
-    return <span className="spark-advanced-models" />
-  }))
+// The native section owns the heading, provider editors, discovery and add flow.
+// Place our defaults before the editors so focus follows the visual order.
+function ModelRoutes() {
+  const anchor = useRef<HTMLTemplateElement>(null)
+  const [header, setHeader] = useState<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    const section = anchor.current?.closest('[data-slot="settings.models.footer"]')?.parentElement
+    const heading = section?.querySelector<HTMLElement>(':scope > div:first-child > h2')
+    if (!heading) return
+    heading.scrollIntoView({ block: 'start' })
+    // A shortcut from the inspection page removes its button. Keep an existing nav focus.
+    if (document.activeElement === document.body) {
+      heading.tabIndex = -1
+      heading.focus()
+    }
+    setHeader(heading.parentElement)
+  }, [])
+  return <>
+    <template ref={anchor} />
+    {header && createPortal(<ModelApiSettings />, header)}
+  </>
+}
+
+export function registerSettings(ctx: ClientContext) {
+  ctx.slots.inject('settings.models.footer', () => ctx.slots.register({
+    name: 'settings.models.footer', id: 'spark-models',
+  }, ModelRoutes))
+  // The launch route is already managed above. Never offer its temporary
+  // local gateway as a second editable provider.
+  ctx.slots.inject('settings.models.provider-card', () => ctx.slots.register({
+    name: 'settings.models.provider-card', key: 'llm-pi-ai',
+  }, ({ provider }) => provider.settingsNs === 'spark-model' ? <template className="spark-launch-route" /> : null))
   ctx.slots.inject('settings.general.group', () => ctx.slots.register({
     name: 'settings.general.group', id: 'updates', priority: -1, order: 60, label: '',
   }, () => null))

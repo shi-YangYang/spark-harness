@@ -1,16 +1,14 @@
 import { type Ref, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  Button, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconCloseOutlineRegular, IconDataOutlineRegular,
+  Button, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconCloseOutlineRegular,
   IconDownloadOutlineRegular, IconRefreshOutlineRegular, IconSearchOutlineRegular, Input, SegmentedControl,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { UsageQuery, UsageReport, UsageRequest, UsageRow } from '../../../src/shared/studio.ts'
 import { cacheHitRate, inputTokens, totalTokens } from '../../../src/plugins/vendor/token/shared/model.ts'
 import { api, describe } from '../team.ts'
+import { Activity } from './Activity.tsx'
 import { exportUsage } from './usageCsv.ts'
 
-const channels = [
-  { value: 'personal', label: '个人会话' }, { value: 'peer', label: '好友任务' },
-] as const
 const windows = [[1, '今天'], [7, '近 7 天'], [30, '近 30 天'], [0, '全部']] as const
 const measures = [
   ['uncachedInputTokens', '未缓存输入'], ['cacheReadTokens', '缓存读取'],
@@ -35,35 +33,22 @@ function cost(row: Detail) {
 
 function Summary({ report }: { report: UsageReport }) {
   const { totals, sessions, pricingDate } = report
-  const total = totalTokens(totals)
   return <div className="spark-usage-summary">
     <div className="spark-usage-stats">
-      <div>
-        <span>Token 合计</span>
-        <strong>{count(total)}</strong>
-        <span>{count(totals.requests)} 次请求 · {count(sessions.length)} 个会话</span>
-      </div>
-      <div>
-        <span>缓存命中率</span>
-        <strong>{inputTokens(totals) ? percent(cacheHitRate(totals)) : '—'}</strong>
-      </div>
-      <div>
-        <span>预估费用 (USD)</span>
-        <strong>{cost(totals)}</strong>
-      </div>
-    </div>
-    <div className="spark-usage-strip" aria-hidden="true">
-      {measures.map(([key]) => <i key={key} data-measure={key} style={{ flex: totals[key] }} />)}
+      <strong>{count(totalTokens(totals))} Token</strong>
+      <span>{count(totals.requests)} 次请求 · {count(sessions.length)} 个会话</span>
+      <span>缓存命中率 <b>{inputTokens(totals) ? percent(cacheHitRate(totals)) : '—'}</b></span>
+      <span>预估费用 (USD) <b>{cost(totals)}</b></span>
     </div>
     <dl className="spark-usage-measures">
       {measures.map(([key, label]) => <div key={key}>
-        <dt><i data-measure={key} />{label}</dt>
+        <dt>{label}</dt>
         <dd>{count(totals[key])}</dd>
       </div>)}
     </dl>
     {totals.costUsd !== null && <div className="spark-subtle">
       {totals.unpriced > 0 && '* ' + count(totals.unpriced) + ' 次请求未定价，不计入费用。'}
-      按 {pricingDate} 内置单价估算，不代表订阅扣费或剩余额度。实际费用以服务商账单为准。
+      按 {pricingDate} 单价估算，实际费用以服务商账单为准。
     </div>}
   </div>
 }
@@ -125,7 +110,7 @@ function rankedRows(rows: readonly Detail[], order: Order) {
   })
 }
 
-function Breakdown({ report, channel, days }: UsageQuery & { report?: UsageReport }) {
+function Breakdown({ report, days }: { report?: UsageReport; days: UsageQuery['days'] }) {
   const id = useId()
   const root = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -153,7 +138,7 @@ function Breakdown({ report, channel, days }: UsageQuery & { report?: UsageRepor
     setSearch(emptySearch)
     setSort(undefined)
     setPosition({ page: 0 })
-  }, [channel, days])
+  }, [days])
   // Loading isn't an empty result. Only a completed report can shrink the saved page.
   useEffect(() => {
     if (report && (position.target || page !== position.page)) setPosition({ page })
@@ -271,10 +256,9 @@ function Breakdown({ report, channel, days }: UsageQuery & { report?: UsageRepor
 type Result = { query: UsageQuery; report?: UsageReport; error?: string }
 
 export function Usage() {
-  const id = useId()
-  const [query, setQuery] = useState<UsageQuery>({ channel: 'personal', days: 7 })
+  const [query, setQuery] = useState<UsageQuery>({ channel: 'owner', days: 7 })
   const [result, setResult] = useState<Result>()
-  // Never show (or export) the previous source during a channel or range change.
+  // Keep the all-time chart stable, but never export a stale detail window.
   const current = result?.query === query ? result : undefined
   const report = current?.report
   useEffect(() => {
@@ -287,42 +271,32 @@ export function Usage() {
     return () => controller.abort()
   }, [query])
 
-  const { channel, days } = query
+  const { days } = query
+  const activity = result?.report?.activity
+  const range = windows.find(([value]) => value === days)![1]
   return <section className="spark-usage" aria-label="Token 用量">
     <div className="spark-usage-body">
       <header className="spark-row">
         <h1 className="spark-grow">Token 用量</h1>
         <Button disabled={!current} icon={<IconRefreshOutlineRegular size={16} />}
           onClick={() => setQuery({ ...query })}>刷新</Button>
-        <Button variant="outline" disabled={!report?.recent.length} icon={<IconDownloadOutlineRegular size={16} />}
-          onClick={() => report && exportUsage(query, report.recent)}>导出 CSV</Button>
       </header>
+      {current?.error && <p role="alert">{current.error}</p>}
+      {!!result?.report?.partial && <p role="alert">{result.report.partial} 个会话未能更新，统计可能不完整。</p>}
+      {activity && (!result?.report?.partial || activity.total > 0) && <Activity activity={activity} />}
       <div className="spark-usage-filters">
-        <SegmentedControl id={id} options={channels} label="用量来源" value={channel}
-          onChange={channel => setQuery({ channel, days })} />
-        <div className="spark-row" role="group" aria-label="统计范围">
-          {windows.map(([value, label]) => <Button key={value} size="sm"
-            aria-pressed={days === value} variant={days === value ? 'toolbar' : 'ghost'}
-            onClick={() => setQuery({ channel, days: value })}>{label}</Button>)}
+        <h2 className="spark-grow">用量明细</h2>
+        <div className="spark-row" role="group" aria-label="明细和导出范围">
+          {windows.map(([value, label]) => <Button key={value} size="sm" aria-pressed={days === value}
+            onClick={() => { if (days !== value) setQuery({ ...query, days: value }) }}>{label}</Button>)}
         </div>
+        <Button variant="outline" size="sm" disabled={!report?.recent.length} icon={<IconDownloadOutlineRegular size={15} />}
+          title={'导出' + range + '的请求明细'} onClick={() => report && exportUsage(query, report.recent)}>导出 CSV</Button>
       </div>
-      <div role="tabpanel" aria-labelledby={id + '-' + channel} id={id + '-' + channel + '-panel'}>
-        <p className="spark-usage-source">
-          {channel === 'peer'
-            ? '好友交给本机的任务，以及你在同一会话里的追问，都计入好友任务。'
-            : '你发起的「好友模式」会话计入个人用量，不含对方工作台的用量。'}
-        </p>
-        {!current && <p role="status">正在统计用量…</p>}
-        {current?.error && <p role="alert">{current.error}</p>}
-        {report && <>
-          {report.partial > 0 && <p role="alert">{report.partial} 个会话未能更新，统计可能不完整。</p>}
-          {report.totals.requests ? <Summary report={report} /> : <p className="spark-usage-empty" role="status">
-            <IconDataOutlineRegular size={28} />
-            此期间暂无{channel === 'peer' ? '好友任务' : '个人会话'}用量
-          </p>}
-        </>}
-        <Breakdown channel={channel} days={days} report={report} />
-      </div>
+      {!current && <p role="status">正在统计用量…</p>}
+      {report && (report.totals.requests ? <Summary report={report} /> :
+        !report.partial && <p role="status">此期间暂无用量</p>)}
+      <Breakdown days={days} report={report} />
     </div>
   </section>
 }

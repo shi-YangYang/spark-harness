@@ -9,7 +9,7 @@ import {
   type Snapshot, type User,
 } from '../shared/team.ts'
 import { startAnswer, type UnfinishedAnswer } from './answer-job.ts'
-import { TeamLogin, staleLogin as stale, type SignIn } from './team-login.ts'
+import { TeamLogin, desktopPlatform, staleLogin as stale, type SignIn } from './team-login.ts'
 import { systemBrowser, type OpenBrowser } from './dingtalk-browser.ts'
 import type { DesktopMobile } from './mobile.ts'
 import type { Responder } from './responder.ts'
@@ -33,6 +33,7 @@ type Connection = {
 type Account = {
   user: User
   client: TeamClient
+  deviceUpdate?: Promise<void>
   connection: Connection
   snapshot: Snapshot | null
   stop: () => void
@@ -98,7 +99,10 @@ export class Social {
   installMobile(mobile: DesktopMobile) {
     this.#mobile = mobile
     const s = this.#account
-    if (s?.connection.status === 'online' && !s.error) mobile.online(s)
+    if (s?.connection.status === 'online' && !s.error) {
+      mobile.online(s)
+      this.#describeDesktop(s)
+    }
   }
 
   get mobileState() { return this.#mobile?.state }
@@ -106,8 +110,36 @@ export class Social {
   setMobile(input: StudioApi['setMobile'][0]) {
     const s = this.#active()
     if (!this.#mobile) throw stale()
+    const previous = this.#mobile.state?.name
     this.#mobile.configure(s, input)
+    if (previous !== this.#mobile.state?.name) this.#describeDesktop(s)
     return ok
+  }
+
+  // Serialize renames for this login without holding up login, the mobile link or its controls.
+  #describeDesktop(s: Account) {
+    const name = this.mobileState?.name ?? null
+    s.deviceUpdate = (s.deviceUpdate ?? Promise.resolve()).then(async () => {
+      if (s !== this.#account || (this.mobileState?.name ?? null) !== name) return
+      try { await s.client.describeDesktop({ platform: desktopPlatform, name }, AbortSignal.timeout(3000)) }
+      catch { /* An older or unreachable relay can still serve the rest of the workbench. */ }
+    })
+  }
+
+  async signedDevices(signal?: AbortSignal) {
+    const s = this.#active()
+    this.#online(s)
+    const devices = await s.client.signedDevices(signal).catch(error => {
+      if (error instanceof TeamError && error.status === 404) {
+        throw new TeamError(501, 'devices_unsupported', '请联系管理员升级服务后查看登录设备。')
+      }
+      throw new TeamError(503, 'devices_unavailable', '暂时无法获取登录设备。')
+    })
+    this.#check(s)
+    this.#online(s)
+    // Only decorate an actual current session confirmed by the relay. A rename may still be in flight.
+    devices[0] = { current: true, platform: desktopPlatform, name: this.mobileState?.name ?? null }
+    return devices
   }
 
   get status(): TeamState['status'] {
@@ -405,9 +437,11 @@ export class Social {
         }
         s.snapshot = snapshot
         s.pending = pending
-        if (connection.status === 'syncing') connection.status = 'online'
+        const connected = connection.status === 'syncing'
+        if (connected) connection.status = 'online'
         s.error = null
         if (connection.status === 'online') this.#mobile?.online(s)
+        if (connected && this.#mobile) this.#describeDesktop(s)
         s.retryDelay = 1000
         for (const check of s.replyWaiters) check(friends)
         this.#notify()

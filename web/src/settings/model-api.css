@@ -1,17 +1,9 @@
-.spark-api-advanced {
-  margin-top: 16px;
-  border-top: 1px solid var(--dsw-alias-border-l2);
-}
-.spark-api-advanced summary {
-  cursor: pointer;
-  padding-block: 14px;
-  color: var(--dsw-alias-label-primary);
-  font-size: 14px;
-  font-weight: 500;
-}
-.spark-api-advanced summary:focus-visible {
-  outline: 2px solid var(--spark-focus, var(--dsw-alias-state-business-primary));
-  outline-offset: -2px;
+/* Only the native Models header's generic introduction and the marked
+   Spark gateway row duplicate the controls in this section. */
+[data-slot="settings.section"] div:has(> .spark-api) > h2 + p,
+li:has(> [data-slot="settings.models.provider-card"] .spark-launch-route),
+ul:has(> li:only-child > [data-slot="settings.models.provider-card"] .spark-launch-route) {
+  display: none;
 }
 .spark-api {
   --api-control: 36px;
@@ -21,9 +13,7 @@
   line-height: 1.6;
   gap: 16px;
 }
-.spark-api h2, .spark-api h3 { margin: 0; font-weight: 500; }
-.spark-api h2 { font-size: 18px; line-height: 28px; }
-.spark-api h3 { font-size: 15px; }
+.spark-api h3 { margin: 0; font-weight: 500; font-size: 15px; }
 .spark-api-default { margin-top: 6px; }
 .spark-api button { flex-shrink: 0; white-space: nowrap; }
 .spark-api-title { flex-wrap: wrap; gap: 4px 6px; }

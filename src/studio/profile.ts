@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseEntryYaml, stringifyEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
+import { isMap, isSeq, parseDocument } from 'yaml'
 import { modelRoute } from '../sdk/model-route.ts'
 import { vendorRows } from '../sdk/runtime.ts'
 import { GO_BASE_URL } from '../shared/model-endpoint.ts'
@@ -17,7 +18,7 @@ import { personalBrand, personalTemplate } from './unregulated.ts'
 const require = createRequire(import.meta.url)
 const disabled = [
   ...vendorRows, 'deepseek-chat-import', 'ui-settings-account', 'ui-account-notifications',
-  'ui-brand-official', 'harness-dev-context', 'client-ui-plugin-recommendations',
+  'ui-brand-official', 'remote-connection', 'harness-dev-context', 'client-ui-plugin-recommendations',
   'desktop-product-telemetry', 'product-analytics', 'ui-plugin-market',
   'message-feedback', 'ui-message-feedback', 'ui-settings-session-log',
   'speech-to-text-deepseek', 'text-to-speech-deepseek',
@@ -68,6 +69,35 @@ function friendPreset(resolve: NodeJS.RequireResolve, workbench?: Workbench) {
   }
 }
 
+const computerUse = { id: 'ui-cua', config: { enabled: true } }
+const supportsComputerUse = process.platform === 'darwin' || process.platform === 'win32'
+
+/** Seed the editable profile, never the higher-priority launch overlay. Preserve
+ * other preferences and the original YAML (including comments and !!js). */
+function seedComputerUse(source: string, patches: PatchOptions[]) {
+  if (!supportsComputerUse) return source
+  const index = patches.findLastIndex(p => p.id === computerUse.id && p.config !== undefined)
+  // Multiple patches can target the same plugin. Do not replace any
+  // explicit choice, even if a later patch only changes another field.
+  if (patches.some(p => p.id === computerUse.id && (p.disabled || p.config?.enabled !== undefined) ||
+      p.insert?.some(row => row.id === computerUse.id))) return source
+
+  // Insert at the YAML collection's first token. A flow collection can be
+  // empty; a block collection supplies the indentation for the following row.
+  const list = parseDocument(source).contents
+  if (!isSeq(list)) return source
+  const config = index < 0 ? undefined : list.getIn([index, 'config'], true)
+  if (index >= 0 && !isMap(config)) return source
+  const target = isMap(config) ? config : list
+  if (!target.range || target.anchor) return source
+  const start = target.range[0]
+  const at = target.flow ? start + 1 : start
+  const value = index < 0 ? JSON.stringify(computerUse) : 'enabled: true'
+  const prefix = target.flow ? value + (target.items.length ? ', ' : '')
+    : (index < 0 ? '- ' : '') + value + '\n' + ' '.repeat(at - source.lastIndexOf('\n', at - 1) - 1)
+  return source.slice(0, at) + prefix + source.slice(at)
+}
+
 /** Only replace complete, byte-identical factory rows. Never reserialize user YAML or override it at launch. */
 function upgradePresets(path: string, presets: Preset[], migrateLocalDefault: boolean) {
   const source = readFileSync(path, 'utf8')
@@ -95,11 +125,11 @@ function upgradePresets(path: string, presets: Preset[], migrateLocalDefault: bo
     } else continue
     replacements.set(stringifyEntryYaml([old]), stringifyEntryYaml([current]))
   }
-  let next = source.split(/^(?=- )/m).map(row => replacements.get(row) ?? row).join('')
-  // Old workbenches inherited minimal. Check parsed IDs (including quoted/inline overrides)
-  // before adding its editable row to an existing block list, without rewriting user YAML.
   const patches = parseEntryYaml(source) as PatchOptions[]
   if (!Array.isArray(patches)) return
+  let next = seedComputerUse(source, patches).split(/^(?=- )/m).map(row => replacements.get(row) ?? row).join('')
+  // Old workbenches inherited minimal. Check parsed IDs (including quoted/inline overrides)
+  // before adding its editable row to an existing block list, without rewriting user YAML.
   const has = (id: string) => patches.some(p => p.id === id || p.insert?.some(row => row.id === id))
   if (has('preset-chat') && !has('preset-minimal')) {
     const minimal = presets.find(row => row.id === 'preset-minimal')!
@@ -146,6 +176,7 @@ export function seedProfile(native: string, resolve = require.resolve, migrateLo
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const rows = [
     launchModel,
+    ...(supportsComputerUse ? [computerUse] : []),
     { id: 'ui-settings-general', config: { welcomeNoticeVersion: '2026-09-28.1' } },
     { id: 'ui-settings-models', config: { credentialOnboarding: false } },
     ...presets,

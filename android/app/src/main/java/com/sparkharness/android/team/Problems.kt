@@ -30,7 +30,11 @@ enum class Problem(val hint: String) {
 }
 
 /** Only local, finite messages cross into UI; never retain a request, response or provider error. */
-class SparkException(val problem: Problem, val mayHaveCommitted: Boolean = false) : Exception(
+class SparkException(
+    val problem: Problem,
+    val mayHaveCommitted: Boolean = false,
+    internal val rejectedByDesktop: Boolean = false,
+) : Exception(
     if (mayHaveCommitted) "操作可能已提交。请先刷新核对，不要重复提交。" else problem.hint,
 )
 

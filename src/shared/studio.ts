@@ -1,8 +1,8 @@
-import type { z } from 'zod'
+import { z } from 'zod'
 import type { finishMobileCard, MobileAnswer, MobileTicket, presentMobileCard } from './mobile-prompts.ts'
 import type {
   AgentAccessInput, ConnectionState, Credentials, FriendAction, HistoryPage, LoginMethods, Message, Snapshot,
-  TaskAccessInput, TeamChannel, TeamMemberPage, TeamMemberQuery, User,
+  SignedDevice, TaskAccessInput, TeamChannel, TeamMemberPage, TeamMemberQuery, User,
 } from './team.ts'
 
 export type Preferences = {
@@ -90,8 +90,6 @@ export type DesktopMobileState = {
   enabled: boolean
   status: 'connecting' | 'online' | 'retrying' | 'offline' | 'disabled' | 'unsupported' | 'blocked' | 'storage'
   connections: number
-  /** Short, public identifier for this registration only. Not a credential. */
-  code?: string
 }
 
 export type StudioState = {
@@ -132,10 +130,11 @@ export type Counts = {
   cacheWriteTokens: number
 }
 
-export type UsageQuery = {
-  channel: 'personal' | 'peer'
-  days: 0 | 1 | 7 | 30
-}
+export const usageQuery = z.strictObject({
+  channel: z.enum(['owner', 'personal', 'peer']),
+  days: z.literal([0, 1, 7, 30]),
+})
+export type UsageQuery = z.infer<typeof usageQuery>
 export type UsageRow = Counts & {
   label: string
   requests: number
@@ -151,7 +150,20 @@ export type UsageRequest = Counts & {
   costUsd: number | null
 }
 
+export type UsageActivity = {
+  /** Sparse, positive local calendar days, independent of the detail window. */
+  daily: Record<string, number>
+  today: string
+  total: number
+  peak: number
+  longestTaskMs: number | null
+  longestStreak: number
+  currentStreak: number
+}
+
 export type UsageReport = {
+  /** Only returned by the owner view, never the legacy source reports. */
+  activity?: UsageActivity
   totals: UsageRow
   days: UsageRow[]
   hours: UsageRow[]
@@ -176,6 +188,7 @@ export type StudioApi = {
   presentMobileCard: [z.infer<typeof presentMobileCard>, { answer?: MobileAnswer; expiresAt?: number }]
   finishMobileCard: [z.infer<typeof finishMobileCard>, Result]
   setMobile: [{ ifMatch: string } & ({ enabled: boolean } | { name: string }), Result]
+  signedDevices: [Empty, SignedDevice[]]
   checkUpdate: [Empty, UpdateState]
   installUpdate: [{ id: string; confirmed: true }, UpdateState]
   restartUpdate: [{ id: string; confirmed: true }, UpdateState]

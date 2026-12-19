@@ -35,7 +35,7 @@ internal fun WorkspacePicker(desk: Desktop, dismiss: () -> Unit) {
             OutlinedTextField(
                 value = query, onValueChange = { query = it }, singleLine = true,
                 modifier = Modifier.weight(1f), shape = shape.medium,
-                placeholder = { Text("搜索名称或编号") },
+                placeholder = { Text("搜索工作区名称") },
                 leadingIcon = { Icon(Icons.Outlined.Search, null) },
                 trailingIcon = if (query.isEmpty()) null else {
                     { Tool(Icons.Outlined.Close, "清空搜索") { query = "" } }
@@ -54,12 +54,12 @@ internal fun WorkspacePicker(desk: Desktop, dismiss: () -> Unit) {
                         Empty("电脑上还没有工作区", "在电脑上打开项目文件夹，再刷新这里。", Icons.Outlined.FolderOpen)
                     }
                     results.isEmpty() -> item {
-                        Empty("没有匹配的工作区", "换个名称或编号试试。", Icons.Outlined.Search)
+                        Empty("没有匹配的工作区", "换个名称试试。", Icons.Outlined.Search)
                     }
                     else -> items(results, key = { it.id }) { workspace ->
                         val selected = workspace.id == current
                         RowAction(
-                            workspace.name, Icons.Outlined.Folder, "编号 ${workspace.code}", enabled,
+                            workspace.label, Icons.Outlined.Folder, enabled = enabled,
                             tint = if (selected) ink.primary else ink.onSurface,
                             trailing = {
                                 if (selected) Icon(Icons.Outlined.Check, "当前工作区", tint = ink.primary)

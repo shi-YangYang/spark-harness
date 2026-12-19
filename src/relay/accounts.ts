@@ -1,6 +1,8 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { TeamError, type Credentials, type TeamMemberPage, type TeamMemberQuery, type User } from '../shared/team.ts'
+import {
+  TeamError, type Credentials, type DesktopDevice, type SignedDevice, type TeamMemberPage, type TeamMemberQuery, type User,
+} from '../shared/team.ts'
 import { transaction } from '../shared/database.ts'
 import type { AdminAudit } from './audit.ts'
 import { revokeTaskAccess } from './contacts.ts'
@@ -54,6 +56,10 @@ export class Accounts {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires);
       CREATE INDEX IF NOT EXISTS sessions_handle ON sessions(handle);
+      CREATE TABLE IF NOT EXISTS session_devices (
+        hash BLOB PRIMARY KEY REFERENCES sessions(hash) ON DELETE CASCADE,
+        platform TEXT NOT NULL, name TEXT
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS account_controls (
         handle TEXT PRIMARY KEY REFERENCES users, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), revision TEXT NOT NULL
       ) STRICT;
@@ -284,6 +290,28 @@ export class Accounts {
       session.expires = now + lifetime
     }
     return session
+  }
+
+  // Display hints belong to one login, never to an account or a persistent device ID.
+  describeDevice(session: Principal, device: DesktopDevice | { platform: 'Android'; name: null }) {
+    const { platform, name } = device
+    // In particular, repeated Android identity checks are read-only after the first hint.
+    if (this.#db.prepare('SELECT 1 FROM session_devices WHERE hash = ? AND platform = ? AND name IS ?')
+      .get(session.hash, platform, name)) return
+    this.#db.prepare(`
+      INSERT INTO session_devices (hash, platform, name) VALUES (?, ?, ?)
+      ON CONFLICT(hash) DO UPDATE SET platform = excluded.platform, name = excluded.name
+    `).run(session.hash, platform, name)
+  }
+
+  signedDevices(session: Principal): SignedDevice[] {
+    const rows = this.#db.prepare(`
+      SELECT s.hash = ? AS current, d.platform, d.name
+      FROM sessions s LEFT JOIN session_devices d USING(hash)
+      WHERE s.handle = ? AND s.expires > ?
+      ORDER BY current DESC, s.rowid
+    `).all(session.hash, session.handle, Date.now()) as (Omit<SignedDevice, 'current'> & { current: number })[]
+    return rows.map(({ current, platform, name }) => ({ current: !!current, platform, name }))
   }
 
   // A different device may be waiting on a mobile request. Recheck it without

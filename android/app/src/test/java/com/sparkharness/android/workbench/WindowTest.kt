@@ -47,11 +47,13 @@ class WindowTest {
         assertTrue(log.hasEarlier)
     }
 
-    @Test fun matchingWorkspaceCodesRemainDistinctWhenNamesAndPrefixesMatch() {
-        val items = listOf(Item("abcdefghb", "资料"), Item("abcdefgha", "资料"))
+    @Test fun workspaceNamesRemainDistinctAcrossReorderingWithoutShowingOrSearchingIds() {
+        val items = listOf(Item("abcdefghb", "资料"), Item("abcdefgha", "资料"), Item("other", "资料（2）"))
         val choices = workspaceChoices(items)
-        assertNotEquals(choices.first().label, choices.last().label)
-        val selected = choices.matching(choices.first().code).single()
+        assertEquals(listOf("资料（3）", "资料（1）", "资料（2）"), choices.map { it.label })
+        assertTrue(choices.matching("abcdefgh").isEmpty())
+        assertEquals(3, choices.matching(" 资料 ").size)
+        val selected = choices.first()
         assertEquals(items.first().id, selected.id)
         assertEquals(selected, workspaceChoices(items.reversed()).last())
     }

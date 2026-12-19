@@ -1516,7 +1516,7 @@ test('access setup: distinguish local permission from model setup and return to 
   const editor = alice.getByLabel('消息', { exact: true })
   await editor.fill('待核对的计划')
   const settings = alice.getByRole('dialog', { name: '聊天设置' })
-  const setup = settings.getByRole('button', { name: '去配置 API' })
+  const setup = settings.getByRole('button', { name: '去配置模型' })
   const requests: string[] = []
   alice.on('request', request => {
     const path = new URL(request.url()).pathname
@@ -1527,7 +1527,7 @@ test('access setup: distinguish local permission from model setup and return to 
     await setup.press('Enter')
     const panel = alice.locator('[data-shortcut-modal="settings"]')
     await expect(panel).toHaveCount(1)
-    await expect(panel.getByRole('button', { name: 'API', exact: true })).toBeFocused()
+    await expect(panel.getByRole('button', { name: '模型', exact: true })).toBeFocused()
     await expect(panel.getByRole('tab', { name: '订阅' })).toHaveAttribute('aria-selected', 'true')
     await alice.keyboard.press('Escape')
     await expect(setup).toBeFocused()
@@ -2775,11 +2775,11 @@ test('covered chat reads only the latest visible tail after dialogs and the draw
   const second = await beta.receive('导航盖住了聊天。')
   await expect(log).toContainText(second.text)
   await button(bob, '设置').click()
-  await expect(button(bob, 'API')).toBeVisible()
+  await expect(button(bob, '模型')).toBeVisible()
   const last = await beta.receive('关闭设置后导航仍然打开。')
   await expect(log).toContainText(last.text)
   await bob.keyboard.press('Escape')
-  await expect(button(bob, 'API')).toHaveCount(0)
+  await expect(button(bob, '模型')).toHaveCount(0)
   await expect(nav).toHaveAttribute('aria-modal', 'true')
   expect(await beta.unread()).toBe(2)
   expect(reads).toEqual([first.id])

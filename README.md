@@ -27,7 +27,9 @@ Open your team’s **download page** (the relay address followed by `/download/`
 
 Open Spark Harness on your computer and sign in with your team account. You can also use DingTalk if your team has enabled it.
 
-**Continue on Android:** Keep the desktop app running and online. Sign in with the same account on your phone. If only one computer is online, it connects automatically. Otherwise, pick a computer. No pairing code or IP address is needed. Tap the workspace name to find another project. Short IDs distinguish workspaces with the same name. Resume conversations, switch models, attach a workspace file or a photo, approve individual reads, ask a friend’s Agent or check usage. To stop an answer, tap Stop before leaving the app. Use your computer for system access or API keys. Rename your computer or disconnect phones in **Settings → Phone connections** (手机连接) on the desktop.
+**Continue on Android:** Keep the desktop app running and online. Sign in with the same account on your phone. If only one computer is online, it connects automatically. Otherwise, pick a computer. No pairing code or IP address is needed. Tap the workspace name to search for another project by name. Resume conversations, switch models, attach a workspace file or a photo, approve individual reads, ask a friend’s Agent or check usage. To stop an answer, tap Stop before leaving the app. Use your computer for system access or API keys.
+
+**Device management:** On your computer, open **Settings → Device management** (设备管理) to see which devices are signed in to your account, rename this computer or disconnect phones. Turning off phone access does not sign you out.
 
 **Task alerts (off by default):** On Android, turn on **Me → Task alerts** (我的 → 任务提醒) and allow notifications. Tap an alert to return to the conversation when a task finishes, stops, or needs an answer or approval. In the background Spark receives task status only, not message text. Tap **Turn off alerts** (关闭提醒) on the ongoing notification to stop. Alerts may be missed while offline or if you or Android stop the app.
 
@@ -64,7 +66,7 @@ Your personal workspace opens automatically. You don’t need a team server addr
 
 ### Turn your notes into a meeting agenda
 
-1. Open **Settings → API** (设置 → API). Choose DeepSeek, OpenCode Go or an OpenAI-compatible service. Enter your model and API key as prompted, then select **Save and set as default** (保存并设为默认).
+1. Open **Settings → Models** (设置 → 模型). Choose DeepSeek, OpenCode Go or an OpenAI-compatible service. Enter your model and API key as prompted, then select **Save and set as default** (保存并设为默认).
 2. Open the folder with your project notes, start a new chat and try this:
 
 ```text

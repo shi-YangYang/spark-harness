@@ -57,7 +57,7 @@ for (const legacyOff of [false, true]) test(`default core without activation, le
     await expect(button(page,'Unregulated')).toHaveCount(0)
     await expect(button(page,'重新检查')).toBeVisible()
     await expect(button(page,'个人偏好')).toHaveCount(0)
-    await button(page,'API').click(); await expect(page.locator('.spark-api')).toBeVisible()
+    await button(page,'模型').click(); await expect(page.locator('.spark-api')).toBeVisible()
     await page.setViewportSize({width:390,height:844})
     expect(await page.locator('.spark-api').evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true)
     if(process.env.SPARK_SHOTS) await page.screenshot({path:join(process.env.SPARK_SHOTS,`round025-default-${legacyOff}.png`)})

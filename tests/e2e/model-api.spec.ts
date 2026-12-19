@@ -7,11 +7,11 @@ const tab = (page: Page, name: string) => page.getByRole('tab', { name, exact: t
 const key = (page: Page) => page.getByLabel('API 密钥', { exact: true })
 const save = (page: Page) => button(page, '保存并设为默认').click()
 
-async function openApi(page: Page) {
+async function openModels(page: Page) {
   page.setDefaultTimeout(12000)
   if (!await button(page, '设置').isVisible()) await button(page, '打开侧边栏').click()
   await button(page, '设置').click()
-  await button(page, 'API').click()
+  await button(page, '模型').click()
   await expect(tab(page, '订阅')).toHaveAttribute('aria-selected', 'true')
 }
 
@@ -38,10 +38,10 @@ test('API setup follows the active key across tabs and opens subscriptions on mo
     await button(mobile, '打开侧边栏').click()
     await expect(button(mobile, '打开运行检查')).toBeVisible()
     // The fixture's explicit local endpoint works without a key.
-    await expect(button(mobile, '配置 API')).toHaveCount(0)
+    await expect(button(mobile, '配置模型')).toHaveCount(0)
     await mobile.keyboard.press('Escape')
     await expect(mobile.getByRole('dialog', { name: '导航' })).toBeHidden()
-    await openApi(alice)
+    await openModels(alice)
     const go = alice.getByRole('region', { name: 'OpenCode Go' })
     await go.getByRole('button', { name: '配置' }).click()
     await key(alice).fill('fixture-first')
@@ -51,9 +51,9 @@ test('API setup follows the active key across tabs and opens subscriptions on mo
     await button(alice, '确认清除').click()
     await expect(go).toContainText('缺少密钥')
     await alice.keyboard.press('Escape')
-    await expect(button(alice, '配置 API')).toBeVisible()
+    await expect(button(alice, '配置模型')).toBeVisible()
 
-    // The inspection shortcut takes the same dialog to API, even in a short window.
+    // The inspection shortcut takes the same dialog to Models, even in a short window.
     const requests: string[] = []
     alice.on('request', request => {
       const path = new URL(request.url()).pathname
@@ -61,7 +61,7 @@ test('API setup follows the active key across tabs and opens subscriptions on mo
     })
     await alice.setViewportSize({ width: 1120, height: 460 })
     const inspection = alice.locator('.spark-inspection')
-    const setup = button(alice, '去配置 API')
+    const setup = button(alice, '去配置模型')
     await expect(setup).toHaveCount(0)
     await button(alice, '打开运行检查').click()
     await expect(inspection.getByText('未配置', { exact: true })).toBeVisible()
@@ -69,13 +69,13 @@ test('API setup follows the active key across tabs and opens subscriptions on mo
     await setup.focus()
     await expect(setup).toBeInViewport({ ratio: 1 })
     await alice.keyboard.press('Enter')
-    await expect(button(alice, 'API')).toHaveAttribute('aria-current', 'true')
+    await expect(button(alice, '模型')).toHaveAttribute('aria-current', 'true')
     await expect(tab(alice, '订阅')).toHaveAttribute('aria-selected', 'true')
-    await expect(alice.getByRole('heading', { name: 'API', exact: true })).toBeFocused()
+    await expect(alice.getByRole('heading', { name: '模型', exact: true })).toBeFocused()
     await expect(alice.locator('[data-shortcut-modal="settings"]')).toHaveCount(1)
     await button(alice, '运行检查').click()
     await expect(setup).toBeVisible()
-    const shortcut = button(mobile, '配置 API')
+    const shortcut = button(mobile, '配置模型')
     await expect(shortcut).toBeInViewport({ ratio: 1 })
     await expect(editor).toContainText(draft)
     await shortcut.press('Enter')
@@ -88,7 +88,7 @@ test('API setup follows the active key across tabs and opens subscriptions on mo
     if (process.env.SPARK_SHOTS) {
       await mobile.screenshot({ path: join(process.env.SPARK_SHOTS, '22d-impl-shortcut.png') })
     }
-    await button(mobile, '配置 API').click()
+    await button(mobile, '配置模型').click()
     await expect(tab(mobile, '订阅')).toHaveAttribute('aria-selected', 'true')
     const restore = mobile.getByRole('region', { name: 'OpenCode Go' })
     await restore.getByRole('button', { name: '配置' }).click()
@@ -104,7 +104,7 @@ test('API setup follows the active key across tabs and opens subscriptions on mo
     await expect(setup).toHaveCount(0)
     expect(requests).toEqual(['/spark/inspectRuntime', '/spark/modelApi', '/spark/inspectRuntime'])
     await alice.keyboard.press('Escape')
-    await expect(button(alice, '配置 API')).toHaveCount(0)
+    await expect(button(alice, '配置模型')).toHaveCount(0)
     await expect(button(alice, '打开运行检查')).toBeVisible()
     expect(calls).toHaveLength(0)
     expect(errors).toEqual([])
@@ -116,7 +116,7 @@ test('API setup follows the active key across tabs and opens subscriptions on mo
 test('a full custom chat endpoint needs an explicit correction and a new key', async ({ pair }) => {
   const { alice, modelBaseUrl, calls, errors } = pair
   await alice.setViewportSize({ width: 1120, height: 460 })
-  await openApi(alice)
+  await openModels(alice)
   await tab(alice, '自定义 API').click()
   const address = alice.getByLabel('API 地址', { exact: true })
   const model = alice.getByLabel('模型 ID', { exact: true })
@@ -167,7 +167,7 @@ test('a full custom chat endpoint needs an explicit correction and a new key', a
 
 test('subscriptions use independent write-only credentials, detect stale edits and confirm removal', async ({ pair }) => {
   const { alice, calls, errors } = pair
-  await openApi(alice)
+  await openModels(alice)
   const go = alice.getByRole('region', { name: 'OpenCode Go', exact: true })
   const official = alice.getByRole('region', { name: 'DeepSeek 官方 API', exact: true })
   await expect(go).toBeVisible()
@@ -222,7 +222,7 @@ test('subscriptions use independent write-only credentials, detect stale edits a
 test('mobile custom API resets the key on address changes and routes a new personal conversation', async ({ pair }) => {
   const { modelBaseUrl, calls, errors } = pair
   const page = await pair.openBob()
-  await openApi(page)
+  await openModels(page)
   await tab(page, '订阅').press('ArrowRight')
   await expect(tab(page, '自定义 API')).toHaveAttribute('aria-selected', 'true')
   await capture(page, '22b2-impl-custom')

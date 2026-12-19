@@ -53,7 +53,7 @@ export function createInspection() {
   }
 }
 
-function Details({ report, changed, openApi }: { report?: RuntimeReport; changed: boolean; openApi: () => void }) {
+function Details({ report, changed, openModels }: { report?: RuntimeReport; changed: boolean; openModels: () => void }) {
   return <dl className="spark-inspection-details">
     <div><dt><IconWindowOutlineRegular />运行环境</dt>
       <dd>{report ? <details>
@@ -68,9 +68,9 @@ function Details({ report, changed, openApi }: { report?: RuntimeReport; changed
     <div><dt><IconAgentPresetOutlineRegular />当前默认模型</dt>
       <dd className="spark-row spark-inspection-model">
         {!report ? '—' : changed ? <span role="status">配置已变，请重新检查</span>
-          : report.model === 'configured' ? '已配置 · 未调用' : <>
+          : report.model === 'configured' ? '已配置' : <>
             <Tag tone="warning">未配置</Tag>
-            <Button type="button" size="sm" variant="outline" onClick={openApi}>去配置 API</Button>
+            <Button type="button" size="sm" variant="outline" onClick={openModels}>去配置模型</Button>
           </>}
       </dd></div>
   </dl>
@@ -87,10 +87,10 @@ function Log({ entries }: { entries: Entry[] }) {
   </ol>
 }
 
-export function RuntimeInspection({ inspection, client, openApi }: {
+export function RuntimeInspection({ inspection, client, openModels }: {
   inspection: ReturnType<typeof createInspection>
   client: Team
-  openApi: () => void
+  openModels: () => void
 }) {
   const [confirm, setConfirm] = useState(false)
   const { phase, report, log } = inspection.useView()
@@ -109,10 +109,7 @@ export function RuntimeInspection({ inspection, client, openApi }: {
   return <SettingsSection className="spark-inspection" title="运行检查" action={action}>
     <section className="spark-row spark-inspection-context">
       <IconShieldOutlineRegular size={22} />
-      <div>
-        <div className="spark-row">Spark Harness 桌面<Tag>本机</Tag></div>
-        <span className="spark-subtle">只读检查，不调用模型。</span>
-      </div>
+      <div className="spark-row">Spark Harness 桌面<Tag>本机</Tag></div>
     </section>
     <div className="spark-stack">
       <div className="spark-row">
@@ -122,7 +119,7 @@ export function RuntimeInspection({ inspection, client, openApi }: {
             {report ? '检查于 ' + checkedAt(report.time) : '正在检查本机与服务连接…'}
           </span>}
       </div>
-      <Details report={report} changed={changed} openApi={openApi} />
+      <Details report={report} changed={changed} openModels={openModels} />
     </div>
     <div className="spark-stack">
       <div className="spark-row">
