@@ -64,11 +64,12 @@ internal fun WorkspaceHeader(hub: Hub, desk: Desktop, open: (Menu) -> Unit, sear
 
 @Composable
 internal fun SearchHeader(
-    value: String, name: String, workspace: WorkspaceChoice?, edit: (String) -> Unit, dismiss: () -> Unit,
+    value: String, name: String, workspace: WorkspaceChoice?, focusOnOpen: Boolean,
+    edit: (String) -> Unit, dismiss: () -> Unit,
 ) {
     val focus = remember { FocusRequester() }
     val manager = LocalFocusManager.current
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    if (focusOnOpen) LaunchedEffect(Unit) { focus.requestFocus() }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -90,7 +91,10 @@ internal fun SearchHeader(
                 }
             },
         )
-        if (value.isNotEmpty()) Tool(Icons.Outlined.Close, "清空搜索") { edit("") }
+        if (value.isNotEmpty()) Tool(Icons.Outlined.Close, "清空搜索") {
+            edit("")
+            focus.requestFocus()
+        }
     }
 }
 

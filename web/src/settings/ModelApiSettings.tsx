@@ -68,7 +68,7 @@ function Editor({ route, selected, busy, cancel, save, clear }: EditorProps) {
       <label>API 地址
         <Input ref={addressInput} type="url" required autoFocus={!!cancel} value={address} disabled={busy} maxLength={2048}
           aria-describedby={hint} aria-invalid={!!base}
-          autoCapitalize="none" spellCheck={false} placeholder="https://example.com/v1"
+          autoCapitalize="none" spellCheck={false} placeholder="输入服务商提供的基础地址"
           onChange={event => changeAddress(event.currentTarget.value)} />
       </label>
       <div className="spark-row spark-api-hint">

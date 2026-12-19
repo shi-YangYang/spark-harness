@@ -115,7 +115,7 @@ function Picker({ client, messageId, useChat, showFriends, close }: Props & { cl
   return <Modal open title={label} closeLabel="关闭" onClose={close}
     className="spark-modal spark-people-dialog spark-choice-dialog" contentClassName="spark-scroll"
     description={!issue && text.trim() && friends?.length && !target
-      ? '将这条答复放入所选好友的 Agent 聊天草稿，不会自动发送。' : undefined}>
+      ? '只将这条答复的正文放入聊天草稿，不会自动发送。' : undefined}>
     <div className="spark-stack" ref={step}>{content()}</div>
   </Modal>
 }

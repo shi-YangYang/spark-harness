@@ -34,7 +34,7 @@ test('standalone relay: publish a fresh package from the Docker inputs without l
     ...runtime, script, 'scripts/build-admin.mjs', 'web/public/spark.svg', 'web/src/service-message.ts',
     'web/src/admin/index.html',
     'web/src/admin/download.html', 'web/src/admin/download.tsx', 'web/src/admin/download.css', 'web/src/admin/format.ts',
-    'web/src/admin/admin.css', 'web/src/admin/admin.tsx', 'web/src/admin/api.ts',
+    'web/src/admin/admin.css', 'web/src/admin/admin.tsx', 'web/src/admin/api.ts', 'web/src/admin/requestDeadline.ts',
     'web/src/admin/icons.tsx', 'web/src/admin/controls.tsx', 'web/src/admin/dialogs.tsx',
     'web/src/admin/Releases.tsx', 'web/src/admin/ReleaseBundle.tsx', 'web/src/admin/ReleaseDrawer.tsx',
     'web/src/admin/Accounts.tsx', 'web/src/admin/Login.tsx', 'web/src/admin/Audit.tsx', 'web/src/admin/console.css',

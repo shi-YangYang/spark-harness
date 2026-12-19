@@ -18,6 +18,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.sparkharness.android.BuildConfig
 import com.sparkharness.android.workbench.Desktop
@@ -57,10 +59,17 @@ internal fun Profile(hub: Hub, desk: Desktop, open: (Menu) -> Unit) {
                 ) { open(Menu.WORKSPACES) }
             }
         }
-        ReminderRow(hub, desk)
-        RowAction("用量", Icons.Outlined.BarChart, "这台电脑的 Token 用量", trailing = { Chevron() }) {
-            desk.openPage(Page.USAGE)
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = gutter),
+            color = ink.surfaceContainerLow, shape = shape.large,
+        ) {
+            Column {
+                ReminderRow(hub, desk)
+                HorizontalDivider(Modifier.padding(horizontal = gutter), color = ink.outlineVariant, thickness = .5.dp)
+                RowAction("用量", Icons.Outlined.BarChart, trailing = { Chevron() }) { desk.openPage(Page.USAGE) }
+            }
         }
+        Spacer(Modifier.height(14.dp))
         RowAction("退出登录", Icons.AutoMirrored.Outlined.Logout, tint = ink.error) { logout = true }
         Spacer(Modifier.height(24.dp))
         Label("Spark Harness · ${BuildConfig.VERSION_NAME}", Modifier.align(Alignment.CenterHorizontally).padding(gutter))
@@ -78,11 +87,16 @@ private fun ReminderRow(hub: Hub, desk: Desktop) {
     val detail = when {
         !desk.eventDriven -> TaskReminders.UNSUPPORTED
         reminders.hint != null -> reminders.hint
-        else -> "在后台接收这台电脑的任务进展，开启后会显示一条常驻通知。"
+        else -> "开启后显示常驻通知"
     }
     RowAction(
         "任务提醒", Icons.Outlined.Notifications, detail, enabled = desk.eventDriven,
-        trailing = { Switch(checked = reminders.enabled, onCheckedChange = null, enabled = desk.eventDriven) },
+        trailing = {
+            Switch(
+                checked = reminders.enabled, onCheckedChange = null, enabled = desk.eventDriven,
+                modifier = Modifier.semantics { stateDescription = if (reminders.enabled) "已开启" else "已关闭" },
+            )
+        },
     ) {
         when {
             reminders.enabled -> reminders.disable()

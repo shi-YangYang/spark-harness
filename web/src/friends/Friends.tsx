@@ -22,7 +22,7 @@ export function Friends({ client, openApi }: { client: Team; openApi: () => void
   const friend = team?.snapshot?.friends.find(f => f.friendshipId === selected)
   const enter = useCallback((target: Friend) => {
     client.open(target)
-    // Explicit navigation or a starter can move focus; a new message never does.
+    // Only explicit navigation can move focus; a new message never does.
     queueMicrotask(() => {
       const chat = pages.current?.querySelector<HTMLElement>('.spark-chat')
       if (!chat || isBehindModal(chat)) return
@@ -43,11 +43,10 @@ export function Friends({ client, openApi }: { client: Team; openApi: () => void
         : <div ref={pages} key={team.relay + '#' + team.user.handle} className="spark-friend-pages" data-chat={!!friend}>
           <LocalModelSetup value={state?.modelNeedsSetup === true ? openApi : undefined}>
             <Contacts client={client} user={team.user} team={team} selected={friend?.friendshipId} onOpen={enter} />
-            {friend ? <FriendChat key={friend.friendshipId} client={client} team={team} friend={friend} onOpen={enter} />
+            {friend ? <FriendChat key={friend.friendshipId} client={client} team={team} friend={friend} />
               : !!team.snapshot?.friends.length && <div className="spark-chat-placeholder">
                 <IconNewChatOutlineRegular size={40} />
-                <h2>与好友的 Agent 聊天</h2>
-                <span>从左侧选择一位好友。</span>
+                <h2>选择好友，开始 Agent 聊天</h2>
               </div>}
           </LocalModelSetup>
         </div>}

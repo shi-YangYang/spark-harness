@@ -11,7 +11,7 @@ export function DirectorySearch({ search, rows, label, placeholder = label, maxL
     search.current?.focus()
   }
   return <div className="spark-grow spark-contact-search">
-    <Input ref={search} icon={<IconSearchOutlineRegular size={16} />} aria-label={label}
+    <Input ref={search} icon={<IconSearchOutlineRegular size={16} />} aria-label={label} aria-keyshortcuts="Control+F Meta+F"
       autoCapitalize="none" autoCorrect="off" autoComplete="off" placeholder={placeholder} maxLength={maxLength}
       value={query} onChange={event => onQuery(event.target.value)}
       onKeyDown={event => {

@@ -16,6 +16,7 @@ async function inspect(page: Page, trigger: string) {
   const panel = page.locator('.spark-inspection')
   const version = panel.getByText('内置界面 ' + data.webVersion, { exact: false })
   await expect(panel.getByText('服务连接', { exact: true })).toBeVisible()
+  await expect(button(page, '重新检查')).toBeInViewport({ ratio: 1 })
   await expect(version).toBeHidden()
   await panel.getByText('查看版本详情').click()
   await expect(version).toBeVisible()
@@ -42,21 +43,34 @@ test('Runtime checks are explicit, recoverable and separate from private prefere
   const { alice, calls, errors } = pair
   let probes = 0
   alice.on('request', request => { if (new URL(request.url()).pathname === '/spark/inspectRuntime') probes++ })
-  await button(alice, '打开运行检查').click()
   const panel = alice.locator('.spark-inspection')
   const rows = panel.locator('ol[aria-label="检查日志"] > li')
-  await expect(panel).toContainText('Spark Harness 桌面')
-  await expect(panel).toContainText('不调用模型')
-  await expect(panel).toContainText('暂无检查记录')
-  await expect(alice.getByLabel('个人提示词', { exact: true })).toHaveCount(0)
-  expect(probes).toBe(0)
-
   // Transport errors from outside the console never become a free-form log entry.
-  await alice.route('**/spark/inspectRuntime', route => route.fulfill({
-    status: 503, json: { message: 'DO_NOT_LOG_THIS' },
-  }), { times: 1 })
-  await button(alice, '一键检查').click()
+  const finish = Promise.withResolvers<void>()
+  await alice.route('**/spark/inspectRuntime', async route => {
+    await finish.promise
+    await route.fulfill({ status: 503, json: { message: 'DO_NOT_LOG_THIS' } })
+  }, { times: 1 })
+  expect(probes).toBe(0)
+  try {
+    await button(alice, '打开运行检查').click()
+    await expect(panel).toContainText('Spark Harness 桌面')
+    await expect(panel).toContainText('不调用模型')
+    await expect(panel).toContainText('暂无检查记录')
+    await expect(alice.getByLabel('个人提示词', { exact: true })).toHaveCount(0)
+    await expect(button(alice, '检查中…')).toBeDisabled()
+    await expect.poll(() => probes).toBe(1)
+    // Re-opening before completion shares the existing check, not a retry.
+    await button(alice, 'API').click()
+    await expect(alice.getByRole('tab', { name: '订阅' })).toBeVisible()
+    await button(alice, '运行检查').click()
+    await expect(button(alice, '检查中…')).toBeDisabled()
+  } finally { finish.resolve() }
   await expect(panel.getByRole('alert')).toContainText('无法完成检查')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText('本机检查失败')
+  await expect(panel).not.toContainText('DO_NOT_LOG_THIS')
+  expect(probes).toBe(1)
   await inspect(alice, '重新检查')
   await expect(panel.getByRole('alert')).toHaveCount(0)
   await expect(panel).not.toContainText(/SPARK_TEST_PERSONAL|DO_NOT_LOG_THIS/)
@@ -64,8 +78,9 @@ test('Runtime checks are explicit, recoverable and separate from private prefere
   await capture(alice, 'unregulated')
   await button(alice, 'API').click()
   await expect(alice.getByRole('tab', { name: '订阅' })).toBeVisible()
-  await button(alice, '运行检查').click()
-  await expect(rows.first()).toBeVisible()
+  expect(probes).toBe(2)
+  await inspect(alice, '运行检查')
+  await expect(rows).toHaveCount(3)
   await button(alice, '清空日志').click()
   await button(alice, '取消').click()
   await expect(rows.first()).toBeVisible()
@@ -74,13 +89,15 @@ test('Runtime checks are explicit, recoverable and separate from private prefere
   await expect(panel).toContainText('暂无检查记录')
   await button(alice, 'API').click()
   await expect(alice.getByRole('tab', { name: '订阅' })).toBeVisible()
-  expect(probes).toBe(2)
+  expect(probes).toBe(3)
   expect(calls).toHaveLength(0)
   expect(errors).toEqual([])
 })
 
 test('Runtime status and action fit the native narrow settings sheet', async ({ pair }) => {
   const bob = await pair.openBob()
+  let probes = 0
+  bob.on('request', request => { if (new URL(request.url()).pathname === '/spark/inspectRuntime') probes++ })
   await bob.emulateMedia({ colorScheme: 'dark' })
   await bob.setViewportSize({ width: 320, height: 568 })
   await button(bob, '打开侧边栏').click()
@@ -90,10 +107,11 @@ test('Runtime status and action fit the native narrow settings sheet', async ({ 
   // Leave the shared settings scrollport at the bottom with little vertical space.
   await bob.setViewportSize({ width: 320, height: 260 })
   await bob.getByText('高级设置', { exact: true }).scrollIntoViewIfNeeded()
-  await button(bob, '运行检查').click()
-  await expect(button(bob, '一键检查')).toBeInViewport({ ratio: 1 })
+  expect(probes).toBe(0)
+  await inspect(bob, '运行检查')
   await bob.setViewportSize({ width: 320, height: 568 })
-  await inspect(bob, '一键检查')
+  await expect(bob.locator('.spark-inspection')).toContainText('可读取')
+  expect(probes).toBe(1)
   await capture(bob, 'unregulated-mobile')
   expect(pair.calls).toHaveLength(0)
   expect(pair.errors).toEqual([])

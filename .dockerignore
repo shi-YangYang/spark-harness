@@ -42,6 +42,7 @@
 !web/src/admin/download.tsx
 !web/src/admin/download.css
 !web/src/admin/format.ts
+!web/src/admin/requestDeadline.ts
 !web/src/admin/admin.css
 !web/src/admin/admin.tsx
 !web/src/admin/api.ts

@@ -1,6 +1,6 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import {
-  Button, IconAgentPresetOutlineRegular, IconDatabaseOutlineRegular, IconGaugeOutlineRegular,
+  Button, IconAgentPresetOutlineRegular, IconDatabaseOutlineRegular,
   IconGlobeOutlineRegular, IconRefreshOutlineRegular, IconShieldOutlineRegular, IconUserOutlineRegular,
   IconWindowOutlineRegular, StateDot, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -95,19 +95,23 @@ export function RuntimeInspection({ inspection, client, openApi }: {
   const [confirm, setConfirm] = useState(false)
   const { phase, report, log } = inspection.useView()
   const { state, issue } = client.useView()
+  // The host mounts only the selected section. Start here, not at plugin
+  // registration, so other settings never probe the service. A quick return
+  // while a check is running reuses it; completed visits get fresh results.
+  useLayoutEffect(() => { void inspection.check() }, [inspection])
   // Live setup changes can invalidate a check, but never count as a new check.
   const changed = !!report && !!state && !issue && !!state.modelNeedsSetup !== (report.model === 'missing')
-  const busy = phase === 'checking'
-  const action = <Button variant="primary" disabled={busy} onClick={() => void inspection.check()}
-    icon={busy ? <StateDot state="ongoing" /> : phase === 'idle' ? <IconGaugeOutlineRegular /> : <IconRefreshOutlineRegular />}>
-    {busy ? '检查中…' : phase === 'idle' ? '一键检查' : '重新检查'}
+  const busy = phase === 'idle' || phase === 'checking'
+  const action = <Button variant="primary" disabled={busy} aria-busy={busy} onClick={() => void inspection.check()}
+    icon={busy ? <StateDot state="ongoing" /> : <IconRefreshOutlineRegular />}>
+    {busy ? '检查中…' : '重新检查'}
   </Button>
   return <SettingsSection className="spark-inspection" title="运行检查" action={action}>
     <section className="spark-row spark-inspection-context">
       <IconShieldOutlineRegular size={22} />
       <div>
         <div className="spark-row">Spark Harness 桌面<Tag>本机</Tag></div>
-        <span className="spark-subtle">检查本机存储、服务连接和默认模型配置，不调用模型。</span>
+        <span className="spark-subtle">只读检查，不调用模型。</span>
       </div>
     </section>
     <div className="spark-stack">
@@ -115,7 +119,7 @@ export function RuntimeInspection({ inspection, client, openApi }: {
         <h3 className="spark-grow">运行状态</h3>
         {phase === 'failed' ? <span role="alert">无法完成检查，请重试。</span>
           : <span role="status" className="spark-subtle">
-            {busy ? '正在检查本机与服务连接…' : report ? '检查于 ' + checkedAt(report.time) : '尚未检查'}
+            {report ? '检查于 ' + checkedAt(report.time) : '正在检查本机与服务连接…'}
           </span>}
       </div>
       <Details report={report} changed={changed} openApi={openApi} />

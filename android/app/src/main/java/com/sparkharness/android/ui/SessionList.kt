@@ -3,7 +3,6 @@ package com.sparkharness.android.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -29,14 +28,17 @@ internal fun SessionList(hub: Hub, desk: Desktop, open: (Menu) -> Unit) {
     val seat = desk.seat
     val sessions = desk.sessions
     val list = sessions.list
+    var focusSearch by remember(seat.workspace) { mutableStateOf(false) }
     val pendingFile = desk.toAttach
-    var create by remember(seat.workspace) { mutableStateOf(false) }
     var item by remember(seat.workspace) { mutableStateOf<Session?>(null) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             if (seat.searching) {
-                SearchHeader(seat.search, "搜索标题或消息", desk.workspace, sessions::search, sessions::endSearch)
-            } else WorkspaceHeader(hub, desk, open) { seat.searching = true }
+                SearchHeader(seat.search, "搜索标题或消息", desk.workspace, focusSearch, sessions::search, sessions::endSearch)
+            } else WorkspaceHeader(hub, desk, open) {
+                focusSearch = true
+                seat.searching = true
+            }
             if (pendingFile != null) {
                 Banner("选择会话 · ${pendingFile.path}", false, dismiss = desk::removePendingFile)
             } else if (desk.workspace != null) {
@@ -67,18 +69,19 @@ internal fun SessionList(hub: Hub, desk: Desktop, open: (Menu) -> Unit) {
             HorizontalDivider(color = ink.outlineVariant, thickness = .5.dp)
             if (desk.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             key(seat.workspace, seat.archived, seat.search) {
-                LazyColumn(
-                    Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(top = 8.dp, bottom = 102.dp),
+                PagedColumn(
+                    desk, list.position, list.hasMore, Modifier.fillMaxWidth().weight(1f),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 102.dp),
                 ) {
                     if (desk.workspace == null) item { MissingWorkspace(desk, open) }
                     else if (list.rows.isEmpty()) {
                         item {
                             Spacer(Modifier.height(30.dp))
                             when {
-                                !list.loaded -> if (desk.loading) Empty("正在同步会话…", loading = true)
-                                seat.search.isNotBlank() -> Empty("没有匹配的会话", "换个关键词试试。", Icons.Outlined.Search)
+                                !list.loaded -> Unit
+                                seat.search.isNotBlank() -> Empty("没有匹配的会话", icon = Icons.Outlined.Search)
                                 seat.archived -> Empty("没有已归档会话", icon = Icons.Outlined.Archive)
-                                else -> Empty("从这里开始", "新建会话，使用电脑上的模型提问。")
+                                else -> Empty("暂无会话", icon = Icons.Outlined.ChatBubbleOutline)
                             }
                         }
                     } else {
@@ -98,26 +101,26 @@ internal fun SessionList(hub: Hub, desk: Desktop, open: (Menu) -> Unit) {
                                 ConversationRow(desk, session) { item = session }
                             }
                         }
-                        if (list.hasMore) item { More(desk) }
                     }
                 }
             }
         }
         if (desk.workspace != null && !seat.archived) {
+            val continuing = seat.workspace?.let { seat.newDrafts.containsKey(it) } == true
+            val action = if (continuing) "继续草稿" else "新会话"
             ExtendedFloatingActionButton(
-                onClick = { if (desk.canWrite) create = true },
+                onClick = { desk.openDraft() },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(gutter).semantics {
-                    contentDescription = "新会话"
+                    contentDescription = action
                     if (!desk.canWrite) disabled()
                 },
-                icon = { Icon(Icons.Outlined.Add, null) },
-                text = { Text("新会话", Modifier.clearAndSetSemantics {}, style = type.titleMedium) },
+                icon = { Icon(if (continuing) Icons.Outlined.Edit else Icons.Outlined.Add, null) },
+                text = { Text(action, Modifier.clearAndSetSemantics {}, style = type.titleMedium) },
                 containerColor = if (desk.canWrite) ink.primary else ink.surfaceContainerHigh,
                 contentColor = if (desk.canWrite) ink.onPrimary else ink.onSurfaceVariant, shape = shape.large,
             )
         }
     }
-    if (create) NewSession(desk) { create = false }
     item?.let { current -> SessionActions(desk, current) { item = null } }
 }
 
@@ -131,7 +134,7 @@ private fun ConversationRow(desk: Desktop, session: Session, options: () -> Unit
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(vertical = 11.dp)) {
-            Text(session.title, style = type.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(session.title, style = type.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 if (session.running) {

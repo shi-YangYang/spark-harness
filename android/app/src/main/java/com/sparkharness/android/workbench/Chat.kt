@@ -10,12 +10,16 @@ import com.sparkharness.android.team.Prompt
 import com.sparkharness.android.team.PromptCard
 import com.sparkharness.android.team.Session
 import com.sparkharness.android.team.SparkException
-import com.sparkharness.android.team.Target
-import com.sparkharness.android.team.Workbench
 
-internal class Chat(private val desk: Desktop, val target: Target, initial: Attachment? = null) {
+internal class Chat(
+    desk: Desktop,
+    address: Recipient.Existing,
+    initial: Attachment?,
+    created: Session? = null,
+) : MessageEditor(desk, address, initial) {
+    val target = address.target
     val log = Transcript()
-    var session by mutableStateOf<Session?>(null)
+    var session by mutableStateOf(created)
         private set
     var prompt by mutableStateOf<Prompt?>(null)
         private set
@@ -24,15 +28,10 @@ internal class Chat(private val desk: Desktop, val target: Target, initial: Atta
     var answers by mutableStateOf<QuestionForm?>(null)
         private set
     private var answeredId: String? = null
-    var attachment by mutableStateOf(initial)
-        private set
-    val model get() = desk.overview.models.find { it.id == session?.modelId }
-    val draft get() = desk.seat.drafts[target].orEmpty()
-    val importing get() = desk.seat.picking?.target == target
-    val editable get() = desk.chat === this && desk.canWrite && !importing && session?.archived == false
+    override val model get() = desk.overview.models.find { it.id == session?.modelId }
+    override val editable get() = active && session?.archived == false
     val idle get() = editable && session?.running == false && prompt == null
-    val canSend get() = idle && promptLive && draft.isNotBlank() && model != null &&
-        (attachment !is LocalInput.Photo || model?.vision == true)
+    val canSend get() = idle && promptLive && validMessage
 
     suspend fun load(earlier: Boolean, onlyOutput: Boolean = false) {
         val page = try {
@@ -43,7 +42,7 @@ internal class Chat(private val desk: Desktop, val target: Target, initial: Atta
             if (error.problem == Problem.DENIED || error.problem == Problem.NOT_FOUND) {
                 show(null)
                 session = null
-                attachment = null
+                clearAttachment()
                 log.clear()
             }
             throw error
@@ -52,7 +51,7 @@ internal class Chat(private val desk: Desktop, val target: Target, initial: Atta
         session = page.session
         if (page.session.archived) {
             show(null)
-            attachment = null
+            clearAttachment()
             return
         }
         if (onlyOutput && promptLive && prompt == null) return
@@ -75,12 +74,6 @@ internal class Chat(private val desk: Desktop, val target: Target, initial: Atta
         answers = (next?.card as? PromptCard.Questions)?.takeUnless { it.continued }?.let(::QuestionForm)
     }
 
-    fun edit(value: String) {
-        if (value.length > Workbench.MAX_TEXT) desk.error = "消息最多 16,384 字。"
-        else if (value.isEmpty()) desk.seat.drafts.remove(target)
-        else desk.seat.drafts[target] = value
-    }
-
     fun select(modelId: String) {
         if (!idle || model?.id == modelId) return
         desk.write { session = selectModel(target, modelId) }
@@ -89,15 +82,18 @@ internal class Chat(private val desk: Desktop, val target: Target, initial: Atta
     fun send() {
         if (!canSend) return
         val message = draft
+        val selected = model?.id ?: return
+        desk.write { deliver(message, selected) }
+    }
+
+    /** Both a new conversation and a reply reach the same typed send, under the write lock. */
+    internal suspend fun deliver(message: String, selected: String) {
         val file = (attachment as? Attachment.File)?.preview
         val image = (attachment as? LocalInput.Photo)?.jpeg
-        val selected = model?.id ?: return
-        desk.write {
-            session = send(target, message, selected, file?.attachmentId, image)
-            if (draft == message) edit("")
-            attachment = null
-            promptLive = false
-        }
+        session = desk.api.send(target, message, selected, file?.attachmentId, image)
+        if (draft == message) desk.seat.save(recipient, "")
+        clearAttachment()
+        promptLive = false
     }
 
     fun stop() {
@@ -124,30 +120,6 @@ internal class Chat(private val desk: Desktop, val target: Target, initial: Atta
             }
         }
     }
-
-    fun beginImport(kind: ImportKind): Boolean {
-        if (!editable || attachment != null || kind == ImportKind.IMAGE && model?.vision != true) return false
-        desk.seat.picking = ImportTicket(target, kind)
-        return true
-    }
-
-    fun insert(ticket: ImportTicket) {
-        if (desk.seat.picking !== ticket || target != ticket.target || desk.chat !== this || session == null) return
-        val input = ticket.result ?: return
-        desk.seat.picking = null
-        if (session?.archived == true) return
-        when (input) {
-            is LocalInput.Error -> desk.error = input.hint
-            is LocalInput.Photo -> attachment = input
-            is LocalInput.Text -> {
-                val joined = if (draft.isEmpty()) input.text else draft + "\n" + input.text
-                if (joined.length > Workbench.MAX_TEXT) desk.error = "合并后超过 16,384 字，请缩短后再添加。"
-                else edit(joined)
-            }
-        }
-    }
-
-    fun removeAttachment() { attachment = null }
 }
 
 internal class QuestionForm(val card: PromptCard.Questions) {

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import * as AlertDialog from '@radix-ui/react-alert-dialog'
 import type { DesktopAccessState } from '../../../src/shared/studio.ts'
-import { accountHandle, handleFormat, pattern } from '../friends/account-handle.ts'
+import { accountHandle, advanceToPassword, handleFormat, pattern } from '../friends/account-handle.ts'
 import { serviceMessage } from '../service-message.ts'
 import './login.css'
 
@@ -107,6 +107,7 @@ function SwitchAccount({ submit }: { submit(): void }) {
 function Login() {
   const [status, setStatus] = useState<Status>('opening')
   const [error, setError] = useState('')
+  const [retryPassword, setRetryPassword] = useState(false)
   const [processing, setProcessing] = useState(false)
   const account = useRef<HTMLInputElement>(null)
   const password = useRef<HTMLInputElement>(null)
@@ -137,6 +138,7 @@ function Login() {
     handoff.current = request
     if (password.current) password.current.value = ''
     setError('')
+    setRetryPassword(false)
     setProcessing(true)
     if (request) setStatus('dingtalk')
     if (method === 'resume') setStatus('opening')
@@ -147,6 +149,7 @@ function Login() {
       if (request && request !== handoff.current) return
       handoff.current = null
       if (error instanceof LoginError && error.code === 'dingtalk_disabled') disableDingTalk()
+      setRetryPassword(method === 'login' && error instanceof LoginError && error.code === 'credentials')
       const message = error instanceof LoginError ? error.message : disconnected
       await refresh(false, message)
       setProcessing(false)
@@ -179,9 +182,12 @@ function Login() {
   useEffect(() => { void refresh(true) }, [])
   useEffect(() => {
     if (waiting) cancelButton.current?.focus()
-    else if (error) feedback.current?.focus()
+    else if (!processing && form && error && retryPassword) {
+      password.current?.focus()
+      feedback.current?.scrollIntoView({ block: 'nearest' })
+    } else if (!processing && error) feedback.current?.focus()
     else if (form && !processing && !password.current?.matches(':focus')) account.current?.focus()
-  }, [status, error, processing])
+  }, [status, error, processing, retryPassword])
   useEffect(() => {
     function key(event: KeyboardEvent) { if (event.key === 'Escape') cancel() }
     window.addEventListener('keydown', key)
@@ -193,13 +199,15 @@ function Login() {
     <h1 id="title">{form ? '登录 Spark' : waiting ? '等待钉钉授权' : status === 'opening' ? '正在打开工作台' : '恢复登录'}</h1>
     <form hidden={!form} onSubmit={submit} onInput={() => setError('')}>
       <label>账号<input ref={account} name="handle" placeholder="输入账号" autoComplete="username"
+        enterKeyHint="next" onKeyDown={event => advanceToPassword(event, password.current)}
         required pattern={pattern} autoCapitalize="none" autoCorrect="off" spellCheck={false} disabled={processing}
         title={handleFormat} onInput={({ currentTarget: field }) => {
           field.setCustomValidity(field.validity.patternMismatch ? handleFormat : '')
         }} /></label>
       <label>密码<input ref={password} type="password" name="password" placeholder="输入密码"
+        aria-describedby={error && retryPassword ? 'login-error' : undefined}
         required minLength={8} maxLength={256} disabled={processing} autoComplete="current-password" /></label>
-      {form && error && <p role="alert" ref={feedback} tabIndex={-1}>{error}</p>}
+      {form && error && <p id="login-error" role="alert" ref={feedback} tabIndex={-1}>{error}</p>}
       <button className="submit" type="submit" disabled={processing} aria-busy={processing}>
         {processing ? '正在登录…' : '登录'}</button>
       {provider === 'dingtalk' && <button type="button" disabled={processing} className="secondary" onClick={() => void enter('loginDingTalk')}>

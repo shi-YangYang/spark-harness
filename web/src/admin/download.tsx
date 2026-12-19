@@ -1,9 +1,10 @@
 import './download.css'
 import * as Dialog from '@radix-ui/react-alert-dialog'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Download } from '../../../src/relay/installers.ts'
 import { size } from './format.ts'
+import { requestDeadline } from './requestDeadline.ts'
 import { Icon } from './icons.tsx'
 
 const platforms = {
@@ -12,84 +13,136 @@ const platforms = {
   android: { name: 'Android', description: '8.0 及以上 · APK' },
 }
 type Target = keyof typeof platforms
-const targets: Target[] = /Android/i.test(navigator.userAgent)
-  ? ['android', 'darwin-arm64', 'win32-x64'] : ['darwin-arm64', 'win32-x64', 'android']
+// A browser can suggest an OS family, not the device's processor. iPadOS
+// also uses a desktop Mac user agent when requesting a desktop site.
+function currentSystem(): Target | undefined {
+  const { userAgent, maxTouchPoints } = navigator
+  if (/\b(iPad|iPhone|iPod|Windows Phone)\b/i.test(userAgent)) return
+  if (/\bAndroid\b/i.test(userAgent)) return 'android'
+  if (/\bWindows NT\b/i.test(userAgent)) return 'win32-x64'
+  if (/\bMacintosh\b/i.test(userAgent) && maxTouchPoints < 2 && !/\bMobile\b/i.test(userAgent)) return 'darwin-arm64'
+}
+
+const system = currentSystem()
+const supported: Target[] = ['darwin-arm64', 'win32-x64', 'android']
+const targets = system ? [system, ...supported.filter(target => target !== system)] : supported
 const downloadPath = /^\/v1\/downloads\/([^/]+)\/[a-f0-9]{64}$/
 
-async function dingTalkEnabled(signal: AbortSignal): Promise<boolean> {
+async function readPublic(path: string, signal: AbortSignal, timeout: number) {
+  const deadline = requestDeadline(timeout, signal)
   try {
-    const response = await fetch('/v1/auth/methods', {
-      cache: 'no-store', redirect: 'error', mode: 'same-origin', credentials: 'omit',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    const response = await fetch(path, {
+      cache: 'no-store', redirect: 'error', mode: 'same-origin', credentials: 'omit', signal: deadline.signal,
     })
-    return response.ok && (await response.json())?.dingtalk === true
+    if (!response.ok) throw new Error()
+    return await response.json()
+  } finally { deadline.dispose() }
+}
+
+async function readInstallers(signal: AbortSignal): Promise<Download[] | null> {
+  try {
+    const { installers } = await readPublic('/v1/downloads', signal, 15_000)
+    if (!Array.isArray(installers) || !installers.every(item =>
+      targets.includes(item.target) && typeof item.url === 'string' && downloadPath.exec(item.url)?.[1] === item.target &&
+      typeof item.name === 'string' && item.name && typeof item.version === 'string' && /^\d+\.\d+\.\d+$/.test(item.version) &&
+      Number.isSafeInteger(item.size) && item.size > 0 && typeof item.sha256 === 'string' && /^[a-f0-9]{64}$/.test(item.sha256)
+    ) || new Set(installers.map(item => item.target)).size !== installers.length) return null
+    return installers
   } catch {
-    return false
+    return null
   }
 }
 
 function useDownloads() {
   const [files, setFiles] = useState<Download[] | null>()
   const [dingTalk, setDingTalk] = useState(false)
-  const request = useRef<{ controller: AbortController; loadingFiles: boolean } | null>(null)
-  const load = useCallback(async (manual = false) => {
-    if (request.current?.loadingFiles && !manual) return
-    request.current?.controller.abort()
-    const controller = new AbortController()
-    const current = { controller, loadingFiles: true }
-    request.current = current
-    // Login guidance must never delay a download or outlive the refresh that requested it.
-    setDingTalk(false)
-    void dingTalkEnabled(controller.signal).then(enabled => {
-      if (!controller.signal.aborted) setDingTalk(enabled)
-    })
-    if (manual) setFiles(undefined)
-    try {
-      const response = await fetch('/v1/downloads', {
-        cache: 'no-store', redirect: 'error', mode: 'same-origin', credentials: 'omit',
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
-      })
-      if (!response.ok) throw new Error()
-      const { installers } = await response.json()
-      if (!Array.isArray(installers) || !installers.every(item =>
-        targets.includes(item.target) && downloadPath.exec(item.url)?.[1] === item.target &&
-        typeof item.name === 'string' && typeof item.version === 'string' &&
-        Number.isSafeInteger(item.size) && typeof item.sha256 === 'string')) throw new Error()
-      if (!controller.signal.aborted) setFiles(installers)
-    } catch {
-      if (!controller.signal.aborted) setFiles(null)
-    } finally {
-      current.loadingFiles = false
-    }
-  }, [])
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    function refresh() { if (!document.hidden) void load() }
+    let request: AbortController | undefined
+    let timer: number | undefined
+    let lastRead = -Infinity
+    let loading = false
+    let wakePending = false
+    let disconnected = false
+    function pause() {
+      window.clearTimeout(timer)
+      request?.abort()
+      loading = false
+      wakePending = false
+    }
+    async function read() {
+      if (document.hidden || disconnected || loading) return
+      pause()
+      lastRead = performance.now()
+      loading = true
+      request = new AbortController()
+      const { signal } = request
+      // Keep the last confirmed guidance while checking, without delaying the files.
+      void readPublic('/v1/auth/methods', signal, 5_000)
+        .then(methods => methods?.dingtalk === true, () => false)
+        .then(enabled => { if (!signal.aborted) setDingTalk(enabled) })
+      const next = await readInstallers(signal)
+      if (signal.aborted) return
+      loading = false
+      if (!next?.length) {
+        request.abort()
+        setDingTalk(false)
+      }
+      setFiles(next)
+      if (wakePending) wake()
+      else timer = window.setTimeout(read, 60_000)
+    }
+    // Returning to one tab can trigger pageshow, visibilitychange and focus together.
+    function wake() {
+      if (document.hidden) return pause()
+      if (disconnected) return
+      if (loading) {
+        wakePending = true
+        return
+      }
+      window.clearTimeout(timer)
+      timer = window.setTimeout(read, Math.max(150, lastRead + 3_000 - performance.now()))
+    }
     function offline() {
-      request.current?.controller.abort()
-      request.current = null
+      disconnected = true
+      pause()
       setDingTalk(false)
       setFiles(null)
     }
-    function restore(event: PageTransitionEvent) { if (event.persisted) refresh() }
-    void load()
-    window.addEventListener('pageshow', restore)
-    window.addEventListener('focus', refresh)
-    window.addEventListener('online', refresh)
-    window.addEventListener('offline', offline)
-    document.addEventListener('visibilitychange', refresh)
-    const timer = window.setInterval(refresh, 60000)
-    return () => {
-      request.current?.controller.abort()
-      window.clearInterval(timer)
-      window.removeEventListener('pageshow', restore)
-      window.removeEventListener('focus', refresh)
-      window.removeEventListener('online', refresh)
-      window.removeEventListener('offline', offline)
-      document.removeEventListener('visibilitychange', refresh)
+    function online() {
+      if (!disconnected) return wake()
+      disconnected = false
+      void read()
     }
-  }, [load])
-  return { files, dingTalk, reload: () => void load(true) }
+    function restore(event: PageTransitionEvent) {
+      if (!event.persisted) return
+      if (navigator.onLine) online()
+      else offline()
+    }
+    void read()
+    window.addEventListener('pagehide', pause)
+    window.addEventListener('pageshow', restore)
+    window.addEventListener('focus', wake)
+    window.addEventListener('online', online)
+    window.addEventListener('offline', offline)
+    document.addEventListener('visibilitychange', wake)
+    return () => {
+      pause()
+      window.removeEventListener('pagehide', pause)
+      window.removeEventListener('pageshow', restore)
+      window.removeEventListener('focus', wake)
+      window.removeEventListener('online', online)
+      window.removeEventListener('offline', offline)
+      document.removeEventListener('visibilitychange', wake)
+    }
+  }, [attempt])
+
+  function retry() {
+    setFiles(undefined)
+    setAttempt(value => value + 1)
+  }
+  return { files, dingTalk, retry }
 }
 
 function Ember() {
@@ -110,7 +163,7 @@ function Ember() {
         <path d="M0 52C227 49 248 218 529 165S874 77 1200 170" opacity=".36" />
         <path d="M0 229C225 230 225 21 583 139S1018 137 1200 14" opacity=".48" />
       </g>
-      <g fill="#ffb26e">
+      <g className="stars">
         <use href="#star" x="317" y="132" />
         <use href="#star" x="861" y="87" />
         <use href="#star" transform="translate(939 173) scale(.6)" />
@@ -123,28 +176,29 @@ function Ember() {
 
 function PlatformIcon({ target }: { target: Target }) {
   return <svg aria-hidden="true" width="38" height="38" fill="currentColor" viewBox="0 0 32 32">
-    {target === 'android' && <g fill="none" stroke="#72d9a3" strokeWidth="2.4" strokeLinecap="round">
+    {target === 'android' && <g className="phone" fill="none" strokeWidth="2.4" strokeLinecap="round">
       <rect x="7" y="2" width="18" height="28" rx="4" />
       <path d="M14 25.5h4" />
     </g>}
-    {target === 'win32-x64' && <path fill="#75baff" d="M2 2h13v13H2zM17 2h13v13H17zM2 17h13v13H2zM17 17h13v13H17z" />}
+    {target === 'win32-x64' && <path className="windows" d="M2 2h13v13H2zM17 2h13v13H17zM2 17h13v13H2zM17 17h13v13H17z" />}
     {target === 'darwin-arm64' && <path d="M22.1 1c.1 2-.8 4-2 5.2C19 7.4 17.3 8.4 15.6 8c-.1-1.7.8-3.6 1.9-4.8C18.6 2 20.5 1.1 22.1 1ZM27 10.9c-4.9 3-4.8 9.4.9 11.9-1.4 3.6-4.4 8.1-6.8 8.1-2 0-2.8-1.3-5.2-1.3s-3.5 1.3-5.2 1.3C7.1 30.9 3 22 3 17.2 3 11.6 6.8 8 11 8c2.2 0 3.5 1.4 5.1 1.4 1.2 0 3.2-1.5 5.6-1.5 2.3 0 4.1 1 5.3 3Z" />}
   </svg>
 }
 
 function Guide({ file, signIn }: { file: Download; signIn: string }) {
+  const platform = platforms[file.target]
   return <Dialog.Root>
-    <Dialog.Trigger className="text-button">
+    <Dialog.Trigger className="text-button" aria-label={platform.name + ' 安装说明'}>
       安装说明<Icon name="right" size={14} />
     </Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Content className="veil" role="dialog">
         <section className="guide">
           <div className="row">
-            <Dialog.Title>{platforms[file.target].name} 安装说明</Dialog.Title>
+            <Dialog.Title>{platform.name} 安装说明</Dialog.Title>
             <Dialog.Cancel className="text-button" aria-label="关闭"><Icon name="close" size={22} /></Dialog.Cancel>
           </div>
-          <Dialog.Description>{file.name}</Dialog.Description>
+          <Dialog.Description>v{file.version} · {platform.description}</Dialog.Description>
           <ol>
             {file.target === 'android' ? <>
               <li>先在电脑上{signIn}，保持应用运行和电脑在线。</li>
@@ -165,40 +219,52 @@ function Guide({ file, signIn }: { file: Download; signIn: string }) {
   </Dialog.Root>
 }
 
+function Installer({ target, file, signIn }: { target: Target; file?: Download; signIn: string }) {
+  const { name, description } = platforms[target]
+  const current = target === system && !!file
+  return <article aria-label={name} className={current ? 'current' : undefined}>
+    <div className="platform">
+      <PlatformIcon target={target} />
+      <div>
+        <h2>{name}</h2>
+        <p id={target + '-format'}>{description}</p>
+      </div>
+      {current && <span className="system">当前系统</span>}
+    </div>
+    {file ? <>
+      <a href={file.url} download={file.name} className="download"
+        aria-describedby={target + '-format ' + target + '-version'}>
+        <Icon name="download" size={20} />下载 {name} 版
+      </a>
+      <div className="row">
+        <span id={target + '-version'}>v{file.version} · {size(file.size)}</span>
+        <Guide key={file.url} file={file} signIn={signIn} />
+      </div>
+    </> : <button className="download" disabled>暂未发布</button>}
+  </article>
+}
+
 function Downloads() {
-  const { files, dingTalk, reload } = useDownloads()
+  const { files, dingTalk, retry } = useDownloads()
   const signIn = dingTalk ? '使用钉钉登录 Spark' : '登录 Spark'
   return <main>
     <Ember />
     <h1>下载 <span>Spark Harness</span></h1>
-    <p className="intro"><span>在电脑上使用本地 AI，</span><span>用 Android 手机继续工作。</span></p>
-    <section className="platforms" aria-label="安装包" aria-busy={files === undefined}>
-      {targets.map(target => {
-        const { name, description } = platforms[target]
-        const file = files?.find(item => item.target === target)
-        return <article key={target} aria-label={name}>
-          <div className="platform">
-            <PlatformIcon target={target} />
-            <div><h2>{name}</h2><p>{description}</p></div>
-          </div>
-          {file ? <a href={file.url} download={file.name} className="download">
-            <Icon name="download" size={20} />下载 {name} 版
-          </a> : <button className="download" disabled>
-            {files === undefined ? '正在获取版本…' : files === null ? '暂时不可用' : '暂未发布'}
-          </button>}
-          {file && <div className="row">
-            <span>v{file.version} · {size(file.size)}</span>
-            <Guide key={file.url} file={file} signIn={signIn} />
-          </div>}
-        </article>
-      })}
-    </section>
-    {files === null ? <div className="footer" role="alert">
-      暂时无法获取安装包，请检查网络。<button className="text-button" onClick={reload}>重试</button>
-    </div> : <div className="footer">
-      <span>{files?.length === 0 ? '管理员发布后，就可以在这里下载。' : `安装后，请${signIn}。`}</span>
-      <button className="text-button" disabled={!files} onClick={reload}><Icon name="refresh" size={15} />刷新版本</button>
-    </div>}
+    {files === null ? <div className="unavailable" role="alert">
+      <p>暂时无法获取安装包，请检查网络。</p>
+      <button className="retry" onClick={retry}><Icon name="refresh" size={17} />重试</button>
+    </div> : <>
+      <p className="intro" role="status">
+        {files === undefined ? '正在获取安装包…' : files.length === 0 ? '暂无可下载的安装包。' : <>
+          <span>安装后，请{signIn}。</span>
+          {system === 'android' && files.some(file => file.target === system) && <span>使用手机时，请保持电脑在线。</span>}
+        </>}
+      </p>
+      {files && <section className="platforms" aria-label="安装包">
+        {targets.map(target => <Installer key={target} target={target}
+          file={files.find(item => item.target === target)} signIn={signIn} />)}
+      </section>}
+    </>}
   </main>
 }
 

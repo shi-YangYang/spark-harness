@@ -9,6 +9,7 @@ import type {
   ReleaseDetail, ReleaseItem, ReleaseMetadata, ReleaseQuery, ReleaseState,
 } from '../../../src/relay/releases.ts'
 import { serviceMessage } from '../service-message.ts'
+import { requestDeadline } from './requestDeadline.ts'
 
 export type AccountQuery = Parameters<Accounts['list']>[0]
 export type AuditQuery = Parameters<AdminAudit['list']>[0]
@@ -140,12 +141,12 @@ export function openSession(token: string, expired: () => void) {
       if (write.upload.metadata) headers.set('X-Spark-Release-Metadata', encodeURIComponent(JSON.stringify(write.upload.metadata)))
     }
     const upload = write?.upload?.cancel
-    const deadline = AbortSignal.timeout(upload ? 30 * 60 * 1000 : 30000)
+    const deadline = requestDeadline(upload ? 30 * 60 * 1000 : 30_000, controller.signal, upload)
     try {
       const response = await fetch('/v1/admin/' + path, {
         method: write?.method ?? 'GET', body: write?.upload?.file ?? JSON.stringify(write?.json), headers,
         redirect: 'error', cache: 'no-store', mode: 'same-origin', credentials: 'omit',
-        signal: AbortSignal.any([controller.signal, deadline, ...(upload ? [upload] : [])]),
+        signal: deadline.signal,
       })
       if (response.status === 401) {
         if (token) expired()
@@ -163,9 +164,9 @@ export function openSession(token: string, expired: () => void) {
       if (error instanceof AdminError) throw error
       const check = write?.upload?.metadata ? '草稿' : '发布结果'
       if (upload?.aborted) throw new AdminError(0, '已停止上传，请重新加载并核对' + check)
-      if (upload && deadline.aborted) throw new AdminError(0, '上传超时，请重新加载并核对' + check)
+      if (upload && deadline.timedOut) throw new AdminError(0, '上传超时，请重新加载并核对' + check)
       throw new AdminError(0, write ? '无法确认操作结果，请重新加载并核对后再操作' : '无法连接服务，请检查网络后重试')
-    }
+    } finally { deadline.dispose() }
   }
 
   function channel(target: ReleaseChannel) {

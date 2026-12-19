@@ -11,8 +11,8 @@ import com.sparkharness.android.team.Message
 import com.sparkharness.android.team.Target
 import com.sparkharness.android.team.UsageChannel
 
-internal enum class Page { SESSIONS, CHAT, FILES, PREVIEW, FRIENDS, AGENT, PROFILE, USAGE }
-internal const val UNKNOWN_RESULT = "上次操作可能已提交。请先核对电脑上的结果，不要重复提交。"
+internal enum class Page { SESSIONS, DRAFT, CHAT, FILES, PREVIEW, FRIENDS, AGENT, PROFILE, USAGE }
+internal const val UNKNOWN_RESULT = "请先核对上次操作的结果，避免重复提交。"
 
 /** Only in memory, shared across brief interruptions of this particular computer registration.
  * File references, pictures, prompts, grants and chat history never belong here. */
@@ -24,7 +24,8 @@ internal class Seat {
     var allowDefaultWorkspace = true
         private set
     var page by mutableStateOf(Page.SESSIONS)
-    var session by mutableStateOf<Target?>(null)
+    var recipient by mutableStateOf<Recipient?>(null)
+    val session get() = (recipient as? Recipient.Existing)?.target
     var friendId by mutableStateOf<String?>(null)
     var archived by mutableStateOf(false)
     var search by mutableStateOf("")
@@ -35,10 +36,21 @@ internal class Seat {
     var notice by mutableStateOf<String?>(null)
 
     val drafts = mutableStateMapOf<Target, String>()
+    val newDrafts = mutableStateMapOf<String, Recipient.New>()
     val friendDrafts = mutableStateMapOf<String, String>()
     val readThrough = mutableMapOf<String, Long>()
     var picking by mutableStateOf<ImportTicket?>(null)
-    val hasDrafts get() = drafts.values.any { it.isNotEmpty() } || friendDrafts.values.any { it.isNotEmpty() }
+    val hasDrafts get() = newDrafts.isNotEmpty() || drafts.isNotEmpty() || friendDrafts.values.any { it.isNotEmpty() }
+
+    fun save(address: Recipient, text: String) {
+        when (address) {
+            is Recipient.Existing -> if (text.isEmpty()) drafts.remove(address.target) else drafts[address.target] = text
+            is Recipient.New -> {
+                address.text = text
+                if (text.isEmpty()) newDrafts.remove(address.workspaceId) else newDrafts[address.workspaceId] = address
+            }
+        }
+    }
 
     fun clearSearch() {
         search = ""
@@ -48,11 +60,17 @@ internal class Seat {
     fun changeWorkspace(id: String?) {
         allowDefaultWorkspace = false
         workspace = id
-        session = null
+        recipient = null
         picking = null
         archived = false
         clearSearch()
     }
+}
+
+/** Navigation state for one live query, never saved with account or device data. */
+internal class ListPosition {
+    var index = 0
+    var offsetPx = 0
 }
 
 /** Advance by the actual server window, not the number of distinct local items. */
@@ -65,16 +83,32 @@ internal class Pages<T>(private val id: (T) -> String) {
         private set
     var loaded by mutableStateOf(false)
         private set
+    var position by mutableStateOf(ListPosition())
+        private set
+    var paged by mutableStateOf(false)
+        private set
     val hasMore get() = loaded && offset < total
 
     fun clear() {
+        paged = false
+        position = ListPosition()
         rows = emptyList()
         offset = 0
         total = 0
         loaded = false
     }
 
+    /** A replacement for a known entry does not consume another server position. */
+    fun update(item: T): Boolean {
+        val index = rows.indexOfFirst { id(it) == id(item) }
+        if (index == -1) return false
+        if (rows[index] != item) rows = rows.toMutableList().apply { this[index] = item }
+        return true
+    }
+
     fun accept(items: List<T>, count: Int, more: Boolean) {
+        if (!more && paged) position = ListPosition()
+        paged = more
         val combined = if (more) rows + items else items
         rows = combined.associateBy(id).values.toList()
         val consumed = (if (more) offset else 0) + items.size

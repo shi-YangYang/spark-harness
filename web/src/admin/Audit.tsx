@@ -1,6 +1,6 @@
 import type { AuditEntry } from '../../../src/relay/audit.ts'
 import { type AdminAPI, type AuditQuery, channelNames, firstPage } from './api.ts'
-import { Empty, Feedback, Filter, PageHeader, Pager, time, useData } from './controls.tsx'
+import { Copy, Empty, Feedback, Filter, type Filters, PageHeader, Pager, time, Toolbar, useData } from './controls.tsx'
 import { Icon } from './icons.tsx'
 
 const platformNames = { ...channelNames, android: 'Android' }
@@ -25,37 +25,44 @@ function action(entry: AuditEntry) {
   }
 }
 
-function Target({ entry }: { entry: AuditEntry }) {
+function Target({ entry, loading, lookUp }: { entry: AuditEntry; loading: boolean; lookUp(handle: string): void }) {
   if (entry.category === 'login') return '钉钉企业登录'
-  if (entry.category === 'account') return '@' + entry.target
+  if (entry.category === 'account') return <button className="plain account-link" disabled={loading}
+    aria-label={'查找账号 @' + entry.target} onClick={() => lookUp(entry.target)}>
+    @{entry.target}<Icon name="right" size={15} />
+  </button>
   return <details>
-    <summary>{entry.platform && platformNames[entry.platform] + ' '}{entry.version}<code>{entry.target.slice(0, 8)}</code></summary>
-    {entry.previousId && <p>原 ID：{entry.previousId}</p>}
-    <p>版本 ID：{entry.target}</p>
+    <summary>{platformNames[entry.platform ?? 'workbench']} {entry.version}</summary>
+    <p>版本 ID <Copy label="版本 ID" value={entry.target} /><code>{entry.target}</code></p>
+    {entry.previousId && <p>原 ID <Copy label="原 ID" value={entry.previousId} /><code>{entry.previousId}</code></p>}
   </details>
 }
 
-export function Audit({ api }: { api: AdminAPI }) {
-  const { data, query, refresh, loading, error } = useData(api.audit, defaults)
+export function Audit({ api, filters, lookUp }: {
+  api: AdminAPI; filters: Filters<AuditQuery>; lookUp(handle: string): void
+}) {
+  const { data, query, refresh, loading, error } = useData(api.audit, defaults, { filters })
+  const filtered = query.category !== 'all' || query.page > 1
   const reload = () => refresh()
   return <>
     <PageHeader title="操作记录" loading={loading} reload={reload} />
     <Feedback error={error} reload={reload} />
+    {loading && !data && <p role="status">正在读取操作记录…</p>}
     {data && !error && <section className="panel" aria-label="变更历史" aria-busy={loading}>
-      <div className="toolbar">
-        <h2>变更历史</h2>
+      <Toolbar title="变更历史" total={data.total} loading={loading}
+        reset={filtered ? () => refresh(defaults) : undefined}>
         <Filter label="操作类别" options={categories} value={query.category}
           change={category => refresh({ category, page: 1 })} />
-      </div>
+      </Toolbar>
       {data.items.length ? <table className="audit">
         <thead><tr><th>时间</th><th>类别</th><th>操作</th><th>对象</th></tr></thead>
-        <tbody>{data.items.map(entry => <tr key={entry.seq}>
+        <tbody inert={loading}>{data.items.map(entry => <tr key={entry.seq}>
           <td><time>{time(entry.at)}</time></td>
           <td><span className="source"><Icon name={icons[entry.category]} size={16} />{categories[entry.category]}</span></td>
           <td><strong>{action(entry)}</strong></td>
-          <td><Target entry={entry} /></td>
+          <td><Target entry={entry} loading={loading} lookUp={lookUp} /></td>
         </tr>)}</tbody>
-      </table> : <Empty name="clock" title="暂无操作记录" />}
+      </table> : <Empty name="clock" title={filtered ? '没有匹配的记录' : '暂无操作记录'} />}
       <Pager data={data} loading={loading} change={page => refresh({ page })} />
     </section>}
   </>

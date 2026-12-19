@@ -17,7 +17,10 @@ import com.sparkharness.android.workbench.UNKNOWN_RESULT
 @Composable
 internal fun Computers(hub: Hub) {
     var signOut by remember { mutableStateOf(false) }
-    val connecting = hub.checking && hub.computers.isEmpty() && hub.hint == null
+    // Keep the waiting view stable during subsequent automatic checks.
+    var firstScan by remember(hub.account) { mutableStateOf(true) }
+    LaunchedEffect(hub.checking) { if (!hub.checking) firstScan = false }
+    val connecting = firstScan && hub.checking && hub.computers.isEmpty() && hub.hint == null
     Column(Modifier.fillMaxSize()) {
         Header("我的电脑", hub.account?.let { "@${it.handle}" }) {
             TextButton({ signOut = true }) { Text("退出登录") }
@@ -30,15 +33,21 @@ internal fun Computers(hub: Hub) {
             when {
                 connecting -> Empty("正在查找在线电脑…", loading = true)
                 hub.computers.isEmpty() -> {
-                    Empty(
-                        if (hub.hint == null) "还没有在线电脑" else "暂时无法连接",
-                        hub.hint ?: "在电脑上打开 Spark Harness，登录同一账号。\n在「设置 → 手机连接」中允许连接。",
-                        Icons.Outlined.Computer,
-                    )
-                    hub.selectedLabel?.let { Label(it, Modifier.padding(horizontal = gutter)) }
+                    val hint = hub.hint
+                    val computer = hub.selectedLabel
+                    when {
+                        hint == null -> {
+                            Empty("暂无在线电脑", "请在电脑上打开 Spark Harness，检查「设置 → 手机连接」。", Icons.Outlined.Computer)
+                            computer?.let { Label(it, Modifier.padding(horizontal = gutter)) }
+                        }
+                        computer != null -> Empty(computer, hint, Icons.Outlined.Computer)
+                        else -> Empty(hint, icon = Icons.Outlined.Computer)
+                    }
                     if (hub.seat.uncertain) Banner(UNKNOWN_RESULT)
-                    Spacer(Modifier.height(18.dp))
-                    Primary("刷新", !hub.checking, hub.checking, Modifier.widthIn(min = 146.dp)) { hub.refreshComputers() }
+                    if (hint != null) {
+                        Spacer(Modifier.height(18.dp))
+                        Primary("重新连接", !hub.checking, hub.checking, Modifier.widthIn(min = 146.dp)) { hub.refreshComputers() }
+                    }
                 }
                 else -> {
                     hub.hint?.let { Banner(it) }
@@ -54,11 +63,12 @@ internal fun Computers(hub: Hub) {
 @Composable
 internal fun ComputerChoices(hub: Hub, dismiss: () -> Unit) {
     var switching by remember { mutableStateOf<Computer?>(null) }
-    Row(Modifier.fillMaxWidth().padding(start = gutter, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    val manual = hub.desk != null || hub.hint != null
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = gutter, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Label("在线电脑 · ${hub.computers.size}", Modifier.weight(1f))
-        Tool(Icons.Outlined.Refresh, "刷新电脑", !hub.checking) { hub.refreshComputers() }
+        if (manual) Tool(Icons.Outlined.Refresh, "刷新电脑", !hub.checking) { hub.refreshComputers() }
     }
-    if (hub.checking) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (hub.checking && manual) LinearProgressIndicator(Modifier.fillMaxWidth())
     hub.computers.forEach { item ->
         val current = hub.selected?.id == item.id
         RowAction(
@@ -72,7 +82,7 @@ internal fun ComputerChoices(hub: Hub, dismiss: () -> Unit) {
                 }
             },
         ) {
-            if (!current && (hub.seat.hasDrafts || hub.seat.uncertain || hub.desk?.chat?.attachment != null ||
+            if (!current && (hub.seat.hasDrafts || hub.seat.uncertain || hub.desk?.editor?.attachment != null ||
                         hub.desk?.toAttach != null)) {
                 switching = item
             } else {

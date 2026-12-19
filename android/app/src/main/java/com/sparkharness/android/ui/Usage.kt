@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -30,12 +29,14 @@ internal fun UsageScreen(hub: Hub, desk: Desktop) {
     val usage = desk.usage
     val report = usage.report
     Column(Modifier.fillMaxSize()) {
-        Header("用量", hub.selectedLabel, desk::back) {
+        val computer = hub.selectedLabel
+        val detail = if (choices.days == 0) computer else computer?.let { "$it · 电脑本地时间" }
+        Header("用量", detail, desk::back) {
             Tool(Icons.Outlined.Refresh, "刷新用量") { desk.refresh() }
         }
         if (desk.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         key(choices.days, choices.channel) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
+            PagedColumn(desk, usage.position, usage.more, Modifier.fillMaxSize(), PaddingValues(vertical = 8.dp)) {
                 item {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = gutter).clip(shape.medium)
@@ -68,7 +69,13 @@ internal fun UsageScreen(hub: Hub, desk: Desktop) {
                         }
                     }
                 }
-                if (report != null) {
+                if (report != null && report.models.isEmpty() && report.totals.requests == 0L && report.totals.totalTokens == 0L) {
+                    item {
+                        if (report.partial > 0) {
+                            Empty("用量读取不完整", "${report.partial} 条记录未能读取。", Icons.Outlined.BarChart)
+                        } else Empty("此时段暂无用量", icon = Icons.Outlined.BarChart)
+                    }
+                } else if (report != null) {
                     item {
                         val stats = report.totals
                         Column(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = space)) {
@@ -84,14 +91,13 @@ internal fun UsageScreen(hub: Hub, desk: Desktop) {
                             if (report.partial > 0) {
                                 Text("有 ${report.partial} 条记录未能读取。", style = type.bodySmall, color = ink.error)
                             }
-                            Label("按电脑本地时间统计，输入合计含缓存读写。", Modifier.padding(top = 10.dp), lines = 2)
                         }
                     }
                     item {
                         HorizontalDivider(Modifier.padding(vertical = space), color = ink.outlineVariant)
                         Text("模型明细", Modifier.padding(horizontal = gutter), style = type.titleMedium)
                     }
-                    if (report.models.isEmpty()) item { Empty("这个时段没有用量", icon = Icons.Outlined.BarChart) }
+                    if (report.models.isEmpty()) item { Empty("暂无模型明细", icon = Icons.Outlined.BarChart) }
                     items(report.models) { item ->
                         var expanded by remember(item) { mutableStateOf(false) }
                         Column(
@@ -113,7 +119,6 @@ internal fun UsageScreen(hub: Hub, desk: Desktop) {
                             if (expanded) Counts(item.counters)
                         }
                     }
-                    if (usage.more) item { More(desk) }
                 }
             }
         }

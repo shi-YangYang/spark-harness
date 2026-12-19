@@ -11,10 +11,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sparkharness.android.team.Answer
 import com.sparkharness.android.team.ApprovalTool
@@ -27,16 +29,26 @@ import com.sparkharness.android.workbench.QuestionForm
 @Composable
 internal fun PendingStrip(desk: Desktop, chat: Chat, prompt: Prompt) {
     val card = prompt.card
-    if (card == PromptCard.Desktop || card is PromptCard.Questions && card.continued) {
+    val caption = when (card) {
+        is PromptCard.Approval -> when (card.tool) {
+            ApprovalTool.READ -> "读取工作区文件"
+            ApprovalTool.TODO_WRITE -> "更新本会话待办"
+            ApprovalTool.ASK_USER_QUESTION -> "向你提问"
+        }
+        is PromptCard.Questions -> if (card.continued) null else card.questions.first().question
+        PromptCard.Desktop -> null
+    }
+    if (caption == null) {
         Banner("这项请求需要在电脑上处理。", false)
         return
     }
     var expanded by remember { mutableStateOf(false) }
     val enabled = chat.editable && chat.promptLive && !desk.locked
     val approval = card is PromptCard.Approval
-    val caption = if (approval) "等待你确认" else "等待你回答"
+    val focus = LocalFocusManager.current
     Surface(
-        onClick = { expanded = true }, enabled = enabled, color = ink.primaryContainer, contentColor = ink.onPrimaryContainer,
+        onClick = { focus.clearFocus(); expanded = true },
+        enabled = enabled, color = ink.primaryContainer, contentColor = ink.onPrimaryContainer,
         modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
     ) {
         Row(
@@ -44,7 +56,7 @@ internal fun PendingStrip(desk: Desktop, chat: Chat, prompt: Prompt) {
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(if (approval) Icons.Outlined.VerifiedUser else Icons.AutoMirrored.Outlined.HelpOutline, null)
-            Text(caption, Modifier.weight(1f), style = type.titleMedium)
+            Text(caption, Modifier.weight(1f), style = type.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(if (approval) "查看请求" else "回答问题", style = type.labelLarge)
             Chevron()
         }
@@ -67,13 +79,8 @@ internal fun PendingStrip(desk: Desktop, chat: Chat, prompt: Prompt) {
                 }
             },
         ) {
-            val title = when (card.tool) {
-                ApprovalTool.READ -> "读取工作区文件"
-                ApprovalTool.TODO_WRITE -> "更新本会话待办"
-                ApprovalTool.ASK_USER_QUESTION -> "向你提问"
-            }
             Column(Modifier.padding(gutter), verticalArrangement = Arrangement.spacedBy(space)) {
-                Text(title, style = type.titleMedium, color = ink.primary)
+                Text(caption, style = type.titleMedium, color = ink.primary)
                 SelectionContainer { Text(card.reason, style = type.bodyLarge) }
                 Text("只对本次请求生效，不会更改电脑上的权限。", style = type.bodySmall, color = ink.onSurfaceVariant)
             }
@@ -104,8 +111,9 @@ private fun Questions(form: QuestionForm, enabled: Boolean) {
         val choice = form.choices[index]
         Column(Modifier.padding(horizontal = gutter, vertical = space), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             val selectors = if (question.options.isEmpty()) null else if (question.multi) "多选" else "单选"
-            val title = listOfNotNull("${index + 1} / ${questions.size}", question.header, selectors)
-            Text(title.joinToString(" · "), style = type.labelMedium, color = ink.primary)
+            val progress = if (questions.size > 1) "${index + 1} / ${questions.size}" else null
+            val title = listOfNotNull(progress, question.header, selectors)
+            if (title.isNotEmpty()) Text(title.joinToString(" · "), style = type.labelMedium, color = ink.primary)
             Text(question.question, style = type.titleMedium)
             question.detail?.let { Text(it, style = type.bodyMedium, color = ink.onSurfaceVariant) }
             question.options.forEachIndexed { optionIndex, option ->
@@ -128,7 +136,9 @@ private fun Questions(form: QuestionForm, enabled: Boolean) {
                 choice.custom.orEmpty(), { form.custom(index, it) }, Modifier.fillMaxWidth(),
                 label = { Text(if (question.options.isEmpty()) "你的回答" else "自定义回答") },
                 maxLines = 5, enabled = enabled, shape = shape.medium,
-                supportingText = { if ((choice.custom?.length ?: 0) > 1700) Text("${choice.custom?.length} / 2048") },
+                supportingText = if ((choice.custom?.length ?: 0) > 1700) {
+                    { Text("${choice.custom?.length} / 2048") }
+                } else null,
             )
         }
         if (index < questions.lastIndex) HorizontalDivider(color = ink.outlineVariant)

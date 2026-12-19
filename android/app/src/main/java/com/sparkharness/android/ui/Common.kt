@@ -78,11 +78,12 @@ internal fun Header(
 @Composable
 internal fun Primary(
     label: String, enabled: Boolean = true, loading: Boolean = false,
-    modifier: Modifier = Modifier.fillMaxWidth(), click: () -> Unit,
+    modifier: Modifier = Modifier.fillMaxWidth(), contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+    click: () -> Unit,
 ) {
     Button(
         onClick = click, modifier = modifier.heightIn(min = 52.dp), shape = shape.medium,
-        enabled = enabled && !loading,
+        enabled = enabled && !loading, contentPadding = contentPadding,
     ) {
         if (loading) {
             CircularProgressIndicator(Modifier.size(18.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
@@ -181,9 +182,9 @@ internal fun Empty(
 }
 
 @Composable
-internal fun More(desk: Desktop, label: String = "加载更多") {
+internal fun More(desk: Desktop, label: String = "加载更多", load: () -> Unit = { desk.refresh(Work.MORE) }) {
     Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-        TextButton(onClick = { desk.refresh(Work.MORE) }, enabled = desk.work != Work.MORE && !desk.locked) {
+        TextButton(onClick = load, enabled = desk.work == null || desk.work == Work.POLL) {
             Text(if (desk.work == Work.MORE) "正在加载…" else label)
         }
     }

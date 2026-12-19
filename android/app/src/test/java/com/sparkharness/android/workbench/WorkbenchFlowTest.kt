@@ -1,103 +1,19 @@
 package com.sparkharness.android.workbench
 
 import com.sparkharness.android.team.*
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** Drive the real foreground owner and encrypted Workbench over C1's isolated loopback fixture. */
 class WorkbenchFlowTest {
-    private class Flow(val relay: TestRelay, scope: CoroutineScope) {
-        val pc = DesktopFixture(relay)
-        val hub = Hub(relay.client, scope)
-        val desk get() = checkNotNull(hub.desk)
-        val chat get() = checkNotNull(desk.chat)
-        val target = Target("w", "s")
-        @Volatile var online = listOf(pc.first)
-        @Volatile private var catalog: String? = null
-        @Volatile var pending = false
-        @Volatile var removed = false
-        @Volatile var revoke = false
-        @Volatile var onSend: (() -> Unit)? = null
-
-        init {
-            relay.vault.value = relay.token
-            relay.reply = { request ->
-                when {
-                    revoke && request.authenticated -> Reply("{}", 401)
-                    request.route == "mobile/computers" -> {
-                        val rows = online.joinToString(",") { """{"id":"$it","name":"电脑"}""" }
-                        Reply("""{"computers":[$rows]}""")
-                    }
-                    else -> pc.route(request)
-                }
-            }
-            val example = pc.answer
-            val item = """{"id":"s","modelId":"m","title":"问题","updatedAt":1700000000001,"running":false}"""
-            pc.answer = { input ->
-                val action = input["action"].asString
-                when {
-                    action == "watch" -> """{"action":"error","code":"invalid_input"}""" // legacy desktop
-                    action == "overview" -> catalog ?: example(input)
-                    removed && action in setOf("history", "friendHistory") ->
-                        """{"action":"error","code":"not_found"}"""
-                    action == "history" -> """{"action":"history","session":$item,"messages":[],"hasMore":false}"""
-                    action == "pending" && !pending -> """{"action":"pending","session":$item}"""
-                    action == "send" -> {
-                        onSend?.invoke()
-                        example(input)
-                    }
-                    else -> example(input)
-                }
-            }
-        }
-
-        fun workspaces(vararg ids: String, default: String? = null) {
-            val rows = ids.joinToString(",") { """{"id":"$it","name":"Studio"}""" }
-            val selected = default?.let { ""","defaultWorkspaceId":"$it"""" }.orEmpty()
-            catalog = """{"action":"overview","workspaces":[$rows],"models":[{"id":"m","name":"模型"}],"presets":[]$selected}"""
-        }
-
-        fun count(action: String) = pc.inputs.count { it["action"].asString == action }
-
-        suspend fun until(check: () -> Boolean) {
-            withTimeout(5_000) { while (!check()) delay(10) }
-        }
-
-        suspend fun active() = until { hub.desk != null && desk.work == null }
-        suspend fun open() {
-            hub.resume()
-            active()
-            desk.openChat("s")
-            active()
-        }
-
-        suspend fun leave() {
-            hub.logout()
-            until { hub.auth == Auth.SIGNED_OUT && hub.canDingTalk }
-        }
-    }
-
-    private fun exercise(test: suspend Flow.() -> Unit) = runBlocking {
-        withTimeout(18_000) {
-            TestRelay().use { relay ->
-                val flow = Flow(relay, this)
-                try { flow.test() } finally { flow.hub.pause() }
-            }
-        }
-    }
-
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun loginDiscoveryBacksOffWhileVisibleAndStopsInTheBackground() = runTest {
         val calls = mutableListOf<Long>()
@@ -294,19 +210,25 @@ class WorkbenchFlowTest {
         active()
         assertNull(desk.workspace)
         desk.openChat("s")
-        desk.sessions.create("m", null)
+        desk.openDraft()
         active()
         assertTrue(pc.inputs.drop(initial).all { it["action"].asString in setOf("overview", "watch") })
         desk.changeWorkspace("other")
         active()
         assertNull(hub.seat.notice)
-        desk.sessions.create("m", null)
+        desk.openDraft()
+        active()
+        first.selectModel("m")
+        first.edit("新问题")
+        assertEquals(0, count("create"))
+        assertEquals(0, count("send"))
+        first.send()
         active()
         assertEquals(Target("other", "s"), chat.target)
         assertEquals("", chat.draft)
         assertEquals("原草稿", hub.seat.drafts[target])
         assertEquals(1, count("create"))
-        assertEquals(0, count("send"))
+        assertEquals(1, count("send"))
         leave()
     }
 

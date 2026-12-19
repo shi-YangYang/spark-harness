@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react'
-import type { ReleaseItem, ReleaseState } from '../../../src/relay/releases.ts'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ReleaseItem, ReleaseQuery, ReleaseState } from '../../../src/relay/releases.ts'
 import { type AdminAPI, allReleases, channelDetails, channelNames, type ReleaseAPI, type ReleaseChannel } from './api.ts'
-import { Badge, Empty, Feedback, Filter, Notice, PageHeader, Pager, Search, size, time, useData } from './controls.tsx'
+import {
+  Badge, Empty, Feedback, Filter, type Filters, Notice, PageHeader, Pager, Search, size, time, Toolbar, useData,
+} from './controls.tsx'
 import { Icon } from './icons.tsx'
 import { ReleaseDrawer, statuses } from './ReleaseDrawer.tsx'
 
@@ -71,18 +73,35 @@ function Records({ items, inspect, loading }: {
   </table>
 }
 
-export function Releases({ api, back }: { api: AdminAPI; back(): void }) {
+export function useArchive() {
   const [target, select] = useState<ReleaseChannel>('workbench')
-  const channel = useMemo(() => api.channel(target), [api, target])
-  // Each channel owns its queries, drafts and optimistic lock.
-  return <Catalog key={target} api={channel} select={select} back={back} />
+  const queries = {
+    workbench: useRef(allReleases),
+    'darwin-arm64': useRef(allReleases),
+    'win32-x64': useRef(allReleases),
+  }
+  return { target, select, filters: queries[target] }
 }
 
-function Catalog({ api, select, back }: { api: ReleaseAPI; select(target: ReleaseChannel): void; back(): void }) {
-  const { data, query, loading, refresh, notice, error } = useData(api.releases, allReleases)
+export function Releases({ api, back, view }: { api: AdminAPI; back(): void; view: ReturnType<typeof useArchive> }) {
+  const { target, select, filters } = view
+  const channel = useMemo(() => api.channel(target), [api, target])
+  const previous = useRef(target)
+  useEffect(() => {
+    if (previous.current !== target) document.querySelector<HTMLButtonElement>('.channels [aria-pressed=true]')?.focus()
+    previous.current = target
+  }, [target])
+  // A channel change must discard drafts, pending files and optimistic locks.
+  return <Catalog key={target} api={channel} select={select} back={back} filters={filters} />
+}
+
+function Catalog({ api, select, back, filters }: {
+  api: ReleaseAPI; select(target: ReleaseChannel): void; back(): void; filters: Filters<ReleaseQuery>
+}) {
+  const { data, query, loading, refresh, notice, error } = useData(api.releases, allReleases, { filters })
   const [drawer, setDrawer] = useState<{ state: ReleaseState; id?: string }>()
-  const inspect = (id?: string) => { if (data) setDrawer({ state: data, id }) }
-  const filtered = !!query.q.trim() || query.status !== 'all' || query.page > 1
+  const inspect = (id?: string) => { if (data && !loading && !error) setDrawer({ state: data, id }) }
+  const filtered = !!query.q || query.status !== 'all' || query.page > 1
   const full = data && data.draftCount >= data.maxDrafts
   const reload = () => refresh()
 
@@ -102,21 +121,20 @@ function Catalog({ api, select, back }: { api: ReleaseAPI; select(target: Releas
       <small>{channelDetails[api.target]}</small>
     </div>
     <Feedback error={error} notice={notice} reload={reload} />
+    {loading && !data && <p role="status">正在读取版本…</p>}
     {!error && data && <>
       {full && <Notice>已达到 {data.maxDrafts} 份草稿上限，请发布或删除草稿后再新建。</Notice>}
       <Distribution state={data} inspect={inspect} loading={loading} />
       <section className="panel" aria-label="版本记录" aria-busy={loading}>
-        <div className="toolbar">
-          <h2>版本记录</h2>
+        <Toolbar title="版本记录" total={data.total} loading={loading}
+          reset={filtered ? () => refresh(allReleases) : undefined}>
           <Search label="搜索版本、标题或说明" value={query.q} change={q => refresh({ q, page: 1 })} />
           <Filter label="版本状态" options={{ all: '全部状态', ...statuses }} value={query.status}
             change={status => refresh({ status, page: 1 })} />
-        </div>
+        </Toolbar>
         {data.items.length ? <Records items={data.items} inspect={inspect} loading={loading} />
-          : filtered ? <Empty name="search" title="没有匹配的版本">
-            <button onClick={() => refresh(allReleases)}>清除筛选</button>
-          </Empty> : <Empty name="package" title="还没有版本记录">
-            <p>新建版本并上传 .spark 更新包，先保存草稿，再确认发布。</p>
+          : filtered ? <Empty name="search" title="没有匹配的版本" /> : <Empty name="package" title="还没有版本记录">
+            <p>单通道更新先保存为草稿，再确认发布。</p>
           </Empty>}
         <Pager data={data} loading={loading} change={page => refresh({ page })} />
       </section>
@@ -125,7 +143,7 @@ function Catalog({ api, select, back }: { api: ReleaseAPI; select(target: Releas
       saved={created => refresh(created ? allReleases : {})}
       finish={message => {
         setDrawer(undefined)
-        refresh({ page: 1 }, message)
+        refresh({}, message)
       }} />}
   </>
 }

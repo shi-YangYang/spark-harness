@@ -10,7 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.exifinterface.media.ExifInterface
 import com.sparkharness.android.team.Preview
-import com.sparkharness.android.team.Target
 import com.sparkharness.android.team.Workbench
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -25,7 +24,7 @@ import kotlin.math.roundToInt
 
 internal enum class ImportKind { TEXT, IMAGE }
 
-internal class ImportTicket(val target: Target, val kind: ImportKind) {
+internal class ImportTicket(val recipient: Recipient, val kind: ImportKind) {
     var result by mutableStateOf<LocalInput?>(null)
 }
 

@@ -9,6 +9,7 @@ import com.sparkharness.android.team.Friend
 import com.sparkharness.android.team.Overview
 import com.sparkharness.android.team.Preview
 import com.sparkharness.android.team.Problem
+import com.sparkharness.android.team.Session
 import com.sparkharness.android.team.SparkException
 import com.sparkharness.android.team.Target
 import com.sparkharness.android.team.Updates
@@ -19,7 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val workspacePages = setOf(Page.SESSIONS, Page.CHAT, Page.FILES, Page.PREVIEW)
+private val workspacePages = setOf(Page.SESSIONS, Page.DRAFT, Page.CHAT, Page.FILES, Page.PREVIEW)
 
 internal class Desktop(
     val api: Workbench,
@@ -39,11 +40,15 @@ internal class Desktop(
     val files = Browser(this)
     val people = People(this)
     val usage = UsageReport(this)
-    var chat by mutableStateOf<Chat?>(null)
+    var editor by mutableStateOf<MessageEditor?>(null)
         private set
+    val chat get() = editor as? Chat
+    val firstMessage get() = editor as? FirstMessage
     var agent by mutableStateOf<Agent?>(null)
         private set
     var toAttach by mutableStateOf<Preview?>(null)
+        private set
+    var retryPage by mutableStateOf<ListPosition?>(null)
         private set
     var error by mutableStateOf<String?>(null)
     private var closed = false
@@ -58,20 +63,17 @@ internal class Desktop(
 
     fun start(destination: Target? = null) {
         applyOverview(overview)
-        if (destination != null) {
+        if (destination != null && seat.picking == null) {
             if (!visit(destination)) {
-                seat.session = null
+                seat.recipient = null
                 seat.page = Page.SESSIONS
             }
             refresh()
             return
         }
-        if (page == Page.PREVIEW || page == Page.FILES && seat.session != null) {
-            seat.page = if (seat.session == null) Page.FILES else Page.CHAT
-        }
-        if (page == Page.CHAT) {
-            seat.session?.let { chat = Chat(this, it) } ?: run { seat.page = Page.SESSIONS }
-        }
+        val address = seat.recipient
+        if (address != null) enterEditor(address)
+        else if (page == Page.PREVIEW) seat.page = Page.FILES
         if (page == Page.AGENT) {
             seat.friendId?.let { agent = Agent(this, it) } ?: run { seat.page = Page.FRIENDS }
         }
@@ -87,18 +89,20 @@ internal class Desktop(
         seat.picking = null
         seat.friendId = null
         agent = null
-        enterChat(target, null)
+        enterEditor(Recipient.Existing(target))
         return true
     }
 
     fun openNotice(target: Target) {
-        if (locked || seat.picking != null || toAttach != null || chat?.attachment != null) {
+        fun interrupted(): Boolean {
+            if (!locked && seat.picking == null && toAttach == null && editor?.attachment == null) return false
             seat.notice = "请先完成当前操作，再打开其他会话。"
-            return
+            return true
         }
+        if (interrupted()) return
         request(Work.OPEN) {
             applyOverview(api.overview())
-            if (visit(target)) sync(Work.OPEN)
+            if (!interrupted() && visit(target)) sync(Work.OPEN)
         }
     }
 
@@ -127,13 +131,13 @@ internal class Desktop(
                 chat?.session?.running == true || chat?.prompt != null -> 1_300L
                 else -> 3_200L
             }
-            Page.AGENT -> 2_500L
+            Page.AGENT -> if (agent?.friend != null) 2_500L else return
             Page.SESSIONS -> when {
-                workspace == null || seat.search.isNotBlank() || sessions.list.offset > 30 -> return
+                workspace == null || seat.search.isNotBlank() || sessions.list.paged -> return
                 eventDriven -> if (dirty != null) 220L else return
                 else -> 6_000L
             }
-            Page.FRIENDS -> if (people.list.offset <= 30) 6_000L else return
+            Page.FRIENDS -> if (!people.list.paged) 6_000L else return
             else -> return
         }
         poll = scope.launch {
@@ -147,8 +151,8 @@ internal class Desktop(
         closed = true
         poll?.cancel()
         if (submitting) seat.uncertain = true
-        if (chat?.attachment != null || toAttach != null) seat.notice = "连接已更新，请重新添加附件。"
-        chat = null
+        if (editor?.attachment != null || toAttach != null) seat.notice = "连接已更新，请重新添加附件。"
+        editor = null
         agent = null
         toAttach = null
         files.reset()
@@ -157,11 +161,15 @@ internal class Desktop(
     private fun failed(failure: SparkException) {
         if (closed) return
         if (failure.mayHaveCommitted && work == Work.WRITE) seat.uncertain = true
+        if (work == Work.MORE) retryPage = nextPage()
         error = when (failure.problem) {
             Problem.NOT_FOUND -> when (page) {
                 Page.CHAT -> "会话、附件或待办已变更。请刷新会话，再选择需要的内容。"
                 Page.AGENT -> "好友关系已变更，请返回好友列表。"
-                Page.FILES, Page.PREVIEW -> "文件已变更，请返回目录重新选择。"
+                Page.FILES, Page.PREVIEW -> {
+                    files.missingEntry()
+                    "文件已变更，请返回目录重新选择。"
+                }
                 else -> failure.problem.hint
             }
             Problem.DENIED -> when (page) {
@@ -170,6 +178,7 @@ internal class Desktop(
                 Page.FILES, Page.PREVIEW -> "内容受保护，无法在手机上预览。"
                 else -> failure.problem.hint
             }
+            Problem.UNAVAILABLE -> if (page == Page.DRAFT) "模型或预设不可用，请刷新后重新选择。" else failure.problem.hint
             Problem.UNSUPPORTED -> if (page == Page.PREVIEW) "仅支持 256 KB 以内的普通 UTF-8 文本。" else failure.problem.hint
             else -> failure.problem.hint
         }
@@ -198,7 +207,7 @@ internal class Desktop(
         seat.changeWorkspace(id)
         sessions.list.clear()
         files.reset()
-        chat = null
+        editor = null
         toAttach = null
     }
 
@@ -212,7 +221,10 @@ internal class Desktop(
 
     fun request(mode: Work, block: suspend () -> Unit): Boolean {
         if (closed) return false
-        if (mode != Work.POLL && mode != Work.READ_RECEIPT) error = null
+        if (mode != Work.POLL && mode != Work.READ_RECEIPT) {
+            retryPage = null
+            error = null
+        }
         return requests.start(mode) {
             try {
                 block()
@@ -232,25 +244,57 @@ internal class Desktop(
     fun write(action: suspend Workbench.() -> Unit) {
         if (!canWrite) return
         request(Work.WRITE) {
+            val opening = page == Page.DRAFT
             submitting = true
-            try {
+            val rejected = try {
                 api.action()
+                null
+            } catch (failure: SparkException) {
+                // Once creation was acknowledged, even a failed send must open the real
+                // conversation. Reconcile it by reading; never repeat either mutation.
+                if (!opening || page != Page.CHAT) throw failure
+                failure
             } catch (cancelled: CancellationException) {
                 seat.uncertain = true
                 throw cancelled
             } finally {
                 submitting = false
             }
-            sync(Work.OPEN)
+            if (rejected != null) failed(rejected)
+            if (!closed) sync(Work.OPEN)
         }
     }
 
     fun refresh(mode: Work = Work.OPEN, catalog: Boolean = false) {
+        if (mode == Work.POLL && retryPage != null) return
         request(mode) {
             if (mode == Work.SEARCH) delay(350)
             if (catalog) applyOverview(api.overview())
             sync(mode)
         }
+    }
+
+    // Supersede an outstanding read and leave the conversation subscription,
+    // without replacing a retained browsing window with its first page.
+    internal fun restoreList() {
+        request(Work.OPEN) {
+            follow(null)
+            dirty = null
+        }
+    }
+
+    private fun nextPage() = when (page) {
+        Page.SESSIONS -> sessions.list.position.takeIf { sessions.list.hasMore }
+        Page.FILES -> files.list.position.takeIf { files.list.hasMore }
+        Page.FRIENDS -> people.list.position.takeIf { people.list.hasMore }
+        Page.USAGE -> usage.position.takeIf { usage.more }
+        else -> null
+    }
+
+    fun more(source: ListPosition, automatic: Boolean) {
+        if (automatic && (error != null || retryPage === source)) return
+        if (work != null && work != Work.POLL) return
+        if (source === nextPage()) refresh(Work.MORE)
     }
 
     private suspend fun sync(mode: Work) {
@@ -259,6 +303,7 @@ internal class Desktop(
         if (mode != Work.MORE) dirty = null
         when (page) {
             Page.SESSIONS -> sessions.load(mode == Work.MORE)
+            Page.DRAFT -> firstMessage?.useDefaultIfUnset()
             Page.CHAT -> chat?.load(mode == Work.MORE, onlyOutput)
             Page.FILES -> files.load(mode == Work.MORE)
             Page.PREVIEW -> files.preview()
@@ -270,33 +315,87 @@ internal class Desktop(
     }
 
     fun openPage(next: Page) {
-        if (locked) return
-        if (page == Page.CHAT && chat?.attachment != null) seat.notice = "已移除附件，文字草稿仍在原会话中。"
+        if (locked || next == page) return
+        // A filtered or paged snapshot can hide a session created without an acknowledgement.
+        if (next == Page.SESSIONS && page == Page.DRAFT && seat.uncertain) resetRecentSessions()
+        val retainSessions = next == Page.SESSIONS && when (page) {
+            Page.CHAT -> sessions.retain(chat?.session)
+            Page.DRAFT -> sessions.list.paged
+            else -> false
+        }
+        val revisitFriend = agent?.id?.takeIf { next == Page.FRIENDS && people.list.paged }
+        if (editor?.attachment != null) seat.notice = "已移除附件，如需发送请重新添加。"
         if (next != Page.FILES && next != Page.PREVIEW) files.reset()
         if (next != Page.SESSIONS) toAttach = null
-        seat.session = null
+        seat.recipient = null
         seat.friendId = null
         seat.picking = null
-        chat = null
+        editor = null
         agent = null
         seat.page = next
-        refresh()
+        when {
+            retainSessions -> restoreList()
+            revisitFriend != null -> request(Work.OPEN) { people.revisit(revisitFriend) }
+            else -> refresh()
+        }
     }
 
-    fun openChat(id: String, incoming: Preview? = toAttach) {
-        if (locked) return
+    fun openChat(id: String) {
+        if (locked || page != Page.SESSIONS) return
         val target = Target(workspace?.id ?: return, id)
-        enterChat(target, incoming)
+        enterEditor(Recipient.Existing(target), toAttach)
         refresh()
     }
 
-    fun enterChat(target: Target, incoming: Preview?) {
-        if (closed || target.workspaceId != workspace?.id) return
-        chat = Chat(this, target, incoming?.takeIf { it.workspaceId == target.workspaceId }?.let { Attachment.File(it) })
+    fun openDraft(incoming: Preview? = toAttach) {
+        val id = workspace?.id ?: return
+        if (!canWrite || seat.recipient != null) return
+        when (page) {
+            Page.PREVIEW -> if (incoming == null || incoming !== files.preview) return
+            Page.SESSIONS -> if (incoming !== toAttach) return
+            else -> return
+        }
+        if (incoming != null && (incoming.workspaceId != id || incoming.text.isBlank())) return
+        enterEditor(seat.newDrafts[id] ?: Recipient.New(id), incoming, focus = true)
+        // Read the computer's current default, not the first model or the previous chat's.
+        refresh(catalog = true)
+    }
+
+    private fun enterEditor(address: Recipient, file: Preview? = null, focus: Boolean = false) {
+        if (closed || address.workspaceId != workspace?.id) return
+        val initial = file?.takeIf { it.workspaceId == address.workspaceId }?.let { Attachment.File(it) }
+        showEditor(when (address) {
+            is Recipient.New -> FirstMessage(this, address, initial, focus)
+            is Recipient.Existing -> Chat(this, address, initial)
+        })
+    }
+
+    private fun showEditor(next: MessageEditor) {
+        editor = next
         files.reset()
         toAttach = null
-        seat.session = target
-        seat.page = Page.CHAT
+        seat.recipient = next.recipient
+        seat.page = if (next is FirstMessage) Page.DRAFT else Page.CHAT
+    }
+
+    /** Bind the draft to the acknowledged target before any suspension in send. */
+    internal fun acceptCreated(source: FirstMessage, created: Session): Chat {
+        val target = Target(source.recipient.workspaceId, created.id)
+        if (editor !== source || workspace?.id != target.workspaceId || target in seat.drafts) {
+            throw SparkException(Problem.PROTOCOL, mayHaveCommitted = true)
+        }
+        val next = Chat(this, Recipient.Existing(target), source.attachment, created)
+        seat.save(next.recipient, source.draft)
+        seat.save(source.recipient, "")
+        resetRecentSessions()
+        showEditor(next)
+        return next
+    }
+
+    private fun resetRecentSessions() {
+        seat.clearSearch()
+        seat.archived = false
+        sessions.list.clear()
     }
 
     fun openAgent(friend: Friend) {
@@ -308,23 +407,27 @@ internal class Desktop(
     }
 
     fun pickFile() {
-        if (locked || page != Page.CHAT || seat.picking != null) return
+        if (editor?.editable != true || editor?.attachment != null) return
         files.reset()
-        chat = null
+        editor = null
         seat.page = Page.FILES
         refresh()
     }
 
     fun attachFile() {
         val file = files.preview ?: return
-        if (locked || file.workspaceId != workspace?.id) return
-        val recipient = seat.session
+        if (locked || file.workspaceId != workspace?.id || file.text.isBlank()) return
+        val recipient = seat.recipient
         if (recipient == null) {
             toAttach = file
+            if (seat.archived || seat.search.isNotEmpty()) sessions.list.clear()
             seat.clearSearch()
             seat.archived = false
             openPage(Page.SESSIONS)
-        } else openChat(recipient.sessionId, file)
+        } else {
+            enterEditor(recipient, file, focus = true)
+            refresh()
+        }
     }
 
     fun removePendingFile() {
@@ -338,7 +441,10 @@ internal class Desktop(
             Page.PREVIEW -> files.leavePreview()
             Page.FILES -> when {
                 files.back() -> Unit
-                seat.session != null -> seat.session?.let { openChat(it.sessionId) }
+                seat.recipient != null -> {
+                    seat.recipient?.let { enterEditor(it, focus = true) }
+                    refresh()
+                }
                 else -> openPage(Page.SESSIONS)
             }
             Page.AGENT -> openPage(Page.FRIENDS)

@@ -32,7 +32,6 @@ internal fun Composer(
     stop: (() -> Unit)? = null,
     send: () -> Unit,
 ) {
-    val focus = LocalFocusManager.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     Surface(
@@ -60,24 +59,31 @@ internal fun Composer(
                     }
                 },
             )
-            FilledIconButton(
-                onClick = {
-                    if (stop != null) stop() else {
-                        focus.clearFocus()
-                        send()
-                    }
-                },
-                enabled = if (stop != null) canEdit else canSend,
-                modifier = Modifier.size(48.dp), shape = CircleShape,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = if (stop != null) ink.onSurface else ink.primary,
-                    contentColor = if (stop != null) ink.surface else ink.onPrimary,
-                    disabledContainerColor = ink.surfaceContainer, disabledContentColor = ink.onSurfaceVariant,
-                ),
-            ) {
-                if (stop != null) Icon(Icons.Outlined.Stop, "停止生成")
-                else Icon(Icons.Outlined.ArrowUpward, "发送")
-            }
+            MessageAction(if (stop != null) canEdit else canSend, stop, send)
         }
+    }
+}
+
+
+@Composable
+internal fun MessageAction(enabled: Boolean, stop: (() -> Unit)? = null, send: () -> Unit) {
+    val focus = LocalFocusManager.current
+    FilledIconButton(
+        onClick = {
+            if (stop != null) stop() else {
+                focus.clearFocus()
+                send()
+            }
+        },
+        enabled = enabled,
+        modifier = Modifier.size(48.dp), shape = CircleShape,
+        colors = IconButtonDefaults.filledIconButtonColors(
+            containerColor = if (stop != null) ink.onSurface else ink.primary,
+            contentColor = if (stop != null) ink.surface else ink.onPrimary,
+            disabledContainerColor = ink.surfaceContainer, disabledContentColor = ink.onSurfaceVariant,
+        ),
+    ) {
+        if (stop != null) Icon(Icons.Outlined.Stop, "停止生成")
+        else Icon(Icons.Outlined.ArrowUpward, "发送")
     }
 }

@@ -12,16 +12,36 @@ import java.util.UUID
 
 internal class People(private val desk: Desktop) {
     val list = Pages<Friend> { it.id }
+    private val pageSize = 30
 
     suspend fun load(more: Boolean) {
-        val result = desk.api.friends(if (more) list.offset else 0)
+        val result = desk.api.friends(if (more) list.offset else 0, pageSize)
         list.accept(result.friends, result.total, more)
     }
 
-    suspend fun find(id: String): Friend? {
+    // Refresh the visible contact's unread count, preview and grant, not just the
+    // (possibly older) metadata from when the conversation was opened.
+    suspend fun revisit(id: String) {
+        val latest = find(id)
+        if (latest != null && list.update(latest)) return
+        list.clear()
         load(false)
-        while (list.hasMore && list.rows.none { it.id == id }) load(true)
-        return list.rows.find { it.id == id }
+    }
+
+    suspend fun find(id: String): Friend? {
+        // Checking a live grant must not truncate or reorder the user's directory.
+        // Probe the last known page first; fall back if newer messages moved it.
+        val index = list.rows.indexOfFirst { it.id == id }
+        val hint = (index.coerceAtLeast(0) / pageSize) * pageSize
+        val probe = if (hint > 0) desk.api.friends(hint, pageSize) else null
+        probe?.friends?.find { it.id == id }?.let { return it }
+        var offset = 0
+        while (true) {
+            val result = if (offset == hint && probe != null) probe else desk.api.friends(offset, pageSize)
+            result.friends.find { it.id == id }?.let { return it }
+            offset += result.friends.size
+            if (result.friends.isEmpty() || offset >= result.total) return null
+        }
     }
 }
 

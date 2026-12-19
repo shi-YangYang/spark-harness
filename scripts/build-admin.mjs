@@ -6,7 +6,7 @@ export async function buildAdmin(stage) {
   const out = join(stage, 'admin')
   const root = 'web/src/admin/'
   const sources = [
-    'download.html', 'download.tsx', 'download.css', 'format.ts',
+    'download.html', 'download.tsx', 'download.css', 'format.ts', 'requestDeadline.ts',
     'admin.tsx', 'api.ts', 'admin.css', 'index.html', 'icons.tsx', 'controls.tsx', 'dialogs.tsx',
     'Releases.tsx', 'ReleaseBundle.tsx', 'ReleaseDrawer.tsx', 'Accounts.tsx', 'Login.tsx', 'Audit.tsx', 'console.css',
   ].map(file => root + file)

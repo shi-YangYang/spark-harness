@@ -55,7 +55,7 @@ for (const legacyOff of [false, true]) test(`default core without activation, le
     expect(calls).toHaveLength(6)
     await button(page,'打开运行检查').click()
     await expect(button(page,'Unregulated')).toHaveCount(0)
-    await expect(button(page,'一键检查')).toBeVisible()
+    await expect(button(page,'重新检查')).toBeVisible()
     await expect(button(page,'个人偏好')).toHaveCount(0)
     await button(page,'API').click(); await expect(page.locator('.spark-api')).toBeVisible()
     await page.setViewportSize({width:390,height:844})

@@ -13,6 +13,7 @@ import { taskRevision, type DraftStatus } from './drafts.ts'
 import { CompanyDirectory } from './CompanyDirectory.tsx'
 import { DirectoryRows, DirectorySearch } from './DirectoryControls.tsx'
 import { friendQuery } from './FriendChoices.tsx'
+import { isPanelFind } from './panelFind.ts'
 import { FriendAvatar, Identity } from './FriendIdentity.tsx'
 import { useCopy } from './useCopy.ts'
 import { messageAuthor, MessageTime } from './MessageParts.tsx'
@@ -359,7 +360,7 @@ function Directory({ client, team, selected, onOpen, friends, filter, onRequest 
 
   return <section aria-label="通讯录" className="spark-stack spark-directory">
     <div className="spark-row spark-contact-controls">
-      <DirectorySearch search={search} rows={rows} label="搜索好友" query={query} onQuery={setQuery} />
+      <DirectorySearch search={search} rows={rows} label="搜索好友" placeholder="昵称或账号" query={query} onQuery={setQuery} />
       {statuses.size > 0 && <Button {...toggle('drafts')} aria-description={statuses.size + ' 个会话，含发送中和发送未确认'}
         title={draftsOnly ? '显示全部好友' : '只看草稿、发送中和发送未确认的会话'}
         className="spark-contact-filter spark-draft-filter">
@@ -440,7 +441,17 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
         <MyHandle handle={user.handle} />
         {add}
       </div> : <Directory {...navigation} client={client} team={team} friends={snapshot.friends} filter={filter} onRequest={setView} />
-  return <div className="spark-contacts">
+  return <div className="spark-contacts" onKeyDownCapture={event => {
+    if (!isPanelFind(event)) return
+    const input = event.currentTarget.querySelector<HTMLInputElement>('.spark-contact-search input')
+    if (!input) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) {
+      input.focus()
+      input.select()
+    }
+  }}>
     <header className="spark-row spark-contacts-header">
       <h1 className="spark-grow" aria-label={!members && total > 99 && filter.showAvailable ? '好友 ' + total : undefined}>
         {revision ? '通讯录' : '好友'}{!members && total > 0 && <small className="spark-subtle" title={total + ' 位好友'}>

@@ -396,14 +396,14 @@ internal class Hub(
     fun document(read: (suspend (ImportKind) -> LocalInput)?) {
         val owner = seat
         val ticket = owner.picking ?: return
-        if (read == null || ticket.target != owner.session || owner.page != Page.CHAT) {
+        if (read == null || ticket.recipient !== owner.recipient) {
             owner.picking = null
             return
         }
         importing = scope.launch {
             val input = read(ticket.kind)
             ensureActive()
-            if (owner === seat && owner.picking === ticket && seat.session == ticket.target) {
+            if (owner === seat && owner.picking === ticket && seat.recipient === ticket.recipient) {
                 ticket.result = input
             }
         }

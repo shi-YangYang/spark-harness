@@ -99,6 +99,8 @@ test('team login: optional DingTalk, cancel and retry, expired settings and pass
   expect(new Set(attempts).size).toBe(5)
   await createAccount(relay, { handle: 'test_owner', password: 'fixture-password', displayName: '测试成员' })
   await handle.fill('@Test_Owner')
+  await handle.press('Enter')
+  await expect(password).toBeFocused()
   await password.fill('fixture-password')
   await button('登录').click()
   await expect(button('添加好友')).toBeVisible()
@@ -129,6 +131,9 @@ test('desktop entry: refresh visible options quietly, preserving input and expli
     if (method === 'loginDingTalk') return route.fulfill({
       status: 403, json: { code: 'dingtalk_disabled', message: '钉钉登录未开启，请使用账号密码登录' },
     })
+    if (actions.length === 2) return route.fulfill({
+      status: 401, json: { code: 'credentials', message: '账号或密码不正确。' },
+    })
     await finish.promise
     await route.fulfill({ status: 503, json: { code: 'offline', message: 'Connection failed: https://relay.example' } })
   })
@@ -141,6 +146,10 @@ test('desktop entry: refresh visible options quietly, preserving input and expli
   await expect(page.getByRole('status')).toContainText('请检查网络')
   await expect(page.getByRole('button', { name: /刷新|重试/ })).toHaveCount(0)
   await name.fill('member')
+  await name.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+  await expect(name).toBeFocused()
+  await name.press('Enter')
+  await expect(password).toBeFocused()
   await password.fill('fixture-only')
   await page.clock.fastForward(29_999)
   expect(reads).toBe(1)
@@ -164,12 +173,24 @@ test('desktop entry: refresh visible options quietly, preserving input and expli
   await expect(page.getByRole('alert')).toContainText('钉钉登录未开启')
   await expect(provider).toHaveCount(0)
   await password.fill('fixture-only')
+  await password.press('Enter')
+  await expect(page.getByRole('alert')).toHaveText('账号或密码不正确。')
+  await expect(password).toHaveAccessibleDescription('账号或密码不正确。')
+  await expect(password).toHaveValue('')
+  await expect(password).toBeFocused()
+  await expect(name).toHaveValue('member')
+  await password.fill('another-attempt')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(actions).toEqual(['loginDingTalk', 'login'])
   try {
     await page.getByRole('button', { name: '登录', exact: true }).click()
-    await expect.poll(() => actions).toEqual(['loginDingTalk', 'login'])
+    await expect.poll(() => actions).toEqual(['loginDingTalk', 'login', 'login'])
     await page.clock.fastForward(240_000)
     expect(reads).toBe(3)
   } finally { finish.resolve() }
   await expect(page.getByRole('alert')).toHaveText('登录未完成，请稍后重试。')
+  await expect(page.getByRole('alert')).toBeFocused()
+  await expect(password).toHaveValue('')
+  expect(actions).toEqual(['loginDingTalk', 'login', 'login'])
   await expect(page.locator('main')).not.toContainText(/团队账号|relay\.example/)
 })

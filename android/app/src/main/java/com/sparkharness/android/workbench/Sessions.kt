@@ -15,8 +15,21 @@ internal class Sessions(private val desk: Desktop) {
         list.accept(result.sessions, result.total, more)
     }
 
+    // A deep list is a browsing snapshot. Keep its order while reading. A pin,
+    // archive or changed search match requires the desktop to sort/filter anew.
+    fun retain(session: Session?): Boolean {
+        if (!list.paged) return false
+        if (session == null) return desk.loading && list.rows.any { it.id == desk.chat?.target?.sessionId }
+        val entry = list.rows.find { it.id == session.id } ?: return false
+        if (session.archived != seat.archived || session.pinned != entry.pinned) return false
+        if (seat.search.isNotBlank() && entry.title != session.title && !session.title.contains(seat.search.trim(), ignoreCase = true)) {
+            return false
+        }
+        return list.update(session)
+    }
+
     fun search(text: String) {
-        if (desk.locked || text.length > 160 || seat.search == text) return
+        if (desk.page != Page.SESSIONS || desk.locked || text.length > 160 || seat.search == text) return
         seat.search = text
         list.clear()
         desk.refresh(Work.SEARCH)
@@ -32,17 +45,6 @@ internal class Sessions(private val desk: Desktop) {
         seat.archived = value
         list.clear()
         desk.refresh()
-    }
-
-    fun create(modelId: String?, presetId: String?) {
-        val workspace = desk.workspace?.id ?: return
-        desk.write {
-            val created = create(workspace, modelId, presetId)
-            seat.clearSearch()
-            seat.archived = false
-            list.clear()
-            desk.enterChat(Target(workspace, created.id), desk.toAttach)
-        }
     }
 
     fun rename(item: Session, title: String) {

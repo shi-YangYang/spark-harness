@@ -37,7 +37,7 @@ internal fun SparkApp(hub: Hub) {
                         Box(Modifier.widthIn(max = 580.dp).fillMaxSize()) { Computers(hub) }
                     } else key(desk) {
                         WorkbenchScreen(hub, desk) { kind ->
-                            if (desk.chat?.beginImport(kind) == true) {
+                            if (desk.editor?.beginImport(kind) == true) {
                                 try {
                                     picker.launch(
                                         if (kind == ImportKind.TEXT) arrayOf("text/*", "application/json", "application/xml")
@@ -69,7 +69,7 @@ internal enum class Menu { WORKSPACES, COMPUTERS, ACTIONS }
 private fun WorkbenchScreen(hub: Hub, desk: Desktop, pick: (ImportKind) -> Unit) {
     val page = desk.page
     val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val showNav = !keyboard && tabs.any { it.page == page } && desk.seat.session == null
+    val showNav = !keyboard && tabs.any { it.page == page } && desk.seat.recipient == null
     var sheet by remember { mutableStateOf<Menu?>(null) }
     val open: (Menu) -> Unit = {
         sheet = it
@@ -96,13 +96,18 @@ private fun WorkbenchScreen(hub: Hub, desk: Desktop, pick: (ImportKind) -> Unit)
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 if (desk.seat.uncertain) {
                     Banner(
-                        UNKNOWN_RESULT, button = "已核对",
+                        if (page == Page.DRAFT) "会话可能已创建，请返回会话列表核对。" else UNKNOWN_RESULT,
+                        button = "已核对",
                         action = { desk.seat.uncertain = false; desk.refresh(catalog = true) },
                     )
                 } else if (desk.error != null) {
+                    val retry = desk.retryPage
                     Banner(
-                        desk.error.orEmpty(), button = "刷新",
-                        action = { desk.refresh(catalog = true) }, dismiss = { desk.error = null },
+                        desk.error.orEmpty(), button = if (retry != null) "重试" else "刷新",
+                        action = {
+                            if (retry != null) desk.more(retry, automatic = false) else desk.refresh(catalog = true)
+                        },
+                        dismiss = { desk.error = null },
                     )
                 } else {
                     desk.seat.notice?.let { Banner(it, false, dismiss = { desk.seat.notice = null }) }
@@ -111,6 +116,7 @@ private fun WorkbenchScreen(hub: Hub, desk: Desktop, pick: (ImportKind) -> Unit)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (page) {
                         Page.SESSIONS -> SessionList(hub, desk, open)
+                        Page.DRAFT -> desk.firstMessage?.let { first -> key(first) { DraftScreen(desk, first, pick) } }
                         Page.CHAT -> desk.chat?.let { chat -> key(chat) { Conversation(desk, chat, compact, pick) } }
                         Page.FILES -> FilesScreen(hub, desk, open)
                         Page.PREVIEW -> PreviewScreen(desk)

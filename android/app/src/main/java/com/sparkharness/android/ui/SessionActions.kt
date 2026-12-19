@@ -8,60 +8,31 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.sparkharness.android.team.Session
 import com.sparkharness.android.workbench.Desktop
+import com.sparkharness.android.workbench.FirstMessage
 import com.sparkharness.android.workbench.Page
 
-private enum class Selection { MODEL, PRESET }
-
 @Composable
-internal fun NewSession(desk: Desktop, dismiss: () -> Unit) {
-    val overview = desk.overview
-    val workspace = desk.workspace ?: return
-    var modelId by remember { mutableStateOf(overview.defaultModelId) }
-    var presetId by remember { mutableStateOf<String?>(null) }
-    var choosing by remember { mutableStateOf<Selection?>(null) }
-    val model = overview.models.find { it.id == modelId }
-    val preset = overview.presets.find { it.id == presetId }
-    when (choosing) {
-        Selection.MODEL -> ModelPicker(desk, modelId, { choosing = null }) { modelId = it }
-        Selection.PRESET -> Sheet("选择预设", { choosing = null }) {
-            RowAction("电脑默认预设", trailing = { if (presetId == null) Checkmark() }) {
-                presetId = null
-                choosing = null
-            }
-            overview.presets.forEach { option ->
-                RowAction(option.name, trailing = { if (presetId == option.id) Checkmark() }) {
-                    presetId = option.id
-                    choosing = null
-                }
+internal fun PresetPicker(desk: Desktop, first: FirstMessage, dismiss: () -> Unit) {
+    Sheet("选择预设", dismiss) {
+        RowAction("电脑默认预设", trailing = { if (first.defaultPreset) Checkmark() }) {
+            first.selectPreset(null)
+            dismiss()
+        }
+        desk.overview.presets.forEach { option ->
+            RowAction(option.name, trailing = { if (first.preset?.id == option.id) Checkmark() }) {
+                first.selectPreset(option.id)
+                dismiss()
             }
         }
-        null -> Sheet(
-            "新会话", dismiss,
-            footer = {
-                Primary("创建会话", enabled = model != null && desk.canWrite) {
-                    dismiss()
-                    desk.sessions.create(modelId, presetId)
-                }
-            },
-        ) {
-            Label("工作区 · ${workspace.label}", Modifier.padding(horizontal = gutter, vertical = 6.dp), lines = 2)
-            RowAction("模型", Icons.Outlined.Tune, model?.name ?: "选择模型", trailing = { Chevron() }) {
-                choosing = Selection.MODEL
-            }
-            RowAction("预设", Icons.Outlined.Layers, preset?.name ?: "电脑默认预设", trailing = { Chevron() }) {
-                choosing = Selection.PRESET
-            }
-            Text(
-                if (overview.models.isEmpty()) "请先在电脑上配置模型，再刷新。"
-                else "手机可回答问题、更新会话待办、单次确认读取工作区文本。写文件或运行程序请在电脑上操作。",
-                Modifier.padding(horizontal = gutter, vertical = 8.dp), style = type.bodySmall, color = ink.onSurfaceVariant,
-            )
-            if (overview.models.isEmpty()) RowAction("刷新", Icons.Outlined.Refresh) { dismiss(); desk.refresh(catalog = true) }
-        }
+        RowAction("刷新预设", Icons.Outlined.Refresh) { dismiss(); desk.refresh(catalog = true) }
     }
 }
 
@@ -88,9 +59,7 @@ internal fun ModelPicker(desk: Desktop, current: String?, dismiss: () -> Unit, s
                 dismiss()
             }
         }
-        if (desk.page == Page.CHAT) {
-            RowAction("刷新模型", Icons.Outlined.Refresh) { dismiss(); desk.refresh(catalog = true) }
-        }
+        RowAction("刷新模型", Icons.Outlined.Refresh) { dismiss(); desk.refresh(catalog = true) }
     }
 }
 
@@ -102,27 +71,34 @@ internal fun SessionActions(desk: Desktop, session: Session, dismiss: () -> Unit
     when (action) {
         Action.MODEL -> ModelPicker(desk, session.modelId, dismiss) { desk.chat?.select(it) }
         Action.RENAME -> {
-            var title by remember { mutableStateOf(session.title) }
-            val valid = title.isNotBlank() && title.length <= 160 && title.none(Char::isISOControl)
+            val focus = remember { FocusRequester() }
+            var title by remember(session.id) {
+                mutableStateOf(TextFieldValue(session.title, TextRange(0, session.title.length)))
+            }
+            val text = title.text
+            val valid = text.isNotBlank() && text.length <= 160 && text.none(Char::isISOControl)
+            val canSave = valid && desk.canWrite && text.trim() != session.title
             val save: () -> Unit = {
-                if (valid) {
+                if (canSave) {
                     dismiss()
-                    desk.sessions.rename(session, title)
+                    desk.sessions.rename(session, text)
                 }
             }
             AlertDialog(
                 onDismissRequest = dismiss, containerColor = ink.surface,
                 title = { Text("重命名会话", style = type.titleLarge) },
                 text = {
+                    LaunchedEffect(Unit) { focus.requestFocus() }
                     OutlinedTextField(
-                        title, { title = it }, singleLine = true, isError = !valid, label = { Text("会话标题") },
-                        supportingText = { Text("${title.length} / 160") },
+                        title, { title = it }, modifier = Modifier.focusRequester(focus), singleLine = true,
+                        isError = !valid, label = { Text("会话标题") },
+                        supportingText = { Text("${text.length} / 160") },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { save() }),
                     )
                 },
                 dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
-                confirmButton = { TextButton(onClick = save, enabled = valid && desk.canWrite) { Text("保存") } },
+                confirmButton = { TextButton(onClick = save, enabled = canSave) { Text("保存") } },
             )
         }
         Action.ARCHIVE -> Confirmation(
@@ -134,7 +110,9 @@ internal fun SessionActions(desk: Desktop, session: Session, dismiss: () -> Unit
                 Label(it.label, Modifier.padding(horizontal = gutter, vertical = 6.dp))
             }
             if (desk.page == Page.CHAT) {
-                RowAction("刷新会话", Icons.Outlined.Refresh) { dismiss(); desk.refresh(catalog = true) }
+                if (desk.error != null || !session.archived && desk.chat?.promptLive == false) {
+                    RowAction("刷新会话", Icons.Outlined.Refresh) { dismiss(); desk.refresh(catalog = true) }
+                }
                 if (!session.archived) {
                     RowAction("切换模型", Icons.Outlined.Tune, desk.chat?.model?.name, desk.chat?.idle == true) {
                         action = Action.MODEL
@@ -156,12 +134,6 @@ internal fun SessionActions(desk: Desktop, session: Session, dismiss: () -> Unit
                     "归档", Icons.Outlined.Archive, if (session.running) "请等待生成结束" else null,
                     enabled && !session.running,
                 ) { action = Action.ARCHIVE }
-                if (desk.page == Page.CHAT) {
-                    Text(
-                        "手机可确认单次读取工作区文本、更新会话待办和回答问题。写文件或运行程序请在电脑上操作。",
-                        Modifier.padding(gutter), color = ink.onSurfaceVariant, style = type.bodySmall,
-                    )
-                }
             }
         }
     }

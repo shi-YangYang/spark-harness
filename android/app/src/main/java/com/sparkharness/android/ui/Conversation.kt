@@ -30,7 +30,7 @@ internal fun Conversation(desk: Desktop, chat: Chat, compact: Boolean, pick: (Im
     val item = chat.session
     val ticket = desk.seat.picking
     val dismiss: () -> Unit = { menu = null }
-    LaunchedEffect(ticket?.result, item?.id) { if (ticket != null) chat.insert(ticket) }
+    LaunchedEffect(ticket?.result, item?.id) { if (ticket != null && item != null) chat.insert(ticket) }
     Column(Modifier.fillMaxSize()) {
         Header(item?.title ?: "会话", desk.workspace?.label, desk::back) {
             if (item != null) Tool(Icons.Outlined.MoreHoriz, "会话操作", !desk.locked) { menu = ChatMenu.MORE }
@@ -43,7 +43,7 @@ internal fun Conversation(desk: Desktop, chat: Chat, compact: Boolean, pick: (Im
             desk, rows, chat.log.hasEarlier, chat.log.loaded,
             empty = {
                 if (!compact && item?.running != true && chat.prompt == null) {
-                    Empty("想先做什么？", "可以提问，或添加工作区里的文本。")
+                    Empty("暂无消息", icon = Icons.Outlined.ChatBubbleOutline)
                 }
             },
             tail = {
@@ -59,13 +59,13 @@ internal fun Conversation(desk: Desktop, chat: Chat, compact: Boolean, pick: (Im
                     }
                     item != null && !item.running && item.outcome != null -> {
                         val label = when (item.outcome) {
-                            Outcome.COMPLETED -> "已完成"
+                            Outcome.COMPLETED -> if (rows.lastOrNull()?.human == false) null else "已完成"
                             Outcome.STOPPED -> "已停止"
                             Outcome.INTERRUPTED -> "回答已中断，可以继续提问"
                             Outcome.LIMITED -> "已到输出上限，可以继续提问"
                             Outcome.FAILED -> "生成失败，请在电脑上检查模型后重新提问"
                         }
-                        Label(label, Modifier.padding(vertical = 4.dp), lines = 3)
+                        if (label != null) Label(label, Modifier.padding(vertical = 4.dp), lines = 3)
                     }
                 }
             },
@@ -109,31 +109,38 @@ internal fun Conversation(desk: Desktop, chat: Chat, compact: Boolean, pick: (Im
     when (menu) {
         ChatMenu.MODEL -> ModelPicker(desk, chat.model?.id, dismiss, chat::select)
         ChatMenu.MORE -> if (item != null) SessionActions(desk, item, dismiss)
-        ChatMenu.ATTACH -> Sheet("添加到消息", dismiss) {
-            RowAction("工作区文件", Icons.Outlined.FolderOpen, "从当前工作区选择普通文本") {
-                dismiss()
-                desk.pickFile()
-            }
-            RowAction("手机文本", Icons.Outlined.Description, "导入可编辑的 UTF-8 文字") {
-                dismiss()
-                pick(ImportKind.TEXT)
-            }
-            val vision = chat.model?.vision == true
-            RowAction(
-                "手机图片", Icons.Outlined.Photo,
-                if (vision) "压缩后添加一张图片" else "请先切换到支持图片的模型", enabled = vision,
-            ) { dismiss(); pick(ImportKind.IMAGE) }
-            Text(
-                "发送后，所选内容将随问题保存到会话并交给模型。",
-                Modifier.padding(gutter), style = type.bodySmall, color = ink.onSurfaceVariant,
-            )
-        }
+        ChatMenu.ATTACH -> AttachmentPicker(desk, chat, dismiss, pick)
         null -> Unit
     }
 }
 
 @Composable
-private fun AttachmentRow(chat: Chat, value: Attachment) {
+internal fun AttachmentPicker(
+    desk: Desktop, editor: MessageEditor, dismiss: () -> Unit, pick: (ImportKind) -> Unit,
+) {
+    Sheet("添加到消息", dismiss) {
+        RowAction("工作区文件", Icons.Outlined.FolderOpen, desk.workspace?.label) {
+            dismiss()
+            desk.pickFile()
+        }
+        RowAction("手机文本", Icons.Outlined.Description, "导入后可编辑") {
+            dismiss()
+            pick(ImportKind.TEXT)
+        }
+        val vision = editor.model?.vision == true
+        RowAction(
+            "手机图片", Icons.Outlined.Photo,
+            if (vision) null else "请先切换到支持图片的模型", enabled = vision,
+        ) { dismiss(); pick(ImportKind.IMAGE) }
+        Text(
+            "发送后，所选内容将随问题保存到会话并交给模型。",
+            Modifier.padding(gutter), style = type.bodySmall, color = ink.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+internal fun AttachmentRow(editor: MessageEditor, value: Attachment) {
     Surface(
         Modifier.padding(horizontal = gutter).fillMaxWidth(), shape = shape.medium, color = ink.surfaceContainerLow,
     ) {
@@ -158,11 +165,11 @@ private fun AttachmentRow(chat: Chat, value: Attachment) {
                     }
                     Column(Modifier.weight(1f)) {
                         Label("${value.width} × ${value.height} · ${(value.jpeg.size + 1023) / 1024} KB", color = ink.onSurface)
-                        Label(if (chat.model?.vision == true) "图片已压缩" else "请切换到支持图片的模型")
+                        Label(if (editor.model?.vision == true) "图片已压缩" else "请切换到支持图片的模型")
                     }
                 }
             }
-            Tool(Icons.Outlined.Close, "移除附件", chat.editable) { chat.removeAttachment() }
+            Tool(Icons.Outlined.Close, "移除附件", editor.editable) { editor.removeAttachment() }
         }
     }
 }

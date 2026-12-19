@@ -21,7 +21,10 @@ function MobilePreferences({ mobile, client }: { mobile: DesktopMobileState; cli
   const { enabled, connections, revision: ifMatch, code } = mobile
   const unavailable = mobile.status === 'storage'
   const change = () => void run(() => api('setMobile', { ifMatch, enabled: !enabled }))
-  const saving = busy || unavailable || !name.trim() || name.trim() === mobile.name
+  const trimmed = name.trim()
+  const invalid = !trimmed ? '请输入电脑名称。'
+    : /[/\\\p{Cc}\p{Cf}]/u.test(trimmed) ? '电脑名称不能包含斜杠或控制字符。' : undefined
+  const canRename = !busy && !unavailable && !invalid && trimmed !== mobile.name
   return <SettingsSection className="spark-mobile" title="手机连接" action={
     <Button variant={enabled ? 'outline' : 'primary'} disabled={busy || unavailable} onClick={change}>
       {enabled ? connections ? '断开并关闭' : '关闭连接' : '允许连接'}
@@ -32,21 +35,21 @@ function MobilePreferences({ mobile, client }: { mobile: DesktopMobileState; cli
         <IconRemoteConnectionOutlineRegular size={20} />
         <span className="spark-grow">{connections ? '已连接 ' + connections + ' 台手机' : status[mobile.status]}</span>
       </div>
-      <p className="spark-subtle">手机和电脑登录同一账号后，可在手机上使用这台电脑的工作区、会话和模型。</p>
+      <p className="spark-subtle">仅限同一账号，连接后可使用本机工作区、会话和模型。</p>
       {code && <details><summary>查看电脑编号</summary><code>{code}</code></details>}
     </section>
     <form className="spark-stack" autoComplete="off" onSubmit={event => {
       event.preventDefault()
-      if (saving) return
-      if (/[/\\\p{Cc}\p{Cf}]/u.test(name.trim())) return setIssue('电脑名称不能包含斜杠或控制字符。')
-      void run(() => api('setMobile', { name: name.trim(), ifMatch }))
+      if (canRename) void run(() => api('setMobile', { name: trimmed, ifMatch }))
     }}>
       <label htmlFor="spark-mobile-name">电脑名称</label>
       <div className="spark-row">
         <Input id="spark-mobile-name" className="spark-grow" value={name} onChange={e => setName(e.currentTarget.value)}
-          maxLength={48} required disabled={busy || unavailable} aria-describedby="spark-mobile-hint" />
-        <Button type="submit" variant="outline" disabled={saving}>保存名称</Button>
+          maxLength={48} required disabled={busy || unavailable} aria-invalid={!!invalid}
+          aria-describedby={invalid ? 'spark-mobile-invalid spark-mobile-hint' : 'spark-mobile-hint'} />
+        <Button type="submit" variant="outline" disabled={!canRename} aria-describedby="spark-mobile-hint">保存名称</Button>
       </div>
+      {invalid && <span id="spark-mobile-invalid" role="alert">{invalid}</span>}
       <p id="spark-mobile-hint" className="spark-subtle">
         {connections ? '改名会断开当前连接，需在手机上重新选择电脑。' : '名称会显示在手机上，请勿填写敏感信息。'}
       </p>
