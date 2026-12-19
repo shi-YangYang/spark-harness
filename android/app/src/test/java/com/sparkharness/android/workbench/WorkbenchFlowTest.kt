@@ -106,6 +106,22 @@ class WorkbenchFlowTest {
         assertEquals(listOf("auth/methods", "auth/dingtalk/start"), relay.ledger.map { it.route })
     }
 
+    @Test fun waitingForTheFirstComputerConnectsWhenItSignsInWithoutManualRefresh() = exercise {
+        online = emptyList()
+        hub.resume()
+        until { !hub.checking && relay.ledger.any { it.route == "mobile/computers" } }
+        assertEquals(Auth.SIGNED_IN, hub.auth)
+        assertTrue(hub.computers.isEmpty())
+        assertNull(hub.hint)
+        assertNull(hub.desk)
+        assertEquals(0, relay.ledger.count { it.route == "mobile/connect" })
+        online = listOf(pc.first)
+        until(10_000) { hub.desk != null && desk.work == null }
+        assertEquals(pc.first, hub.selected?.id)
+        assertEquals(1, relay.ledger.count { it.route == "mobile/connect" })
+        leave()
+    }
+
     @Test fun autoConnectsOnlyTheFirstSoleRegistrationAndNeverCarriesDraftsToAnother() = exercise {
         open()
         assertEquals(pc.first, hub.selected?.id)

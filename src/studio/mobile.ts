@@ -17,7 +17,7 @@ type Host = {
 
 const defaultName = desktopPlatform === 'Mac' ? 'Mac' : desktopPlatform === 'Desktop' ? '电脑' : desktopPlatform + ' 电脑'
 
-/** One outbound registration per verified login. User preference outlives
+/** One outbound registration per verified login. The computer name outlives
  * sign-out; the computer ID, active phones, pending work and key never do. */
 export class DesktopMobile {
   readonly #host: Host
@@ -47,14 +47,13 @@ export class DesktopMobile {
       this.logout()
       this.#login = { client, user }
       try {
-        const row = this.#host.db.prepare('SELECT name, enabled FROM local_mobile_preferences WHERE relay = ? AND owner = ?')
+        const row = this.#host.db.prepare('SELECT name FROM local_mobile_preferences WHERE relay = ? AND owner = ?')
           .get(this.#host.relay, user.handle)
         const name = row ? String(row.name) : defaultName
-        const enabled = !row || !!row.enabled
-        this.#state = { name, enabled, revision: randomUUID(), status: enabled ? 'offline' : 'disabled', connections: 0 }
+        this.#state = { name, revision: randomUUID(), status: 'offline', connections: 0 }
         this.#handler = this.#host.bind(user.handle)
       } catch {
-        this.#state = { name: defaultName, revision: randomUUID(), enabled: false, status: 'storage', connections: 0 }
+        this.#state = { name: defaultName, revision: randomUUID(), status: 'storage', connections: 0 }
       }
     }
     if (this.#ready) return
@@ -65,7 +64,7 @@ export class DesktopMobile {
   pause() {
     this.#ready = false
     this.#stop()
-    if (this.#state?.enabled) this.#publish('offline')
+    if (this.#handler) this.#publish('offline')
   }
 
   logout() {
@@ -79,29 +78,22 @@ export class DesktopMobile {
 
   closed() { return this.#drained }
 
-  configure(login: TeamIdentity, change: StudioApi['setMobile'][0]) {
+  configure(login: TeamIdentity, { name, ifMatch }: StudioApi['setMobile'][0]) {
     const state = this.#state
-    if (!state || !this.#handler || this.#login?.client !== login.client || state.revision !== change.ifMatch) {
+    if (!state || !this.#handler || this.#login?.client !== login.client || state.revision !== ifMatch) {
       throw staleLogin()
     }
-    const name = 'name' in change ? change.name : state.name
-    const enabled = 'enabled' in change ? change.enabled : state.enabled
     try {
+      // Older databases require enabled on insert. Never read or overwrite a saved flag.
       this.#host.db.prepare(`
-        INSERT INTO local_mobile_preferences (relay, owner, name, enabled) VALUES (?, ?, ?, ?)
-        ON CONFLICT(relay, owner) DO UPDATE SET name = excluded.name, enabled = excluded.enabled
-      `).run(this.#host.relay, login.user.handle, name, Number(enabled))
+        INSERT INTO local_mobile_preferences (relay, owner, name, enabled) VALUES (?, ?, ?, 1)
+        ON CONFLICT(relay, owner) DO UPDATE SET name = excluded.name
+      `).run(this.#host.relay, login.user.handle, name)
     } catch {
-      // A failed disable must still withdraw current access synchronously.
-      if (!enabled) {
-        this.#stop()
-        this.#state = { name, enabled: false, status: 'storage', revision: randomUUID(), connections: 0 }
-        this.#host.notify()
-      }
-      throw new TeamError(500, 'mobile_storage', '手机连接设置未保存，请检查本机存储。')
+      throw new TeamError(500, 'mobile_storage', '电脑名称未保存，请检查本机存储。')
     }
     this.#stop()
-    this.#state = { name, enabled, revision: randomUUID(), status: enabled ? 'offline' : 'disabled', connections: 0 }
+    this.#state = { name, revision: randomUUID(), status: 'offline', connections: 0 }
     this.#host.notify()
     this.#start()
   }
@@ -118,7 +110,7 @@ export class DesktopMobile {
   }
 
   #start() {
-    if (!this.#login || !this.#ready || !this.#state?.enabled || !this.#handler || this.#controller) return
+    if (!this.#login || !this.#ready || !this.#state || !this.#handler || this.#controller) return
     const { client } = this.#login
     const { name } = this.#state
     const handle = this.#handler

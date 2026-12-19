@@ -27,11 +27,10 @@ const saveModelApi = z.discriminatedUnion('kind', [
   modelKey.extend({ kind: z.literal('custom'), baseUrl: z.string().trim().min(1).max(2048) }),
 ])
 const clearModelKey = modelChange.extend({ provider: z.string().max(96) })
-const mobilePreference = z.strictObject({ ifMatch: z.uuid() })
-const setMobile = z.union([
-  mobilePreference.extend({ enabled: z.boolean() }),
-  mobilePreference.extend({ name: mobileOpen.shape.name.refine(name => name.isWellFormed()) }),
-])
+const setMobile = z.strictObject({
+  ifMatch: z.uuid(),
+  name: mobileOpen.shape.name.refine(name => name.isWellFormed()),
+})
 const friendSummaries = z.strictObject({ enabled: z.boolean(), ifMatch: z.uuid() })
 const recipientQuery = z.strictObject({ sessionId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) })
 export const credentials = loginSchema()

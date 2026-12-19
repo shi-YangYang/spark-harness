@@ -61,8 +61,8 @@ internal class WorkbenchFlow(val relay: TestRelay, scope: CoroutineScope) {
 
     fun count(action: String) = pc.inputs.count { it["action"].asString == action }
 
-    suspend fun until(check: () -> Boolean) {
-        withTimeout(5_000) { while (!check()) delay(10) }
+    suspend fun until(timeout: Long = 5_000, check: () -> Boolean) {
+        withTimeout(timeout) { while (!check()) delay(10) }
     }
 
     suspend fun active() = until { hub.desk != null && desk.work == null }

@@ -9,55 +9,34 @@ import { SettingsSection } from './SettingsSection.tsx'
 import { SignedDevices } from './SignedDevices.tsx'
 
 const section = 'spark-mobile'
-const status = {
-  connecting: '正在连接…', online: '可从手机连接', retrying: '连接中断，正在重试…',
-  offline: '等待恢复连接', disabled: '已关闭', blocked: '当前登录不支持手机连接',
-  unsupported: '请联系管理员升级服务后重新开启', storage: '请检查本机存储后重启，设置可能未保存',
-}
 
-function MobilePreferences({ mobile, client }: { mobile: DesktopMobileState; client: Team }) {
+function ComputerName({ mobile, client }: { mobile: DesktopMobileState; client: Team }) {
   const [name, setName] = useState(mobile.name)
   const [issue, setIssue] = useState<string>()
   const { run, busy } = useAction(client, setIssue)
-  const { enabled, connections, revision: ifMatch } = mobile
-  const unavailable = mobile.status === 'storage'
-  const change = () => void run(() => api('setMobile', { ifMatch, enabled: !enabled }))
+  const { connections, revision: ifMatch } = mobile
+  if (mobile.status === 'storage') return <p role="alert">无法读取电脑名称，请检查本机存储后重启。</p>
   const trimmed = name.trim()
   const invalid = !trimmed ? '请输入电脑名称。'
     : /[/\\\p{Cc}\p{Cf}]/u.test(trimmed) ? '电脑名称不能包含斜杠或控制字符。' : undefined
-  const canRename = !busy && !unavailable && !invalid && trimmed !== mobile.name
-  return <section className="spark-stack">
+  const canRename = !busy && !invalid && trimmed !== mobile.name
+  return <form className="spark-stack" autoComplete="off" onSubmit={event => {
+    event.preventDefault()
+    if (canRename) void run(() => api('setMobile', { name: trimmed, ifMatch }))
+  }}>
+    <label htmlFor="spark-mobile-name">电脑名称</label>
     <div className="spark-row">
-      <h3 className="spark-grow">手机连接</h3>
-      <Button variant={enabled ? 'outline' : 'primary'} disabled={busy || unavailable} onClick={change}>
-        {enabled ? connections ? '断开并关闭' : '关闭连接' : '允许连接'}
-      </Button>
+      <Input id="spark-mobile-name" className="spark-grow" value={name} onChange={e => setName(e.currentTarget.value)}
+        maxLength={48} required disabled={busy} aria-invalid={!!invalid}
+        aria-describedby={invalid ? 'spark-mobile-invalid spark-mobile-hint' : 'spark-mobile-hint'} />
+      <Button type="submit" variant="outline" disabled={!canRename} aria-describedby="spark-mobile-hint">保存名称</Button>
     </div>
-    <div className="spark-mobile-state spark-stack">
-      <div className="spark-row" role="status">
-        <IconRemoteConnectionOutlineRegular size={20} />
-        <span className="spark-grow">{connections ? '已连接 ' + connections + ' 台手机' : status[mobile.status]}</span>
-      </div>
-      <p className="spark-subtle">仅限同一账号，连接后可使用本机工作区、会话和模型。</p>
-    </div>
-    <form className="spark-stack" autoComplete="off" onSubmit={event => {
-      event.preventDefault()
-      if (canRename) void run(() => api('setMobile', { name: trimmed, ifMatch }))
-    }}>
-      <label htmlFor="spark-mobile-name">电脑名称</label>
-      <div className="spark-row">
-        <Input id="spark-mobile-name" className="spark-grow" value={name} onChange={e => setName(e.currentTarget.value)}
-          maxLength={48} required disabled={busy || unavailable} aria-invalid={!!invalid}
-          aria-describedby={invalid ? 'spark-mobile-invalid spark-mobile-hint' : 'spark-mobile-hint'} />
-        <Button type="submit" variant="outline" disabled={!canRename} aria-describedby="spark-mobile-hint">保存名称</Button>
-      </div>
-      {invalid && <span id="spark-mobile-invalid" role="alert">{invalid}</span>}
-      <p id="spark-mobile-hint" className="spark-subtle">
-        {connections ? '改名会断开当前连接，需在手机上重新选择电脑。' : '同一账号的设备可见，请勿填写敏感信息。'}
-      </p>
-    </form>
+    {invalid && <span id="spark-mobile-invalid" role="alert">{invalid}</span>}
+    <p id="spark-mobile-hint" className="spark-subtle">
+      {connections ? '改名会断开当前连接，需在手机上重新选择电脑。' : '同一账号的设备可见，请勿填写敏感信息。'}
+    </p>
     {issue && <span role="alert">{issue}</span>}
-  </section>
+  </form>
 }
 
 function MobileSettings({ client }: { client: Team }) {
@@ -71,8 +50,7 @@ function MobileSettings({ client }: { client: Team }) {
       <h3>登录中的设备</h3>
       <SignedDevices key={JSON.stringify([team?.relay, team?.user?.handle, mobile?.revision])} />
     </section>}
-    {mobile ? <MobilePreferences key={mobile.revision} mobile={mobile} client={client} />
-      : !message && <p className="spark-subtle">当前账号不支持手机连接。</p>}
+    {mobile && <ComputerName key={mobile.revision} mobile={mobile} client={client} />}
   </SettingsSection>
 }
 

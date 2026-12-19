@@ -43,8 +43,8 @@ scripts/build-kernel.mjs 用 kernel-runtime.mjs 按锁文件、依赖嵌套及�
 
 
 ## Android 工作台
-android/ 为独立 Kotlin + Jetpack Compose/Material 工程。Android 使用同一个团队的 HTTPS 地址和账号，不存放模型配置或 API 密钥。中转在已有认证后处理 /v1/mobile/：电脑主动轮询，手机通过电脑注册 ID 选择同账号的在线桌面；两端按信道短时加密传送有类型的工作台请求，无回环端口透传。src/shared/mobile*.ts 负责协议，src/relay/mobile.ts 在内存中维护联系与撤销，src/studio/mobile*.ts 以当前账号、工作区和本人会话为界执行。中转负责登录及公钥发现，不能抵抗被恶意控制的中转。桌面关闭连接或退出后不接受新操作；已交给 DSH 的任务由原生控制器管理，网络恢复不自动重放。
-手机接续（[Decision 047](../.ai/decisions/047-mobile-events.md)）：没有手机在用时，已允许连接的电脑只维持在线。桌面以当前账号和工作区为界，在内存中短暂保留有界的状态事件。Android 通过同一通道的只读 `watch` 获取变化，只在前台按需要拉取列表、当前会话增量和待办；旧电脑保留前台兼容路径。后台任务提醒由用户主动开启，使用带常驻通知的 Android 跨设备消息服务，不接第三方推送，不保存另一份会话正文。
+android/ 为独立 Kotlin + Jetpack Compose/Material 工程。Android 使用同一个团队的 HTTPS 地址和账号，不存放模型配置或 API 密钥。中转在已有认证后处理 /v1/mobile/：电脑主动轮询，手机通过电脑注册 ID 选择同账号的在线桌面；两端按信道短时加密传送有类型的工作台请求，无回环端口透传。src/shared/mobile*.ts 负责协议，src/relay/mobile.ts 在内存中维护联系与撤销，src/studio/mobile*.ts 以当前账号、工作区和本人会话为界执行。中转负责登录及公钥发现，不能抵抗被恶意控制的中转。桌面退出登录或关闭工作台后不接受新操作；已交给 DSH 的任务由原生控制器管理，网络恢复不自动重放。
+手机接续（[Decision 047](../.ai/decisions/047-mobile-events.md)、[050](../.ai/decisions/050-auto-mobile.md)）：电脑登录后自动允许同账号手机连接，没有手机在用时只维持在线。桌面以当前账号和工作区为界，在内存中短暂保留有界的状态事件。Android 通过同一通道的只读 `watch` 获取变化，只在前台按需要拉取列表、当前会话增量和待办；旧电脑保留前台兼容路径。后台任务提醒由用户主动开启，使用带常驻通知的 Android 跨设备消息服务，不接第三方推送，不保存另一份会话正文。
 Android APK 不进入 .spark。正式环境单独使用 SPARK_ANDROID_SIGNING_BUNDLE_V2 和 SPARK_ANDROID_CERT_SHA256_V2，见 [Decision 045](../.ai/decisions/045-android-workbench.md)。本地正式签名使用同一证书，加密 PKCS#12 放在 Git 忽略目录，密码单独保存在 Mac 钥匙串。Android 构建作业无签名私钥；受保护的签发步骤校验版本、包名和证书。设备升级要求包名相同、沿用签名并递增版本。
 
 JDK 17、Gradle Wrapper 9.4.1，应用 ID 为 `com.sparkharness.android`（调试版加 `.debug`）。`versionName` 使用本次指定的 X.Y.Z，本地未指定时取根目录 package.json。各段无前导零；X 为 0–2099，Y、Z 为 0–999，正式 versionCode 由发行人填写 1 至 2100000000 的十进制整数，无前导零，不按版本自动计算。首版 0.1.0 填 1。Gradle 仅在正式构建要求编号，调试包编号独立为 1。

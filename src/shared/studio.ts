@@ -87,8 +87,7 @@ export type UpdateState = {
 export type DesktopMobileState = {
   name: string
   revision: string
-  enabled: boolean
-  status: 'connecting' | 'online' | 'retrying' | 'offline' | 'disabled' | 'unsupported' | 'blocked' | 'storage'
+  status: 'connecting' | 'online' | 'retrying' | 'offline' | 'unsupported' | 'blocked' | 'storage'
   connections: number
 }
 
@@ -187,7 +186,7 @@ export type StudioApi = {
   state: [Empty, StudioState]
   presentMobileCard: [z.infer<typeof presentMobileCard>, { answer?: MobileAnswer; expiresAt?: number }]
   finishMobileCard: [z.infer<typeof finishMobileCard>, Result]
-  setMobile: [{ ifMatch: string } & ({ enabled: boolean } | { name: string }), Result]
+  setMobile: [{ ifMatch: string; name: string }, Result]
   signedDevices: [Empty, SignedDevice[]]
   checkUpdate: [Empty, UpdateState]
   installUpdate: [{ id: string; confirmed: true }, UpdateState]

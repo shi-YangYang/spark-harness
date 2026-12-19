@@ -57,8 +57,7 @@ export function mobileAccess(ctx: Context, db: DatabaseSync, relay: string, isPe
   }, { global: true })
 
   function bind(user: string) {
-    // Include existing local conversations at verified desktop login, even if
-    // the owner has temporarily disabled connections. No content is copied.
+    // Tag existing local conversations at verified desktop login. No content is copied.
     transaction(db, () => {
       for (const workspace of ctx.workspaceRegistry.list()) {
         for (const header of workspace.getSessionHeaders()) remember(header, user)
