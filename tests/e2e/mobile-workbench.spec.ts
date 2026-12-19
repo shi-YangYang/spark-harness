@@ -1,0 +1,149 @@
+import { expect, test } from '@playwright/test'
+import { randomBytes } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { createRelay } from '../../src/relay/index.ts'
+import { connectMobile } from '../../src/shared/mobile-client.ts'
+import { TeamClient } from '../../src/shared/team.ts'
+import type { startDesktopStudio as StartDesktopStudio } from '../../src/studio/entry.ts'
+import { startProvider } from '../provider.ts'
+import { adminToken, provision } from '../team-account.ts'
+
+test('mobile workbench: desktop login, private session pages, archive, revoke and switch accounts', async ({ page }) => {
+  const { startDesktopStudio }: { startDesktopStudio: typeof StartDesktopStudio } =
+    await import(pathToFileURL(resolve('dist/src/studio/entry.js')).href)
+  const home = mkdtempSync(join(tmpdir(), 'spark-mobile-'))
+  const server = createRelay({ database: ':memory:', adminToken }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const relay = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+  const model = await startProvider(call => JSON.stringify(call.messages).includes('Generate the session title')
+    ? '讨论活动' : '初步方案：\n\n周五见面。')
+  const desktop = await startDesktopStudio({
+    home, relay, port: 0, env: {
+      HOME: home, SPARK_BASE_URL: model.baseUrl, SPARK_MODEL: 'lab/model',
+      SPARK_PERSONA: 'PRIVATE_PERSONA', SPARK_API_KEY: 'fixture-only-not-a-model-name',
+    },
+  })
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const panel = page.locator('.spark-mobile')
+  const origin = new URL(desktop.url).origin
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.name))
+  async function user(handle: string) {
+    const password = randomBytes(16).toString('hex')
+    const { token } = await provision(relay, { handle, displayName: '同名', password })
+    const phone = new TeamClient(relay, token)
+    const list = async () => (await phone.mobile.computers()).computers
+    async function login() {
+      await page.locator('input[name=handle]').fill(handle)
+      await page.locator('input[name=password]').fill(password)
+      await button('登录').click()
+      await expect(button('选择模型，当前 lab/model')).toBeVisible({ timeout: 45_000 })
+    }
+    async function connect() {
+      await expect.poll(list).toHaveLength(1)
+      return connectMobile(phone, (await list())[0].id)
+    }
+    return { login, list, connect }
+  }
+  async function logout() {
+    const result = await page.request.post(origin + '/spark/logout', {
+      data: {}, headers: { origin, 'X-Spark-Client': '1' },
+    })
+    expect(result.status()).toBe(200)
+    await expect(page.locator('input[name=handle]')).toBeVisible()
+  }
+  try {
+    const first = await user('first')
+    const second = await user('second')
+    await page.goto(desktop.url)
+    expect(await first.list()).toHaveLength(0)
+    await first.login()
+    const link = await first.connect()
+    expect(await second.list()).toHaveLength(0)
+    await button('1 台手机已连接').click()
+    await expect(panel).toContainText('已连接 1 台手机')
+    const overview = await link.call({ action: 'overview' })
+    if (overview.action !== 'overview') throw new Error('missing catalog')
+    expect(JSON.stringify(overview)).not.toMatch(/PRIVATE_PERSONA|fixture-only|127\.0\.0\.1|spark-mobile-/)
+    const workspaceId = overview.defaultWorkspaceId!
+    const modelId = overview.models.find(item => item.name === 'lab/model')!.id
+    expect(overview.defaultModelId).toBe(modelId)
+    const presetId = overview.presets.find(item => item.name === '标准模式')!.id
+    const created = await link.call({ action: 'create', workspaceId, modelId, presetId })
+    if (created.action !== 'create') throw new Error('creation failed')
+    expect(created.session.modelId).toBe(modelId)
+    const target = { workspaceId, sessionId: created.session.id }
+    expect(await link.call({ action: 'history', ...target, workspaceId: 'wrong' })).toEqual({ action: 'error', code: 'not_found' })
+    expect(await link.call({ action: 'selectModel', ...target, modelId: 'lab_model' })).toMatchObject({ action: 'error' })
+    expect(await link.call({ action: 'send', ...target, text: 'dsh-session:outside' })).toMatchObject({ action: 'error' })
+    expect(await link.call({ action: 'send', ...target, text: '活动时间？' })).toMatchObject({ action: 'send' })
+    const history = async () => link.call({ action: 'history', ...target, limit: 1 })
+    await expect.poll(history).toMatchObject({
+      session: { running: false, outcome: 'completed' }, hasMore: true,
+      messages: [{ role: 'assistant', text: '初步方案：\n\n周五见面。' }],
+    })
+    const latest = await history()
+    if (latest.action !== 'history') throw new Error('missing answer')
+    const previous = await link.call({ action: 'history', ...target, before: latest.messages[0].index })
+    if (previous.action !== 'history') throw new Error('missing prompt')
+    expect(previous).toMatchObject({ hasMore: false, messages: [{ role: 'user', text: '活动时间？' }] })
+    expect(await link.call({ action: 'history', ...target, after: previous.messages[0].index }))
+      .toMatchObject({ messages: latest.messages, hasMore: false })
+    expect(await link.call({ action: 'sessions', workspaceId, query: '周五见面' })).toMatchObject({ total: 1 })
+    expect(await link.call({ action: 'sessions', workspaceId, query: 'system-reminder' })).toMatchObject({ total: 0 })
+    expect(await link.call({ action: 'pin', ...target, pinned: true })).toMatchObject({ session: { pinned: true } })
+    expect(await link.call({ action: 'sessions', workspaceId, limit: 1 }))
+      .toMatchObject({ sessions: [{ id: target.sessionId, pinned: true }] })
+    expect(await link.call({ action: 'archive', ...target, archived: true }))
+      .toMatchObject({ session: { pinned: false, archived: true } })
+    expect(await link.call({ action: 'sessions', workspaceId, archived: true })).toMatchObject({ total: 1 })
+    expect(await link.call({ action: 'send', ...target, text: '归档后不能发送' })).toMatchObject({ action: 'error' })
+    expect(await link.call({ action: 'archive', ...target, archived: false })).toMatchObject({ session: { archived: false } })
+
+    if (process.env.SPARK_SHOTS) await page.screenshot({ path: join(process.env.SPARK_SHOTS, 'mobile-settings.png') })
+    const name = page.getByLabel('电脑名称', { exact: true })
+    await name.fill('会议室')
+    await button('保存名称').click()
+    await expect.poll(first.list).toMatchObject([{ name: '会议室' }])
+    const renamed = await first.connect()
+    expect(renamed.computerId).not.toBe(link.computerId)
+    await button('断开并关闭').click()
+    await expect.poll(first.list).toHaveLength(0)
+    await expect(renamed.pulse()).rejects.toMatchObject({ status: 410 })
+    await logout()
+
+    // The next login uses the same native desktop profile. Neither the old
+    // owner tag nor the other account's connection preference can transfer.
+    await second.login()
+    const other = await second.connect()
+    expect(await other.call({ action: 'history', ...target })).toEqual({ action: 'error', code: 'not_found' })
+    expect(await other.call({ action: 'send', ...target, text: '不能借用旧会话' })).toMatchObject({ action: 'error' })
+    await logout()
+    await expect.poll(second.list).toHaveLength(0)
+    await first.login()
+    await button('设置').click()
+    await button('手机连接').click()
+    await expect(panel).toContainText('已关闭')
+    await expect(name).toHaveValue('会议室')
+    expect(await first.list()).toHaveLength(0)
+    await button('允许连接').click()
+    const restored = await first.connect()
+    await expect(panel).toContainText('已连接 1 台手机')
+    expect(await restored.call({ action: 'history', ...target })).toMatchObject({ messages: [...previous.messages, ...latest.messages] })
+    expect(await restored.call({ action: 'rename', ...target, title: '活动备忘' }))
+      .toMatchObject({ session: { id: target.sessionId, title: '活动备忘' } })
+    await restored.disconnect()
+    await expect(panel).toContainText('可从手机连接')
+    expect(errors).toEqual([])
+  } finally {
+    await desktop.close()
+    await server[Symbol.asyncDispose]()
+    model.close()
+    rmSync(home, { force: true, recursive: true })
+  }
+})

@@ -11,6 +11,7 @@ import {
 import { startAnswer, type UnfinishedAnswer } from './answer-job.ts'
 import { TeamLogin, staleLogin as stale, type SignIn } from './team-login.ts'
 import { systemBrowser, type OpenBrowser } from './dingtalk-browser.ts'
+import type { DesktopMobile } from './mobile.ts'
 import type { Responder } from './responder.ts'
 import { TaskGrants } from './task-grants.ts'
 
@@ -74,6 +75,7 @@ export class Social {
   readonly #login: TeamLogin
   readonly #handoffs = new Set<Promise<typeof ok>>()
   #account?: Account
+  #mobile?: DesktopMobile
   #closed = false
   #signingIn?: { attempt?: string; controller: AbortController; signal: AbortSignal }
   #expired = false
@@ -90,6 +92,23 @@ export class Social {
   }
 
   get relay() { return this.#relay }
+
+  // Publish a login only after the active stream has checked the full
+  // directory and identity. An offline cache never opens a computer.
+  installMobile(mobile: DesktopMobile) {
+    this.#mobile = mobile
+    const s = this.#account
+    if (s?.connection.status === 'online' && !s.error) mobile.online(s)
+  }
+
+  get mobileState() { return this.#mobile?.state }
+
+  setMobile(input: StudioApi['setMobile'][0]) {
+    const s = this.#active()
+    if (!this.#mobile) throw stale()
+    this.#mobile.configure(s, input)
+    return ok
+  }
 
   get status(): TeamState['status'] {
     if (!this.#account) return this.#expired ? 'expired' : 'signed-out'
@@ -216,6 +235,7 @@ export class Social {
 
   #detach(s: Account) {
     this.#account = undefined
+    this.#mobile?.logout()
     s.chatAccess.abort()
     s.summaries.consent?.abort()
     s.stop()
@@ -233,6 +253,7 @@ export class Social {
   }
 
   #interrupt(s: Account) {
+    this.#mobile?.pause()
     if (s.connection.status === 'online') s.connection.status = 'syncing'
     this.#invalidateAccess(s)
     s.changingAccess.clear()
@@ -285,7 +306,7 @@ export class Social {
     if (this.#handoffs.size) {
       await Promise.race([Promise.allSettled(this.#handoffs), delay(3000, undefined, { ref: false })])
     }
-    await s?.job?.done
+    await Promise.all([s?.job?.done, this.#mobile?.closed()])
   }
 
   #active(peer?: Peer) {
@@ -386,6 +407,7 @@ export class Social {
         s.pending = pending
         if (connection.status === 'syncing') connection.status = 'online'
         s.error = null
+        if (connection.status === 'online') this.#mobile?.online(s)
         s.retryDelay = 1000
         for (const check of s.replyWaiters) check(friends)
         this.#notify()

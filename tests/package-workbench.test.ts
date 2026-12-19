@@ -60,7 +60,8 @@ test('dev runs the source entry only after preparation and preserves the compile
   assert.equal(f.read('dist/src/main.js'), 'throw new Error("stale production entry")')
   assert.deepEqual(f.list('dist/web'), ['client.js', 'entry', 'spark.png', 'spark.svg'])
   assert.deepEqual(f.list('dist/web/entry'), ['index.html', 'login.css', 'login.js', 'monitor.js'])
-  assert.deepEqual(f.list('dist/admin'), ['admin.css', 'admin.js', 'index.html', 'spark.svg'])
+  assert.deepEqual(f.list('dist/admin'),
+    ['admin.css', 'admin.js', 'download.css', 'download.html', 'download.js', 'index.html', 'spark.svg'])
   assert.deepEqual(f.list('dist/vendor/dsh-unregulated'), ['SOURCE.json'])
 
   f.write('web/public/spark.svg', 'updated')

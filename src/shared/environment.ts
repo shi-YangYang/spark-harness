@@ -46,8 +46,7 @@ export function publisherEnvironment(env: NodeJS.ProcessEnv = process.env) {
 /** Keep file settings out of process.env, subprocesses and unrelated services. */
 export function sparkEnvironment(env: NodeJS.ProcessEnv = process.env, fallback?: string) {
   const pick = settings(env, fallback)
-  const common = pick('SPARK_HOME', 'SPARK_RELAY_HOST', 'SPARK_RELAY_PORT', 'SPARK_UPDATE_PUBLIC_KEY',
-    'SPARK_PUBLIC_HOST', 'SPARK_HTTPS_PORT')
+  const common = pick('SPARK_HOME', 'SPARK_RELAY_HOST', 'SPARK_RELAY_PORT', 'SPARK_PUBLIC_HOST', 'SPARK_HTTPS_PORT')
   const relay: NodeJS.ProcessEnv = { ...common, ...pick('SPARK_ADMIN_TOKEN', 'SPARK_DINGTALK_KEY') }
   // Retired invitations no longer authorize anything. Refuse accidental reuse
   // of a value already shared with every member of an existing installation.
@@ -55,8 +54,12 @@ export function sparkEnvironment(env: NodeJS.ProcessEnv = process.env, fallback?
   if (legacy && [relay.SPARK_ADMIN_TOKEN, relay.SPARK_DINGTALK_KEY].includes(legacy)) {
     throw new Error('请为 SPARK_ADMIN_TOKEN 和 SPARK_DINGTALK_KEY 生成独立密钥，不要复用旧邀请码')
   }
+  const publicKey = pick('SPARK_UPDATE_PUBLIC_KEY')
+  if (publicKey.SPARK_UPDATE_PUBLIC_KEY && relay.SPARK_ADMIN_TOKEN === publicKey.SPARK_UPDATE_PUBLIC_KEY) {
+    throw new Error('请为 SPARK_ADMIN_TOKEN 设置独立的随机令牌，不要复用公钥')
+  }
   const studio: NodeJS.ProcessEnv = {
-    ...common,
+    ...common, ...publicKey,
     ...pick('SPARK_RELAY_URL', 'SPARK_RELAY_CA_FILE', 'SPARK_PORT', 'SPARK_WORKSPACE',
       'SPARK_PERSONA', 'SPARK_BASE_URL', 'SPARK_MODEL', 'SPARK_API_KEY'),
     HOME: env.HOME, USERPROFILE: env.USERPROFILE, OPENCODE_GO_API_KEY: env.OPENCODE_GO_API_KEY,

@@ -3,12 +3,14 @@ import { type AdminAPI, type AuditQuery, channelNames, firstPage } from './api.t
 import { Empty, Feedback, Filter, PageHeader, Pager, time, useData } from './controls.tsx'
 import { Icon } from './icons.tsx'
 
+const platformNames = { ...channelNames, android: 'Android' }
 const defaults: AuditQuery = { ...firstPage, category: 'all' }
 const categories = { all: '全部类别', release: '版本', account: '账号', login: '登录设置' }
 const icons = { release: 'package', account: 'users', login: 'shield' } as const
 const actions = {
   release: {
     'draft-create': '创建草稿', 'draft-edit': '编辑草稿', 'draft-replace': '替换更新包', 'draft-delete': '删除草稿',
+    'installer-publish': '发布安装包', 'installer-withdraw': '撤回安装包',
     publish: '发布版本', withdraw: '撤回版本', edit: '编辑管理信息', delete: '删除版本记录',
   },
   account: { create: '创建账号', disable: '停用账号', enable: '恢复账号', 'reset-password': '重置密码', 'dingtalk-create': '钉钉首次登录' },
@@ -27,7 +29,7 @@ function Target({ entry }: { entry: AuditEntry }) {
   if (entry.category === 'login') return '钉钉企业登录'
   if (entry.category === 'account') return '@' + entry.target
   return <details>
-    <summary>{entry.platform && channelNames[entry.platform] + ' '}{entry.version}<code>{entry.target.slice(0, 8)}</code></summary>
+    <summary>{entry.platform && platformNames[entry.platform] + ' '}{entry.version}<code>{entry.target.slice(0, 8)}</code></summary>
     {entry.previousId && <p>原 ID：{entry.previousId}</p>}
     <p>版本 ID：{entry.target}</p>
   </details>

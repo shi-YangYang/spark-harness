@@ -17,6 +17,7 @@ import { RelayServer } from './events.ts'
 import { conditionalJson, json, limitBodyTime, Limits, parse, readJson, respondError, TRANSFER_TIMEOUT } from './http.ts'
 import { LoginSettings } from './login.ts'
 import { Messages } from './messages.ts'
+import { MobileRelay } from './mobile.ts'
 import { createReleaseBundle } from './release-bundle.ts'
 import { Releases } from './releases.ts'
 
@@ -71,9 +72,9 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
   const admin = createAdmin(options)
   const db = openDatabase(options.database)
   const audit = new AdminAudit(db)
-  const releases = new Releases(db, audit, options.updatePublicKey)
-  const desktop = createDesktopReleases(db, audit, options.database, options.updatePublicKey)
-  const bundle = createReleaseBundle(db, releases, desktop, options.updatePublicKey)
+  const releases = new Releases(db, audit)
+  const desktop = createDesktopReleases(db, audit, options.database)
+  const bundle = createReleaseBundle(db, releases, desktop)
   const limits = new Limits()
 
   async function route(req: IncomingMessage, res: ServerResponse) {
@@ -83,9 +84,11 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
     if (route === 'GET /healthz') return json(res, { ok: true })
     if (route === 'POST /v1/register') throw new TeamError(410, 'registration_closed', '请联系管理员开通团队账号')
     if (url.pathname.startsWith('/v1/auth/')) return dingtalk.route(req, res, url)
-    if (url.pathname === '/admin' || url.pathname.startsWith('/admin/') ||
-      url.pathname.startsWith('/v1/admin/') || url.pathname.startsWith('/v1/updates/')) {
-      return admin(req, res, url, { releases, desktop: desktop.channels, bundle, audit, accounts, login, dingtalk })
+    const path = url.pathname
+    if (path === '/admin' || path.startsWith('/admin/') || path === '/download' || path.startsWith('/download/') ||
+      path === '/v1/downloads' || path.startsWith('/v1/downloads/') ||
+      path.startsWith('/v1/admin/') || path.startsWith('/v1/updates/')) {
+      return admin(req, res, url, { releases, desktop: desktop.channels, installers: desktop.installers, bundle, audit, accounts, login, dingtalk })
     }
     const body = req.method === 'POST' ? await readJson(req) : undefined
     if (route === 'POST /v1/login') {
@@ -100,6 +103,17 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
 
     const session = accounts.authenticate(req.headers.authorization)
     const me = session.handle
+    if (path.startsWith('/v1/mobile/')) {
+      // A burst of mobile refreshes must not consume the logout or SSE budget.
+      limits.take('mobile:' + me, 1200)
+      if (!server.listening) {
+        res.shouldKeepAlive = false
+        throw new TeamError(503, 'stopping', '中转服务正在关闭')
+      }
+      if (developmentHandle === me) throw new TeamError(403, 'mobile_disabled', '开发测试账号不支持手机连接')
+      if (url.search) throw new TeamError(400, 'invalid_input', '手机连接不接受地址参数')
+      return mobile.route(session, route, body, res)
+    }
     limits.take('user:' + me, 1200)
     // Validate every occurrence before Object.fromEntries can discard an earlier value.
     if (url.searchParams.getAll('channel').some(value => value !== 'agent')) throw agentOnly()
@@ -202,6 +216,8 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
     })
   })
   const accounts = new Accounts(db, audit, server)
+  const mobile = new MobileRelay(accounts)
+  server.mobile = mobile
   const contacts = new Contacts(db)
   const messages = new Messages(db, contacts)
   const login = new LoginSettings(db, audit, accounts, options)

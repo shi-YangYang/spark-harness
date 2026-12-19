@@ -101,9 +101,10 @@ nav button[aria-current] svg { color: var(--accent); }
 .bundle-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: var(--pad); }
 .bundle-panel .line { flex-wrap: wrap; }
 .bundle-history { justify-self: start; font-size: var(--small); color: var(--muted); }
-.installer-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; }
+.installer-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .installer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 10px;
@@ -111,8 +112,10 @@ nav button[aria-current] svg { color: var(--accent); }
   background: var(--subtle);
   border-radius: 12px;
 }
-.installer small { display: block; margin-top: 3px; }
-.installer a {
+.installer small, .installer-header small, .bundle-panel .preview small { display: block; margin-top: 3px; }
+.installer-header { justify-content: space-between; }
+.installer .buttons { gap: 3px; margin-left: auto; }
+.installer a, .download-page, .installer-picker {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -126,7 +129,14 @@ nav button[aria-current] svg { color: var(--accent); }
   text-decoration: none;
   font-weight: 500;
 }
-.installer a:hover { background: var(--hover); }
+.installer a:hover, .download-page:hover, .installer-picker:hover { background: var(--hover); }
+.installer-picker svg { color: var(--ink); margin: 0; }
+.download-page { min-height: 39px; }
+@media (max-width: 480px) {
+  .installer-picker { width: 100%; justify-content: center; }
+  .bundle-panel .buttons { flex-wrap: wrap; }
+  .download-page { font-size: var(--small); padding-inline: 9px; }
+}
 .channels { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
 .channels [role="group"] {
   display: flex;
@@ -338,6 +348,7 @@ tbody tr:hover { background: var(--paper); }
   .console main { padding: 28px 24px 40px; }
 }
 @media (max-width: 760px) {
+  .installer-list { grid-template-columns: minmax(0, 1fr); }
   .sign-in { padding: 32px 23px 28px; }
   .sign-in h1 { font-size: 23px; }
   .sign-in input { font-size: 16px; }

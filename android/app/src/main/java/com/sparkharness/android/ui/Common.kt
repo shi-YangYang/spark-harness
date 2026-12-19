@@ -1,0 +1,199 @@
+package com.sparkharness.android.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.sparkharness.android.workbench.Desktop
+import com.sparkharness.android.workbench.Work
+import java.text.NumberFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+@Composable
+internal fun Tool(
+    icon: ImageVector, name: String, enabled: Boolean = true, tint: Color = ink.onSurface,
+    size: Dp = 23.dp, action: () -> Unit,
+) {
+    IconButton(onClick = action, enabled = enabled, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+        Icon(icon, name, Modifier.size(size), tint = if (enabled) tint else tint.copy(alpha = .38f))
+    }
+}
+
+@Composable
+internal fun Label(text: String, modifier: Modifier = Modifier, color: Color = ink.onSurfaceVariant, lines: Int = 1) {
+    Text(text, modifier, color, style = type.bodySmall, maxLines = lines, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+internal fun Heading(title: String, modifier: Modifier = Modifier) {
+    Text(title, modifier, color = ink.onSurface, style = type.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+internal fun Dot() {
+    Box(Modifier.size(7.dp).background(ink.tertiary, CircleShape))
+}
+
+@Composable
+internal fun Header(
+    title: String, subtitle: String? = null, back: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = if (back == null) gutter else 4.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (back != null) Tool(Icons.AutoMirrored.Outlined.ArrowBack, "返回", action = back)
+        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+            Heading(title)
+            if (!subtitle.isNullOrBlank()) Label(subtitle)
+        }
+        actions()
+    }
+}
+
+@Composable
+internal fun Primary(
+    label: String, enabled: Boolean = true, loading: Boolean = false,
+    modifier: Modifier = Modifier.fillMaxWidth(), click: () -> Unit,
+) {
+    Button(
+        onClick = click, modifier = modifier.heightIn(min = 52.dp), shape = shape.medium,
+        enabled = enabled && !loading,
+    ) {
+        if (loading) {
+            CircularProgressIndicator(Modifier.size(18.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
+            Spacer(Modifier.width(space))
+        }
+        Text(label, style = type.titleMedium)
+    }
+}
+
+@Composable
+internal fun RowAction(
+    title: String, icon: ImageVector? = null, detail: String? = null, enabled: Boolean = true,
+    tint: Color = ink.onSurface, trailing: @Composable RowScope.() -> Unit = {}, click: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = click)
+            .heightIn(min = 54.dp).padding(horizontal = gutter, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        val color = if (enabled) tint else ink.onSurfaceVariant
+        if (icon != null) Icon(icon, null, Modifier.size(22.dp), tint = color)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = type.bodyLarge, color = color)
+            if (!detail.isNullOrBlank()) Text(detail, color = ink.onSurfaceVariant, style = type.bodySmall)
+        }
+        trailing()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun Sheet(
+    title: String, dismiss: () -> Unit,
+    footer: (@Composable ColumnScope.() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = ink.surface, contentColor = ink.onSurface,
+    ) {
+        Row(Modifier.fillMaxWidth().padding(start = gutter, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Heading(title, Modifier.weight(1f))
+            Tool(Icons.Outlined.Close, "关闭", action = dismiss)
+        }
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+            content()
+        }
+        if (footer != null) Column(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 10.dp)) { footer() }
+    }
+}
+
+@Composable
+internal fun Confirmation(title: String, detail: String, confirm: String, dismiss: () -> Unit, accept: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = dismiss, containerColor = ink.surface, title = { Text(title, style = type.titleLarge) },
+        text = { Text(detail, style = type.bodyMedium, modifier = Modifier.verticalScroll(rememberScrollState())) },
+        dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
+        confirmButton = { TextButton(onClick = accept) { Text(confirm) } },
+    )
+}
+
+@Composable
+internal fun Banner(
+    message: String, error: Boolean = true, button: String? = null, action: (() -> Unit)? = null,
+    dismiss: (() -> Unit)? = null,
+) {
+    Row(
+        Modifier.fillMaxWidth().background(if (error) ink.errorContainer else ink.primaryContainer)
+            .padding(start = gutter, end = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val tint = if (error) ink.onErrorContainer else ink.onPrimaryContainer
+        Text(message, Modifier.weight(1f).padding(vertical = 10.dp), color = tint, style = type.bodySmall)
+        if (button != null && action != null) TextButton(onClick = action) { Text(button, color = tint) }
+        if (dismiss != null) Tool(Icons.Outlined.Close, "关闭提示", tint = tint, size = 18.dp, action = dismiss)
+    }
+}
+
+@Composable
+internal fun Empty(
+    title: String, detail: String? = null, icon: ImageVector? = null, loading: Boolean = false,
+    button: String? = null, action: (() -> Unit)? = null,
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (loading) CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp)
+        else if (icon == null) Flame(46.dp) else Icon(icon, null, Modifier.size(34.dp), tint = ink.primary)
+        Text(title, style = type.titleMedium, textAlign = TextAlign.Center)
+        if (detail != null) Text(detail, style = type.bodyMedium, color = ink.onSurfaceVariant, textAlign = TextAlign.Center)
+        if (button != null && action != null) TextButton(onClick = action) { Text(button) }
+    }
+}
+
+@Composable
+internal fun More(desk: Desktop, label: String = "加载更多") {
+    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+        TextButton(onClick = { desk.refresh(Work.MORE) }, enabled = desk.work != Work.MORE && !desk.locked) {
+            Text(if (desk.work == Work.MORE) "正在加载…" else label)
+        }
+    }
+}
+
+internal fun number(n: Long): String = NumberFormat.getIntegerInstance(Locale.CHINA).format(n)
+internal fun timestamp(time: Long): String {
+    val value = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault())
+    val today = LocalDate.now()
+    return when (value.toLocalDate()) {
+        today -> value.format(DateTimeFormatter.ofPattern("HH:mm"))
+        today.minusDays(1) -> "昨天"
+        else -> value.format(DateTimeFormatter.ofPattern(if (value.year == today.year) "M月d日" else "yyyy/M/d"))
+    }
+}

@@ -53,26 +53,45 @@ async function dependencies(work, project, lock, { platform, arch }) {
   return root
 }
 
-// Only local builds may omit the team endpoint. Never copy a build host's .env.
+// Use a single source for both fields. A partial override must not mix a
+// different team's relay with the repository's verification key.
+export function installerConfig(env = process.env, execute = execFileSync) {
+  const { SPARK_INSTALLER_RELAY_URL, SPARK_INSTALLER_UPDATE_PUBLIC_KEY } = env
+  if (env.GITHUB_ACTIONS === 'true' || SPARK_INSTALLER_RELAY_URL !== undefined ||
+      SPARK_INSTALLER_UPDATE_PUBLIC_KEY !== undefined) {
+    return { SPARK_INSTALLER_RELAY_URL, SPARK_INSTALLER_UPDATE_PUBLIC_KEY }
+  }
+  function variable(name) {
+    try {
+      const output = execute('gh', ['variable', 'get', name, '--json', 'value'], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10000,
+      })
+      const { value } = JSON.parse(output)
+      if (typeof value === 'string' && value) return value
+    } catch { /* Do not print CLI output, credentials or invalid input. */ }
+    throw new Error('无法读取仓库变量 ' + name + '。请检查 gh 登录和仓库变量，或同时设置 '
+      + 'SPARK_INSTALLER_RELAY_URL 和 SPARK_INSTALLER_UPDATE_PUBLIC_KEY')
+  }
+  return {
+    SPARK_INSTALLER_RELAY_URL: variable('SPARK_INSTALLER_RELAY_URL'),
+    SPARK_INSTALLER_UPDATE_PUBLIC_KEY: variable('SPARK_INSTALLER_UPDATE_PUBLIC_KEY'),
+  }
+}
+
 export function installerManifest(project, env = process.env) {
   const value = env.SPARK_INSTALLER_RELAY_URL
-  let sparkRelayUrl
-  if (value !== undefined || env.GITHUB_ACTIONS === 'true') {
-    const url = URL.parse(value ?? '')
-    // URL.parse normalizes shorthand and octal IPv4. Never ship a different IP.
-    const host = /^https:\/\/(\[[a-f\d:.]+\]|[^\\/:?#@\s]+)(?::\d+)?\/?$/i.exec(value)?.[1]
-    if (!url || !host || url.port === '0' ||
-        (isIPv4(url.hostname) && host !== url.hostname) ||
-        (!host.startsWith('[') && !isDnsHostname(url.hostname.replace(/\.$/, '')))) {
-      throw new Error('SPARK_INSTALLER_RELAY_URL 必须是完整的 HTTPS 地址，不能含凭据、路径、查询参数或片段')
-    }
-    sparkRelayUrl = url.origin
+  const url = URL.parse(value ?? '')
+  // URL.parse normalizes shorthand and octal IPv4. Never ship a different IP.
+  const host = /^https:\/\/(\[[a-f\d:.]+\]|[^\\/:?#@\s]+)(?::\d+)?\/?$/i.exec(value)?.[1]
+  if (!url || !host || url.port === '0' ||
+      (isIPv4(url.hostname) && host !== url.hostname) ||
+      (!host.startsWith('[') && !isDnsHostname(url.hostname.replace(/\.$/, '')))) {
+    throw new Error('SPARK_INSTALLER_RELAY_URL 必须是完整的 HTTPS 地址，不能含凭据、路径、查询参数或片段')
   }
+  const sparkRelayUrl = url.origin
   const sparkUpdatePublicKey = env.SPARK_INSTALLER_UPDATE_PUBLIC_KEY
-  if (sparkUpdatePublicKey !== undefined || env.GITHUB_ACTIONS === 'true') {
-    try { parseReleasePublicKey(sparkUpdatePublicKey) }
-    catch { throw new Error('SPARK_INSTALLER_UPDATE_PUBLIC_KEY 必须是发行用 Ed25519 公钥') }
-  }
+  try { parseReleasePublicKey(sparkUpdatePublicKey) }
+  catch { throw new Error('SPARK_INSTALLER_UPDATE_PUBLIC_KEY 必须是发行用 Ed25519 公钥') }
   const { name, version, type, license, exports, dsh, dependencies } = project
   return { name, version, type, license, exports, dsh, dependencies, sparkRuntime: 'desktop-v1', sparkRelayUrl, sparkUpdatePublicKey }
 }
@@ -80,7 +99,7 @@ export function installerManifest(project, env = process.env) {
 // This tree is shared by the host, the SDK, DSH and the signed workbench.
 // Do not run prepareWorkbench: it publishes over a potentially live dist/.
 export async function stageRuntime(work, project, target) {
-  const manifest = installerManifest(project)
+  const manifest = installerManifest(project, installerConfig())
   const lock = readSource('package-lock.json')
   const root = await dependencies(work, project, lock, target)
   const runtime = join(work, 'runtime')

@@ -2,9 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { AdminError } from './api.ts'
 import { Icon, type SymbolName } from './icons.tsx'
 
-export const time = (date: number) => new Date(date).toLocaleString('sv-SE', { hour12: false })
-export const size = (n: number) => n < 1024 ? n + ' B' : n < 1024 * 1024
-  ? (n / 1024).toFixed(1) + ' KB' : (n / 1024 / 1024).toFixed(2) + ' MB'
+export { time, size } from './format.ts'
 
 type Failure = { text: string; stale: boolean }
 type Page = { page: number; limit: number; total: number }

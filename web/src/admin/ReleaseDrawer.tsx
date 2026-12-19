@@ -11,9 +11,9 @@ export const statuses = {
 const empty = { title: '', remark: '' }
 type Choice = 'replace' | 'remove' | 'publish' | 'withdraw'
 
-function SignedNotes({ notes, pending }: { notes: string; pending?: boolean }) {
+function UpdateNotes({ notes, pending }: { notes: string; pending?: boolean }) {
   return <section className="group">
-    <h3>{pending ? '更新说明预览' : '签名更新说明'} <small>用户可见</small></h3>
+    <h3>{pending ? '更新说明预览' : '更新说明'} <small>用户可见</small></h3>
     <p className="multiline">{notes}</p>
   </section>
 }
@@ -31,7 +31,7 @@ function Details({ item, target }: { item: ReleaseItem; target: ReleaseChannel }
       <Icon name="package" size={25} /><strong>{item.version}</strong>
       <Badge tone={item.status}>{statuses[item.status]}</Badge>
     </div>
-    <SignedNotes notes={item.notes} />
+    <UpdateNotes notes={item.notes} />
     <section className="group">
       <h3>管理信息 <small>仅管理员可见</small></h3>
       <dl className="facts">
@@ -60,8 +60,8 @@ function Editor({ state, item, fields, selection, update, choose, disabled }: {
 }) {
   const canReplace = !item || item.status === 'draft'
   return <>
-    {canReplace && state.configured && <section className="group upload">
-      <h3>{item ? '替换更新包' : '签名更新包'}<small>{item ? '可选 · 仅支持重新签名的整包' : '仅支持 .spark'}</small></h3>
+    {canReplace && <section className="group upload">
+      <h3>{item ? '替换更新包' : '更新包'}<small>{item ? '可选 · 仅支持完整的 .spark 文件' : '仅支持 .spark'}</small></h3>
       <label className="picker">
         <input type="file" aria-label="选择更新包" accept=".spark" disabled={disabled} onChange={event => {
           const file = event.target.files?.[0]
@@ -74,11 +74,11 @@ function Editor({ state, item, fields, selection, update, choose, disabled }: {
           : '最大 ' + size(state.maxBytes) + (state.floor ? ' · 版本须高于 ' + state.floor : '')}</small>
       </label>
       {selection && <div className="line preview">
-        <strong>{selection.version}</strong><Badge tone="draft">待验签</Badge>
+        <strong>{selection.version}</strong><Badge tone="draft">待保存</Badge>
         <button type="button" className="plain" disabled={disabled} onClick={() => choose()}>移除</button>
       </div>}
     </section>}
-    {(selection || item) && <SignedNotes notes={(selection ?? item)!.notes} pending={!!selection} />}
+    {(selection || item) && <UpdateNotes notes={(selection ?? item)!.notes} pending={!!selection} />}
     <section className="group">
       <h3>管理信息 <small>仅管理员可见</small></h3>
       <label className="field">
@@ -92,7 +92,7 @@ function Editor({ state, item, fields, selection, update, choose, disabled }: {
           onChange={event => update({ ...fields, remark: event.target.value })} />
       </label>
     </section>
-    <p className="hint">{item ? '编辑管理信息不会改变签名内容。' : '保存时由中转校验签名，草稿不会分发给团队。'}</p>
+    <p className="hint">{item ? '编辑管理信息不会改变更新内容。' : '草稿不会分发给团队。'}</p>
   </>
 }
 
@@ -138,7 +138,7 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
 
   function save() {
     if (!changed || (selection && old)) return
-    void run(selection ? '上传并验签中…' : '正在保存…', async () => {
+    void run(selection ? '正在上传…' : '正在保存…', async () => {
       const transfer = selection && api.target !== 'workbench' ? new AbortController() : undefined
       setUpload(transfer)
       try {
@@ -147,7 +147,7 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
           : await api.edit(detail!, fields)
         setDetail(result)
         edit(false)
-        setMessage(selection ? '签名校验通过，草稿已保存' : '管理信息已更新')
+        setMessage(selection ? '草稿已保存' : '管理信息已更新')
         saved(!item)
       } finally { setUpload(undefined) }
     })
@@ -166,9 +166,9 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
 
   const prompts = {
     replace: { title: '替换草稿更新包？', label: '确认替换',
-      description: '验签通过后，将用 ' + selection?.version + ' 的完整更新包替换原草稿，原文件无法恢复。' },
+      description: '将用 ' + selection?.version + ' 的完整更新包替换原草稿，原文件无法恢复。' },
     publish: { title: '发布 ' + item?.version + '？', label: '确认发布',
-      description: channelNames[api.target] + '通道将只分发此版本，用户仍需确认安装。已发布的版本号和签名内容不可修改。' },
+      description: channelNames[api.target] + '通道将只分发此版本，用户仍需确认安装。已发布的版本号和更新内容不可修改。' },
     withdraw: { title: '撤回 ' + item?.version + '？', label: '确认撤回',
       description: '停止分发此版本，不会卸载已安装版本，也不会自动恢复旧版。再次发布须使用更高版本号。' },
     remove: { title: '删除 ' + item?.version + (draft ? ' 草稿？' : ' 记录？'), label: '确认删除',
@@ -198,7 +198,7 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
           </button>}
           <button type="button" disabled={blocked} onClick={() => edit(true)}><Icon name="edit" size={16} />编辑</button>
           {current && <button type="button" className="danger" disabled={blocked} onClick={() => setQuestion('withdraw')}>撤回版本</button>}
-          {draft && <button type="button" className="primary" disabled={blocked || !state.configured || !!old}
+          {draft && <button type="button" className="primary" disabled={blocked || !!old}
             onClick={() => setQuestion('publish')}>发布版本</button>}
         </>}
       </div>
@@ -206,8 +206,7 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
     <small>{channelDetails[api.target]}</small>
     {message && !error && <div className="notice success" role="status"><Icon name="check" />{message}</div>}
     {old && <Notice>版本号须高于 {state.floor}，请更换更新包。</Notice>}
-    {draft && !state.configured && <Notice>请先在中转配置发行公钥，再替换更新包或发布。</Notice>}
-    {current && item.status === 'paused' && <Notice>分发已暂停，请检查发行公钥和更新包。</Notice>}
+    {current && item.status === 'paused' && <Notice>分发已暂停，请检查更新包是否完整。</Notice>}
     {editing ? <Editor state={state} item={item} fields={fields} selection={selection}
       disabled={blocked} update={setFields} choose={choose} /> : item ? <Details item={item} target={api.target} /> : <p role="status">{busy}</p>}
     {question && <Confirm {...prompts[question]} danger={question !== 'publish'}

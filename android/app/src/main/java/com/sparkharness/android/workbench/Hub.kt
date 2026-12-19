@@ -1,0 +1,307 @@
+package com.sparkharness.android.workbench
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.sparkharness.android.team.Account
+import com.sparkharness.android.team.Computer
+import com.sparkharness.android.team.Problem
+import com.sparkharness.android.team.SparkException
+import com.sparkharness.android.team.TeamClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+internal enum class Auth { START, RETRY, SIGNED_OUT, PASSWORD, DINGTALK, SIGNED_IN, EXIT }
+
+/** Main-thread owner of one verified team identity and at most one live desktop. */
+internal class Hub(private val team: TeamClient, private val scope: CoroutineScope) {
+    val origin = team.origin
+    var auth by mutableStateOf(Auth.START)
+        private set
+    var account by mutableStateOf<Account?>(null)
+        private set
+    var canDingTalk by mutableStateOf(false)
+        private set
+    var methodsUnavailable by mutableStateOf(false)
+        private set
+    var hint by mutableStateOf<String?>(null)
+        private set
+    var computers by mutableStateOf(emptyList<Computer>())
+        private set
+    var selected by mutableStateOf<Computer?>(null)
+        private set
+    var checking by mutableStateOf(false)
+        private set
+    var desk by mutableStateOf<Desktop?>(null)
+        private set
+    var seat by mutableStateOf(Seat())
+        private set
+
+    private var foreground = false
+    private var chooseExplicitly = false
+    private var authentication: Job? = null
+    private var watcher: Job? = null
+    private val connection = Mutex()
+    private var listing: Job? = null
+    private var importing: Job? = null
+
+    fun resume() {
+        if (foreground) return
+        foreground = true
+        when (auth) {
+            Auth.START, Auth.RETRY -> if (authentication?.isActive != true) restore()
+            Auth.SIGNED_IN -> watch()
+            else -> Unit
+        }
+    }
+
+    fun pause() {
+        foreground = false
+        stopWatching()
+    }
+
+    private fun authenticate(next: Auth, action: suspend () -> Unit) {
+        val previous = authentication
+        auth = next
+        hint = null
+        authentication = scope.launch {
+            previous?.cancelAndJoin()
+            try {
+                action()
+            } catch (error: SparkException) {
+                ensureActive()
+                if (next == Auth.START && error.problem == Problem.ACCOUNT_DISABLED) {
+                    logout(error.problem.hint)
+                } else if (next == Auth.START && error.problem !in expired) {
+                    auth = Auth.RETRY
+                    hint = error.problem.hint
+                } else {
+                    signedOut(error.problem.hint)
+                }
+            }
+        }
+    }
+
+    fun restore() = authenticate(Auth.START) {
+        val user = team.restore()
+        if (user == null) signedOut() else signedIn(user)
+    }
+
+    fun login(name: String, password: String) {
+        if (auth != Auth.SIGNED_OUT) return
+        authenticate(Auth.PASSWORD) { signedIn(team.login(name, password)) }
+    }
+
+    fun dingTalk(open: (String) -> Unit) {
+        if (auth != Auth.SIGNED_OUT || !canDingTalk) return
+        authenticate(Auth.DINGTALK) {
+            signedIn(team.loginWithDingTalk { url ->
+                if (!foreground) throw SparkException(Problem.DINGTALK_BROWSER)
+                open(url)
+            })
+        }
+    }
+
+    fun logout(reason: String? = null) {
+        if (auth == Auth.EXIT) return
+        stopWatching()
+        account = null
+        selected = null
+        computers = emptyList()
+        chooseExplicitly = false
+        clearSeat()
+        authenticate(Auth.EXIT) {
+            watcher?.join()
+            val confirmed = team.logout()
+            signedOut(reason ?: if (confirmed) null else "已退出本机，未能确认团队服务已注销。")
+        }
+    }
+
+    private suspend fun signedOut(reason: String? = null) {
+        auth = Auth.SIGNED_OUT
+        hint = reason
+        canDingTalk = false
+        methodsUnavailable = false
+        try {
+            canDingTalk = team.loginMethods().dingtalk
+        } catch (error: SparkException) {
+            methodsUnavailable = true
+            if (reason == null) hint = error.problem.hint
+        }
+    }
+
+    fun retryMethods() {
+        if (auth == Auth.SIGNED_OUT && methodsUnavailable) authenticate(Auth.SIGNED_OUT) { signedOut() }
+    }
+
+    private fun signedIn(user: Account) {
+        account = user
+        auth = Auth.SIGNED_IN
+        hint = null
+        if (foreground) watch()
+    }
+
+    fun select(computer: Computer) {
+        if (auth != Auth.SIGNED_IN || computer !in computers || desk?.locked == true) return
+        if (selected?.id != computer.id) {
+            stopWatching()
+            clearSeat()
+            selected = computer
+        }
+        if (desk == null) watch()
+    }
+
+    private fun clearSeat() {
+        importing?.cancel()
+        seat = Seat()
+    }
+
+    fun refreshComputers() {
+        if (checking || auth != Auth.SIGNED_IN || !foreground) return
+        if (desk == null) {
+            watch()
+            return
+        }
+        val bound = desk
+        listing = scope.launch {
+            checking = true
+            try {
+                val result = team.computers()
+                ensureActive()
+                if (bound === desk) {
+                    computers = result
+                    hint = null
+                    if (result.none { it.id == selected?.id }) failed(SparkException(Problem.OFFLINE))
+                }
+            } catch (error: SparkException) {
+                ensureActive()
+                if (bound === desk) failed(error)
+            } finally {
+                if (isActive) checking = false
+            }
+        }
+    }
+
+    private fun stopWatching() {
+        release()
+        listing?.cancel()
+        watcher?.cancel()
+        checking = false
+    }
+
+    private fun release() {
+        desk?.close()
+        desk = null
+    }
+
+    private fun watch(wait: Long = 0) {
+        if (!foreground || auth != Auth.SIGNED_IN) return
+        val previous = watcher
+        stopWatching()
+        val next = scope.launch(start = CoroutineStart.LAZY) {
+            previous?.join()
+            delay(wait)
+            while (isActive) {
+                try {
+                    checking = true
+                    team.identity()
+                    val online = team.computers()
+                    ensureActive()
+                    computers = online
+                    if (online.size > 1) chooseExplicitly = true
+                    val target = selected
+                    val found = if (target != null) online.find { it.id == target.id }
+                        else online.singleOrNull()?.takeUnless { chooseExplicitly }
+                    if (found == null) {
+                        checking = false
+                        hint = if (target == null) null else Problem.OFFLINE.hint
+                        delay(5_000)
+                    } else {
+                        selected = found
+                        connection.withLock { attach(found) }
+                    }
+                } catch (error: SparkException) {
+                    ensureActive()
+                    checking = false
+                    computers = emptyList()
+                    hint = error.problem.hint
+                    if (error.problem in expired) {
+                        logout(hint)
+                        return@launch
+                    }
+                    if (error.problem !in retryable) return@launch
+                    delay(4_000)
+                }
+            }
+        }
+        watcher = next
+        next.start()
+    }
+
+    private suspend fun attach(computer: Computer) {
+        try {
+            coroutineScope {
+                val link = team.connect(computer.id)
+                val overview = link.overview()
+                ensureActive()
+                val live = Desktop(link, seat, overview, this, ::failed)
+                desk = live
+                checking = false
+                hint = null
+                live.start()
+                while (isActive) {
+                    delay(20_000)
+                    link.pulse()
+                }
+            }
+        } finally {
+            release()
+            withContext(NonCancellable) { team.disconnect() }
+        }
+    }
+
+    private fun failed(error: SparkException) {
+        computers = emptyList()
+        hint = error.problem.hint
+        when (error.problem) {
+            in expired -> logout(hint)
+            in retryable -> watch(2_000)
+            else -> stopWatching()
+        }
+    }
+
+    /** Document results can arrive on either side of onStart. Never reuse them for a new turn. */
+    fun document(read: (suspend (ImportKind) -> LocalInput)?) {
+        val owner = seat
+        val ticket = owner.picking ?: return
+        if (read == null || ticket.target != owner.session || owner.page != Page.CHAT) {
+            owner.picking = null
+            return
+        }
+        importing = scope.launch {
+            val input = read(ticket.kind)
+            ensureActive()
+            if (owner === seat && owner.picking === ticket && seat.session == ticket.target) {
+                ticket.result = input
+            }
+        }
+    }
+
+    private companion object {
+        val expired = setOf(Problem.SIGNED_OUT, Problem.ACCOUNT_DISABLED, Problem.KEYSTORE)
+        val retryable = setOf(
+            Problem.NETWORK, Problem.TIMEOUT, Problem.OFFLINE, Problem.DISCONNECTED, Problem.RATE_LIMIT,
+        )
+    }
+}

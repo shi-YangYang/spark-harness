@@ -4,27 +4,28 @@
 
 [![MIT](https://img.shields.io/badge/license-MIT-bf4808)](LICENSE)
 
-Spark Harness 是一款桌面 AI 助手，能帮你读电脑上的文件、整理项目资料，也能让你在同事授权后直接向对方的 AI 提问。
+Spark Harness 是一款在电脑上工作的 AI 助手。用它读文件、整理项目资料，或向同事授权的 AI 提问。出门后，用 Android 手机就能接着聊。
 
 [English](README.md)
 
-比如，准备周会时，你可以让自己的 AI 从项目笔记里整理本周进展，再问同事的 AI：「上次会上定的交付日期是哪天？」
-
 ## 安装
 
-向团队管理员领取安装包和登录账号。**团队安装包已设好服务器地址**，不用填写配置文件或另装运行环境。
+打开团队管理员发来的**下载页**（中转站地址后加 `/download/`），选择适合你设备的安装包。下载无需登录，安装包已设好团队地址。
 
-| 你的电脑 | 安装方法 |
+| 设备 | 安装方法 |
 | --- | --- |
 | Mac（Apple 芯片） | 打开 `.dmg`，把 Spark Harness 拖到「应用程序」 |
 | Windows（x64） | 双击 `.exe`，按提示安装 |
+| Android 8.0 及以上 | 用手机打开下载页，下载并打开 `.apk`，按系统提示安装 |
 
-打开 Spark Harness，用团队账号登录。如果团队已启用钉钉，也可以点「钉钉一键登录」。
+先在电脑打开 Spark Harness，用管理员提供的团队账号登录。团队已启用钉钉时，也可以用钉钉登录。
+
+**在手机上继续**：保持电脑开机、联网并运行 Spark，用同一账号登录手机。只有一台在线电脑时会自动连接，多台时点选一台。无需扫码或填写电脑 IP。手机能接着原会话提问、切换模型、附上工作区文件或照片、确认单次读取、联系好友 Agent 和查看用量。离开应用不会中止电脑上的任务，需要中止时请点「停止生成」。系统操作和密钥管理请回电脑处理。要给电脑改名或断开手机，打开电脑版「设置 → 手机连接」。
 
 <details>
 <summary>需要换服务器，或以前手动配过地址？</summary>
 
-手动设置的地址优先。要改用其他服务器，在 Mac 的 `~/.spark-harness/.env` 或 Windows 的 `%USERPROFILE%\.spark-harness\.env` 中设置以下一行，把示例网址换成管理员提供的地址：
+桌面版手动设置的地址优先。要改用其他服务器，在 Mac 的 `~/.spark-harness/.env` 或 Windows 的 `%USERPROFILE%\.spark-harness\.env` 中设置以下一行，把示例网址换成管理员提供的地址：
 
 ```dotenv
 SPARK_RELAY_URL=https://relay.example.com
@@ -74,11 +75,18 @@ npm run dev
 <details>
 <summary>团队管理员：如何发布新版？</summary>
 
-1. 更新项目版本号并合入 `main`。打开 GitHub **Actions → Draft Release**，选择 `main`，运行一次。
-2. 从同一份 Release 草稿下载 **一个 `.spark` 更新包**。在中转站「版本管理 → 在线更新」选择它，核对版本后确认发布。
-3. 老用户可以在应用里检查更新。新用户用「新版本安装包」里的 Mac 或 Windows 下载链接，不必再上传安装包。GitHub 草稿不会自动公开。
+更新项目版本号并合入 `main`。在 GitHub **Actions → Draft Release** 选择 `main`，手动运行一次。从生成的草稿下载所需文件，打开中转站 `/admin/` 的「版本管理」：
 
-首次使用请先升级中转站。在 GitHub 为 `main` 配置受保护的 `spark-release` 环境，把发行私钥（Ed25519 PKCS#8 PEM）保存为环境 Secret `SPARK_UPDATE_PRIVATE_KEY`。仓库变量 `SPARK_INSTALLER_RELAY_URL` 填团队 HTTPS 地址。首次运行后，把 Actions 运行摘要里的 `SPARK_UPDATE_PUBLIC_KEY` 配到中转站。中转站只需要公钥。已有用户应沿用原签名密钥；未配置过公钥的旧客户端需先安装一次新版。
+- **桌面安装包和在线更新**：在「在线更新」选择一个 `.spark`，核对版本并确认。Mac 和 Windows 安装包会一起上架，不用再单独上传。已有用户可在应用内检查更新。
+- **单独发布安装包**：在「新版本安装包」上传原文件名的 `.dmg`、`.exe` 或 `.apk`，只更改对应平台的下载。Android 不在 `.spark` 内，升级时下载新版 APK 覆盖安装。
+
+把 `/download/` 页面分享给用户即可。GitHub 草稿不会自动公开。
+
+**首次设置**：升级中转站和电脑版后，手机才能连接。在 GitHub 创建仅允许 `main` 发布的 `spark-release` 环境，把发行私钥（Ed25519 PKCS#8 PEM）保存为环境 Secret `SPARK_UPDATE_PRIVATE_KEY`，把团队 HTTPS 地址保存为仓库变量 `SPARK_INSTALLER_RELAY_URL`。Android 另用环境 Secret `SPARK_ANDROID_SIGNING_BUNDLE`（PKCS#8 私钥和对应的 X.509 证书按顺序拼接 PEM 后做一次 Base64 编码）与环境变量 `SPARK_ANDROID_CERT_SHA256`（证书 SHA-256，大写、无冒号）。GitHub 签名，客户端验证更新。中转站不验签，不需要发行密钥，请只上传你确认来自项目草稿的文件。升级请沿用各平台原签名；未配置过公钥的旧桌面客户端需先安装一次新版。
+
+**在本地制作同款桌面安装包**：把首次 Actions 摘要中的公钥值保存为仓库变量 `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`。使用同一版本源码，登录有权读取仓库变量的 GitHub CLI 后，运行 `npm run dist:mac`（Apple Silicon Mac）或 `npm run dist:win`（Mac 或 Windows）。安装包在 `dist/installers/`。
+
+不通过 GitHub 读取配置时，可同时设置环境变量 `SPARK_INSTALLER_RELAY_URL` 和 `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`，值与仓库一致即可。无需私钥。缺少任一项会停止打包。
 
 </details>
 

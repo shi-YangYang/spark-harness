@@ -22,6 +22,10 @@ import { friendConversations } from './friend-conversations.ts'
 import { StudioHttp } from './http.ts'
 import { createRuntimeInspector } from './inspection.ts'
 import { localSpeech } from './local-speech.ts'
+import { mobileFiles } from './mobile-files.ts'
+import { mobilePrompts } from './mobile-prompts.ts'
+import type { DesktopUsage } from './mobile-team.ts'
+import { mobileWorkbench } from './mobile-workbench.ts'
 import { createModelApi } from './model-api.ts'
 import { peerResponder } from './responder.ts'
 import { studioRoutes } from './routes.ts'
@@ -30,7 +34,7 @@ import { Social } from './social.ts'
 import { launchStyle, personalStyleVariable, personalTemplate } from './unregulated.ts'
 
 export const name = 'spark-harness'
-export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'sessionPersistence', 'workspaceRegistry',
+export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'sessionPersistence', 'workspaceRegistry', 'sessionQuery',
   'llm', 'sessionController', 'agents', 'subagents', 'tools', 'workingDirectory', 'fs', 'agentDefaultModel',
   'piAiProviders', 'credentials', 'agentPresets', 'userQuestions']
 
@@ -170,11 +174,17 @@ export async function apply(ctx: Context, config: HostOptions) {
     source: config.launchSource ?? 'missing',
   }, key, () => http.notify())
   modelHeaders(ctx, { goGateway: config.goGateway, manualGoGateway: api.manualGoGateway })
+  const usage: DesktopUsage = ({ channel, days }) => channel === 'peer' ? ledger.report(days, channel) : sessionUsage(days)
+  const files = mobileFiles(config.home)
+  const prompts = mobilePrompts(ctx, files, () => social.mobileState, () => http.notify())
+  social.installMobile(mobileWorkbench(ctx, {
+    api, db, ledger, files, prompts, social, usage, relay: social.relay, notify: () => http.notify(), developmentHandle: config.developmentHandle,
+  }))
   const inspect = createRuntimeInspector(db, social, api.configuredModel, authority)
   const updates = config.updates && createUpdates(config.home, config.relay, config.updates, () => http.notify(), undefined, authority)
   ctx.effect(() => () => updates?.close())
-  const handler = http.handler(studioRoutes(social, friends.friendRecipient, currentModel, api, inspect, updates, ({ channel, days }) =>
-    channel === 'peer' ? ledger.report(days, channel) : sessionUsage(days), config.developmentHandle))
+  const handler = http.handler(studioRoutes(social, friends.friendRecipient, currentModel, api, inspect, updates,
+    usage, prompts, config.developmentHandle))
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))
   // Check once per host, independent of pages, team logins, and account refreshes.
   if (config.updates?.source) void updates?.check()

@@ -1,0 +1,100 @@
+package com.sparkharness.android.workbench
+
+import com.sparkharness.android.team.*
+import com.sparkharness.android.ui.markdownBlocks
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class WindowTest {
+    @Test fun transcriptKeepsDurableIndicesAndNeverUsesLivePreviewAsACursor() {
+        val log = Transcript()
+        val session = Session("s", "标题", 1L, running = true)
+        val preview = Message(800, Role.ASSISTANT, "暂态", partial = true)
+        fun page(vararg rows: Message, more: Boolean = false) = History(session, rows.toList(), more)
+        val ask = Message(29, Role.USER, "问题")
+        val first = Message(8, Role.USER, "先前")
+        val reply = Message(53, Role.ASSISTANT, "回答")
+        log.accept(page(ask, preview, more = true), false)
+        assertEquals(29L, log.newest)
+        assertTrue(log.hasEarlier)
+        log.accept(page(first, ask), true)
+        assertEquals(listOf(first, ask, preview), log.rows)
+        assertFalse(log.hasEarlier)
+        log.accept(page(reply, more = true), false)
+        assertEquals(listOf(first, ask, reply), log.rows)
+        assertTrue(log.catchingUp)
+        log.accept(page(preview.copy(index = 53)), false)
+        log.accept(page(), false)
+        assertEquals(53L, log.newest)
+        assertFalse(log.catchingUp)
+        assertFalse(log.rows.any { it.partial })
+        assertEquals(8L, log.oldest)
+    }
+
+    @Test fun friendHistoryDeduplicatesByIdAndDoesNotSpliceDisjointWindows() {
+        val log = FriendLog()
+        fun page(vararg ids: Long, more: Boolean = true) = FriendHistory(
+            "f", ids.map { FriendMessage(it, FriendKind.REPLY, false, 1, "答") }, more,
+        )
+        log.accept(page(30, 39), false)
+        log.accept(page(5, 20, more = false), true)
+        log.accept(page(39, 51), false)
+        assertEquals(listOf(5L, 20L, 30L, 39L, 51L), log.rows.map { it.id })
+        assertFalse(log.hasEarlier)
+        log.accept(page(301, 350), false)
+        assertEquals(listOf(301L, 350L), log.rows.map { it.id })
+        assertTrue(log.hasEarlier)
+    }
+
+    @Test fun pageOffsetsFollowServedWindowsAndReorderedItemsAreNotDuplicated() {
+        val list = Pages<Item> { it.id }
+        list.accept(listOf(Item("a", "A"), Item("b", "B")), 5, false)
+        list.accept(listOf(Item("b", "B2"), Item("d", "D")), 5, true)
+        assertEquals(4, list.offset)
+        assertTrue(list.hasMore)
+        assertEquals(listOf("A", "B2", "D"), list.rows.map { it.name })
+        list.accept(listOf(Item("q", "Q")), 1, false)
+        assertEquals(1, list.offset)
+        assertFalse(list.hasMore)
+        assertEquals("q", list.rows.single().id)
+    }
+
+    @Test fun answeringRequiresExplicitChoicesAndCustomSingleSelectionReplacesThePreviousOne() {
+        val question = Question("选哪一个？", null, null, listOf(Option("甲"), Option("乙")), false)
+        val form = QuestionForm(PromptCard.Questions(listOf(question, question.copy(multi = true)), true, false))
+        assertFalse(form.complete)
+        form.select(0, 0)
+        form.custom(0, "自选")
+        assertEquals(emptyList<Int>(), form.choices[0].selected)
+        form.select(0, 1)
+        assertNull(form.choices[0].custom)
+        assertFalse(form.complete)
+        form.select(1, 1)
+        form.select(1, 0)
+        form.custom(1, "  附加  ")
+        form.select(1, 4)
+        assertTrue(form.complete)
+        assertEquals(listOf(Choice(listOf(1)), Choice(listOf(0, 1), "附加")), form.answer().answers)
+    }
+
+    @Test fun documentBoundAndEncodingRejectHugeOrBinaryContentBeforeComposition() = runBlocking {
+        val data = "\uFEFF小段文字\r\n".toByteArray()
+        assertNull(data.inputStream().bounded(data.size - 1))
+        val text = importText(data.inputStream().bounded(data.size)!!)
+        assertEquals("小段文字\r\n", (text as LocalInput.Text).text)
+        assertTrue(importText(byteArrayOf(0x80.toByte())) is LocalInput.Error)
+        assertTrue(importText("a\u0000b".toByteArray()) is LocalInput.Error)
+        assertTrue(importText("x".repeat(Workbench.MAX_TEXT + 1).toByteArray()) is LocalInput.Error)
+    }
+
+    @Test fun incompleteCodeFencesStayReadableAsTheReplyGrows() {
+        val source = "## 小结\n```kt\nval x = 2\n"
+        val live = markdownBlocks(source)
+        assertEquals("kt", live.last().language)
+        assertEquals("val x = 2\n", live.last().text)
+        val done = markdownBlocks(source + "```\n结果")
+        assertEquals(listOf(null, "kt", null), done.map { it.language })
+        assertEquals("结果", done.last().text)
+    }
+}

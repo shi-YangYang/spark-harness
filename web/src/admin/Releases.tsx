@@ -8,7 +8,7 @@ import { ReleaseDrawer, statuses } from './ReleaseDrawer.tsx'
 function Distribution({ state, inspect, loading }: {
   state: ReleaseState; inspect(id: string): void; loading: boolean
 }) {
-  const { active, history, configured, floor } = state
+  const { active, history, floor } = state
   // A deleted latest release must not turn an older, superseded record into a paused release.
   const last = history[0]
   const paused = !active && last?.version === floor && last.withdrawnAt === null
@@ -22,16 +22,16 @@ function Distribution({ state, inspect, loading }: {
       </div>
       {version ? <>
         <strong className="current-version">{version.version}</strong>
-        <p className="excerpt">{paused ? '请检查发行公钥和更新包，或撤回此版本。' : version.notes}</p>
+        <p className="excerpt">{paused ? '请检查更新包是否完整，或撤回此版本。' : version.notes}</p>
       </> : <p>{floor ? '暂无分发中的版本。下一版本号须高于 ' + floor + '。' : '暂无分发中的版本'}</p>}
     </div>
-    {version ? <>
+    {version && <>
       <dl className="summary">
         <div><dt>更新包大小</dt><dd>{size(version.size)}</dd></div>
         <div><dt>发布时间</dt><dd>{time(version.publishedAt).slice(0, 16)}</dd></div>
       </dl>
       <button disabled={loading} onClick={() => inspect(version.id)}>查看详情<Icon name="right" size={15} /></button>
-    </> : configured && <span className="signature"><Icon name="shield" size={17} />已配置发行公钥</span>}
+    </>}
   </section>
 }
 
@@ -88,7 +88,7 @@ function Catalog({ api, select, back }: { api: ReleaseAPI; select(target: Releas
 
   return <>
     <PageHeader title="历史版本管理" reload={reload} loading={loading}>
-      <button className="primary" onClick={() => inspect()} disabled={loading || !!error || !data?.configured || full}>
+      <button className="primary" onClick={() => inspect()} disabled={loading || !!error || !data || full}>
         <Icon name="plus" />新建版本
       </button>
     </PageHeader>
@@ -103,7 +103,6 @@ function Catalog({ api, select, back }: { api: ReleaseAPI; select(target: Releas
     </div>
     <Feedback error={error} notice={notice} reload={reload} />
     {!error && data && <>
-      {!data.configured && <Notice>尚未配置发行公钥，请在中转设置 SPARK_UPDATE_PUBLIC_KEY 后再上传或发布版本。</Notice>}
       {full && <Notice>已达到 {data.maxDrafts} 份草稿上限，请发布或删除草稿后再新建。</Notice>}
       <Distribution state={data} inspect={inspect} loading={loading} />
       <section className="panel" aria-label="版本记录" aria-busy={loading}>
@@ -117,8 +116,7 @@ function Catalog({ api, select, back }: { api: ReleaseAPI; select(target: Releas
           : filtered ? <Empty name="search" title="没有匹配的版本">
             <button onClick={() => refresh(allReleases)}>清除筛选</button>
           </Empty> : <Empty name="package" title="还没有版本记录">
-            <p>{data.configured ? '新建版本并上传已签名的 .spark 更新包，先保存草稿，再确认发布。'
-              : '配置发行公钥后，即可上传已签名的 .spark 更新包。'}</p>
+            <p>新建版本并上传 .spark 更新包，先保存草稿，再确认发布。</p>
           </Empty>}
         <Pager data={data} loading={loading} change={page => refresh({ page })} />
       </section>

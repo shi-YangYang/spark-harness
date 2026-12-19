@@ -2,6 +2,7 @@ import { Server, type ServerResponse } from 'node:http'
 import { NotificationFrames } from '../shared/notifications.ts'
 import { TeamError } from '../shared/team.ts'
 import type { Principal } from './accounts.ts'
+import type { MobileRelay } from './mobile.ts'
 
 type Stream = { session: Principal; response: ServerResponse; frames: NotificationFrames }
 
@@ -9,6 +10,7 @@ type Stream = { session: Principal; response: ServerResponse; frames: Notificati
 export class RelayServer extends Server {
   readonly #streams = new Map<string, Set<Stream>>()
   #drain?: NodeJS.Timeout
+  mobile?: MobileRelay
 
   subscribe(session: Principal, response: ServerResponse, renew: () => void) {
     const streams = this.#streams.get(session.handle) ?? new Set<Stream>()
@@ -48,12 +50,14 @@ export class RelayServer extends Server {
   }
 
   revoke(session: Principal) {
+    this.mobile?.revoke(session)
     for (const stream of this.#streams.get(session.handle) ?? []) {
       if (Buffer.from(stream.session.hash).equals(session.hash)) stream.response.end()
     }
   }
 
   revokeAccount(handle: string) {
+    this.mobile?.revokeAccount(handle)
     for (const stream of this.#streams.get(handle) ?? []) stream.response.end()
   }
 
@@ -70,6 +74,7 @@ export class RelayServer extends Server {
       clearTimeout(this.#drain)
       this.#drain = undefined
     })
+    this.mobile?.close()
     for (const streams of this.#streams.values()) {
       for (const stream of streams) stream.response.end()
     }

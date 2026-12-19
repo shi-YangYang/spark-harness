@@ -1,5 +1,7 @@
 import type { Account, Accounts } from '../../../src/relay/accounts.ts'
 import type { AdminAudit, AuditPage } from '../../../src/relay/audit.ts'
+import type { InstallerTarget } from '../../../src/relay/desktop-files.ts'
+import { androidVersionCode } from '../../../src/shared/android-version.ts'
 import type { LoginSettings } from '../../../src/relay/login.ts'
 import type { BundleState } from '../../../src/relay/release-bundle.ts'
 import type { DesktopTarget } from '../../../src/shared/desktop-release.ts'
@@ -18,12 +20,13 @@ export const channelDetails = {
   workbench: '工作台更新', 'darwin-arm64': '整应用 · macOS Apple Silicon', 'win32-x64': '整应用 · Windows x64',
 }
 export type Preview = { file: File; version: string; notes: string; size: number }
+export type InstallerPreview = { file: File; version: string; target: InstallerTarget }
 export const firstPage = { page: 1, limit: 20 }
 export const allReleases: ReleaseQuery = { ...firstPage, q: '', status: 'all' }
 export const secure = location.protocol === 'https:' ||
   (location.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname))
 
-// Both previews read only the bounded header. The relay verifies the signed content on upload.
+// Read only the bounded header. The relay checks the payload on upload; clients verify signatures.
 async function readHeader(file: File, state: ReleaseState | BundleState) {
   if (!file.name.toLowerCase().endsWith('.spark')) throw new Error('请选择 .spark 更新包')
   if (file.size > state.maxBytes) throw new Error('更新包过大，请重新打包')
@@ -38,9 +41,30 @@ async function readHeader(file: File, state: ReleaseState | BundleState) {
   return { data, payloadSize: file.size - end - 1, invalid }
 }
 
+function validVersion(version: unknown): version is string {
+  return typeof version === 'string' && /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(version)
+}
+
 function validDescription(version: unknown, notes: unknown) {
-  return typeof version === 'string' && /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(version) &&
-    typeof notes === 'string' && !!notes.trim() && notes.length <= 2048
+  return validVersion(version) && typeof notes === 'string' && !!notes.trim() && notes.length <= 2048
+}
+
+export function previewInstaller(file: File, state: BundleState): InstallerPreview {
+  const name = /^Spark-Harness-([\d.]+)-(darwin-arm64\.dmg|win32-x64\.exe|android\.apk)$/.exec(file.name)
+  if (!name || !validVersion(name[1])) {
+    throw new Error('请使用 GitHub 发布草稿中原名的 .dmg、.exe 或 .apk 安装包')
+  }
+  const version = name[1]
+  const target = name[2] === 'android.apk' ? 'android' : name[2] === 'darwin-arm64.dmg' ? 'darwin-arm64' : 'win32-x64'
+  if (target === 'android' ? !androidVersionCode(version) : version.split('.').some(n => Number(n) > 65535)) {
+    throw new Error('安装包版本号超出平台支持的范围')
+  }
+  if (!file.size || file.size > state.maxInstallerBytes) throw new Error('安装包大小不符，请检查文件')
+  const current = state.installers.find(item => item.target === target)
+  if (current && version.localeCompare(current.version, 'en', { numeric: true }) < 0) {
+    throw new Error('安装包版本不能低于 ' + current.version)
+  }
+  return { file, version, target }
 }
 
 export async function previewBundle(file: File, state: BundleState): Promise<Preview> {
@@ -165,6 +189,10 @@ export function openSession(token: string, expired: () => void) {
     bundle: () => request<BundleState>('bundle'),
     publishBundle: (revision: string, file: File, cancel: AbortSignal) =>
       request<BundleState>('bundle', { method: 'POST', revision, upload: { file, cancel } }),
+    publishInstaller: (revision: string, { file, version, target }: InstallerPreview, cancel: AbortSignal) =>
+      request<BundleState>('installers/' + target + '/' + version, { method: 'POST', revision, upload: { file, cancel } }),
+    withdrawInstaller: (revision: string, target: InstallerTarget, version: string) =>
+      request<BundleState>('installers/' + target + '/' + version, { method: 'DELETE', revision }),
     accounts: (query: AccountQuery) => request<ReturnType<Accounts['list']>>('accounts' + params(query)),
     create: (json: Parameters<Accounts['create']>[0]) => request<Account>('accounts', { method: 'POST', json }),
     reset: ({ handle, revision }: Account, password: string) =>

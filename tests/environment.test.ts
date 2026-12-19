@@ -47,9 +47,10 @@ test('environment: explicit file, process precedence and separate server/client 
   const { relay, studio } = sparkEnvironment(input)
   assert.deepEqual(relay, {
     SPARK_PUBLIC_HOST: '192.0.2.1', SPARK_HTTPS_PORT: '8443', SPARK_ADMIN_TOKEN: 'admin-fixture',
-    SPARK_DINGTALK_KEY: 'server-fixture', SPARK_UPDATE_PUBLIC_KEY: 'public-fixture',
+    SPARK_DINGTALK_KEY: 'server-fixture',
   })
   assert.throws(() => sparkEnvironment({ ...input, SPARK_ADMIN_TOKEN: 'fixture' }), /旧邀请码/)
+  assert.throws(() => sparkEnvironment({ ...input, SPARK_ADMIN_TOKEN: 'public-fixture' }), /SPARK_ADMIN_TOKEN/)
   assert.equal(studio.HOME, input.HOME)
   assert.equal(studio.SPARK_PERSONA, 'hello # world')
   assert.equal(studio.SPARK_API_KEY, 'api-fixture')

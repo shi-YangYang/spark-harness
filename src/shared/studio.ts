@@ -1,3 +1,5 @@
+import type { z } from 'zod'
+import type { finishMobileCard, MobileAnswer, MobileTicket, presentMobileCard } from './mobile-prompts.ts'
 import type {
   AgentAccessInput, ConnectionState, Credentials, FriendAction, HistoryPage, LoginMethods, Message, Snapshot,
   TaskAccessInput, TeamChannel, TeamMemberPage, TeamMemberQuery, User,
@@ -82,7 +84,19 @@ export type UpdateState = {
   startup?: string
 }
 
+export type DesktopMobileState = {
+  name: string
+  revision: string
+  enabled: boolean
+  status: 'connecting' | 'online' | 'retrying' | 'offline' | 'disabled' | 'unsupported' | 'blocked' | 'storage'
+  connections: number
+  /** Short, public identifier for this registration only. Not a credential. */
+  code?: string
+}
+
 export type StudioState = {
+  mobile?: DesktopMobileState
+  mobileTickets?: MobileTicket[]
   model: string
   modelNeedsSetup?: boolean
   updates?: UpdateState
@@ -159,6 +173,9 @@ type Empty = Record<string, never>
 /** Local owner RPC. Manually entered model keys are write-only; responses never carry credentials. */
 export type StudioApi = {
   state: [Empty, StudioState]
+  presentMobileCard: [z.infer<typeof presentMobileCard>, { answer?: MobileAnswer; expiresAt?: number }]
+  finishMobileCard: [z.infer<typeof finishMobileCard>, Result]
+  setMobile: [{ ifMatch: string } & ({ enabled: boolean } | { name: string }), Result]
   checkUpdate: [Empty, UpdateState]
   installUpdate: [{ id: string; confirmed: true }, UpdateState]
   restartUpdate: [{ id: string; confirmed: true }, UpdateState]

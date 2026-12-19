@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash, generateKeyPairSync } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -61,12 +61,28 @@ test('the hosted signer binds all three payloads to one key, one version and the
     return result
   }
   assert.match(run('release-key', 'private-fixture').stderr, /PKCS#8/)
-  const prepared = run('release-key', key)
-  assert.equal(prepared.status, 0, prepared.stderr)
-  assert.equal(readFileSync(output, 'utf8'), 'public_key=' + publicKey + '\n')
-  assert.match(readFileSync(summary, 'utf8'), /SPARK_UPDATE_PUBLIC_KEY=/)
-  assert.doesNotMatch(readFileSync(summary, 'utf8'), /PRIVATE KEY/)
   writeFileSync(output, '')
+  writeFileSync(summary, '')
+  const mismatch = run('release-key', key, fixture.publicKey)
+  assert.notEqual(mismatch.status, 0)
+  assert.match(mismatch.stderr, /SPARK_INSTALLER_UPDATE_PUBLIC_KEY.*不一致/)
+  assert.ok(!mismatch.stderr.includes(fixture.publicKey))
+  assert.equal(mismatch.stdout, '')
+  assert.equal(readFileSync(output, 'utf8'), '')
+  assert.equal(readFileSync(summary, 'utf8'), '')
+  // Unset Actions variables are empty on the initial release.
+  for (const configured of ['', publicKey]) {
+    const prepared = run('release-key', key, configured)
+    assert.equal(prepared.status, 0, prepared.stderr)
+    assert.equal(readFileSync(output, 'utf8'), 'public_key=' + publicKey + '\n')
+    const guidance = readFileSync(summary, 'utf8')
+    assert.doesNotMatch(guidance, /中转站配置|SPARK_UPDATE_PUBLIC_KEY=/)
+    assert.equal(prepared.stdout.trim(), 'SPARK_INSTALLER_UPDATE_PUBLIC_KEY=' + publicKey)
+    assert.ok(guidance.includes('SPARK_INSTALLER_UPDATE_PUBLIC_KEY=' + publicKey))
+    assert.doesNotMatch(guidance, /PRIVATE KEY/)
+    writeFileSync(output, '')
+    writeFileSync(summary, '')
+  }
   const sign = () => run('sign-bundle', key)
   assert.match(run('sign-bundle', '').stderr, /PKCS#8/)
   assert.match(run('sign-bundle', key, fixture.publicKey).stderr, /公钥不一致/)
@@ -83,7 +99,12 @@ test('the hosted signer binds all three payloads to one key, one version and the
   assert.equal(signed.status, 0, signed.stderr)
   const digest = readFileSync(output, 'utf8').trim()
   assert.match(digest, /^assets_sha256=[a-f0-9]{64}$/)
-  assert.equal((await verifyAssets(plan, installs, undefined, digest.split('=')[1])).length, 6)
+  assert.equal(readdirSync(installs).length, 6)
+  const apk = Buffer.from('separately signed Android fixture')
+  const apkDigest = createHash('sha256').update(apk).digest('hex')
+  writeFileSync(join(installs, plan.apk), apk)
+  writeFileSync(join(installs, plan.apk + '.sha256'), apkDigest + '  ' + plan.apk + '\n')
+  assert.equal((await verifyAssets(plan, installs, undefined, digest.split('=')[1], apkDigest)).length, 8)
   const bytes = readFileSync(join(installs, plan.bundle))
   const line = bytes.indexOf(10)
   const manifest = verifyBundleManifest(JSON.parse(bytes.subarray(0, line).toString()), publicKey)

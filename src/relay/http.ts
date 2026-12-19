@@ -34,7 +34,7 @@ export function limitBodyTime(req: IncomingMessage, ms = 30000) {
 
 export function checkBody(req: IncomingMessage, type: string, maximum: number) {
   if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== type) {
-    throw new TeamError(415, 'content_type', type === 'application/json' ? '请发送 JSON 数据' : '请上传 .spark 更新包')
+    throw new TeamError(415, 'content_type', type === 'application/json' ? '请发送 JSON 数据' : '请以二进制文件上传安装包或更新包')
   }
   if (Number(req.headers['content-length']) > maximum) {
     req.resume()

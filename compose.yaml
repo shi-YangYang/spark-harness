@@ -7,7 +7,6 @@ services:
       SPARK_DINGTALK_KEY: "${SPARK_DINGTALK_KEY:-}"
       SPARK_PUBLIC_HOST: "${SPARK_PUBLIC_HOST:?Set SPARK_PUBLIC_HOST to the public IP or DNS name}"
       SPARK_HTTPS_PORT: "${SPARK_HTTPS_PORT:-443}"
-      SPARK_UPDATE_PUBLIC_KEY: "${SPARK_UPDATE_PUBLIC_KEY:-}"
     volumes:
       - relay-data:/data
 

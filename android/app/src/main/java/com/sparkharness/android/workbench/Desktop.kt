@@ -1,0 +1,282 @@
+package com.sparkharness.android.workbench
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.sparkharness.android.team.Friend
+import com.sparkharness.android.team.Overview
+import com.sparkharness.android.team.Preview
+import com.sparkharness.android.team.Problem
+import com.sparkharness.android.team.SparkException
+import com.sparkharness.android.team.Target
+import com.sparkharness.android.team.Workbench
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+internal class Desktop(
+    val api: Workbench,
+    val seat: Seat,
+    initial: Overview,
+    private val scope: CoroutineScope,
+    private val lost: (SparkException) -> Unit,
+) {
+    var overview by mutableStateOf(initial)
+        private set
+    val workspace get() = overview.workspaces.find { it.id == seat.workspace }
+    val page get() = seat.page
+    val sessions = Sessions(this)
+    val files = Browser(this)
+    val people = People(this)
+    val usage = UsageReport(this)
+    var chat by mutableStateOf<Chat?>(null)
+        private set
+    var agent by mutableStateOf<Agent?>(null)
+        private set
+    var toAttach by mutableStateOf<Preview?>(null)
+        private set
+    var error by mutableStateOf<String?>(null)
+    private var closed = false
+    private var submitting = false
+    private var poll: Job? = null
+    private val requests = Requests(scope, ::failed)
+    val work get() = requests.work
+    val locked get() = closed || requests.locked
+    val canWrite get() = !locked && !seat.uncertain
+    val loading get() = work == Work.OPEN || work == Work.SEARCH
+
+    fun start() {
+        applyOverview(overview)
+        if (page == Page.PREVIEW || page == Page.FILES && seat.session != null) {
+            seat.page = if (seat.session == null) Page.FILES else Page.CHAT
+        }
+        if (page == Page.CHAT) {
+            seat.session?.let { chat = Chat(this, it) } ?: run { seat.page = Page.SESSIONS }
+        }
+        if (page == Page.AGENT) {
+            seat.friendId?.let { agent = Agent(this, it) } ?: run { seat.page = Page.FRIENDS }
+        }
+        refresh()
+    }
+
+    private fun schedulePoll() {
+        poll?.cancel()
+        if (closed) return
+        val wait = when (page) {
+            Page.CHAT -> when {
+                chat?.log?.catchingUp == true -> 300L
+                chat?.session?.running == true || chat?.prompt != null -> 1_300L
+                else -> 3_200L
+            }
+            Page.AGENT -> 2_500L
+            Page.SESSIONS -> if (seat.search.isBlank() && sessions.list.offset <= 30) 6_000L else return
+            Page.FRIENDS -> if (people.list.offset <= 30) 6_000L else return
+            else -> return
+        }
+        poll = scope.launch {
+            delay(wait)
+            refresh(Work.POLL)
+        }
+    }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        if (submitting) seat.uncertain = true
+        if (chat?.attachment != null || toAttach != null) seat.notice = "连接已更新，请重新添加附件。"
+        chat = null
+        agent = null
+        toAttach = null
+        files.reset()
+    }
+
+    private fun failed(failure: SparkException) {
+        if (closed) return
+        if (failure.mayHaveCommitted && work == Work.WRITE) seat.uncertain = true
+        error = when (failure.problem) {
+            Problem.NOT_FOUND -> when (page) {
+                Page.CHAT -> "会话、附件或待办已变更。请刷新会话，再选择需要的内容。"
+                Page.AGENT -> "好友关系已变更，请返回好友列表。"
+                Page.FILES, Page.PREVIEW -> "文件已变更，请返回目录重新选择。"
+                else -> failure.problem.hint
+            }
+            Problem.DENIED -> when (page) {
+                Page.CHAT -> "权限已变更，或该操作需要在电脑上完成。"
+                Page.AGENT -> "对方的 Agent 授权已变化，请刷新后核对。"
+                Page.FILES, Page.PREVIEW -> "内容受保护，无法在手机上预览。"
+                else -> failure.problem.hint
+            }
+            Problem.UNSUPPORTED -> if (page == Page.PREVIEW) "仅支持 256 KB 以内的普通 UTF-8 文本。" else failure.problem.hint
+            else -> failure.problem.hint
+        }
+        when (failure.problem) {
+            Problem.SIGNED_OUT, Problem.ACCOUNT_DISABLED, Problem.NETWORK, Problem.OFFLINE,
+            Problem.DISCONNECTED, Problem.TIMEOUT, Problem.MOBILE_DISABLED, Problem.UPGRADE,
+            Problem.KEYSTORE -> lost(failure)
+            else -> Unit
+        }
+    }
+
+    private fun applyOverview(value: Overview) {
+        overview = value
+        if (workspace == null) {
+            val previous = seat.workspace
+            val initial = if (previous == null) value.defaultWorkspaceId ?: value.workspaces.firstOrNull()?.id else null
+            if (previous != null) {
+                seat.notice = "原工作区已不可用，请重新选择。"
+                if (page in setOf(Page.CHAT, Page.PREVIEW, Page.FILES)) seat.page = Page.SESSIONS
+            }
+            clearWorkspace(initial)
+        }
+    }
+
+    private fun clearWorkspace(id: String?) {
+        seat.changeWorkspace(id)
+        sessions.list.clear()
+        files.reset()
+        chat = null
+        toAttach = null
+    }
+
+    fun changeWorkspace(id: String) {
+        if (locked || id == seat.workspace || overview.workspaces.none { it.id == id }) return
+        clearWorkspace(id)
+        seat.page = if (page == Page.FILES) Page.FILES else Page.SESSIONS
+        refresh()
+    }
+
+    fun request(mode: Work, block: suspend () -> Unit): Boolean {
+        if (closed) return false
+        if (mode != Work.POLL && mode != Work.READ_RECEIPT) error = null
+        return requests.start(mode) {
+            try {
+                block()
+            } finally {
+                schedulePoll()
+            }
+        }
+    }
+
+    /** Only explicit UI events enter here. The follow-up is always a read, even on resume. */
+    fun write(action: suspend Workbench.() -> Unit) {
+        if (!canWrite) return
+        request(Work.WRITE) {
+            submitting = true
+            try {
+                api.action()
+            } catch (cancelled: CancellationException) {
+                seat.uncertain = true
+                throw cancelled
+            } finally {
+                submitting = false
+            }
+            sync(Work.OPEN)
+        }
+    }
+
+    fun refresh(mode: Work = Work.OPEN, catalog: Boolean = false) {
+        request(mode) {
+            if (mode == Work.SEARCH) delay(350)
+            if (catalog) applyOverview(api.overview())
+            sync(mode)
+        }
+    }
+
+    private suspend fun sync(mode: Work) {
+        when (page) {
+            Page.SESSIONS -> sessions.load(mode == Work.MORE)
+            Page.CHAT -> chat?.load(mode == Work.MORE)
+            Page.FILES -> files.load(mode == Work.MORE)
+            Page.PREVIEW -> files.preview()
+            Page.FRIENDS -> people.load(mode == Work.MORE)
+            Page.AGENT -> agent?.load(mode)
+            Page.USAGE -> usage.load(mode == Work.MORE)
+            Page.PROFILE -> Unit
+        }
+    }
+
+    fun openPage(next: Page) {
+        if (locked) return
+        if (page == Page.CHAT && chat?.attachment != null) seat.notice = "已移除附件，文字草稿仍在原会话中。"
+        if (next != Page.FILES && next != Page.PREVIEW) files.reset()
+        if (next != Page.SESSIONS) toAttach = null
+        seat.session = null
+        seat.friendId = null
+        seat.picking = null
+        chat = null
+        agent = null
+        seat.page = next
+        refresh()
+    }
+
+    fun openChat(id: String, incoming: Preview? = toAttach) {
+        if (locked) return
+        val target = Target(workspace?.id ?: return, id)
+        enterChat(target, incoming)
+        refresh()
+    }
+
+    fun enterChat(target: Target, incoming: Preview?) {
+        if (closed || target.workspaceId != workspace?.id) return
+        chat = Chat(this, target, incoming?.takeIf { it.workspaceId == target.workspaceId }?.let { Attachment.File(it) })
+        files.reset()
+        toAttach = null
+        seat.session = target
+        seat.page = Page.CHAT
+    }
+
+    fun openAgent(friend: Friend) {
+        if (locked) return
+        seat.friendId = friend.id
+        agent = Agent(this, friend.id, friend)
+        seat.page = Page.AGENT
+        refresh()
+    }
+
+    fun pickFile() {
+        if (locked || page != Page.CHAT || seat.picking != null) return
+        files.reset()
+        chat = null
+        seat.page = Page.FILES
+        refresh()
+    }
+
+    fun attachFile() {
+        val file = files.preview ?: return
+        if (locked || file.workspaceId != workspace?.id) return
+        val recipient = seat.session
+        if (recipient == null) {
+            toAttach = file
+            seat.clearSearch()
+            seat.archived = false
+            openPage(Page.SESSIONS)
+        } else openChat(recipient.sessionId, file)
+    }
+
+    fun removePendingFile() {
+        toAttach = null
+    }
+
+    val canGoBack get() = page != Page.SESSIONS || seat.searching || toAttach != null || seat.archived
+    fun back() {
+        if (locked) return
+        when (page) {
+            Page.PREVIEW -> files.leavePreview()
+            Page.FILES -> when {
+                files.back() -> Unit
+                seat.session != null -> seat.session?.let { openChat(it.sessionId) }
+                else -> openPage(Page.SESSIONS)
+            }
+            Page.AGENT -> openPage(Page.FRIENDS)
+            Page.USAGE -> openPage(Page.PROFILE)
+            Page.SESSIONS -> when {
+                seat.searching -> sessions.endSearch()
+                toAttach != null -> removePendingFile()
+                seat.archived -> sessions.archiveTab(false)
+            }
+            else -> openPage(Page.SESSIONS)
+        }
+    }
+}

@@ -228,7 +228,7 @@ export function createTeam() {
   }
 
   return {
-    connect,
+    connect, subscribe,
     snapshot: () => view,
     useView() { return useSyncExternalStore(subscribe, () => view) },
     useValue<T>(select: (view: View) => T) { return useSyncExternalStore(subscribe, () => select(view)) },

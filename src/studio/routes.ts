@@ -3,9 +3,12 @@ import {
   TeamError, channelSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
   loginSchema, messageText, taskAccessInput, taskUpgradeRequired, teamMemberQuery,
 } from '../shared/team.ts'
+import { finishMobileCard, presentMobileCard } from '../shared/mobile-prompts.ts'
+import { mobileOpen } from '../shared/mobile-wire.ts'
 import type { FriendRecipient, StudioApi, UsageQuery, UsageReport } from '../shared/studio.ts'
 import type { createUpdates } from '../updates/client.ts'
 import type { createRuntimeInspector } from './inspection.ts'
+import type { MobilePrompts } from './mobile-prompts.ts'
 import type { ModelApi } from './model-api.ts'
 import type { Social } from './social.ts'
 
@@ -25,6 +28,11 @@ const saveModelApi = z.discriminatedUnion('kind', [
 ])
 const clearModelKey = modelChange.extend({ provider: z.string().max(96) })
 const usageQuery = z.strictObject({ channel: z.enum(['personal', 'peer']), days: z.literal([0, 1, 7, 30]) })
+const mobilePreference = z.strictObject({ ifMatch: z.uuid() })
+const setMobile = z.union([
+  mobilePreference.extend({ enabled: z.boolean() }),
+  mobilePreference.extend({ name: mobileOpen.shape.name.refine(name => name.isWellFormed()) }),
+])
 const friendSummaries = z.strictObject({ enabled: z.boolean(), ifMatch: z.uuid() })
 const recipientQuery = z.strictObject({ sessionId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) })
 export const credentials = loginSchema()
@@ -62,14 +70,17 @@ export function updateRoutes(updates: ReturnType<typeof createUpdates> | undefin
 export function studioRoutes(social: Social, friendRecipient: (sessionId: string) => FriendRecipient,
   model: () => string, api: ModelApi,
   inspect: ReturnType<typeof createRuntimeInspector>, updates: ReturnType<typeof createUpdates> | undefined,
-  usage: (query: UsageQuery) => UsageReport | Promise<UsageReport>, developmentHandle?: string) {
+  usage: (query: UsageQuery) => UsageReport | Promise<UsageReport>, prompts: MobilePrompts, developmentHandle?: string) {
   const login = loginSchema(developmentHandle)
   const methods: Methods = {
     state(input) {
       empty.parse(input)
       return { model: model(), ...(api.configuredModel() ? {} : { modelNeedsSetup: true }), team: social.state(),
-        updates: updates?.state() }
+        mobile: social.mobileState, mobileTickets: prompts.tickets(), updates: updates?.state() }
     },
+    presentMobileCard: input => prompts.present(presentMobileCard.parse(input)),
+    finishMobileCard: input => prompts.finish(finishMobileCard.parse(input)),
+    setMobile: input => social.setMobile(setMobile.parse(input)),
     ...updateRoutes(updates),
     inspectRuntime(input) {
       empty.parse(input)

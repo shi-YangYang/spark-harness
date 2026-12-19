@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { transaction } from '../shared/database.ts'
-import { compareVersions, MAX_MANIFEST_BYTES, MAX_RELEASE_BYTES, type ReleaseManifest, verifyRelease } from '../shared/release.ts'
+import { compareVersions, inspectRelease, MAX_MANIFEST_BYTES, MAX_RELEASE_BYTES, type ReleaseManifest } from '../shared/release.ts'
 import { TeamError } from '../shared/team.ts'
 import type { AdminAudit, ReleaseAction } from './audit.ts'
 import {
@@ -25,24 +25,22 @@ export function requireNewer(version: string, floor: string | null) {
   }
 }
 
-function verified(bytes: Buffer, key: string): Active {
+function inspect(bytes: Buffer): Active {
   try {
-    const { id, manifest } = verifyRelease(bytes, key)
+    const { id, manifest } = inspectRelease(bytes)
     return { bytes, id, manifest }
   } catch {
-    throw new TeamError(422, 'release_invalid', '更新包校验失败，请检查文件、签名和发行公钥')
+    throw new TeamError(422, 'release_invalid', '更新包校验失败，请检查文件格式和完整性')
   }
 }
 
 export class Releases {
   readonly #db: DatabaseSync
-  readonly #key?: string
   readonly #audit: AdminAudit
   #active?: Active
 
-  constructor(db: DatabaseSync, audit: AdminAudit, key?: string) {
+  constructor(db: DatabaseSync, audit: AdminAudit) {
     this.#db = db
-    this.#key = key
     this.#audit = audit
     db.exec(`
       CREATE TABLE IF NOT EXISTS releases (
@@ -67,12 +65,11 @@ export class Releases {
     const initial = latest ? (latest.withdrawnAt === null ? latest.id : 'withdrawn-' + latest.id) : 'none'
     db.prepare('INSERT OR IGNORE INTO release_control (singleton, revision, floor) VALUES (1, ?, ?)')
       .run(initial, latest?.version ?? null)
-    // Only cache a verified package. Key rotation or a corrupt file must fail closed on restart.
-    if (!key) return
+    // Recheck the persisted archive before serving it; clients verify the publisher.
     const row = db.prepare('SELECT id, package FROM releases WHERE package IS NOT NULL AND withdrawnAt IS NULL').get()
     if (row && row.id === latest?.id) {
       try {
-        const active = verified(Buffer.from(row.package as Uint8Array), key)
+        const active = inspect(Buffer.from(row.package as Uint8Array))
         if (active.id === row.id && active.manifest.version === this.control().floor) this.#active = active
       } catch (error) {
         if (!(error instanceof TeamError)) throw error
@@ -102,7 +99,7 @@ export class Releases {
     const last = history[0]
     return {
       ...listReleases(this.#db, this.#active?.id ?? null, query), ...this.control(),
-      configured: !!this.#key, history, maxDrafts, draftCount: this.#draftCount(),
+      configured: true, history, maxDrafts, draftCount: this.#draftCount(),
       active: this.#active && this.#active.id === last?.id ? last : null,
       maxBytes: MAX_RELEASE_BYTES, maxManifestBytes: MAX_MANIFEST_BYTES,
     }
@@ -138,11 +135,6 @@ export class Releases {
     this.#audit.release(action, id, version, previousId)
   }
 
-  #verify(bytes: Buffer) {
-    if (!this.#key) throw new TeamError(409, 'release_disabled', '请先在中转配置发行公钥')
-    return verified(bytes, this.#key)
-  }
-
   #saveMetadata({ id, manifest }: Active, now: number, fields?: ReleaseMetadata) {
     // Promoting an existing draft preserves its internal fields, even via direct publication.
     this.#db.prepare(`
@@ -157,12 +149,12 @@ export class Releases {
       if (!old && this.#draftCount() >= maxDrafts) {
         throw new TeamError(409, 'draft_limit', '最多保留 ' + maxDrafts + ' 份草稿，请先清理不需要的草稿')
       }
-      const next = this.#verify(bytes)
+      const next = inspect(bytes)
       const { id, manifest: { version, notes } } = next
       requireNewer(version, floor)
       const duplicate = this.#draftId(version)
       if (duplicate && (duplicate !== previousId || duplicate === id)) {
-        throw new TeamError(409, 'draft_duplicate', '已有相同版本的草稿，请选择其他版本或用重新签名的文件替换')
+        throw new TeamError(409, 'draft_duplicate', '已有相同版本的草稿，请选择其他版本或替换原草稿')
       }
       if (old) this.#remove(old)
       const now = Date.now()
@@ -189,10 +181,10 @@ export class Releases {
   #readDraft(id: string) {
     const draft = this.#db.prepare('SELECT version, notes, size, package FROM release_drafts WHERE id = ?').get(id)
     if (!draft) throw new TeamError(404, 'release_missing', '草稿不存在')
-    const next = this.#verify(Buffer.from(draft.package as Uint8Array))
+    const next = inspect(Buffer.from(draft.package as Uint8Array))
     if (id !== next.id || draft.version !== next.manifest.version ||
       draft.notes !== next.manifest.notes || draft.size !== next.bytes.length) {
-      throw new TeamError(422, 'release_invalid', '草稿与签名信息不符，请重新上传')
+      throw new TeamError(422, 'release_invalid', '草稿与更新信息不符，请重新上传')
     }
     return next
   }
@@ -203,7 +195,7 @@ export class Releases {
     if (!fromDraft) {
       const draft = this.#draftId(version)
       if (draft && draft !== id) {
-        throw new TeamError(409, 'draft_conflict', '该版本已有不同签名的草稿，请先替换或删除草稿')
+        throw new TeamError(409, 'draft_conflict', '该版本已有不同内容的草稿，请先替换或删除草稿')
       }
     }
     const now = Date.now()
@@ -218,7 +210,7 @@ export class Releases {
 
   publish(source: Buffer | string, expected?: string) {
     const published = this.#change(expected, floor => {
-      const next = typeof source === 'string' ? this.#readDraft(source) : this.#verify(source)
+      const next = typeof source === 'string' ? this.#readDraft(source) : inspect(source)
       this.#writePublication(next, floor, typeof source === 'string')
       return next
     })
@@ -228,7 +220,7 @@ export class Releases {
   // Verify before writing. A failed desktop publication must never change
   // the in-memory package served by /v1/updates/latest.
   prepareBundle(bytes: Buffer) {
-    const next = this.#verify(bytes)
+    const next = inspect(bytes)
     return {
       write: () => {
         if (!this.#db.isTransaction) throw new Error('无效的工作台发布事务')

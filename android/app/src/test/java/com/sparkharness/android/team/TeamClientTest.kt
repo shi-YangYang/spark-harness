@@ -1,0 +1,182 @@
+package com.sparkharness.android.team
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+class TeamClientTest {
+    private val target = Target("w", "s")
+    private suspend fun TestRelay.signIn() {
+        assertEquals("alice", client.login(" ALICE ", "synthetic-password").handle)
+        assertTrue(vault.value == token)
+    }
+
+    @Test fun allTypedDesktopActionsTravelOverTheEncryptedChannel() = runBlocking {
+        TestRelay().use { relay ->
+            val desktop = DesktopFixture(relay)
+            relay.signIn()
+            val link = relay.client.connect(desktop.first)
+            relay.elapsed.addAndGet(20_000)
+            link.pulse()
+            assertTrue(link.overview().models.single().vision)
+            assertTrue(link.sessions("w", query = "新").sessions.single().pinned)
+            assertEquals(Outcome.COMPLETED, link.create("w", modelId = "m").outcome)
+            assertEquals("s", link.selectModel(target, "m").id)
+            assertTrue(link.history(target, before = 12).messages.single().partial)
+            assertEquals("s", link.rename(target, "改名").id)
+            link.pin(target, false)
+            link.archive(target, false)
+            val entry = link.files("w", query = "1").entries.single()
+            val preview = link.preview("w", entry.id)
+            link.send(target, "总结这篇文章", attachmentId = preview.attachmentId)
+            assertEquals("a", desktop.inputs.last()["attachmentId"].asString)
+            val prompt = link.pending(target).prompt!!
+            link.respond(target, prompt, Answer.Questions(listOf(Choice(listOf(0), "补充"))))
+            assertEquals("question", desktop.inputs.last().getAsJsonObject("answer")["kind"].asString)
+            link.stop(target)
+            val friend = link.friends().friends.single()
+            assertEquals(9L, link.friendHistory(friend.id).messages.single().replyTo)
+            link.friendRead(friend.id, 10L)
+            assertEquals(11L, link.friendSend(friend, "问题").messageId)
+            assertEquals(3L, desktop.inputs.last()["taskRevision"].asLong)
+            assertEquals(14L, link.usage(UsageChannel.PEER, 7).totals.totalTokens)
+            assertEquals(19, desktop.inputs.map { it["action"].asString }.toSet().size)
+            val calls = relay.ledger.filter { it.route == "mobile/call" }
+            assertEquals(19, calls.size)
+            assertTrue(calls.all {
+                it.body.keySet() == setOf("computerId", "channelId", "requestId", "expiresAt", "iv", "data")
+            })
+            assertFalse(calls.any { it.body.toString().contains("总结这篇文章") || it.body.toString().contains(relay.token) })
+            assertTrue(relay.client.logout())
+            assertNull(relay.vault.value)
+            assertEquals(listOf("mobile/disconnect", "logout"), relay.ledger.takeLast(2).map { it.route })
+        }
+    }
+
+    @Test fun multipleComputersArePinnedByIdAndLateRepliesCannotCrossALogin() = runBlocking {
+        TestRelay().use { relay ->
+            val desktop = DesktopFixture(relay)
+            relay.signIn()
+            val computers = relay.client.computers()
+            assertEquals(computers.first().name, computers.last().name)
+            val first = relay.client.connect(computers.first().id)
+            val waiting = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            desktop.answer = {
+                waiting.complete(Unit)
+                release.await(5, TimeUnit.SECONDS)
+                """{"action":"error","code":"busy"}"""
+            }
+            val stale = async { expectProblem(Problem.DISCONNECTED) { first.overview() } }
+            withTimeout(5_000) { waiting.await() }
+            val second = relay.client.connect(computers.last().id)
+            release.countDown()
+            withTimeout(5_000) { stale.await() }
+            assertNotEquals(first.computerId, second.computerId)
+            expectProblem(Problem.DISCONNECTED) { first.send(target, "不发送") }
+            val keys = relay.ledger.filter { it.route == "mobile/connect" }.map { it.body["publicKey"] }
+            assertEquals(2, keys.distinct().size)
+            assertEquals(1, relay.ledger.count { it.route == "mobile/call" })
+            relay.reply = { Reply("""{"code":"unauthenticated","message":"hidden"}""", 401) }
+            expectProblem(Problem.SIGNED_OUT) { second.pulse() }
+            assertNull(relay.vault.value)
+            expectProblem(Problem.SIGNED_OUT) { relay.client.computers() }
+            relay.reply = desktop::route
+            relay.signIn()
+            expectProblem(Problem.SIGNED_OUT) { second.overview() }
+            assertEquals(2, relay.client.computers().size)
+        }
+    }
+
+    @Test fun idlePollUsesAFreshSocketWithoutReplacingTheDesktopChannel() = runBlocking {
+        TestRelay().use { relay ->
+            val desktop = DesktopFixture(relay)
+            relay.signIn()
+            val link = relay.client.connect(desktop.first)
+            link.sessions("w")
+            // Match the session list poll. The fixture itself leaves the HTTP/1.1 socket open.
+            delay(6_000)
+            link.sessions("w")
+            link.create("w")
+            val calls = relay.ledger.filter { it.route == "mobile/call" }
+            assertEquals(listOf("sessions", "sessions", "create"), desktop.inputs.map { it["action"].asString })
+            assertEquals(1, calls.map { it.body["channelId"] }.distinct().size)
+            assertNotEquals(calls[0].peerPort, calls[1].peerPort)
+            assertEquals(calls[1].peerPort, calls[2].peerPort)
+        }
+    }
+
+    @Test fun serverErrorsOversizeBodiesAndAmbiguousWritesNeverReplay() = runBlocking {
+        TestRelay().use { relay ->
+            val desktop = DesktopFixture(relay)
+            relay.signIn()
+            val link = relay.client.connect(desktop.first)
+            expectProblem(Problem.INVALID_INPUT) { link.history(target, 1, 2) }
+            expectProblem(Problem.INVALID_INPUT) { link.preview("w", "../file") }
+            expectProblem(Problem.INVALID_INPUT) { link.send(target, "问题", attachmentId = "a", jpeg = ByteArray(10)) }
+            expectProblem(Problem.TOO_LARGE) { link.send(target, "图", jpeg = ByteArray(41000)) }
+            assertTrue(desktop.inputs.isEmpty())
+
+            desktop.answer = { """{"action":"error","code":"denied"}""" }
+            assertFalse(expectProblem(Problem.DENIED) { link.send(target, "问题") }.mayHaveCommitted)
+            desktop.answer = { relay.elapsed.addAndGet(12_000); """{"action":"error","code":"busy"}""" }
+            assertTrue(expectProblem(Problem.TIMEOUT) { link.send(target, "可能已提交") }.mayHaveCommitted)
+            relay.reply = {
+                if (it.route == "mobile/call") Reply("{}", 503, mapOf("Retry-After" to "0")) else relay.default(it)
+            }
+            assertTrue(expectProblem(Problem.NETWORK) { link.send(target, "不重发") }.mayHaveCommitted)
+            assertEquals(3, relay.ledger.count { it.route == "mobile/call" })
+            assertEquals(1, relay.ledger.count { it.route == "mobile/cancel" })
+            relay.reply = { Reply(" ".repeat(128 * 1024 + 1)) }
+            expectProblem(Problem.PROTOCOL) { relay.client.computers() }
+            relay.reply = { Reply("{}", 307, mapOf("Location" to "/v1/session")) }
+            expectProblem(Problem.PROTOCOL) { relay.client.computers() }
+            relay.reply = { Reply("{}", 404) }
+            expectProblem(Problem.UPGRADE) { relay.client.computers() }
+            relay.reply = { Reply("{}", 429) }
+            expectProblem(Problem.RATE_LIMIT) { relay.client.computers() }
+            assertFalse(relay.client.logout())
+            assertNull(relay.vault.value)
+        }
+    }
+
+    @Test fun callerCancellationSendsOnlyTheCorrelationHeaderAndLeavesTheChannelUsable() = runBlocking {
+        TestRelay().use { relay ->
+            val desktop = DesktopFixture(relay)
+            relay.vault.value = relay.token
+            assertEquals("alice", relay.client.restore()?.handle)
+            val link = relay.client.connect(desktop.first)
+            val received = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            desktop.answer = {
+                received.complete(Unit)
+                release.await(5, TimeUnit.SECONDS)
+                """{"action":"error","code":"busy"}"""
+            }
+            val call = async { link.overview() }
+            withTimeout(5_000) {
+                received.await()
+                call.cancelAndJoin()
+            }
+            release.countDown()
+            val cancel = relay.ledger.single { it.route == "mobile/cancel" }.body
+            assertEquals(setOf("computerId", "channelId", "requestId", "expiresAt"), cancel.keySet())
+            val original = relay.ledger.single { it.route == "mobile/call" }.body
+            for (key in cancel.keySet()) assertEquals(original[key], cancel[key])
+            assertEquals(desktop.first, cancel["computerId"].asString)
+            link.pulse()
+            assertTrue(relay.client.disconnect())
+        }
+    }
+}

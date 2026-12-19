@@ -1,9 +1,17 @@
-# Spec 030 · PR 创建时的 CI 与手动草稿
-EXISTING，Decision 044。已核对 PR #3 合并，dev 与 origin/dev 同为 7ce3fcc；origin/main 为 d25df15。两者文件树相同，dev 尚未同步三个合并提交。本轮未授权同步、提交、推送或创建 PR。
+# Spec 031 · Android 工作台
+EXISTING，dev，承接本地 Spec 030 工作区。见 Decision 045、specs/spec-031-android-workbench/。仅 Android，同一个团队账号连接本人在线电脑，不配对；沿用电脑上的会话、模型、工作区、文件、工具确认、好友 Agent 和用量。电脑负责执行，手机不管理密钥、不远控系统。APK 在手动 main 草稿和中转站下载页独立分发。按 plan 串行实施，S3，隔离临时账号、模拟器和受控模型，独立验收。首次 Android 签名已配置到 GitHub spark-release；不要重新生成或覆盖。无提交、推送、合并、运行正式 CD 或生产部署授权。
+独立验收通过，见 Spec 031 acceptance.md。当前版本 0.1.1，Android versionCode 1002。已验证本地构建、模拟器、临时签名和中转分发，尚未正式发版、部署或提交推送。正式升级沿用现有身份。
 
-CI 仅在首次创建 PR 时运行一次，Checks 显示 CI。后续提交、重开和合并不会自动重跑。保留同 PR 测试同步检查。CD 不变：手动 main 生成同一草稿中的完整双平台安装包、合并更新包和校验文件。
+# Spec 030 · 安装包统一与手动草稿
+EXISTING，Decision 044。开发基线 dev 和 origin/dev 同为 f6e18a9；PR #4 已开，CI 通过。origin/main 为 d25df15。当前未授权提交、推送、分支同步或远程发布。
 
-上线前升级中转。团队 HTTPS 变量 SPARK_INSTALLER_RELAY_URL 已回读；GitHub 只允许 main 使用的 spark-release 环境及其 SPARK_UPDATE_PRIVATE_KEY 还需配置。首次运行从摘要复制对应的 SPARK_UPDATE_PUBLIC_KEY 给中转，沿用已有发行密钥，不在源码或对话保存私钥。实际验证范围见本 Spec 的 acceptance.md。
+本地与 CD 共用团队安装配置，保持本地独立构建。默认读取 GitHub 仓库变量，也可显式传入相同的地址与公钥。配置不全不出包。仅创建 PR 时自动运行 CI；手动 main 运行 CD 生成完整双平台安装包、合并更新包和校验文件。
+
+GitHub 初始发行设置已完成：spark-release 限 main，发行私钥只保存在环境 Secret，仓库变量提供团队地址和安装包公钥。不公开实际值，不触碰生产配置。尚未运行正式 CD。
+
+## 当前：管理员上传与公开下载
+Spec 030 末节和 Decision 044 末节取代旧的中转验签约束。后台允许直接上传 .dmg/.exe 和一份合并 .spark；中转不验签，客户端仍验签，前台独立下载页仅 Mac 和 Windows。隔离开发与验证，不提交、不推送、不部署。
+独立验收及慢速下载返工均通过，见 Spec 030 验收记录。公开安装包支持断点续传；使用随附容器时需同时更新中转和 Caddyfile，管理和旧更新时限不变。
 
 # Spec 019 D · macOS 一体化标题栏
 承接 dev 019fccc，Decision 043，独立验收 PASS。macOS 采用系统三色按钮与侧栏开关同行、品牌在下的布局。Web Profile 快捷键服务就绪后启用 Mac 标记。隔离窗口实测标题行从 32 点降至 0，收展、全屏、拖动和登录输入正常。其他平台保留原窗口样式，未做实机测试。未操作用户原有窗口或本机 DSH，仅本地提交，不打包、不推送。

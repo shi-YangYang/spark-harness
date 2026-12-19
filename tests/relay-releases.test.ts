@@ -58,13 +58,19 @@ test('admin: independent credentials, closed by default, no team privileges or u
   const options = { database: ':memory:', adminToken: token }
   assert.throws(() => createRelay({ ...options, adminToken: 'short' }), /SPARK_ADMIN_TOKEN/)
   assert.throws(() => createRelay({ ...options, dingtalkKey: token }), /SPARK_ADMIN_TOKEN/)
-  assert.throws(() => createRelay({ ...options, updatePublicKey: 'invalid' }), /SPARK_UPDATE_PUBLIC_KEY/)
+  assert.throws(() => createRelay({ ...options, updatePublicKey: token }), /SPARK_ADMIN_TOKEN/)
   const disabled = await start(t, {})
   assert.equal((await disabled.get(latest)).status, 204)
   assert.equal((await disabled.publish(pack())).status, 401)
   const unconfigured = await start(t, options)
-  assert.equal((await unconfigured.status()).configured, false)
-  assert.equal((await unconfigured.publish(pack())).status, 409)
+  assert.equal((await unconfigured.status()).configured, true)
+  assert.equal((await unconfigured.publish(pack())).status, 201)
+  const stale = await start(t, { ...options, updatePublicKey: 'retired' })
+  const other = releaseFixture().pack()
+  assert.equal((await stale.publish(other)).status, 201)
+  const served = Buffer.from(await (await stale.get(packages + (await stale.status()).active!.id)).arrayBuffer())
+  assert.deepEqual(served, other)
+  assert.throws(() => verifyRelease(served, publicKey), /签名/)
   const instance = await start(t, { ...options, updatePublicKey: publicKey })
   const { url } = instance
   const session = await provision(url, { handle: 'alice', displayName: '测试', password: 'test-password' }, token)
@@ -86,7 +92,7 @@ test('releases: signed, bounded uploads, compare-and-swap, current package only,
   const second = pack({ version: '0.3.0' })
   const broken = Buffer.from(first)
   broken[broken.length - 1] ^= 1
-  for (const invalid of [releaseFixture().pack(), broken, Buffer.from('not a release')]) {
+  for (const invalid of [pack({ size: 1 }), broken, Buffer.from('not a release')]) {
     assert.equal((await publish(invalid)).status, 422)
   }
   assert.equal((await publish(Buffer.alloc(MAX_RELEASE_BYTES + 1))).status, 413)
@@ -123,7 +129,7 @@ test('releases: signed, bounded uploads, compare-and-swap, current package only,
   assert.equal((await publish(next, withdrawn.revision)).status, 201)
 })
 
-test('releases: bounded metadata, reverify persisted binary after key change or corruption, retain withdrawals', async t => {
+test('releases: bounded metadata, ignore legacy key changes but recheck persisted content and retain withdrawals', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'spark-releases-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const { publicKey, pack } = releaseFixture()
@@ -137,9 +143,9 @@ test('releases: bounded metadata, reverify persisted binary after key change or 
   }
   await first.server[Symbol.asyncDispose]()
   const rotated = await start(t, { ...config, updatePublicKey: releaseFixture().publicKey })
-  assert.equal((await rotated.get(latest)).status, 204)
-  assert.equal((await rotated.get(packages + revision)).status, 404)
-  assert.equal((await rotated.status()).items.find(item => item.id === revision)?.status, 'paused')
+  assert.equal((await rotated.get(latest)).status, 200)
+  assert.equal((await rotated.get(packages + revision)).status, 200)
+  assert.equal((await rotated.status()).items.find(item => item.id === revision)?.status, 'active')
   await rotated.server[Symbol.asyncDispose]()
   const restored = await start(t, config)
   const state = await restored.status()
@@ -157,6 +163,7 @@ test('releases: bounded metadata, reverify persisted binary after key change or 
   } finally { db.close() }
   const damaged = await start(t, config)
   assert.equal((await damaged.get(latest)).status, 204)
+  assert.equal((await damaged.status()).items.find(item => item.id === revision)?.status, 'paused')
   assert.equal((await damaged.get(packages + revision)).status, 404)
   const repaired = await damaged.publish(pack({ version: '1.1.0' }), revision)
   const id = (await repaired.json() as ReleaseState).revision
@@ -199,7 +206,7 @@ test('drafts: signed replacement, private metadata, publication, deletion and re
   assert.equal((await api(path, 'PATCH', draft.revision, { ...fields, notes: '改写' })).status, 400)
   assert.equal((await api('drafts', 'POST', draft.revision, pack())).status, 409)
   assert.equal((await api('releases', 'POST', draft.revision, pack({ notes: '同版本不同签名' }))).status, 409)
-  assert.equal((await api(path, 'PUT', draft.revision, releaseFixture().pack())).status, 422)
+  assert.equal((await api(path, 'PUT', draft.revision, pack({ sha256: '0'.repeat(64) }))).status, 422)
   const edited = await api(path, 'PATCH', draft.revision, { ...fields, title: '待发布' })
   const saved = await edited.json() as ReleaseDetail
   assert.equal(saved.item.title, '待发布')
@@ -255,8 +262,8 @@ test('drafts: signed replacement, private metadata, publication, deletion and re
 test('drafts: capacity, stale draft, revalidation and failure to audit all preserve state', t => {
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())
-  const { publicKey, pack } = releaseFixture()
-  const releases = new Releases(db, new AdminAudit(db), publicKey)
+  const { pack } = releaseFixture()
+  const releases = new Releases(db, new AdminAudit(db))
   const etag = () => '"' + releases.status().revision + '"'
   const { maxDrafts } = releases.status()
   const ids: string[] = []

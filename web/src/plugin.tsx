@@ -10,6 +10,7 @@ import {
   Button, IconApiOutlineRegular, IconDataOutlineRegular, IconDownloadOutlineRegular, IconGaugeOutlineRegular,
   IconUsersOutlineRegular, modalSelector,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { connectMobilePrompts } from './mobile-prompts.ts'
 import { createTeam } from './team.ts'
 import { createFriendHandoff } from './friends/handoff/friend-handoff.ts'
 import { Friends, Unread } from './friends/Friends.tsx'
@@ -17,6 +18,7 @@ import { FriendDock } from './friends/handoff/FriendDock.tsx'
 import { FriendTool } from './friends/handoff/FriendTool.tsx'
 import { Share } from './friends/Share.tsx'
 import { registerSettings, apiSection } from './settings/settings.tsx'
+import { MobileNotice, registerMobile } from './settings/MobileConnections.tsx'
 import { createInspection, RuntimeInspection } from './settings/RuntimeInspection.tsx'
 import { UpdateNotice, WorkbenchUpdates } from './settings/WorkbenchUpdates.tsx'
 import { Usage } from './usage/Usage.tsx'
@@ -28,6 +30,7 @@ import directoryStyles from './friends/friend-directory.css'
 import dockStyles from './friends/handoff/friend-dock.css'
 import toolStyles from './friends/handoff/friend-tool.css'
 import settingsStyles from './settings/unregulated.css'
+import mobileStyles from './settings/mobile.css'
 import apiStyles from './settings/model-api.css'
 import updateStyles from './settings/updates.css'
 import usageStyles from './usage/usage.css'
@@ -68,7 +71,7 @@ function brandTitle() {
 }
 
 export const inject = ['slots', 'layout', 'locale', 'sessions', 'conversation', 'workspaces', 'uiWorkspace',
-  'remote', 'remote.settings', 'configForms']
+  'remote', 'remote.settings', 'configForms', 'uiSession']
 
 // The host and Web Profile augment Cordis with different sessions services.
 // This entry runs only on the client, even when TypeScript loads both declarations.
@@ -99,10 +102,11 @@ export function apply(ctx: ClientContext) {
   const handoff = createFriendHandoff(ctx, client)
   const inspection = createInspection()
   ctx.effect(client.connect, 'spark-harness: team events')
+  ctx.effect(() => connectMobilePrompts(ctx, client), 'spark-harness: mobile interactions')
   ctx.effect(() => {
     const style = document.createElement('style')
     style.textContent = [branding, styles, formStyles, directoryStyles, dockStyles, toolStyles,
-      settingsStyles, apiStyles, updateStyles, usageStyles].join('\n')
+      settingsStyles, apiStyles, mobileStyles, updateStyles, usageStyles].join('\n')
     document.head.append(style)
     return () => style.remove()
   }, 'spark-harness: client styles')
@@ -141,6 +145,7 @@ export function apply(ctx: ClientContext) {
         }, () => <ApiShortcut open={openApi} />))
       }, [needsSetup])
       return <div className="spark-settings-shortcuts">
+        <MobileNotice client={client} open={openSettings} />
         <UpdateNotice ctx={ctx} updates={updates} open={openUpdates} />
         {needsSetup && <ApiShortcut open={openApi} />}
         <Button aria-label="打开运行检查" aria-haspopup="dialog" icon={<IconGaugeOutlineRegular size={16} />}
@@ -148,6 +153,7 @@ export function apply(ctx: ClientContext) {
       </div>
     }))
   registerSettings(ctx, openApi)
+  registerMobile(ctx, client, id => navigate?.(id))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: inspectionSection, order: 32, label: '运行检查',
   }, () => <RuntimeInspection inspection={inspection} client={client} openApi={openApi} />))

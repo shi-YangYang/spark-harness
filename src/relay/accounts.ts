@@ -286,6 +286,15 @@ export class Accounts {
     return session
   }
 
+  // A different device may be waiting on a mobile request. Recheck it without
+  // extending someone else's login on discovery or message delivery.
+  active(session: Principal) {
+    return !!this.#db.prepare(`
+      SELECT 1 FROM sessions s JOIN account_summary a USING(handle)
+      WHERE s.hash = ? AND s.handle = ? AND s.expires > ? AND a.enabled
+    `).get(session.hash, session.handle, Date.now())
+  }
+
   // A stream can outlive its initial expiry. Re-read authority before extending
   // it; a disconnected, revoked or expired session must never be recreated.
   heartbeat(session: Principal) {

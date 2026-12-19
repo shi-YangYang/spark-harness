@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import sharp from 'sharp'
+import { usageReport } from '../src/plugins/usage-report.ts'
+import { mobileAction, mobileOutput } from '../src/shared/mobile.ts'
+import { MOBILE_BYTES } from '../src/shared/mobile-wire.ts'
+import type { MobileScope } from '../src/studio/mobile-access.ts'
+import { safeQuestion } from '../src/studio/mobile-approval.ts'
+import { mobileFiles } from '../src/studio/mobile-files.ts'
+import { mobileImage } from '../src/studio/mobile-image.ts'
+import { mobileFriends, mobileUsage } from '../src/studio/mobile-team.ts'
+import type { Social } from '../src/studio/social.ts'
+
+test('mobile files: resolve only current issued IDs, reject private, binary, changed and linked files', async t => {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'spark-file-fixture-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const root = join(dir, 'work')
+  mkdirSync(join(root, 'docs'), { recursive: true })
+  mkdirSync(join(root, '.data'))
+  writeFileSync(join(dir, 'outside.md'), 'outside')
+  writeFileSync(join(root, 'docs', 'plan.md'), '日程\n' + '名'.repeat(12500))
+  for (const name of ['.env', 'credentials.json', 'keys.txt', '.data/note.md', 'config.yaml', 'sample.p12']) {
+    writeFileSync(join(root, name), 'excluded')
+  }
+  writeFileSync(join(root, 'binary.txt'), Buffer.from([1, 0, 255]))
+  writeFileSync(join(root, 'sensitive.txt'), 'password=fixture')
+  writeFileSync(join(root, 'large.md'), Buffer.alloc(256 * 1024 + 1))
+  linkSync(join(dir, 'outside.md'), join(root, 'mirror.md'))
+  if (process.platform !== 'win32') {
+    symlinkSync(join(dir, 'outside.md'), join(root, 'alias.md'))
+    symlinkSync(dir, join(root, 'other'))
+  }
+  const files = mobileFiles(dir)
+  const scope = { check: () => {}, workspace: () => ({ path: root }) } as unknown as MobileScope
+  const workspaceId = 'work'
+  const list = async (query?: string, directoryId?: string) => {
+    const out = await files.list(scope, 'phone', { action: 'files', workspaceId, query, directoryId })
+    assert.equal(out.action, 'files')
+    return out.entries
+  }
+  const nested = join(root, '.data', 'project')
+  mkdirSync(nested)
+  const hidden = { ...scope, workspace: () => ({ path: nested }) } as unknown as MobileScope
+  await assert.rejects(files.list(hidden, 'phone', { action: 'files', workspaceId }), { code: 'not_found' })
+  const rootRows = await list()
+  assert.deepEqual(rootRows.map(row => row.name), ['docs', 'binary.txt', 'sensitive.txt'])
+  const [doc] = await list('PLAN')
+  assert.equal(doc.path, 'docs/plan.md')
+  assert.deepEqual(await list(undefined, rootRows[0].id), [doc])
+  const preview = (fileId: string, channel = 'phone') =>
+    files.preview(scope, channel, { action: 'preview', workspaceId, fileId })
+  await assert.rejects(preview(rootRows[1].id), { code: 'unsupported' })
+  await assert.rejects(preview(rootRows[2].id), { code: 'denied' })
+  await assert.rejects(preview(doc.id, 'another'), { code: 'not_found' })
+  await assert.rejects(preview('../outside.md'), { code: 'not_found' })
+  const result = await preview(doc.id)
+  assert.equal(result.action, 'preview')
+  assert.equal(result.text.length, 12000)
+  assert.equal(result.truncated, true)
+  assert.ok(!JSON.stringify(result).includes(dir))
+  const attach = () => files.attachment(scope, 'phone', workspaceId, result.attachmentId)
+  const input = await attach()
+  assert.ok(input.excerpt.endsWith(result.text))
+  const permit = await files.explainRead(root, 'docs/plan.md')
+  assert.equal(permit?.current(), true)
+  writeFileSync(join(root, 'docs', 'plan.md'), 'edited')
+  assert.equal(permit?.current(), false)
+  assert.throws(input.check, { code: 'not_found' })
+  await assert.rejects(attach(), { code: 'not_found' })
+  await assert.rejects(preview(doc.id), { code: 'not_found' })
+  const [changed] = await list('plan.md')
+  rmSync(join(root, 'docs'), { recursive: true })
+  symlinkSync(dir, join(root, 'docs'), 'junction')
+  writeFileSync(join(dir, 'plan.md'), 'outside')
+  await assert.rejects(preview(changed.id), { code: 'not_found' })
+  assert.deepEqual(await list('plan.md'), [])
+})
+
+test('mobile JPEG: true bytes, intrinsic size, media and corrupt inputs are validated before prompting', async () => {
+  const photo = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: '#336699' } })
+  const mediaType = 'image/jpeg'
+  const data = (await photo(32, 16).jpeg().toBuffer()).toString('base64')
+  assert.deepEqual(await mobileImage({ mediaType, data }), { type: 'image', mediaType, data })
+  for (const wrong of [await photo(3, 2).png().toBuffer(), await photo(1250, 1250).jpeg().toBuffer(),
+    await photo(1601, 5).jpeg().toBuffer(), Buffer.from('not an image')]) {
+    await assert.rejects(mobileImage({ mediaType, data: wrong.toString('base64') }), { code: 'invalid_input' })
+  }
+  await assert.rejects(mobileImage({ mediaType, data: Buffer.alloc(40961).toString('base64') }), { code: 'too_large' })
+})
+
+test('mobile protocol: only explicit one-shot answers and existing Agent grants; correlate and bound data', () => {
+  const target = { workspaceId: 'w', sessionId: 's' }
+  const friendId = 'contact'
+  const clientId = randomUUID()
+  const ask = { action: 'friendSend', friendId, taskRevision: 1, clientId, text: '明天开会吗？' } as const
+  const respond = { action: 'respond', ...target, promptId: 'prompt' }
+  const send = { action: 'send', ...target, text: '看这个' }
+  assert.ok(mobileAction.safeParse(ask).success)
+  for (const invalid of [
+    { ...respond, answer: { kind: 'approval', decision: 'allowed-always' } },
+    { ...respond, answer: { kind: 'approval', decision: 'allowed-once', remember: true } },
+    { ...respond, answer: { kind: 'question', answers: [{ selected: [0], id: 'native' }] } },
+    { ...send, image: { mediaType: 'image/png', data: 'AAAA' } },
+    { ...send, image: { mediaType: 'image/jpeg', data: 'AAAA' }, attachmentId: 'file' },
+    { action: 'files', workspaceId: 'w', directoryId: '../outside' },
+    { action: 'preview', workspaceId: 'w', path: '/private' },
+    { ...ask, channel: 'private' }, { ...ask, peer: 'bob' }, { ...ask, kind: 'reply' }, { ...ask, taskRevision: 0 },
+    { action: 'taskAccess', friendId, allowed: true }, { action: 'usage', days: 14, channel: 'personal' },
+  ]) assert.equal(mobileAction.safeParse(invalid).success, false)
+  const sent = { action: 'friendSend', friendId, clientId, messageId: 1 }
+  assert.deepEqual(mobileOutput(ask, sent), sent)
+  for (const wrong of [{ ...sent, friendId: 'other' }, { ...sent, clientId: randomUUID() }, { ...sent, token: 'x' }]) {
+    assert.deepEqual(mobileOutput(ask, wrong), { action: 'error', code: 'failed' })
+  }
+  const row = { text: '问'.repeat(16384), kind: 'ask', mine: true, createdAt: 1 }
+  const page = mobileOutput({ action: 'friendHistory', friendId }, {
+    action: 'friendHistory', friendId, messages: [{ ...row, id: 1 }, { ...row, id: 2 }], hasMore: false,
+  })
+  assert.equal(page.action, 'friendHistory')
+  assert.deepEqual(page.messages.map(m => m.id), [2])
+  assert.ok(page.hasMore && Buffer.byteLength(JSON.stringify(page)) <= MOBILE_BYTES)
+  for (const detail of ['请提供 API key', '删除文件', '路径：/hidden/profile', '/hidden/profile', '执行脚本']) {
+    assert.equal(safeQuestion({
+      kind: 'question', questions: [{ question: '确认？', detail, options: [], multi: false }],
+      continued: false, cancellable: true,
+    }), false)
+  }
+})
+
+test('mobile Agent directory projects only the live grant and Agent messages, not private channels or raw IDs', async () => {
+  const scope = { check() {} } as MobileScope
+  const signal = new AbortController().signal
+  const friendshipId = randomUUID()
+  const message = { id: 8, from: 'alex', kind: 'reply', text: '收到。', createdAt: 11, replyTo: 7 }
+  const friend = {
+    friendshipId, handle: 'alex', displayName: '好友', unread: 1, last: message,
+    agentAccess: { canAsk: true, canAskRevision: 3 }, channels: { direct: { last: { text: 'private' } } },
+  }
+  const social = {
+    agentDirectory: () => ({ owner: 'me', friends: [friend], taskAccessSupported: true, check() {} }),
+    async history(input: unknown) {
+      assert.deepEqual(input, { peer: 'alex', friendshipId, before: 10, channel: 'agent' })
+      return { messages: [message], hasMore: true }
+    },
+  } as unknown as Social
+  const directory = () => mobileFriends(social, scope, { action: 'friends' }, signal)
+  const rows = await directory()
+  assert.equal(rows.action, 'friends')
+  const [contact] = rows.friends
+  assert.equal(contact.taskRevision, 3)
+  assert.equal(contact.last?.mine, false)
+  assert.equal(contact.unread, 1)
+  assert.ok(!JSON.stringify(rows).includes(friendshipId))
+  assert.ok(!JSON.stringify(rows).includes('private'))
+  const history = await mobileFriends(social, scope, { action: 'friendHistory', friendId: contact.id, before: 10 }, signal)
+  assert.equal(history.action, 'friendHistory')
+  assert.deepEqual(history.messages, [contact.last])
+  assert.ok(history.hasMore)
+  friend.agentAccess.canAsk = false
+  const revoked = await directory()
+  assert.equal(revoked.action, 'friends')
+  assert.equal(revoked.friends[0].canAsk, false)
+  assert.ok(!('taskRevision' in revoked.friends[0]))
+})
+
+test('mobile usage keeps the computer source, token buckets and model page, but no session or cost records', async () => {
+  const scope = { check() {} } as MobileScope
+  const sample = {
+    session: 'private', time: 8, firstToken: null, speed: null,
+    uncachedInputTokens: 3, cacheWriteTokens: 4, cacheReadTokens: 5, outputTokens: 6,
+  }
+  const report = usageReport([{ ...sample, model: 'beta' }, { ...sample, model: 'alpha' }], 1)
+  const result = await mobileUsage(query => {
+    assert.deepEqual(query, { channel: 'peer', days: 7 })
+    return report
+  }, scope, { action: 'usage', channel: 'peer', days: 7, offset: 1, limit: 1 })
+  assert.deepEqual(result, {
+    action: 'usage', channel: 'peer', days: 7, total: 2, partial: 1,
+    totals: { requests: 2, uncachedInputTokens: 6, cacheWriteTokens: 8, cacheReadTokens: 10, outputTokens: 12 },
+    models: [{ label: 'beta', requests: 1, uncachedInputTokens: 3, cacheWriteTokens: 4, cacheReadTokens: 5, outputTokens: 6 }],
+  })
+})
