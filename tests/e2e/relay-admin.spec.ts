@@ -1163,6 +1163,41 @@ test.describe('public installer downloads', () => {
     await expect(guidance).toContainText('安装后，请登录 Spark。')
   })
 
+  test('installation guides return focus unless another platform was selected after closing', async ({ page, relay }) => {
+    await page.clock.install()
+    await page.clock.pauseAt(new Date(Date.now() + 1000))
+    await page.setViewportSize({ width: 320, height: 680 })
+    await page.route(relay.origin + '/v1/downloads', route => route.fulfill({ json: { installers } }))
+    await page.goto(relay.origin + '/download/')
+    const windows = page.getByRole('button', { name: 'Windows 安装说明' })
+    const mac = page.getByRole('button', { name: 'macOS 安装说明' })
+    const guide = page.getByRole('dialog')
+    const close = guide.getByRole('button', { name: '关闭' })
+
+    // Also cover both dialogs closing before either deferred focus callback runs.
+    for (const flushBeforeEnter of [true, false]) {
+      await windows.click()
+      await close.click()
+      await expect(guide).toHaveCount(0)
+      await mac.focus()
+      if (flushBeforeEnter) await page.clock.fastForward(1)
+      await expect(mac).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expect(guide).toHaveAccessibleName('macOS 安装说明')
+      await expect(guide).toContainText('应用程序')
+      await page.keyboard.press('Escape')
+      await expect(guide).toHaveCount(0)
+      await page.clock.fastForward(1)
+      await expect(mac).toBeFocused()
+    }
+
+    await windows.click()
+    await close.click()
+    await expect(guide).toHaveCount(0)
+    await page.clock.fastForward(1)
+    await expect(windows).toBeFocused()
+  })
+
   test('admin uploads raw installers without a key; a visitor downloads each platform and sees withdrawal', async ({ page, relay }) => {
     const { signIn, label, button, capture } = controls(page)
     const { origin } = relay

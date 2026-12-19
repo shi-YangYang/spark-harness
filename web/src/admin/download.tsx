@@ -1,6 +1,6 @@
 import './download.css'
 import * as Dialog from '@radix-ui/react-alert-dialog'
-import { useEffect, useState } from 'react'
+import { type RefObject, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Download } from '../../../src/relay/installers.ts'
 import { size } from './format.ts'
@@ -185,14 +185,24 @@ function PlatformIcon({ target }: { target: Target }) {
   </svg>
 }
 
-function Guide({ file, signIn }: { file: Download; signIn: string }) {
+type GuideOptions = { signIn: string; focusOwner: RefObject<EventTarget | null> }
+
+function Guide({ file, signIn, focusOwner }: GuideOptions & { file: Download }) {
   const platform = platforms[file.target]
   return <Dialog.Root>
     <Dialog.Trigger className="text-button" aria-label={platform.name + ' 安装说明'}>
       安装说明<Icon name="right" size={14} />
     </Dialog.Trigger>
     <Dialog.Portal>
-      <Dialog.Content className="veil" role="dialog">
+      <Dialog.Content className="veil" role="dialog"
+        onOpenAutoFocus={event => { focusOwner.current = event.target }}
+        onCloseAutoFocus={event => {
+          // Radix defers restoration. A more recent guide may already have opened and closed.
+          if (focusOwner.current !== event.target) return event.preventDefault()
+          focusOwner.current = null
+          const active = document.activeElement
+          if (active && active !== document.body && active !== document.documentElement) event.preventDefault()
+        }}>
         <section className="guide">
           <div className="row">
             <Dialog.Title>{platform.name} 安装说明</Dialog.Title>
@@ -219,7 +229,7 @@ function Guide({ file, signIn }: { file: Download; signIn: string }) {
   </Dialog.Root>
 }
 
-function Installer({ target, file, signIn }: { target: Target; file?: Download; signIn: string }) {
+function Installer({ target, file, ...guide }: GuideOptions & { target: Target; file?: Download }) {
   const { name, description } = platforms[target]
   const current = target === system && !!file
   return <article aria-label={name} className={current ? 'current' : undefined}>
@@ -238,7 +248,7 @@ function Installer({ target, file, signIn }: { target: Target; file?: Download; 
       </a>
       <div className="row">
         <span id={target + '-version'}>v{file.version} · {size(file.size)}</span>
-        <Guide key={file.url} file={file} signIn={signIn} />
+        <Guide key={file.url} file={file} {...guide} />
       </div>
     </> : <button className="download" disabled>暂未发布</button>}
   </article>
@@ -246,6 +256,7 @@ function Installer({ target, file, signIn }: { target: Target; file?: Download; 
 
 function Downloads() {
   const { files, dingTalk, retry } = useDownloads()
+  const focusOwner = useRef<EventTarget | null>(null)
   const signIn = dingTalk ? '使用钉钉登录 Spark' : '登录 Spark'
   return <main>
     <Ember />
@@ -262,7 +273,7 @@ function Downloads() {
       </p>
       {files && <section className="platforms" aria-label="安装包">
         {targets.map(target => <Installer key={target} target={target}
-          file={files.find(item => item.target === target)} signIn={signIn} />)}
+          file={files.find(item => item.target === target)} signIn={signIn} focusOwner={focusOwner} />)}
       </section>}
     </>}
   </main>
