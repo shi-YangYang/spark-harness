@@ -703,6 +703,13 @@ test('friend context: no first-turn prompt, no import by default, after revocati
   await button(alice, '新建会话').last().click()
   await firstFriendTurn(alice, '权限已变化。')
   expect(calls).toHaveLength(4)
+  for (const call of [calls[0], calls[1], calls[3]]) {
+    expect(call.tools?.map(t => t.function.name).sort()).toEqual(['ask_friend_agent', 'get_friend_reply', 'list_friends'])
+  }
+  const personal = calls[2].tools?.map(t => t.function.name)
+  expect(personal).toContain('read')
+  expect(personal).not.toContain('ask_friend_agent')
+  if (['darwin', 'win32'].includes(process.platform)) expect(personal).toContain('cua_run_code')
   expect(JSON.stringify(calls)).not.toContain('PRIVATE_LOCAL_SUMMARY')
   expect(JSON.stringify(calls)).not.toContain('本机 DSH：扫描')
   expect(errors).toEqual([])
@@ -728,6 +735,7 @@ test('friend context: the opt-in resets on restart, imported summaries survive w
   await presetTurn(restored, '重启后继续整理。', '重启后继续。')
   expect(calls).toHaveLength(3)
   for (const call of calls) {
+    expect(call.tools?.map(t => t.function.name).sort()).toEqual(['ask_friend_agent', 'get_friend_reply', 'list_friends'])
     const input = JSON.stringify(call.messages)
     expect(input.match(/FIRST_BOUNDED_SUMMARY/g)).toHaveLength(1)
     expect(input).not.toContain('LATER_DESKTOP_SUMMARY')
