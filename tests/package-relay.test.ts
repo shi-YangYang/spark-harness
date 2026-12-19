@@ -31,7 +31,8 @@ test('standalone relay: publish a fresh package from the Docker inputs without l
     'src/shared/relay-http.ts', 'src/shared/release.ts', 'src/shared/release-bundle.ts', 'src/shared/team.ts',
   ]
   assert.deepEqual(inputs.sort(), [
-    ...runtime, script, 'scripts/build-admin.mjs', 'web/public/spark.svg', 'web/src/admin/index.html',
+    ...runtime, script, 'scripts/build-admin.mjs', 'web/public/spark.svg', 'web/src/service-message.ts',
+    'web/src/admin/index.html',
     'web/src/admin/download.html', 'web/src/admin/download.tsx', 'web/src/admin/download.css', 'web/src/admin/format.ts',
     'web/src/admin/admin.css', 'web/src/admin/admin.tsx', 'web/src/admin/api.ts',
     'web/src/admin/icons.tsx', 'web/src/admin/controls.tsx', 'web/src/admin/dialogs.tsx',
@@ -39,6 +40,7 @@ test('standalone relay: publish a fresh package from the Docker inputs without l
     'web/src/admin/Accounts.tsx', 'web/src/admin/Login.tsx', 'web/src/admin/Audit.tsx', 'web/src/admin/console.css',
   ].sort())
   const docker = readFileSync('Dockerfile', 'utf8').replace(/\\\r?\n/g, ' ')
+  assert.match(docker, /^COPY web\/src\/service-message\.ts web\/src\/$/m)
   const shared = docker.split(/\r?\n/).filter(line => /^COPY .* src\/shared\/$/.test(line))
     .flatMap(line => line.split(/\s+/).slice(1, -1))
   assert.deepEqual(shared.sort(), inputs.filter(name => name.startsWith('src/shared/')).sort())

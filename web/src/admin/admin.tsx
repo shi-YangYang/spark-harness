@@ -30,7 +30,7 @@ function Console({ session, logout }: { session: Session; logout(): void }) {
     setSection(next)
   }
   useEffect(() => {
-    document.title = (section === 'history' ? '历史版本管理' : sections[section].label) + ' · 星火中转'
+    document.title = (section === 'history' ? '历史版本管理' : sections[section].label) + ' · Spark 管理台'
     window.scrollTo(0, 0)
     document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
   }, [section])
@@ -38,7 +38,7 @@ function Console({ session, logout }: { session: Session; logout(): void }) {
     <aside>
       <div className="brand">
         <img width="36" height="36" alt="" src="/admin/spark.svg" />
-        <strong>星火中转</strong>
+        <strong>Spark 管理台</strong>
       </div>
       <nav aria-label="管理控制台">
         {(Object.keys(sections) as (keyof typeof sections)[]).map(key =>
@@ -49,7 +49,7 @@ function Console({ session, logout }: { session: Session; logout(): void }) {
       </nav>
       <div className="identity">
         <span className="avatar"><Icon name="person" size={19} /></span>
-        <div><strong>管理员</strong><small title={location.host}>{location.host}</small></div>
+        <strong>管理员</strong>
         <button className="icon-button plain" title="退出登录" aria-label="退出登录" onClick={logout}>
           <Icon name="logout" />
         </button>
@@ -80,7 +80,7 @@ function Admin() {
     setSession(undefined)
     setBusy(false)
     setError(message)
-    document.title = '管理控制台 · 星火中转'
+    document.title = 'Spark 管理台'
   }
 
   useEffect(() => {
@@ -110,8 +110,8 @@ function Admin() {
   return <main className="entrance">
     <form className="sign-in" autoComplete="off" onSubmit={event => { event.preventDefault(); void signIn() }}>
       <img width="58" height="58" alt="" src="/admin/spark.svg" />
-      <h1>星火中转控制台</h1>
-      <p>仅限管理员访问，团队账号请在工作台登录。</p>
+      <h1>Spark 管理台</h1>
+      <p>仅限管理员访问。请在 Spark 应用中登录个人账号。</p>
       {secure ? <>
         <label htmlFor="credential">管理令牌</label>
         <div className="credential">

@@ -115,6 +115,7 @@ div:has(> [data-slot="settings.notice"] .spark-settings-shortcuts) { position: s
   border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 .spark-inspection-details dt { flex: none; }
+.spark-inspection-details summary { cursor: pointer; }
 .spark-inspection-details dt svg, .spark-inspection-log time { color: var(--dsw-alias-label-tertiary); }
 .spark-inspection-details dd {
   margin: 0;

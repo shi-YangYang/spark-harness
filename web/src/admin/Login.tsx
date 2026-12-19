@@ -22,7 +22,9 @@ function Settings({ api, state, finish }: { api: AdminAPI; state: LoginState; fi
   const issue = changedApp && current.hasSecret && !newSecret && !clearSecret
     ? '更换应用或企业时，请填写新密钥，或关闭钉钉登录并清除原密钥。'
     : newSecret && !identifiers ? '保存密钥前，请补全 Client ID 和 CorpId。' : ''
-  const unavailable = !current.callbackUrl || !current.keyConfigured || (current.hasSecret && !current.ready && !newSecret)
+  const unavailable = !current.callbackUrl ? '请联系运维人员配置钉钉登录的回调地址。'
+    : !current.keyConfigured ? '请联系运维人员启用应用密钥加密。'
+    : current.hasSecret && !current.ready && !newSecret ? '无法读取已保存的应用密钥，请恢复原加密密钥或重新填写应用密钥。' : ''
   const canSave = changed && !blocked && !issue && (!enabled || ready)
   const action = enabled !== current.enabled ? enabled ? '开启钉钉登录' : '关闭钉钉登录'
     : clearSecret ? '清除应用密钥' : newSecret && current.hasSecret ? '更换应用密钥' : '更新钉钉设置'
@@ -49,15 +51,11 @@ function Settings({ api, state, finish }: { api: AdminAPI; state: LoginState; fi
       </label>
     </div>
     <div className="settings-body">
-      {unavailable && current.issue && <Notice>{current.issue}</Notice>}
-      <div className="field">
-        <label htmlFor="callback">回调地址</label>
-        <div className="callback">
-          <textarea readOnly rows={1} id="callback" value={current.callbackUrl ?? '尚未配置公网地址'} />
-          {current.callbackUrl && <Copy label="回调地址" value={current.callbackUrl} />}
-        </div>
-        <small>将完整地址填入钉钉开放平台的应用重定向 URL。</small>
-      </div>
+      {unavailable && <Notice>{unavailable}</Notice>}
+      {current.callbackUrl && <div className="field">
+        <Copy label="回调地址" value={current.callbackUrl} showLabel />
+        <small>复制后，粘贴到钉钉开放平台的应用重定向 URL 中。</small>
+      </div>}
       <div className="ids">
         <label className="field">应用 ID（Client ID）
           <input placeholder="输入 Client ID" value={clientId} disabled={blocked} maxLength={128}

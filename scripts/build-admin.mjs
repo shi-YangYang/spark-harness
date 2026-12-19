@@ -11,7 +11,7 @@ export async function buildAdmin(stage) {
     'Releases.tsx', 'ReleaseBundle.tsx', 'ReleaseDrawer.tsx', 'Accounts.tsx', 'Login.tsx', 'Audit.tsx', 'console.css',
   ].map(file => root + file)
   const icon = 'web/public/spark.svg'
-  sources.push('src/shared/android-version.ts')
+  sources.push('src/shared/android-version.ts', 'web/src/service-message.ts')
   for (const file of [...sources, icon]) {
     if (!lstatSync(file).isFile() || realpathSync(file) !== resolve(file)) {
       throw new Error('Expected a regular file with no symlinks: ' + file)

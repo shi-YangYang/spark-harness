@@ -56,12 +56,15 @@ export function createInspection() {
 function Details({ report, changed, openApi }: { report?: RuntimeReport; changed: boolean; openApi: () => void }) {
   return <dl className="spark-inspection-details">
     <div><dt><IconWindowOutlineRegular />运行环境</dt>
-      <dd>{report ? <>内置界面 {report.webVersion} · Node.js {report.nodeVersion}</> : '—'}</dd></div>
+      <dd>{report ? <details>
+        <summary>查看版本详情</summary>
+        <span>内置界面 {report.webVersion} · Node.js {report.nodeVersion}</span>
+      </details> : '—'}</dd></div>
     <div><dt><IconDatabaseOutlineRegular />本机存储</dt>
       <dd>{report ? <Tag tone={report.storage === 'readable' ? 'success' : 'danger'}>{storage[report.storage]}</Tag> : '—'}</dd></div>
-    <div><dt><IconGlobeOutlineRegular />团队中转</dt>
+    <div><dt><IconGlobeOutlineRegular />服务连接</dt>
       <dd>{report ? <Tag tone={report.relay === 'healthy' ? 'success' : 'danger'}>{relay[report.relay]}</Tag> : '—'}</dd></div>
-    <div><dt><IconUserOutlineRegular />团队账号</dt><dd>{report ? account[report.team] : '—'}</dd></div>
+    <div><dt><IconUserOutlineRegular />登录状态</dt><dd>{report ? account[report.team] : '—'}</dd></div>
     <div><dt><IconAgentPresetOutlineRegular />当前默认模型</dt>
       <dd className="spark-row spark-inspection-model">
         {!report ? '—' : changed ? <span role="status">配置已变，请重新检查</span>
@@ -79,7 +82,7 @@ function Log({ entries }: { entries: Entry[] }) {
     {entries.map((item, index) => <li key={index}>
       <time dateTime={new Date(item.time).toISOString()}>{timestamp(item.time)}</time>
       {'failed' in item ? <span>本机检查失败</span>
-        : <span>存储{storage[item.storage]} · 中转{relay[item.relay]}</span>}
+        : <span>存储{storage[item.storage]} · 服务{relay[item.relay]}</span>}
     </li>)}
   </ol>
 }
@@ -104,7 +107,7 @@ export function RuntimeInspection({ inspection, client, openApi }: {
       <IconShieldOutlineRegular size={22} />
       <div>
         <div className="spark-row">Spark Harness 桌面<Tag>本机</Tag></div>
-        <span className="spark-subtle">检查本机存储、中转连接和默认模型配置，不调用模型。</span>
+        <span className="spark-subtle">检查本机存储、服务连接和默认模型配置，不调用模型。</span>
       </div>
     </section>
     <div className="spark-stack">
@@ -112,7 +115,7 @@ export function RuntimeInspection({ inspection, client, openApi }: {
         <h3 className="spark-grow">运行状态</h3>
         {phase === 'failed' ? <span role="alert">无法完成检查，请重试。</span>
           : <span role="status" className="spark-subtle">
-            {busy ? '正在检查本机与中转…' : report ? '检查于 ' + checkedAt(report.time) : '尚未检查'}
+            {busy ? '正在检查本机与服务连接…' : report ? '检查于 ' + checkedAt(report.time) : '尚未检查'}
           </span>}
       </div>
       <Details report={report} changed={changed} openApi={openApi} />

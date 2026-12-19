@@ -16,14 +16,33 @@ const targets: Target[] = /Android/i.test(navigator.userAgent)
   ? ['android', 'darwin-arm64', 'win32-x64'] : ['darwin-arm64', 'win32-x64', 'android']
 const downloadPath = /^\/v1\/downloads\/([^/]+)\/[a-f0-9]{64}$/
 
+async function dingTalkEnabled(signal: AbortSignal): Promise<boolean> {
+  try {
+    const response = await fetch('/v1/auth/methods', {
+      cache: 'no-store', redirect: 'error', mode: 'same-origin', credentials: 'omit',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    })
+    return response.ok && (await response.json())?.dingtalk === true
+  } catch {
+    return false
+  }
+}
+
 function useDownloads() {
   const [files, setFiles] = useState<Download[] | null>()
-  const request = useRef<AbortController | null>(null)
+  const [dingTalk, setDingTalk] = useState(false)
+  const request = useRef<{ controller: AbortController; loadingFiles: boolean } | null>(null)
   const load = useCallback(async (manual = false) => {
-    if (request.current && !manual) return
-    request.current?.abort()
+    if (request.current?.loadingFiles && !manual) return
+    request.current?.controller.abort()
     const controller = new AbortController()
-    request.current = controller
+    const current = { controller, loadingFiles: true }
+    request.current = current
+    // Login guidance must never delay a download or outlive the refresh that requested it.
+    setDingTalk(false)
+    void dingTalkEnabled(controller.signal).then(enabled => {
+      if (!controller.signal.aborted) setDingTalk(enabled)
+    })
     if (manual) setFiles(undefined)
     try {
       const response = await fetch('/v1/downloads', {
@@ -40,15 +59,16 @@ function useDownloads() {
     } catch {
       if (!controller.signal.aborted) setFiles(null)
     } finally {
-      if (request.current === controller) request.current = null
+      current.loadingFiles = false
     }
   }, [])
 
   useEffect(() => {
     function refresh() { if (!document.hidden) void load() }
     function offline() {
-      request.current?.abort()
+      request.current?.controller.abort()
       request.current = null
+      setDingTalk(false)
       setFiles(null)
     }
     function restore(event: PageTransitionEvent) { if (event.persisted) refresh() }
@@ -60,7 +80,7 @@ function useDownloads() {
     document.addEventListener('visibilitychange', refresh)
     const timer = window.setInterval(refresh, 60000)
     return () => {
-      request.current?.abort()
+      request.current?.controller.abort()
       window.clearInterval(timer)
       window.removeEventListener('pageshow', restore)
       window.removeEventListener('focus', refresh)
@@ -69,7 +89,7 @@ function useDownloads() {
       document.removeEventListener('visibilitychange', refresh)
     }
   }, [load])
-  return { files, reload: () => void load(true) }
+  return { files, dingTalk, reload: () => void load(true) }
 }
 
 function Ember() {
@@ -112,7 +132,7 @@ function PlatformIcon({ target }: { target: Target }) {
   </svg>
 }
 
-function Guide({ file }: { file: Download }) {
+function Guide({ file, signIn }: { file: Download; signIn: string }) {
   return <Dialog.Root>
     <Dialog.Trigger className="text-button">
       安装说明<Icon name="right" size={14} />
@@ -127,9 +147,9 @@ function Guide({ file }: { file: Download }) {
           <Dialog.Description>{file.name}</Dialog.Description>
           <ol>
             {file.target === 'android' ? <>
-              <li>先在电脑上使用钉钉登录 Spark Harness，保持应用运行和电脑在线。</li>
-              <li>在手机上打开下载的 .apk 文件，按提示安装。升级时直接覆盖安装。</li>
-              <li>在手机上使用同一钉钉账号登录，连接自己的电脑。</li>
+              <li>先在电脑上{signIn}，保持应用运行和电脑在线。</li>
+              <li>在手机上打开下载的 .apk 文件，按提示安装。</li>
+              <li>在手机上登录同一账号，即可连接电脑。</li>
             </> : file.target === 'darwin-arm64' ? <>
               <li>双击打开下载的 .dmg 文件。</li>
               <li>将 Spark Harness 拖到「应用程序」，再从那里打开。</li>
@@ -137,7 +157,7 @@ function Guide({ file }: { file: Download }) {
               <li>双击下载的 .exe 文件。</li>
               <li>按安装向导完成安装，打开 Spark Harness。</li>
             </>}
-            {file.target !== 'android' && <li>使用钉钉登录。</li>}
+            {file.target !== 'android' && <li>{signIn}。</li>}
           </ol>
         </section>
       </Dialog.Content>
@@ -146,7 +166,8 @@ function Guide({ file }: { file: Download }) {
 }
 
 function Downloads() {
-  const { files, reload } = useDownloads()
+  const { files, dingTalk, reload } = useDownloads()
+  const signIn = dingTalk ? '使用钉钉登录 Spark' : '登录 Spark'
   return <main>
     <Ember />
     <h1>下载 <span>Spark Harness</span></h1>
@@ -167,7 +188,7 @@ function Downloads() {
           </button>}
           {file && <div className="row">
             <span>v{file.version} · {size(file.size)}</span>
-            <Guide key={file.url} file={file} />
+            <Guide key={file.url} file={file} signIn={signIn} />
           </div>}
         </article>
       })}
@@ -175,7 +196,7 @@ function Downloads() {
     {files === null ? <div className="footer" role="alert">
       暂时无法获取安装包，请检查网络。<button className="text-button" onClick={reload}>重试</button>
     </div> : <div className="footer">
-      <span>{files?.length === 0 ? '管理员发布后，就可以在这里下载。' : '安装后，请使用钉钉登录。'}</span>
+      <span>{files?.length === 0 ? '管理员发布后，就可以在这里下载。' : `安装后，请${signIn}。`}</span>
       <button className="text-button" disabled={!files} onClick={reload}><Icon name="refresh" size={15} />刷新版本</button>
     </div>}
   </main>

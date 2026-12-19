@@ -50,7 +50,7 @@ internal fun WorkspaceHeader(hub: Hub, desk: Desktop, open: (Menu) -> Unit, sear
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Dot()
-                    val connection = "${hub.selected?.name} · 已连接"
+                    val connection = hub.selectedLabel?.let { "$it · 已连接" } ?: "已连接"
                     Label(workspace?.qualify(connection) ?: connection)
                 }
             }

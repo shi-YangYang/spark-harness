@@ -30,7 +30,7 @@ internal fun UsageScreen(hub: Hub, desk: Desktop) {
     val usage = desk.usage
     val report = usage.report
     Column(Modifier.fillMaxSize()) {
-        Header("用量", "这台电脑 · ${hub.selected?.name}", desk::back) {
+        Header("用量", hub.selectedLabel, desk::back) {
             Tool(Icons.Outlined.Refresh, "刷新用量") { desk.refresh() }
         }
         if (desk.loading) LinearProgressIndicator(Modifier.fillMaxWidth())

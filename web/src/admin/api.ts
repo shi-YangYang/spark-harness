@@ -8,6 +8,7 @@ import type { DesktopTarget } from '../../../src/shared/desktop-release.ts'
 import type {
   ReleaseDetail, ReleaseItem, ReleaseMetadata, ReleaseQuery, ReleaseState,
 } from '../../../src/relay/releases.ts'
+import { serviceMessage } from '../service-message.ts'
 
 export type AccountQuery = Parameters<Accounts['list']>[0]
 export type AuditQuery = Parameters<AdminAudit['list']>[0]
@@ -17,7 +18,7 @@ export type ReleaseAPI = ReturnType<AdminAPI['channel']>
 export type ReleaseChannel = 'workbench' | DesktopTarget
 export const channelNames = { workbench: '工作台', 'darwin-arm64': 'macOS', 'win32-x64': 'Windows' }
 export const channelDetails = {
-  workbench: '工作台更新', 'darwin-arm64': '整应用 · macOS Apple Silicon', 'win32-x64': '整应用 · Windows x64',
+  workbench: '工作台更新', 'darwin-arm64': '桌面应用 · macOS Apple Silicon', 'win32-x64': '桌面应用 · Windows x64',
 }
 export type Preview = { file: File; version: string; notes: string; size: number }
 export type InstallerPreview = { file: File; version: string; target: InstallerTarget }
@@ -32,7 +33,7 @@ async function readHeader(file: File, state: ReleaseState | BundleState) {
   if (file.size > state.maxBytes) throw new Error('更新包过大，请重新打包')
   const bytes = new Uint8Array(await file.slice(0, state.maxManifestBytes + 1).arrayBuffer())
   const end = bytes.indexOf(10)
-  const invalid = new Error('无法读取版本信息，请选择完整的星火更新包')
+  const invalid = new Error('无法读取版本信息，请选择完整的 Spark 更新包')
   if (end <= 0) throw invalid
   let data
   try { data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, end))) }
@@ -149,17 +150,21 @@ export function openSession(token: string, expired: () => void) {
       if (response.status === 401) {
         if (token) expired()
         close()
-        throw new AdminError(401, '管理令牌无效或中转未开启管理访问')
+        throw new AdminError(401, '管理令牌无效或尚未开启管理访问')
       }
       const data = await response.json()
-      if (!response.ok) throw new AdminError(response.status, data.message || '操作失败，请重试')
+      if (!response.ok) {
+        const message = data.code === 'key_missing' || data.code === 'not_configured'
+          ? '钉钉登录配置不完整，请刷新页面并检查登录设置。' : data.message
+        throw new AdminError(response.status, serviceMessage(message, '操作未完成，请刷新后核对结果。'))
+      }
       return data
     } catch (error) {
       if (error instanceof AdminError) throw error
       const check = write?.upload?.metadata ? '草稿' : '发布结果'
       if (upload?.aborted) throw new AdminError(0, '已停止上传，请重新加载并核对' + check)
       if (upload && deadline.aborted) throw new AdminError(0, '上传超时，请重新加载并核对' + check)
-      throw new AdminError(0, write ? '无法确认操作结果，请重新加载并核对后再操作' : '无法连接中转，请检查网络后重试')
+      throw new AdminError(0, write ? '无法确认操作结果，请重新加载并核对后再操作' : '无法连接服务，请检查网络后重试')
     }
   }
 

@@ -152,7 +152,7 @@ test('first contact: copy only my account, recover from a blocked write and add 
   await expect(cancel).toBeFocused()
   await alice.route('**/spark/logout', route => route.fulfill({ status: 503, json: { message: '暂时无法退出' } }), { times: 1 })
   await button(alice, '确认退出').click()
-  const failure = alice.getByRole('dialog', { name: '退出团队账号？' }).getByRole('alert')
+  const failure = alice.getByRole('dialog', { name: '退出登录？' }).getByRole('alert')
   await expect(failure).toHaveText('暂时无法退出')
   await expect(failure).toBeFocused()
   await cancel.press('Enter')
@@ -256,8 +256,8 @@ test('share sign-in: cancel, retry and choose a friend without leaving the answe
   await presetTurn(alice, '明天会场怎么布置？', text)
   const share = button(alice, '发给好友 Agent')
   const picker = alice.getByRole('dialog', { name: '发给好友 Agent' })
-  const trigger = picker.getByRole('button', { name: '登录团队' })
-  const login = alice.getByRole('dialog', { name: '登录团队' })
+  const trigger = picker.getByRole('button', { name: '登录 Spark' })
+  const login = alice.getByRole('dialog', { name: '登录 Spark' })
   const account = login.getByLabel('账号', { exact: true })
   const password = login.getByLabel('密码', { exact: true })
   await share.press('Enter')
@@ -448,8 +448,8 @@ async function firstFriendTurn(page: Page, answer: string) {
 
 test('friend sign-in: cancel and retry in the composer, then sign in separately from Friends', async ({ pair }) => {
   const { alice, calls, errors } = pair
-  const trigger = button(alice, '登录团队')
-  const login = alice.getByRole('dialog', { name: '登录团队' })
+  const trigger = button(alice, '登录 Spark')
+  const login = alice.getByRole('dialog', { name: '登录 Spark' })
   const account = alice.getByLabel('账号', { exact: true })
   const password = alice.getByLabel('密码', { exact: true })
   const handle = 'dev-' + 'a'.repeat(28)
@@ -527,7 +527,7 @@ test('friend picker: ignore stale lookups, protect ambiguous drafts and route lo
     await route.continue()
   })
   await selectPreset(alice, '好友模式', 'spark-demo')
-  await expect(button(alice, '登录团队')).toBeVisible()
+  await expect(button(alice, '登录 Spark')).toBeVisible()
   await selectPreset(alice, '标准模式', 'spark-demo')
   const { beta, coco } = await inbox(alice, false)
   await beta.allow(true)
@@ -1609,7 +1609,7 @@ test('unsaved warning: scope deletion to one friendship and count affected chats
   await coco.allow(true)
   const editor = alice.getByLabel('消息', { exact: true })
   const removal = alice.getByRole('dialog', { name: '删除好友？' })
-  const logout = alice.getByRole('dialog', { name: '退出团队账号？' })
+  const logout = alice.getByRole('dialog', { name: '退出登录？' })
   const cancel = button(alice, '取消')
   const writes: string[] = []
   alice.on('request', request => {
@@ -1774,7 +1774,7 @@ test('old relay or unsynchronized connection disables sending and omits starters
     snapshot.team.status = status
     snapshot.team.taskAccessSupported = status !== 'online'
     await refresh()
-    await expect(alice.locator('.spark-editor')).toContainText(status === 'offline' ? '待同步' : '升级中转')
+    await expect(alice.locator('.spark-editor')).toContainText(status === 'offline' ? '待同步' : '升级服务')
     await expect(alice.locator('.spark-editor')).not.toContainText('未开启权限')
     await expect(button(alice, '给展览取名')).toHaveCount(0)
     await expect(button(alice, '复制开通说明')).toHaveCount(0)
@@ -1788,7 +1788,7 @@ test('old relay or unsynchronized connection disables sending and omits starters
       await alice.keyboard.press('Escape')
     } else {
       await expect(row).toHaveCount(0)
-      await expect(access).toHaveAccessibleDescription('需升级中转')
+      await expect(access).toHaveAccessibleDescription('需升级服务')
     }
     await alice.keyboard.press('Escape')
   }
@@ -2086,7 +2086,7 @@ test('history reconnect: fetch a missing page once, keep the draft and search lo
   async function connection(status: 'offline' | 'online') {
     snapshot.team.status = status
     await alice.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-    await expect(alice.getByText('团队中转已离线，正在重连')).toHaveCount(status === 'offline' ? 1 : 0)
+    await expect(alice.getByText('连接已断开，正在重连')).toHaveCount(status === 'offline' ? 1 : 0)
   }
   const requests: string[] = []
   alice.on('request', request => {
@@ -2316,7 +2316,7 @@ test('a closed stream still shows a valid snapshot and stops retrying on an auth
     await alice.clock.install()
     await alice.clock.pauseAt(new Date(Date.now() + 1000))
   } finally { release.resolve() }
-  const dialog = alice.getByRole('dialog', { name: '登录团队' })
+  const dialog = alice.getByRole('dialog', { name: '登录 Spark' })
   const retry = dialog.getByRole('button', { name: '立即重试' })
   await expect(button(alice, '登录')).toBeVisible()
   await expect(retry).toBeVisible()

@@ -4,7 +4,7 @@ import { expect, test } from './team-fixture.ts'
 
 test('team login: optional DingTalk, cancel and retry, expired settings and password fallback', async ({ pair }) => {
   const { alice: page, relay, calls, errors } = pair
-  const dialog = page.getByRole('dialog', { name: '登录团队' })
+  const dialog = page.getByRole('dialog', { name: '登录 Spark' })
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const dingtalk = button('钉钉一键登录')
   const cancel = button('取消登录')
@@ -20,7 +20,9 @@ test('team login: optional DingTalk, cancel and retry, expired settings and pass
   await button('团队/好友').click()
   expect(await (await methods).json()).toEqual({ password: true, dingtalk: false })
   await expect(handle).toBeFocused()
-  await expect(dialog).not.toContainText(/注册|创建团队账号|邀请码|昵称|钉钉/)
+  await expect(dialog).not.toContainText(/注册|创建团队账号|邀请码|昵称|钉钉|团队中转/)
+  await expect(dialog).not.toContainText(relay)
+  await expect(dialog.locator('[title*="://"], [aria-label*="://"]')).toHaveCount(0)
   await capture('password')
   await page.keyboard.press('Escape')
 
@@ -54,7 +56,7 @@ test('team login: optional DingTalk, cancel and retry, expired settings and pass
     await route.fulfill({ status: code === 'dingtalk_expired' ? 410 : 403, json: { code, message } })
   })
 
-  await button('登录团队').click()
+  await button('登录 Spark').click()
   await expect(dingtalk).toBeEnabled()
   await capture('choices')
   await handle.fill('@Test_Owner')
@@ -76,7 +78,7 @@ test('team login: optional DingTalk, cancel and retry, expired settings and pass
   await page.keyboard.press('Escape')
   await expect.poll(() => cancelled).toEqual(attempts)
   await expect(dialog).toHaveCount(0)
-  await button('登录团队').click()
+  await button('登录 Spark').click()
   await expect(password).toHaveValue('')
   await expect(dingtalk).toBeEnabled()
   await page.emulateMedia({ colorScheme: 'dark' })
@@ -102,4 +104,72 @@ test('team login: optional DingTalk, cancel and retry, expired settings and pass
   await expect(button('添加好友')).toBeVisible()
   expect(calls).toEqual([])
   expect(errors).toEqual([])
+})
+
+test('desktop entry: refresh visible options quietly, preserving input and explicit login actions', async ({ page }) => {
+  const origin = 'https://spark.test'
+  const actions: string[] = []
+  const finish = Promise.withResolvers<void>()
+  let reads = 0
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(Date.now() + 1000))
+  for (const file of ['index.html', 'login.css', 'login.js']) {
+    await page.route(origin + '/entry/' + file, route => route.fulfill({ path: join('dist', 'web', 'entry', file) }))
+  }
+  await page.route(origin + '/spark.svg', route => route.fulfill({ path: join('dist', 'web', 'spark.svg') }))
+  await page.route(origin + '/spark/*', async route => {
+    const method = new URL(route.request().url()).pathname.split('/').at(-1)!
+    if (method === 'state') return route.fulfill({ json: { access: { status: 'signin' } } })
+    if (method === 'loginMethods') {
+      expect(route.request().postDataJSON()).toEqual({})
+      reads++
+      return route.fulfill({ json: { password: true, dingtalk: reads > 1, unavailable: reads === 1 } })
+    }
+    actions.push(method)
+    if (method === 'loginDingTalk') return route.fulfill({
+      status: 403, json: { code: 'dingtalk_disabled', message: '钉钉登录未开启，请使用账号密码登录' },
+    })
+    await finish.promise
+    await route.fulfill({ status: 503, json: { code: 'offline', message: 'Connection failed: https://relay.example' } })
+  })
+
+  await page.goto(origin + '/entry/index.html')
+  const provider = page.getByRole('button', { name: '钉钉一键登录' })
+  const name = page.getByLabel('账号', { exact: true })
+  const password = page.getByLabel('密码', { exact: true })
+  await expect(page.getByRole('heading', { name: '登录 Spark' })).toBeVisible()
+  await expect(page.getByRole('status')).toContainText('请检查网络')
+  await expect(page.getByRole('button', { name: /刷新|重试/ })).toHaveCount(0)
+  await name.fill('member')
+  await password.fill('fixture-only')
+  await page.clock.fastForward(29_999)
+  expect(reads).toBe(1)
+  await page.clock.fastForward(1)
+  await expect(provider).toBeVisible()
+  await expect(name).toHaveValue('member')
+  await expect(password).toHaveValue('fixture-only')
+  await page.clock.fastForward(119_999)
+  expect(reads).toBe(2)
+  const hide = (hidden: boolean) => page.evaluate(value => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, hidden)
+  await hide(true)
+  await page.clock.fastForward(240_000)
+  expect(reads).toBe(2)
+  await hide(false)
+  await expect.poll(() => reads).toBe(3)
+  expect(actions).toEqual([])
+  await provider.click()
+  await expect(page.getByRole('alert')).toContainText('钉钉登录未开启')
+  await expect(provider).toHaveCount(0)
+  await password.fill('fixture-only')
+  try {
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await expect.poll(() => actions).toEqual(['loginDingTalk', 'login'])
+    await page.clock.fastForward(240_000)
+    expect(reads).toBe(3)
+  } finally { finish.resolve() }
+  await expect(page.getByRole('alert')).toHaveText('登录未完成，请稍后重试。')
+  await expect(page.locator('main')).not.toContainText(/团队账号|relay\.example/)
 })

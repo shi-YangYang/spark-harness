@@ -2,8 +2,14 @@ package com.sparkharness.android.workbench
 
 import com.sparkharness.android.team.*
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
@@ -91,9 +97,103 @@ class WorkbenchFlowTest {
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun loginDiscoveryBacksOffWhileVisibleAndStopsInTheBackground() = runTest {
+        val calls = mutableListOf<Long>()
+        val options = LoginOptions(backgroundScope, {
+            calls += testScheduler.currentTime
+            if (calls.size <= 4) throw SparkException(Problem.NETWORK)
+            LoginMethods(true, calls.size == 5)
+        }, { testScheduler.currentTime })
+        options.start()
+        options.start()
+        runCurrent()
+        assertNotNull(options.hint)
+        advanceTimeBy(15_000)
+        options.stop()
+        options.start()
+        advanceTimeBy(15_000)
+        assertEquals(listOf(0L), calls)
+        advanceTimeBy(300_000)
+        runCurrent()
+        assertEquals(listOf(0L, 30_000L, 90_000L, 210_000L, 330_000L), calls)
+        assertTrue(options.dingTalk)
+        assertNull(options.hint)
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertFalse(options.dingTalk)
+        assertEquals(450_000L, calls.last())
+        options.stop()
+        advanceTimeBy(300_000)
+        assertEquals(6, calls.size)
+        options.start()
+        runCurrent()
+        assertEquals(750_000L, calls.last())
+        options.stop()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun leavingLoginIgnoresLateDiscoveryEvenWhenTheReadCannotBeCancelled() = runTest {
+        val options = LoginOptions(backgroundScope, {
+            withContext(NonCancellable) { delay(5_000) }
+            LoginMethods(true, true)
+        }, { testScheduler.currentTime })
+        options.start()
+        runCurrent()
+        options.stop()
+        advanceTimeBy(120_000)
+        assertFalse(options.dingTalk)
+        assertNull(options.hint)
+    }
+
+    @Test fun discoveryFailureNeverMasksCredentialsOrBlocksAPasswordLogin() = exercise {
+        relay.vault.clear()
+        val original = relay.reply
+        relay.reply = {
+            when {
+                it.route == "auth/methods" -> Reply("""{"message":"${relay.origin}/v1/auth/methods"}""", 503)
+                it.route == "login" && it.body["handle"].asString == "wrong" -> Reply("{}", 401)
+                else -> original(it)
+            }
+        }
+        hub.resume()
+        until { hub.methodsHint != null }
+        assertEquals(Auth.SIGNED_OUT, hub.auth)
+        assertEquals("暂时无法获取登录方式，请检查网络。", hub.methodsHint)
+        assertFalse(hub.canDingTalk)
+        assertNull(hub.hint)
+        hub.login("wrong", "password")
+        until { hub.auth == Auth.SIGNED_OUT }
+        assertEquals(Problem.CREDENTIALS.hint, hub.hint)
+        hub.pause()
+        hub.resume()
+        hub.login("alice", "password")
+        active()
+        assertEquals(Auth.SIGNED_IN, hub.auth)
+        assertEquals(1, relay.ledger.count { it.route == "auth/methods" })
+        assertEquals(2, relay.ledger.count { it.route == "login" })
+    }
+
+    @Test fun providerDisabledDuringSignInImmediatelyRemovesTheEntry() = exercise {
+        relay.vault.clear()
+        relay.reply = {
+            if (it.route == "auth/dingtalk/start") Reply("""{"code":"dingtalk_disabled"}""", 409)
+            else relay.default(it)
+        }
+        hub.resume()
+        until { hub.canDingTalk }
+        hub.dingTalk { error("Must not open an unavailable provider") }
+        until { hub.auth == Auth.SIGNED_OUT }
+        assertFalse(hub.canDingTalk)
+        assertEquals(Problem.DINGTALK_DISABLED.hint, hub.hint)
+        assertEquals(listOf("auth/methods", "auth/dingtalk/start"), relay.ledger.map { it.route })
+    }
+
     @Test fun autoConnectsOnlyTheFirstSoleRegistrationAndNeverCarriesDraftsToAnother() = exercise {
         open()
         assertEquals(pc.first, hub.selected?.id)
+        assertFalse(hub.needsComputerCodes)
+        assertEquals("电脑", hub.selectedLabel)
         chat.edit("未发送")
         hub.pause()
         online = listOf(pc.second)
@@ -101,11 +201,13 @@ class WorkbenchFlowTest {
         until { !hub.checking && hub.computers.singleOrNull()?.id == pc.second }
         assertNull(hub.desk)
         assertEquals(pc.first, hub.selected?.id)
+        assertNotEquals(hub.selectedLabel, hub.computerLabel(hub.computers.single()))
         assertEquals("未发送", hub.seat.drafts[target])
         assertEquals(1, relay.ledger.count { it.route == "mobile/connect" })
         hub.select(hub.computers.single())
         active()
         assertEquals(pc.second, hub.selected?.id)
+        assertEquals("电脑", hub.selectedLabel)
         assertFalse(hub.seat.hasDrafts)
         assertNull(hub.seat.session)
         assertEquals(0, count("send"))
@@ -242,10 +344,15 @@ class WorkbenchFlowTest {
         hub.resume()
         until { !hub.checking && hub.computers.size == 2 }
         assertNull(hub.desk)
+        assertTrue(hub.needsComputerCodes)
+        val labels = hub.computers.map(hub::computerLabel)
+        assertEquals(2, labels.distinct().size)
+        assertTrue(labels.last().contains(pc.second.take(8)))
         assertEquals(0, relay.ledger.count { it.route == "mobile/connect" })
         hub.select(hub.computers.last())
         active()
         assertEquals(pc.second, hub.selected?.id)
+        assertEquals(labels.last(), hub.selectedLabel)
         desk.openChat("s")
         active()
         chat.edit("未发送")

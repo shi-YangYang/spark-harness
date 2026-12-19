@@ -75,7 +75,7 @@ function Picker({ client, messageId, useChat, showFriends, close }: Props & { cl
     if (team && !team.user) return <>
       {connection || <span>登录后在这里选好友，不会自动发送。</span>}
       <Button variant="primary" data-modal-autofocus aria-haspopup="dialog"
-        onClick={() => setLoginRelay(team.relay)}>登录团队</Button>
+        onClick={() => setLoginRelay(team.relay)}>登录 Spark</Button>
     </>
     if (!friends) return connection ||
       <span className="spark-row" role="status" data-modal-autofocus tabIndex={-1}><StateDot state="ongoing" />正在同步通讯录</span>
@@ -84,9 +84,9 @@ function Picker({ client, messageId, useChat, showFriends, close }: Props & { cl
       <Button variant="primary" onClick={() => choose()}>前往好友列表</Button>
     </>
     if (team.error || team.status !== 'online') return <span role="alert" data-modal-autofocus tabIndex={-1}>
-      {team.error || '团队中转已离线，请稍后再试。'}
+      {team.error || '连接已断开，请稍后再试。'}
     </span>
-    if (!team.taskAccessSupported) return <span role="alert">请升级中转服务后再使用 Agent 聊天。</span>
+    if (!team.taskAccessSupported) return <span role="alert">请联系管理员升级服务后再使用 Agent 聊天。</span>
     if (target && conflict) {
       const changed = taskRevision(target) !== conflict.revision
       const reason = appendIssue(draft, conflict.revision, text)

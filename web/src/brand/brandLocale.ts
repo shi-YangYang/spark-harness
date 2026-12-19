@@ -97,7 +97,7 @@ export function brandLocale(ctx: Pick<Context, 'locale' | 'effect'>, brand: stri
   // The normal dictionary lifecycle also refreshes the renderer's cached
   // translators on install/unload, without ever changing the language choice.
   ctx.effect(() => ctx.locale.register('spark-harness', 'zh', {
-    'hero.headline': '探索星火',
+    'hero.headline': '探索 ' + brand,
     'chat.deepDiving': brand + ' 正在思考',
     'chat.deepDivingFor': brand + ' 正在思考，用时 {duration} ···',
     install: '管理插件',

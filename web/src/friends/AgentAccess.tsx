@@ -12,7 +12,7 @@ type Props = { client: Team; friend: Friend; team: TeamState }
 export const LocalModelSetup = createContext<(() => void) | undefined>(undefined)
 export const accessLabel = '允许对方完全访问我的 Agent'
 export const reasons = {
-  upgrade: '请升级中转服务后再使用 Agent 聊天。',
+  upgrade: '请联系管理员升级服务后再使用 Agent 聊天。',
   waiting: '授权状态待同步，暂时无法发送消息。',
   locked: '对方暂未开放 Agent 聊天。',
 }
@@ -68,7 +68,7 @@ export function AccountAccess({ client, team, online }: AccountProps) {
     : undefined
   // A revocation removes the row, not the settings dialog. A new friendship must never inherit it.
   const selected = friends?.find(friend => friend.friendshipId === editing)
-  const count = !granted ? online && friends ? '需升级中转' : '待同步'
+  const count = !granted ? online && friends ? '需升级服务' : '待同步'
     : online ? '已授权 ' + granted.length + ' 人' : '上次 ' + granted.length + ' 人 · 待同步'
   useLayoutEffect(() => {
     if (editing && !selected) setEditing(undefined)

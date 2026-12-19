@@ -105,9 +105,9 @@ export function Accounts({ api }: { api: AdminAPI }) {
     </PageHeader>
     <Feedback error={error} notice={notice} reload={reload} />
     <FailureNotice error={action.error} reload={reload} />
-    {data && !error && <section className="panel" aria-label="团队账号" aria-busy={loading || !!action.busy}>
+    {data && !error && <section className="panel" aria-label="成员账号" aria-busy={loading || !!action.busy}>
       <div className="toolbar">
-        <h2>团队账号</h2>
+        <h2>成员账号</h2>
         <Search label="搜索账号或昵称" value={query.q} change={q => refresh({ page: 1, q })} />
         <Filter label="账号来源" options={sources} value={query.source} change={source => refresh({ page: 1, source })} />
         <Filter label="账号状态" options={{ all: '全部状态', enabled: '已启用', disabled: '已停用' }}
@@ -135,7 +135,7 @@ export function Accounts({ api }: { api: AdminAPI }) {
         </tr>)}</tbody>
       </table> : filtered ? <Empty name="search" title="没有匹配的账号">
         <button onClick={() => refresh(defaults)}>清除筛选</button>
-      </Empty> : <Empty name="users" title="还没有团队账号">
+      </Empty> : <Empty name="users" title="还没有成员账号">
         <p>为成员新建密码账号，或在「登录管理」开启钉钉企业登录。</p>
       </Empty>}
       <Pager data={data} loading={disabled} change={page => refresh({ page })} />

@@ -67,6 +67,11 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     expect(await second.list()).toHaveLength(0)
     await button('1 台手机已连接').click()
     await expect(panel).toContainText('已连接 1 台手机')
+    await expect(panel).not.toContainText(/团队账号|中转|127\.0\.0\.1/)
+    const id = panel.getByText(link.computerId.slice(0, 8), { exact: true })
+    await expect(id).toBeHidden()
+    await panel.getByText('查看电脑编号').click()
+    await expect(id).toBeVisible()
     const overview = await link.call({ action: 'overview' })
     if (overview.action !== 'overview') throw new Error('missing catalog')
     expect(JSON.stringify(overview)).not.toMatch(/PRIVATE_PERSONA|fixture-only|127\.0\.0\.1|spark-mobile-/)
@@ -80,7 +85,9 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     const target = { workspaceId, sessionId: created.session.id }
     expect(await link.call({ action: 'history', ...target, workspaceId: 'wrong' })).toEqual({ action: 'error', code: 'not_found' })
     expect(await link.call({ action: 'selectModel', ...target, modelId: 'lab_model' })).toMatchObject({ action: 'error' })
-    expect(await link.call({ action: 'send', ...target, text: 'dsh-session:outside' })).toMatchObject({ action: 'error' })
+    // Invalid input is rejected locally before a request goes to the desktop.
+    await expect(link.call({ action: 'send', ...target, text: 'dsh-session:outside' }))
+      .rejects.toMatchObject({ status: 400, code: 'invalid_input' })
     expect(await link.call({ action: 'send', ...target, text: '活动时间？' })).toMatchObject({ action: 'send' })
     const history = async () => link.call({ action: 'history', ...target, limit: 1 })
     await expect.poll(history).toMatchObject({

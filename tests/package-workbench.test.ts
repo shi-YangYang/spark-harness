@@ -41,6 +41,8 @@ test('dev runs the source entry only after preparation and preserves the compile
   const dev = () => f.run('scripts/workbench/dev.mjs', 'studio')
   cpSync('scripts/workbench', f.path('scripts/workbench'), { recursive: true })
   cpSync('scripts/build-admin.mjs', f.path('scripts/build-admin.mjs'))
+  cpSync('src/shared/android-version.ts', f.path('src/shared/android-version.ts'))
+  cpSync('web/src/service-message.ts', f.path('web/src/service-message.ts'))
   cpSync('web/src/admin', f.path('web/src/admin'), { recursive: true })
   cpSync('web/src/entry', f.path('web/src/entry'), { recursive: true })
   cpSync('web/src/friends/account-handle.ts', f.path('web/src/friends/account-handle.ts'))

@@ -31,7 +31,7 @@ export function Friends({ client, openApi }: { client: Team; openApi: () => void
       control?.focus()
     })
   }, [client])
-  const warning = issue || team?.error || (team?.status === 'offline' && '团队中转已离线，正在重连')
+  const warning = issue || team?.error || (team?.status === 'offline' && '连接已断开，正在重连')
   const connection = warning && <div role="alert" className="spark-error">
     {warning} {retry && <Button size="sm" variant="outline" onClick={retry}>立即重试</Button>}
   </div>

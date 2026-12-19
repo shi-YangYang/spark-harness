@@ -26,8 +26,6 @@ class TeamClient internal constructor(
         TeamHttp(BuildConfig.RELAY_URL), AndroidVault(context, BuildConfig.RELAY_URL), SystemClock::elapsedRealtime,
     )
 
-    val origin: String get() = http.origin
-
     // A Workbench keeps only this opaque identity, not a reference to a credential.
     private class Login(val account: Account, val token: String) { val identity = Any() }
     private val authenticating = Transition()

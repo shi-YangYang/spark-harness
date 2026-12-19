@@ -36,6 +36,7 @@
 !src/shared/release.ts
 !src/shared/team.ts
 !web/public/spark.svg
+!web/src/service-message.ts
 !web/src/admin/index.html
 !web/src/admin/download.html
 !web/src/admin/download.tsx

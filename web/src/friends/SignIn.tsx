@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import {
   Button, IconCloseOutlineRegular, IconGlobeOutlineRegular, IconUsersOutlineRegular, Input, Modal, StateDot,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { accountHandle, HandleInput, RelayAddress } from './AccountFields.tsx'
+import { accountHandle, HandleInput } from './AccountFields.tsx'
 import { api, ApiError, describe } from '../team.ts'
 
 type SignInProps = { relay: string; connection: ReactNode }
@@ -16,7 +16,7 @@ export function SignIn(props: SignInProps) {
     <h1>好友</h1>
     <span className="spark-subtle">登录后，与已向你开放的好友 Agent 聊天。</span>
     {props.connection}
-    <Button variant="primary" onClick={() => setOpen(true)}>登录团队</Button>
+    <Button variant="primary" onClick={() => setOpen(true)}>登录 Spark</Button>
   </div>
 }
 
@@ -110,17 +110,16 @@ export function SignInDialog({ relay, connection, onClose }: SignInProps & { onC
     setBusy(undefined)
   }
 
-  return <Modal open headless title="登录团队" onClose={close} className="spark-modal spark-signin-dialog">
+  return <Modal open headless title="登录 Spark" onClose={close} className="spark-modal spark-signin-dialog">
     <header className="spark-row">
       <img src="/spark.svg" width={44} height={44} alt="" />
-      <h2>登录团队</h2>
+      <h2>登录 Spark</h2>
       <Button aria-label="关闭" disabled={busy === 'password'} onClick={close}><IconCloseOutlineRegular size={16} /></Button>
     </header>
     <form className="spark-signin spark-stack spark-scroll" onSubmit={submit} onInput={() => setError('')}>
-      <RelayAddress relay={relay} />
       {connection}
       <label hidden={waiting}>账号<HandleInput name="handle" ref={account} disabled={!!busy} autoComplete="username"
-        onChange={event => setEnteredHandle(accountHandle(event.target.value))} placeholder="输入账号，如 @lin" /></label>
+        onChange={event => setEnteredHandle(accountHandle(event.target.value))} placeholder="输入账号" /></label>
       <label hidden={waiting}>密码<Input name="password" ref={password} type="password"
         minLength={enteredHandle === developmentHandle ? 3 : 8} maxLength={256}
         required disabled={!!busy} autoComplete="current-password" placeholder="输入密码" /></label>

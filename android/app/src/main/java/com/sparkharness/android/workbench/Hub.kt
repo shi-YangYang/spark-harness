@@ -1,5 +1,6 @@
 package com.sparkharness.android.workbench
 
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -26,15 +27,13 @@ internal enum class Auth { START, RETRY, SIGNED_OUT, PASSWORD, DINGTALK, SIGNED_
 
 /** Main-thread owner of one verified team identity and at most one live desktop. */
 internal class Hub(private val team: TeamClient, private val scope: CoroutineScope) {
-    val origin = team.origin
     var auth by mutableStateOf(Auth.START)
         private set
     var account by mutableStateOf<Account?>(null)
         private set
-    var canDingTalk by mutableStateOf(false)
-        private set
-    var methodsUnavailable by mutableStateOf(false)
-        private set
+    private val methods = LoginOptions(scope, team::loginMethods)
+    val canDingTalk get() = methods.dingTalk
+    val methodsHint get() = methods.hint
     var hint by mutableStateOf<String?>(null)
         private set
     var computers by mutableStateOf(emptyList<Computer>())
@@ -61,6 +60,7 @@ internal class Hub(private val team: TeamClient, private val scope: CoroutineSco
         foreground = true
         when (auth) {
             Auth.START, Auth.RETRY -> if (authentication?.isActive != true) restore()
+            Auth.SIGNED_OUT -> methods.start()
             Auth.SIGNED_IN -> watch()
             else -> Unit
         }
@@ -68,10 +68,12 @@ internal class Hub(private val team: TeamClient, private val scope: CoroutineSco
 
     fun pause() {
         foreground = false
+        methods.stop()
         stopWatching()
     }
 
     private fun authenticate(next: Auth, action: suspend () -> Unit) {
+        methods.stop()
         val previous = authentication
         auth = next
         hint = null
@@ -87,6 +89,7 @@ internal class Hub(private val team: TeamClient, private val scope: CoroutineSco
                     auth = Auth.RETRY
                     hint = error.problem.hint
                 } else {
+                    if (error.problem == Problem.DINGTALK_DISABLED) methods.disableDingTalk()
                     signedOut(error.problem.hint)
                 }
             }
@@ -124,25 +127,14 @@ internal class Hub(private val team: TeamClient, private val scope: CoroutineSco
         authenticate(Auth.EXIT) {
             watcher?.join()
             val confirmed = team.logout()
-            signedOut(reason ?: if (confirmed) null else "已退出本机，未能确认团队服务已注销。")
+            signedOut(reason ?: if (confirmed) null else "手机已退出登录，暂时无法确认远程登录是否已失效。")
         }
     }
 
-    private suspend fun signedOut(reason: String? = null) {
+    private fun signedOut(reason: String? = null) {
         auth = Auth.SIGNED_OUT
         hint = reason
-        canDingTalk = false
-        methodsUnavailable = false
-        try {
-            canDingTalk = team.loginMethods().dingtalk
-        } catch (error: SparkException) {
-            methodsUnavailable = true
-            if (reason == null) hint = error.problem.hint
-        }
-    }
-
-    fun retryMethods() {
-        if (auth == Auth.SIGNED_OUT && methodsUnavailable) authenticate(Auth.SIGNED_OUT) { signedOut() }
+        if (foreground) methods.start()
     }
 
     private fun signedIn(user: Account) {
@@ -151,6 +143,23 @@ internal class Hub(private val team: TeamClient, private val scope: CoroutineSco
         hint = null
         if (foreground) watch()
     }
+
+    // A disconnected selection can still own drafts. Distinguish it from a namesake coming online.
+    private val computerCodes by derivedStateOf {
+        val known = (computers + listOfNotNull(selected)).distinctBy { it.id }
+        val names = known.groupingBy { it.name.lowercase() }.eachCount()
+        val duplicates = known.filter { names.getValue(it.name.lowercase()) > 1 }
+        duplicates.associate { device ->
+            val code = device.id.take(8)
+            val group = duplicates.filter { it.id.startsWith(code) }
+            device.id to if (group.size == 1) code else "$code-${1 + group.count { it.id < device.id }}"
+        }
+    }
+    val needsComputerCodes get() = computerCodes.isNotEmpty()
+    val selectedLabel get() = selected?.let(::computerLabel)
+
+    fun computerLabel(computer: Computer): String =
+        computerCodes[computer.id]?.let { "${computer.name} · $it" } ?: computer.name
 
     fun select(computer: Computer) {
         if (auth != Auth.SIGNED_IN || computer !in computers || desk?.locked == true) return

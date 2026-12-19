@@ -482,7 +482,7 @@ test('relay admin: account lifecycle, enterprise settings, protected secrets, ca
   const app = page.getByRole('switch', { name: '钉钉企业登录' })
   const save = button('保存设置')
   const appSecret = label('应用密钥（Client Secret）')
-  const callback = page.getByRole('textbox', { name: '回调地址', exact: true })
+  const callback = 'https://relay.example/v1/auth/dingtalk/callback'
   const methods = () => fetch(origin + '/v1/auth/methods').then(result => result.json())
   const login = async (value: string) => (await fetch(origin + '/v1/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ handle: 'lin', password: value }),
@@ -547,11 +547,21 @@ test('relay admin: account lifecycle, enterprise settings, protected secrets, ca
   await button('登录管理').click()
   await expect(page.getByText('始终开启')).toBeVisible()
   await expect(app).toBeDisabled()
-  await expect(callback).toHaveValue('https://relay.example/v1/auth/dingtalk/callback')
+  await expect(page.locator('.identity')).toContainText('管理员')
+  await expect(page.locator('#admin')).not.toContainText(/127\.0\.0\.1|relay\.example/)
+  await expect(page.locator('[title*="127.0.0.1"],[title*="relay.example"],[aria-label*="relay.example"]')).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: '回调地址' })).toHaveCount(0)
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
   await button('复制回调地址').click()
   await expect(page.getByRole('status')).toHaveText('已复制')
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await callback.inputValue())
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(callback)
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+  })
+  await button('复制回调地址').click()
+  await expect(page.getByRole('status')).toHaveText('请允许访问剪贴板后重试')
+  await expect(page.locator('#admin')).not.toContainText('relay.example')
+  await page.evaluate(() => Reflect.deleteProperty(navigator, 'clipboard'))
   await label('应用 ID（Client ID）').fill('ding-app')
   await label('企业 ID（CorpId）').fill('corp-demo')
   await expect(app).toBeDisabled()
@@ -624,9 +634,12 @@ test.describe('without release or enterprise keys', () => {
     await button('登录管理').click()
     await expect(page.getByRole('switch')).toBeDisabled()
     await expect(label('应用密钥（Client Secret）')).toBeDisabled()
+    await expect(button('复制回调地址')).toHaveCount(0)
+    await expect(page.locator('.login-settings')).toContainText('配置钉钉登录的回调地址')
+    await expect(page.locator('.login-settings')).not.toContainText(/SPARK_|127\.0\.0\.1/)
     await button('账号管理').click()
     await expect(button('新建账号')).toBeEnabled()
-    await expect(page.getByText('还没有团队账号')).toBeVisible()
+    await expect(page.getByText('还没有成员账号')).toBeVisible()
     await page.route(relay.origin + '/v1/admin/accounts**', route =>
       route.continue({ headers: { ...route.request().headers(), authorization: 'Bearer invalid' } }))
     await button('刷新').click()
@@ -638,6 +651,70 @@ test.describe('without release or enterprise keys', () => {
 
 test.describe('public installer downloads', () => {
   test.use({ configured: false })
+  test('download guidance follows available methods without blocking files or trusting stale responses', async ({ page, relay }) => {
+    const { origin } = relay
+    const sha256 = 'a'.repeat(64)
+    const installers = ['android', 'darwin-arm64', 'win32-x64'].map(target => ({
+      name: 'Spark-' + target, target, version: '0.1.0', sha256, size: 2048, url: '/v1/downloads/' + target + '/' + sha256,
+    }))
+    const methods = origin + '/v1/auth/methods'
+    const waiting = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    let mode = 'enabled'
+    await page.route(origin + '/v1/downloads', route => route.fulfill({ json: { installers } }))
+    await page.route(methods, async route => {
+      const response = mode
+      if (response === 'slow') {
+        waiting.resolve()
+        await resume.promise
+      }
+      await route.fulfill({
+        status: response === 'failure' ? 503 : 200,
+        json: { password: true, dingtalk: response === 'invalid' ? 'true' : true },
+      })
+    })
+    const refresh = page.getByRole('button', { name: '刷新版本' })
+    const footer = page.locator('.footer')
+    const guide = page.getByRole('dialog')
+    const links = page.getByRole('link')
+    await page.goto(origin + '/download/')
+    await expect(footer).toContainText('使用钉钉登录 Spark')
+    await expect(links).toHaveCount(3)
+    for (const name of ['macOS', 'Windows', 'Android']) {
+      await page.getByRole('article', { name }).getByRole('button', { name: '安装说明' }).click()
+      await expect(guide).toContainText('使用钉钉登录 Spark')
+      await expect(guide).not.toContainText('团队账号')
+      await guide.getByRole('button', { name: '关闭' }).click()
+    }
+    mode = 'slow'
+    try {
+      await refresh.click()
+      await waiting.promise
+      await expect(links).toHaveCount(3)
+      await expect(footer).toContainText('安装后，请登录 Spark。')
+      mode = 'invalid'
+      const next = page.waitForResponse(methods)
+      await refresh.click()
+      await next
+    } finally { resume.resolve() }
+    await expect(links).toHaveCount(3)
+    await expect(footer).not.toContainText('钉钉')
+    mode = 'enabled'
+    await refresh.click()
+    await expect(footer).toContainText('使用钉钉登录 Spark')
+    await page.getByRole('article', { name: 'Android' }).getByRole('button', { name: '安装说明' }).click()
+    await expect(guide).toContainText('使用钉钉登录 Spark')
+    mode = 'failure'
+    const failed = page.waitForResponse(methods)
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    expect((await failed).status()).toBe(503)
+    await expect(guide).toContainText('在电脑上登录 Spark')
+    await expect(guide).not.toContainText(/钉钉|团队账号/)
+    await guide.getByRole('button', { name: '关闭' }).click()
+    await expect(links).toHaveCount(3)
+    await expect(footer).toContainText('安装后，请登录 Spark。')
+  })
+
   test('admin uploads raw installers without a key; a visitor downloads each platform and sees withdrawal', async ({ page, relay }) => {
     const { signIn, label, button, capture } = controls(page)
     const { origin } = relay
@@ -646,7 +723,8 @@ test.describe('public installer downloads', () => {
     const problems: string[] = []
     page.context().on('request', req => {
       const url = new URL(req.url())
-      if (!url.pathname.startsWith('/download/') && !url.pathname.startsWith('/v1/downloads')) return
+      if (!url.pathname.startsWith('/download/') && !url.pathname.startsWith('/v1/downloads') &&
+        url.pathname !== '/v1/auth/methods') return
       publicRequests.push(url.pathname)
       if (url.origin !== origin || req.headers().authorization || req.url().includes(adminToken)) problems.push('credentials')
     })
@@ -745,21 +823,21 @@ test.describe('public installer downloads', () => {
     await expect(articles.first()).toHaveAccessibleName('Android')
     await expect(link('Android')).toBeInViewport({ ratio: 1 })
     await shot('small')
-    const hiddenDetails = /团队账号|SHA-256|校验值|[a-f0-9]{64}/i
-    await expect(visitor.getByText('安装后，请使用钉钉登录。')).toBeVisible()
+    const hiddenDetails = /钉钉|团队账号|SHA-256|校验值|[a-f0-9]{64}/i
+    await expect(visitor.getByText('安装后，请登录 Spark。')).toBeVisible()
     await expect(visitor.locator('main')).not.toContainText(hiddenDetails)
     const guide = visitor.getByRole('dialog')
     const close = guide.getByRole('button', { name: '关闭' })
     const checkGuide = async (step: string) => {
       await expect(guide).toContainText(step)
-      await expect(guide).toContainText('使用钉钉登录')
+      await expect(guide).toContainText('登录 Spark')
       await expect(guide).not.toContainText(hiddenDetails)
       await expect(guide.getByRole('button', { name: '复制校验值' })).toHaveCount(0)
       await expect(guide.getByRole('status')).toHaveCount(0)
     }
     await android.getByRole('button', { name: '安装说明' }).click()
     await checkGuide('电脑在线')
-    await expect(guide).toContainText('使用同一钉钉账号登录')
+    await expect(guide).toContainText('在手机上登录同一账号，即可连接电脑。')
     await shot('android-help')
     await close.click()
     expect(await visitor.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
@@ -808,6 +886,7 @@ test.describe('public installer downloads', () => {
     await button('操作记录').click()
     await expect(page.locator('tbody tr').first()).toContainText('Android 1.2.3')
     expect(publicRequests).toContain('/v1/downloads')
+    expect(publicRequests).toContain('/v1/auth/methods')
     expect(problems).toEqual([])
     await visitor.close()
   })

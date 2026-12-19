@@ -209,14 +209,14 @@ function TeamRecipient({ client, showFriends, session, input, inputActions, ctx,
   if (issue && !signingIn) return connection
   if (team && !team.user) return <>
     <Button size="sm" className="spark-choose" aria-haspopup="dialog" aria-expanded={signingIn}
-      onClick={event => { event.currentTarget.focus(); setLoginRelay(team.relay) }}>登录团队</Button>
+      onClick={event => { event.currentTarget.focus(); setLoginRelay(team.relay) }}>登录 Spark</Button>
     <span className="spark-subtle">登录后可以请好友的 Agent 做事</span>
     {signingIn && <SignInDialog relay={team.relay} onClose={() => setLoginRelay(undefined)}
       connection={connection || (team.error && <span role="alert" className="spark-error">{team.error}</span>)} />}
   </>
-  if (team?.error || team?.status === 'offline') return <span role="alert">{team.error || '团队中转已离线，正在重连'}</span>
+  if (team?.error || team?.status === 'offline') return <span role="alert">{team.error || '连接已断开，正在重连'}</span>
   if (!team?.snapshot || !team.user || team.status !== 'online') return <span role="status">正在同步通讯录…</span>
-  if (!team.taskAccessSupported) return <span role="status">请先升级团队中转服务，再使用好友的 Agent。</span>
+  if (!team.taskAccessSupported) return <span role="status">请联系管理员升级服务后再使用好友的 Agent。</span>
   const { friends } = team.snapshot
   function editor() {
     const binding = ctx.sessions.binding(sessionId)

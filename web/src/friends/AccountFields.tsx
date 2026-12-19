@@ -10,7 +10,3 @@ export function HandleInput(props: ComponentProps<typeof Input>) {
     autoCapitalize="none" autoCorrect="off" spellCheck={false} title={handleFormat}
     onInput={({ currentTarget }) => currentTarget.setCustomValidity(currentTarget.validity.patternMismatch ? handleFormat : '')} />
 }
-
-export function RelayAddress({ relay }: { relay: string }) {
-  return <small className="spark-subtle spark-relay">团队中转 · <bdi dir="ltr">{relay}</bdi></small>
-}

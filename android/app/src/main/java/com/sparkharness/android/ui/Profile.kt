@@ -19,7 +19,7 @@ import com.sparkharness.android.workbench.Page
 @Composable
 internal fun Profile(hub: Hub, desk: Desktop, open: (Menu) -> Unit) {
     val account = hub.account ?: return
-    val computer = hub.selected ?: return
+    val computer = hub.selectedLabel ?: return
     var logout by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Header("我的")
@@ -31,7 +31,6 @@ internal fun Profile(hub: Hub, desk: Desktop, open: (Menu) -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(account.displayName ?: "@${account.handle}", style = type.headlineSmall)
                 if (account.displayName != null) Text("@${account.handle}", style = type.bodyMedium, color = ink.onSurfaceVariant)
-                Text(hub.origin, style = type.bodySmall, color = ink.onSurfaceVariant)
             }
         }
         Surface(
@@ -40,7 +39,7 @@ internal fun Profile(hub: Hub, desk: Desktop, open: (Menu) -> Unit) {
         ) {
             Column {
                 RowAction(
-                    "切换电脑", Icons.Outlined.Computer, "${computer.name} · ${computer.id.take(8)}",
+                    "切换电脑", Icons.Outlined.Computer, computer,
                     trailing = { Dot(); Label("已连接", color = ink.tertiary); Chevron() },
                 ) { open(Menu.COMPUTERS) }
                 HorizontalDivider(Modifier.padding(horizontal = gutter), color = ink.outlineVariant, thickness = .5.dp)

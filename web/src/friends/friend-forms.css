@@ -173,8 +173,6 @@ body[data-ds-dark-theme] .spark-dingtalk svg { color: #75baff; }
   .spark-modal.spark-signin-dialog { width: min(424px, 100%); }
   .spark-signin-dialog h2 { font-weight: 600; letter-spacing: -.025em; }
   .spark-signin-actions button[type="submit"] { font-size: 15px; }
-  .spark-relay { font-size: 13px; overflow-wrap: anywhere; }
-  .spark-relay bdi { font-variant-numeric: tabular-nums; }
 
   .spark-modal.spark-requests, .spark-modal.spark-account { width: min(448px, 100%); }
   .spark-requests header h2, .spark-account h2 { font-weight: 600; font-size: 18px; color: var(--spark-ink); }

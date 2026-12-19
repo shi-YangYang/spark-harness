@@ -21,7 +21,8 @@
   background: var(--dsw-alias-settings-card-fill);
 }
 .spark-mobile-state [role="status"] { font-weight: 500; }
-.spark-mobile-state [data-tone="success"] { font-family: monospace; user-select: text; }
+.spark-mobile-state summary { cursor: pointer; width: fit-content; }
+.spark-mobile-state code { user-select: text; }
 .spark-mobile-state svg,
 .spark-settings-shortcuts > .spark-mobile-notice,
 [data-slot="conversation.input.dock"] .spark-mobile-notice {

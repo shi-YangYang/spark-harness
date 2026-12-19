@@ -35,7 +35,7 @@ internal fun Computers(hub: Hub) {
                         hub.hint ?: "在电脑上打开 Spark Harness，登录同一账号。\n在「设置 → 手机连接」中允许连接。",
                         Icons.Outlined.Computer,
                     )
-                    hub.selected?.let { Label("${it.name} · ${it.id.take(8)}", Modifier.padding(horizontal = gutter)) }
+                    hub.selectedLabel?.let { Label(it, Modifier.padding(horizontal = gutter)) }
                     if (hub.seat.uncertain) Banner(UNKNOWN_RESULT)
                     Spacer(Modifier.height(18.dp))
                     Primary("刷新", !hub.checking, hub.checking, Modifier.widthIn(min = 146.dp)) { hub.refreshComputers() }
@@ -47,7 +47,6 @@ internal fun Computers(hub: Hub) {
                 }
             }
         }
-        Label(hub.origin, Modifier.align(Alignment.CenterHorizontally).padding(gutter))
     }
     if (signOut) SignOut(hub) { signOut = false }
 }
@@ -63,7 +62,7 @@ internal fun ComputerChoices(hub: Hub, dismiss: () -> Unit) {
     hub.computers.forEach { item ->
         val current = hub.selected?.id == item.id
         RowAction(
-            item.name, Icons.Outlined.Computer, item.id.take(8),
+            hub.computerLabel(item), Icons.Outlined.Computer,
             enabled = !hub.checking && hub.desk?.locked != true,
             trailing = {
                 when {
@@ -82,13 +81,15 @@ internal fun ComputerChoices(hub: Hub, dismiss: () -> Unit) {
             }
         }
     }
-    Text(
-        "可在电脑版「设置 → 手机连接」核对名称和编号。",
-        Modifier.padding(gutter), style = type.bodySmall, color = ink.onSurfaceVariant,
-    )
+    if (hub.needsComputerCodes) {
+        Text(
+            "有同名电脑，请在电脑版「设置 → 手机连接」核对编号。",
+            Modifier.padding(gutter), style = type.bodySmall, color = ink.onSurfaceVariant,
+        )
+    }
     switching?.let { item ->
         Confirmation(
-            "切换到${item.name}？", "切换后会清除当前电脑的草稿和附件。已提交的任务会继续运行。", "切换",
+            "切换到「${hub.computerLabel(item)}」？", "切换后会清除当前电脑的草稿和附件。已提交的任务会继续运行。", "切换",
             dismiss = { switching = null },
         ) {
             switching = null

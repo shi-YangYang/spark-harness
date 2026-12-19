@@ -3,6 +3,7 @@ package com.sparkharness.android.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
@@ -16,9 +17,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -44,7 +49,7 @@ internal fun SignIn(hub: Hub) {
     val submit = {
         if (enabled) {
             validation = when {
-                name.isBlank() -> "请输入团队账号。"
+                name.isBlank() -> "请输入账号。"
                 password.isEmpty() -> "请输入密码。"
                 password.length !in 8..256 -> "密码应为 8 到 256 位。"
                 else -> null
@@ -58,42 +63,61 @@ internal fun SignIn(hub: Hub) {
         }
     }
     BackHandler(waiting) { hub.logout() }
+    val window = LocalConfiguration.current
+    val narrow = window.screenWidthDp < 280
+    val tiny = narrow || window.screenHeightDp < 420
+    val compact = window.screenHeightDp < 520 || WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val gap = if (tiny) 6.dp else space
+    val inset = if (tiny) 4.dp else if (compact) 12.dp else null
     Column(
-        Modifier.widthIn(max = 460.dp).fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 28.dp, vertical = 24.dp),
+        Modifier.widthIn(max = 448.dp).fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(horizontal = if (narrow) 14.dp else 28.dp)
+            .padding(top = inset ?: 28.dp, bottom = inset ?: 64.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Flame(60.dp)
-        Spacer(Modifier.height(16.dp))
-        Text("Spark Harness", style = type.headlineLarge)
-        Spacer(Modifier.height(6.dp))
-        Text("用电脑上的团队账号登录", color = ink.onSurfaceVariant, style = type.bodyLarge)
-        Spacer(Modifier.height(32.dp))
+        if (tiny) {
+            Box(Modifier.semantics { contentDescription = "Spark Harness"; heading() }) { Flame(28.dp) }
+            Spacer(Modifier.height(gap))
+        } else {
+            Flame(if (compact) 40.dp else 72.dp)
+            Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
+            Text(
+                "Spark Harness", Modifier.semantics { heading() },
+                style = type.headlineSmall, textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(if (compact) 16.dp else 32.dp))
+        }
         if (waiting) {
             Empty("正在等待钉钉授权", "在浏览器完成登录后，请回到这里。", loading = true)
             OutlinedButton({ hub.logout() }, Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = shape.medium) {
                 Text("取消登录")
             }
         } else {
+            val fields = OutlinedTextFieldDefaults.colors(
+                unfocusedBorderColor = ink.outlineVariant, focusedBorderColor = ink.outline,
+                focusedLabelColor = ink.onSurface, unfocusedContainerColor = ink.surfaceContainerLow,
+                focusedContainerColor = ink.surface, disabledBorderColor = ink.outlineVariant,
+            )
             OutlinedTextField(
                 name, { name = it; validation = null }, Modifier.fillMaxWidth(), enabled = enabled,
-                shape = shape.medium, label = { Text("团队账号") }, singleLine = true,
-                leadingIcon = { Icon(Icons.Outlined.Person, null) },
+                shape = shape.medium, colors = fields, label = { Text("账号") }, singleLine = true,
+                leadingIcon = if (narrow) null else { { Icon(Icons.Outlined.PersonOutline, null, Modifier.size(21.dp)) } },
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next, autoCorrectEnabled = false,
                 ),
                 keyboardActions = KeyboardActions(onNext = { next.requestFocus() }),
             )
-            Spacer(Modifier.height(space))
+            Spacer(Modifier.height(gap))
             OutlinedTextField(
                 password, { password = it; validation = null },
                 Modifier.fillMaxWidth().focusRequester(next), enabled = enabled,
-                shape = shape.medium, label = { Text("密码") }, singleLine = true,
-                leadingIcon = { Icon(Icons.Outlined.Lock, null) },
+                shape = shape.medium, colors = fields, label = { Text("密码") }, singleLine = true,
+                leadingIcon = if (narrow) null else { { Icon(Icons.Outlined.Lock, null, Modifier.size(20.dp)) } },
                 trailingIcon = {
                     Tool(
                         if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                        if (reveal) "隐藏密码" else "显示密码", enabled, tint = ink.onSurfaceVariant,
+                        if (reveal) "隐藏密码" else "显示密码", enabled, tint = ink.onSurfaceVariant, size = 20.dp,
                     ) { reveal = !reveal }
                 },
                 visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
@@ -102,20 +126,17 @@ internal fun SignIn(hub: Hub) {
                 ),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
             )
-            (validation ?: hub.hint)?.let { hint ->
+            val error = validation ?: hub.hint
+            error?.let { hint ->
                 Text(
-                    hint, Modifier.padding(top = space).semantics { liveRegion = LiveRegionMode.Polite },
+                    hint, Modifier.fillMaxWidth().padding(top = gap).semantics { liveRegion = LiveRegionMode.Polite },
                     color = ink.error, style = type.bodyMedium,
                 )
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(if (tiny) 10.dp else if (compact) 16.dp else 24.dp))
             Primary(if (enabled) "登录" else "正在登录", enabled, loading = !enabled, click = submit)
-            if (hub.methodsUnavailable) {
-                TextButton(onClick = hub::retryMethods, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                    Text("刷新登录方式")
-                }
-            } else if (hub.canDingTalk) {
-                Spacer(Modifier.height(space))
+            if (hub.canDingTalk) {
+                Spacer(Modifier.height(gap))
                 OutlinedButton(
                     onClick = {
                         focus.clearFocus()
@@ -124,11 +145,17 @@ internal fun SignIn(hub: Hub) {
                         hub.dingTalk { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = shape.medium, enabled = enabled,
+                    border = BorderStroke(1.dp, ink.outlineVariant),
                 ) { Text("钉钉登录", style = type.titleMedium) }
+            } else if (enabled && error == null) {
+                hub.methodsHint?.let { hint ->
+                    Text(
+                        hint, Modifier.padding(top = gap).semantics { liveRegion = LiveRegionMode.Polite },
+                        color = ink.onSurfaceVariant, style = type.bodySmall, textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
-        Spacer(Modifier.height(32.dp))
-        Text(hub.origin, Modifier.fillMaxWidth(), color = ink.onSurfaceVariant, style = type.bodySmall, textAlign = TextAlign.Center)
     }
 }
 

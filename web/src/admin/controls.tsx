@@ -157,19 +157,22 @@ export function Pager({ data, change, loading }: { data: Page; change(page: numb
   </footer>
 }
 
-export function Copy({ value, label }: { value: string; label: string }) {
+export function Copy({ value, label, showLabel }: { value: string; label: string; showLabel?: boolean }) {
   const [tip, setTip] = useState('')
   useEffect(() => {
     if (!tip) return
     const timer = window.setTimeout(() => setTip(''), 2500)
     return () => window.clearTimeout(timer)
   }, [tip])
-  return <button className="copy icon-button" type="button" aria-label={'复制' + label} title={'复制' + label}
+  return <button className={showLabel ? 'copy' : 'copy icon-button'} type="button"
+    aria-label={'复制' + label} title={'复制' + label}
     onClick={async () => {
+      setTip('')
       try { await navigator.clipboard.writeText(value); setTip('已复制') }
-      catch { setTip('请手动复制') }
+      catch { setTip('请允许访问剪贴板后重试') }
     }}>
     <Icon name={tip === '已复制' ? 'check' : 'copy'} size={16} />
+    {showLabel && '复制' + label}
     {tip && <span role="status">{tip}</span>}
   </button>
 }

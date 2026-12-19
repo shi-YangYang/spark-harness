@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import {
-  Button, IconLinkOutlineRegular, IconRemoteConnectionOutlineRegular, Input, Tag,
+  Button, IconLinkOutlineRegular, IconRemoteConnectionOutlineRegular, Input,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { DesktopMobileState } from '../../../src/shared/studio.ts'
 import type { ClientContext } from '../plugin.tsx'
@@ -9,9 +9,9 @@ import { SettingsSection } from './SettingsSection.tsx'
 
 const section = 'spark-mobile'
 const status = {
-  connecting: '正在连接团队…', online: '可从手机连接', retrying: '连接中断，正在重试…',
-  offline: '等待团队恢复连接', disabled: '已关闭', blocked: '当前登录不支持手机连接',
-  unsupported: '请升级团队中转后重新开启', storage: '请检查本机存储后重启，设置可能未保存',
+  connecting: '正在连接…', online: '可从手机连接', retrying: '连接中断，正在重试…',
+  offline: '等待恢复连接', disabled: '已关闭', blocked: '当前登录不支持手机连接',
+  unsupported: '请联系管理员升级服务后重新开启', storage: '请检查本机存储后重启，设置可能未保存',
 }
 
 function MobilePreferences({ mobile, client }: { mobile: DesktopMobileState; client: Team }) {
@@ -31,9 +31,9 @@ function MobilePreferences({ mobile, client }: { mobile: DesktopMobileState; cli
       <div className="spark-row" role="status">
         <IconRemoteConnectionOutlineRegular size={20} />
         <span className="spark-grow">{connections ? '已连接 ' + connections + ' 台手机' : status[mobile.status]}</span>
-        {code && <Tag tone="success">{code}</Tag>}
       </div>
-      <p className="spark-subtle">手机和电脑登录同一团队账号后，手机可使用这台电脑上的工作区、会话和模型。</p>
+      <p className="spark-subtle">手机和电脑登录同一账号后，可在手机上使用这台电脑的工作区、会话和模型。</p>
+      {code && <details><summary>查看电脑编号</summary><code>{code}</code></details>}
     </section>
     <form className="spark-stack" autoComplete="off" onSubmit={event => {
       event.preventDefault()
@@ -59,8 +59,8 @@ function MobileSettings({ client }: { client: Team }) {
   const { state, issue } = client.useView()
   const mobile = state?.mobile
   if (mobile) return <MobilePreferences key={mobile.revision} mobile={mobile} client={client} />
-  const message = !state ? '正在读取设置…' : !state.team?.user ? '请先登录团队账号。'
-    : state.team.status === 'offline' ? '等待团队恢复连接。' : '当前账号不支持手机连接。'
+  const message = !state ? '正在读取设置…' : !state.team?.user ? '请先登录 Spark。'
+    : state.team.status === 'offline' ? '等待恢复连接。' : '当前账号不支持手机连接。'
   return <SettingsSection className="spark-mobile" title="手机连接">
     <p role="status">{issue || message}</p>
   </SettingsSection>
