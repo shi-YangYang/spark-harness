@@ -34,7 +34,7 @@ internal class Chat(private val desk: Desktop, val target: Target, initial: Atta
     val canSend get() = idle && promptLive && draft.isNotBlank() && model != null &&
         (attachment !is LocalInput.Photo || model?.vision == true)
 
-    suspend fun load(earlier: Boolean) {
+    suspend fun load(earlier: Boolean, onlyOutput: Boolean = false) {
         val page = try {
             if (earlier) desk.api.history(target, before = log.oldest)
             else desk.api.history(target, after = log.newest)
@@ -55,6 +55,7 @@ internal class Chat(private val desk: Desktop, val target: Target, initial: Atta
             attachment = null
             return
         }
+        if (onlyOutput && promptLive && prompt == null) return
         try {
             val pending = desk.api.pending(target)
             // Pending's summary has no outcome; history is authoritative for the completed turn.

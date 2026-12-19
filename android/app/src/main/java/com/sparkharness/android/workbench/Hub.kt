@@ -6,13 +6,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.sparkharness.android.team.Account
 import com.sparkharness.android.team.Computer
+import com.sparkharness.android.team.Interest
 import com.sparkharness.android.team.Problem
+import com.sparkharness.android.team.Workbench
 import com.sparkharness.android.team.SparkException
 import com.sparkharness.android.team.TeamClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -26,7 +29,11 @@ import kotlinx.coroutines.sync.withLock
 internal enum class Auth { START, RETRY, SIGNED_OUT, PASSWORD, DINGTALK, SIGNED_IN, EXIT }
 
 /** Main-thread owner of one verified team identity and at most one live desktop. */
-internal class Hub(private val team: TeamClient, private val scope: CoroutineScope) {
+internal class Hub(
+    private val team: TeamClient,
+    private val scope: CoroutineScope,
+    notifications: NotificationPort? = null,
+) {
     var auth by mutableStateOf(Auth.START)
         private set
     var account by mutableStateOf<Account?>(null)
@@ -48,6 +55,35 @@ internal class Hub(private val team: TeamClient, private val scope: CoroutineSco
         private set
 
     private var foreground = false
+    private var connected: Connected? = null
+    private var destination: String? = null
+    private val owner get() = account?.let { user -> selected?.let { ReminderOwner(user.handle, it.id) } }
+    val reminders = TaskReminders(notifications) {
+        destination = null
+        if (!foreground) stopWatching()
+    }
+
+    fun enableReminders(granted: Boolean) {
+        if (!foreground || desk?.eventDriven != true) return
+        reminders.enable(owner ?: return, granted)
+    }
+
+    fun openNotice(token: String) {
+        val current = desk
+        if (!foreground || current == null) {
+            if (reminders.enabled) destination = token
+            return
+        }
+        reminders.consume(owner, token)?.let(current::openNotice)
+    }
+
+    private fun active() = reminders.check(owner) || foreground
+
+    private fun forgetNotices() {
+        destination = null
+        reminders.clear()
+    }
+
     private var chooseExplicitly = false
     private var authentication: Job? = null
     private var watcher: Job? = null
@@ -58,10 +94,15 @@ internal class Hub(private val team: TeamClient, private val scope: CoroutineSco
     fun resume() {
         if (foreground) return
         foreground = true
+        reminders.check(owner)
         when (auth) {
             Auth.START, Auth.RETRY -> if (authentication?.isActive != true) restore()
             Auth.SIGNED_OUT -> methods.start()
-            Auth.SIGNED_IN -> watch()
+            Auth.SIGNED_IN -> {
+                val current = connected
+                if (current != null) current.show()
+                else if (watcher?.isActive != true) watch()
+            }
             else -> Unit
         }
     }
@@ -69,7 +110,10 @@ internal class Hub(private val team: TeamClient, private val scope: CoroutineSco
     fun pause() {
         foreground = false
         methods.stop()
-        stopWatching()
+        if (!reminders.check(owner)) return stopWatching()
+        listing?.cancel()
+        checking = false
+        connected?.hide()
     }
 
     private fun authenticate(next: Auth, action: suspend () -> Unit) {
@@ -118,6 +162,7 @@ internal class Hub(private val team: TeamClient, private val scope: CoroutineSco
 
     fun logout(reason: String? = null) {
         if (auth == Auth.EXIT) return
+        reminders.disable()
         stopWatching()
         account = null
         selected = null
@@ -164,6 +209,7 @@ internal class Hub(private val team: TeamClient, private val scope: CoroutineSco
     fun select(computer: Computer) {
         if (auth != Auth.SIGNED_IN || computer !in computers || desk?.locked == true) return
         if (selected?.id != computer.id) {
+            reminders.disable()
             stopWatching()
             clearSeat()
             selected = computer
@@ -203,6 +249,8 @@ internal class Hub(private val team: TeamClient, private val scope: CoroutineSco
     }
 
     private fun stopWatching() {
+        connected = null
+        forgetNotices()
         release()
         listing?.cancel()
         watcher?.cancel()
@@ -215,13 +263,14 @@ internal class Hub(private val team: TeamClient, private val scope: CoroutineSco
     }
 
     private fun watch(wait: Long = 0) {
-        if (!foreground || auth != Auth.SIGNED_IN) return
+        if (auth != Auth.SIGNED_IN || !active()) return
         val previous = watcher
         stopWatching()
         val next = scope.launch(start = CoroutineStart.LAZY) {
             previous?.join()
             delay(wait)
-            while (isActive) {
+            var backoff = 4_000L
+            while (isActive && active()) {
                 try {
                     checking = true
                     team.identity()
@@ -233,6 +282,7 @@ internal class Hub(private val team: TeamClient, private val scope: CoroutineSco
                     val found = if (target != null) online.find { it.id == target.id }
                         else online.singleOrNull()?.takeUnless { chooseExplicitly }
                     if (found == null) {
+                        reminders.disable()
                         checking = false
                         hint = if (target == null) null else Problem.OFFLINE.hint
                         delay(5_000)
@@ -249,8 +299,11 @@ internal class Hub(private val team: TeamClient, private val scope: CoroutineSco
                         logout(hint)
                         return@launch
                     }
+                    if (error.problem !in retryable || error.problem == Problem.OFFLINE ||
+                        error.problem == Problem.DISCONNECTED) reminders.disable()
                     if (error.problem !in retryable) return@launch
-                    delay(4_000)
+                    delay(backoff)
+                    backoff = (backoff * 2).coerceAtMost(30_000L)
                 }
             }
         }
@@ -258,29 +311,78 @@ internal class Hub(private val team: TeamClient, private val scope: CoroutineSco
         next.start()
     }
 
+    private fun interest() = if (!foreground) Interest(background = true)
+        else Interest(seat.session.takeIf { seat.page == Page.CHAT })
+
+    /** Only the visible view owns history, list, pending and file requests.
+     * Cancelling that child leaves the selected link and status stream intact. */
+    private inner class Connected(
+        val lifetime: CoroutineScope,
+        val link: Workbench,
+        val stream: EventStream?,
+    ) {
+        private var view: Job? = null
+
+        fun hide() {
+            release()
+            view?.cancel()
+            stream?.follow(Interest(background = true))
+        }
+
+        fun show() {
+            if (!foreground || view?.isActive == true) return
+            stream?.follow(interest())
+            val previous = view
+            view = lifetime.launch {
+                previous?.join()
+                val overview = link.overview()
+                ensureActive()
+                val live = Desktop(link, seat, overview, this, stream != null, { target ->
+                    target?.let(reminders::viewed)
+                    stream?.follow(Interest(target))
+                }, ::failed)
+                desk = live
+                checking = false
+                hint = null
+                val target = destination?.let { reminders.consume(owner, it) }
+                destination = null
+                live.start(target)
+                awaitCancellation()
+            }
+        }
+    }
+
     private suspend fun attach(computer: Computer) {
         try {
             coroutineScope {
                 val link = team.connect(computer.id)
-                val overview = link.overview()
+                val stream = EventStream(link, interest(), ::active) { batch ->
+                    reminders.update(batch, desk?.chat?.target.takeIf { foreground })
+                    if (foreground) desk?.changed(batch)
+                }
+                val supported = stream.open()
+                if (!supported && reminders.enabled) reminders.disable(TaskReminders.UNSUPPORTED)
                 ensureActive()
-                val live = Desktop(link, seat, overview, this, ::failed)
-                desk = live
-                checking = false
-                hint = null
-                live.start()
+                val current = Connected(this, link, stream.takeIf { supported })
+                connected = current
+                current.show()
+                if (supported) launch { stream.collect() }
                 while (isActive) {
                     delay(20_000)
                     link.pulse()
                 }
             }
         } finally {
+            connected = null
+            forgetNotices()
             release()
             withContext(NonCancellable) { team.disconnect() }
         }
     }
 
     private fun failed(error: SparkException) {
+        if (error.problem == Problem.OFFLINE || error.problem == Problem.DISCONNECTED ||
+            error.problem !in retryable) reminders.disable()
         computers = emptyList()
         hint = error.problem.hint
         when (error.problem) {

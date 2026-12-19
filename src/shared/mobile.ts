@@ -12,6 +12,10 @@ const offset = z.int().nonnegative()
 const limit = z.int().min(1).max(50).optional()
 const workspace = z.strictObject({ workspaceId: id })
 const target = workspace.extend({ sessionId: id })
+const event = target.extend({
+  kind: z.enum(['changed', 'output', 'running', 'question', 'approval', 'settled', 'completed', 'interrupted']),
+})
+export type MobileEvent = z.infer<typeof event>
 const page = z.strictObject({ offset: offset.optional(), limit })
 const friend = z.strictObject({ friendId: id })
 const usage = z.strictObject({ channel: z.enum(['personal', 'peer']), days: z.literal([0, 1, 7, 30]) })
@@ -25,6 +29,9 @@ const mutations = ['create', 'selectModel', 'send', 'stop', 'rename', 'pin', 'ar
 
 export const mobileAction = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('overview') }),
+  z.strictObject({
+    action: z.literal('watch'), cursor: id.optional(), focus: target.optional(), background: z.boolean().optional(),
+  }).refine(input => !input.background || !input.focus),
   workspace.extend({
     action: z.literal('sessions'), query: z.string().max(160).optional(),
     offset: offset.optional(), limit, archived: z.boolean().optional(),
@@ -85,6 +92,9 @@ export const mobileResult = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('overview'), workspaces: z.array(item).max(200), models: z.array(item.extend({ vision: z.boolean().optional() })).max(200),
     presets: z.array(item).max(100), defaultModelId: id.optional(), defaultWorkspaceId: id.optional(),
+  }),
+  z.strictObject({
+    action: z.literal('watch'), cursor: id, events: z.array(event).max(48), reset: z.boolean(), deferred: z.literal(true).optional(),
   }),
   z.strictObject({ action: z.literal('sessions'), sessions: z.array(session).max(50), total: offset }),
   history,
@@ -156,6 +166,12 @@ export function matchesMobileResult(input: MobileAction, result: MobileResult) {
   if (result.action === 'error') return true
   if (input.action !== result.action ||
       ('sessionId' in input && (!('session' in result) || result.session.id !== input.sessionId))) return false
+  if (input.action === 'watch' && result.action === 'watch') {
+    if (result.reset || !input.cursor) return !result.events.length
+    return result.events.every(e => e.kind === 'output'
+      ? e.sessionId === input.focus?.sessionId && e.workspaceId === input.focus.workspaceId
+      : !input.background || e.kind !== 'changed')
+  }
   for (const key of ['workspaceId', 'fileId', 'friendId', 'clientId', 'through', 'channel', 'days', 'promptId'] as const) {
     if (key in result && Reflect.get(result, key) !== Reflect.get(input, key)) return false
   }

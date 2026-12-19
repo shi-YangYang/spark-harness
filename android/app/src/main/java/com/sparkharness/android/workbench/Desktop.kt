@@ -4,12 +4,14 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.sparkharness.android.team.Change
 import com.sparkharness.android.team.Friend
 import com.sparkharness.android.team.Overview
 import com.sparkharness.android.team.Preview
 import com.sparkharness.android.team.Problem
 import com.sparkharness.android.team.SparkException
 import com.sparkharness.android.team.Target
+import com.sparkharness.android.team.Updates
 import com.sparkharness.android.team.Workbench
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -24,6 +26,8 @@ internal class Desktop(
     val seat: Seat,
     initial: Overview,
     private val scope: CoroutineScope,
+    val eventDriven: Boolean,
+    private val follow: (Target?) -> Unit,
     private val lost: (SparkException) -> Unit,
 ) {
     var overview by mutableStateOf(initial)
@@ -45,14 +49,23 @@ internal class Desktop(
     private var closed = false
     private var submitting = false
     private var poll: Job? = null
+    private var dirty: Change? = null
     private val requests = Requests(scope, ::failed)
     val work get() = requests.work
     val locked get() = closed || requests.locked
     val canWrite get() = !locked && !seat.uncertain
     val loading get() = work == Work.OPEN || work == Work.SEARCH
 
-    fun start() {
+    fun start(destination: Target? = null) {
         applyOverview(overview)
+        if (destination != null) {
+            if (!visit(destination)) {
+                seat.session = null
+                seat.page = Page.SESSIONS
+            }
+            refresh()
+            return
+        }
         if (page == Page.PREVIEW || page == Page.FILES && seat.session != null) {
             seat.page = if (seat.session == null) Page.FILES else Page.CHAT
         }
@@ -65,17 +78,61 @@ internal class Desktop(
         refresh()
     }
 
+    private fun visit(target: Target): Boolean {
+        if (workspaces.none { it.id == target.workspaceId }) {
+            seat.notice = "此提醒对应的工作区已不可用。"
+            return false
+        }
+        if (workspace?.id != target.workspaceId) clearWorkspace(target.workspaceId)
+        seat.picking = null
+        seat.friendId = null
+        agent = null
+        enterChat(target, null)
+        return true
+    }
+
+    fun openNotice(target: Target) {
+        if (locked || seat.picking != null || toAttach != null || chat?.attachment != null) {
+            seat.notice = "请先完成当前操作，再打开其他会话。"
+            return
+        }
+        request(Work.OPEN) {
+            applyOverview(api.overview())
+            if (visit(target)) sync(Work.OPEN)
+        }
+    }
+
+    // A change received during a read/write is drained afterwards, not lost
+    // or allowed to interrupt a write. Unrelated sessions never open a log.
+    fun changed(batch: Updates) {
+        if (closed || !eventDriven) return
+        val change = when (page) {
+            Page.CHAT -> batch.events.firstOrNull { it.target == chat?.target }
+            Page.SESSIONS -> batch.events.firstOrNull { it.kind != Change.OUTPUT && it.target.workspaceId == workspace?.id }
+            else -> return
+        }
+        if (batch.reset) dirty = Change.CHANGED
+        else if (change == null) return
+        else if (dirty == null || change.kind != Change.OUTPUT) dirty = change.kind
+        if (work == null && poll?.isActive != true) schedulePoll()
+    }
+
     private fun schedulePoll() {
         poll?.cancel()
         if (closed) return
         val wait = when (page) {
             Page.CHAT -> when {
                 chat?.log?.catchingUp == true -> 300L
+                eventDriven -> if (dirty != null) 140L else return
                 chat?.session?.running == true || chat?.prompt != null -> 1_300L
                 else -> 3_200L
             }
             Page.AGENT -> 2_500L
-            Page.SESSIONS -> if (workspace != null && seat.search.isBlank() && sessions.list.offset <= 30) 6_000L else return
+            Page.SESSIONS -> when {
+                workspace == null || seat.search.isNotBlank() || sessions.list.offset > 30 -> return
+                eventDriven -> if (dirty != null) 220L else return
+                else -> 6_000L
+            }
             Page.FRIENDS -> if (people.list.offset <= 30) 6_000L else return
             else -> return
         }
@@ -88,6 +145,7 @@ internal class Desktop(
     fun close() {
         if (closed) return
         closed = true
+        poll?.cancel()
         if (submitting) seat.uncertain = true
         if (chat?.attachment != null || toAttach != null) seat.notice = "连接已更新，请重新添加附件。"
         chat = null
@@ -196,9 +254,12 @@ internal class Desktop(
     }
 
     private suspend fun sync(mode: Work) {
+        follow(chat?.target.takeIf { page == Page.CHAT })
+        val onlyOutput = mode == Work.POLL && dirty == Change.OUTPUT
+        if (mode != Work.MORE) dirty = null
         when (page) {
             Page.SESSIONS -> sessions.load(mode == Work.MORE)
-            Page.CHAT -> chat?.load(mode == Work.MORE)
+            Page.CHAT -> chat?.load(mode == Work.MORE, onlyOutput)
             Page.FILES -> files.load(mode == Work.MORE)
             Page.PREVIEW -> files.preview()
             Page.FRIENDS -> people.load(mode == Work.MORE)

@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { SessionLogOffset, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
+import { SessionLogOffset, type SessionEvent, type SessionHeader, type Session } from '@deepseek-ai/dsh-session'
 import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import type { MobileAction, MobileMessage, MobileSession } from '../shared/mobile.ts'
 import { MobileFailure } from './mobile-access.ts'
@@ -16,7 +16,7 @@ type Transcript = {
   turn?: number
   human?: boolean
 }
-type PartialReply = { attempt: string; index: number; text: string; truncated: boolean }
+type PartialReply = { missed?: boolean; attempt: string; index: number; text: string; truncated: boolean }
 
 function body(event: SessionEvent): MobileMessage | undefined {
   if (event.type !== 'user/message' && event.type !== 'assistant/message') return
@@ -71,7 +71,8 @@ function fold(log: Transcript, event: SessionEvent) {
 
 /** A live stream is provisional and never a durable cursor. Keep only text
  * deltas, never reasoning, arguments, tool responses or adapter errors. */
-function partialReplies(ctx: Context) {
+type Live = { needsText: (session: Session) => boolean; stream: (session: Session) => void }
+function partialReplies(ctx: Context, observer: Live) {
   const live = new WeakMap<Agent, PartialReply>()
   ctx.on('agent/assistant-stream', ({ agent, frame }) => {
     if (frame.type === 'start') {
@@ -83,8 +84,19 @@ function partialReplies(ctx: Context) {
     if (frame.type === 'end' || frame.chunk.type === 'tool-call-delta' ||
         (frame.chunk.type === 'block-start' && frame.chunk.blockType === 'tool-call')) {
       live.delete(agent)
+      if (running.text) observer.stream(agent.session)
     } else if (frame.chunk.type === 'text-delta' && !running.truncated) {
+      if (!observer.needsText(agent.session)) {
+        running.text = ''
+        running.missed = true
+        return
+      }
+      if (running.missed) {
+        running.text = '…'
+        running.missed = false
+      }
       running.text += frame.chunk.text
+      observer.stream(agent.session)
       if (running.text.length > 24_000) {
         running.text = running.text.slice(0, 24_000).toWellFormed()
         running.truncated = true
@@ -99,9 +111,9 @@ function partialReplies(ctx: Context) {
   }
 }
 
-export function mobileHistory(ctx: Context) {
+export function mobileHistory(ctx: Context, observer: Live) {
   const cache = new WeakMap<SessionHeader, Transcript>()
-  const partial = partialReplies(ctx)
+  const partial = partialReplies(ctx, observer)
 
   async function index(view: SessionObservation, signal: AbortSignal) {
     if (view.inheritedEventCount) throw new MobileFailure('denied')

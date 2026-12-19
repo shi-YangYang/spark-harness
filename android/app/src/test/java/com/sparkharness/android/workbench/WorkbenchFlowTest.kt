@@ -48,6 +48,7 @@ class WorkbenchFlowTest {
             pc.answer = { input ->
                 val action = input["action"].asString
                 when {
+                    action == "watch" -> """{"action":"error","code":"invalid_input"}""" // legacy desktop
                     action == "overview" -> catalog ?: example(input)
                     removed && action in setOf("history", "friendHistory") ->
                         """{"action":"error","code":"not_found"}"""
@@ -192,6 +193,7 @@ class WorkbenchFlowTest {
     @Test fun autoConnectsOnlyTheFirstSoleRegistrationAndNeverCarriesDraftsToAnother() = exercise {
         open()
         assertEquals(pc.first, hub.selected?.id)
+        assertFalse(desk.eventDriven)
         assertFalse(hub.needsComputerCodes)
         assertEquals("电脑", hub.selectedLabel)
         chat.edit("未发送")
@@ -294,7 +296,7 @@ class WorkbenchFlowTest {
         desk.openChat("s")
         desk.sessions.create("m", null)
         active()
-        assertTrue(pc.inputs.drop(initial).all { it["action"].asString == "overview" })
+        assertTrue(pc.inputs.drop(initial).all { it["action"].asString in setOf("overview", "watch") })
         desk.changeWorkspace("other")
         active()
         assertNull(hub.seat.notice)

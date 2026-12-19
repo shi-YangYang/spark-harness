@@ -125,24 +125,43 @@ test('mobile: settle native questions and one-time approvals, select a workspace
       await page.keyboard.insertText(text)
       await page.getByRole('button', { name: '发送消息', exact: true }).click()
     }
+    // A phone joining mid-session must not replay completed tasks. Observe
+    // real desktop starts and interactive waits without inspecting their text.
+    const baseline = await link.call({ action: 'watch', background: true })
+    if (baseline.action !== 'watch') throw new Error('missing watch')
+    expect(baseline).toMatchObject({ events: [], reset: false })
+    let cursor = baseline.cursor
+    async function notice(kind: 'question' | 'approval' | 'completed' | 'interrupted') {
+      for (let i = 0; i < 5; i++) {
+        const update = await link.call({ action: 'watch', background: true, cursor })
+        if (update.action !== 'watch' || update.reset || !update.events.length) throw new Error('missing ' + kind)
+        cursor = update.cursor
+        expect(update.events).toEqual([{ ...target, kind: expect.stringMatching(/^(running|settled|question|approval|completed|interrupted)$/) }])
+        if (update.events[0].kind === kind) return
+      }
+      throw new Error('missing ' + kind)
+    }
     // Phone participation in a desktop turn is a one-turn restriction.
     next = { tool: 'ask_user_question', args: {
       questions: [{ id: 'time', question: '何时见面', options: [{ label: '上午' }, { label: '下午' }] }],
     } }
     await desktopSend('选择见面时间')
     await expect(page.getByRole('heading', { name: '何时见面' })).toBeVisible()
+    await notice('question')
     const desktopQuestion = await pending()
     if (desktopQuestion.action !== 'pending' || !desktopQuestion.prompt) throw new Error('missing desktop question')
     next = { tool: 'read', args: { file_path: 'agenda.md' } }
     expect(await answer(desktopQuestion.prompt.id, 1)).toMatchObject({ action: 'respond' })
     const consent = page.getByText('仅允许本次手机发起的读取。', { exact: true }).first()
     await expect(consent).toBeVisible()
+    await notice('approval')
     const dialog = await pending()
     if (dialog.action !== 'pending' || !dialog.prompt) throw new Error('missing desktop consent')
     expect(await link.call({
       action: 'respond', ...target, promptId: dialog.prompt.id, answer: { kind: 'approval', decision: 'rejected' },
     })).toMatchObject({ action: 'respond' })
     await finished('这次未读取。')
+    await notice('completed')
     next = { tool: 'read', args: { file_path: 'agenda.md' } }
     await desktopSend('在电脑上重新核对地点')
     await finished('已读取活动地点。')
@@ -161,6 +180,13 @@ test('mobile: settle native questions and one-time approvals, select a workspace
     expect(report).toMatchObject({ action: 'usage', channel: 'personal', days: 1, models: [{ label: 'local-test' }] })
     expect(JSON.stringify(report)).not.toMatch(/一楼大厅|agenda|session|costUsd|recent/)
     expect(await link.call({ action: 'usage', channel: 'peer', days: 0 })).toMatchObject({ totals: { requests: 0 } })
+    next = { tool: 'ask_user_question', args: {
+      questions: [{ id: 'cancel', question: '再次确认', options: [{ label: '继续' }, { label: '取消' }] }],
+    } }
+    await desktopSend('再次确认')
+    await notice('question')
+    expect(await link.call({ action: 'stop', ...target })).toMatchObject({ action: 'stop' })
+    await notice('interrupted')
     await link.disconnect()
     expect(errors).toEqual([])
   } finally {

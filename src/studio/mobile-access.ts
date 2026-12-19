@@ -3,7 +3,7 @@ import { realpathSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Context } from '@deepseek-ai/cordis'
-import type { SessionHeader } from '@deepseek-ai/dsh-session'
+import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import { programBoundary } from '../program-paths.ts'
 import { transaction } from '../shared/database.ts'
@@ -102,6 +102,20 @@ export function mobileAccess(ctx: Context, db: DatabaseSync, relay: string, isPe
       return header
     }
 
+    // A local signal is only a hint. Resolve the same live, registered and
+    // owned root used by history again before releasing a reference.
+    function target(id: SessionId): MobileTarget | undefined {
+      check()
+      const live = ctx.sessions.get(id)
+      for (const w of ctx.workspaceRegistry.list()) {
+        if (live && live.header.cwd !== w.path) continue
+        const header = w.getSessionHeaders().find(h => h.id === id)
+        if (header && owns(w, header) && usable(w)) {
+          return { workspaceId: reference('workspace', w.id), sessionId: reference('session', id) }
+        }
+      }
+    }
+
     function workspaces() {
       check()
       return ctx.workspaceRegistry.list().filter(usable).map(w => ({
@@ -111,7 +125,7 @@ export function mobileAccess(ctx: Context, db: DatabaseSync, relay: string, isPe
       }))
     }
 
-    return { check, workspace, session, owns, workspaces }
+    return { check, workspace, session, owns, workspaces, target }
   }
   return { bind, unbind: () => { owner = undefined }, scope }
 }

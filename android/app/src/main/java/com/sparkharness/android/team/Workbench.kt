@@ -8,7 +8,20 @@ import java.util.UUID
 class Workbench internal constructor(private val link: MobileChannel) {
     val computerId get() = link.computerId
 
-    /** Run from the foreground lifecycle, approximately every 20 seconds. */
+    internal suspend fun watch(cursor: String?, interest: Interest): Updates =
+        link.call(action("watch").apply {
+            input(!interest.background || interest.focus == null)
+            putId("cursor", cursor)
+            if (interest.background) addProperty("background", true)
+            interest.focus?.let { target ->
+                add("focus", json {
+                    putId("workspaceId", target.workspaceId)
+                    putId("sessionId", target.sessionId)
+                })
+            }
+        }, false) { updates(cursor, interest) }
+
+    /** Keep the selected registration and server clock current while connected. */
     suspend fun pulse() = link.pulse()
 
     suspend fun overview(): Overview = link.call(action("overview"), false) {

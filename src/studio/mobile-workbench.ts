@@ -12,6 +12,7 @@ import { mobileImage } from './mobile-image.ts'
 import type { MobilePrompts } from './mobile-prompts.ts'
 import { mobileFriends, mobileUsage, type DesktopUsage } from './mobile-team.ts'
 import type { Social } from './social.ts'
+import { mobileSignals } from './mobile-signals.ts'
 import { mobileHistory } from './mobile-history.ts'
 import { mobileModels, mobilePresets, modelId } from './mobile-models.ts'
 import type { ModelApi } from './model-api.ts'
@@ -55,7 +56,11 @@ function failure(error: unknown): MobileResult {
 export function mobileWorkbench(ctx: Context, options: Options) {
   const { api, db, ledger, relay, files, prompts } = options
   const access = mobileAccess(ctx, db, relay, id => ledger.isPeerSession(id))
-  const history = mobileHistory(ctx)
+  const signals = mobileSignals(ctx)
+  const history = mobileHistory(ctx, {
+    needsText: session => signals.needsText(session.id, desktop.state?.connections ?? 0),
+    stream: signals.stream,
+  })
   const registry = ctx.workspaceRegistry
   const writing = new Set<string>()
 
@@ -139,6 +144,7 @@ export function mobileWorkbench(ctx: Context, options: Options) {
   async function dispatch(scope: MobileScope, input: MobileAction, signal: AbortSignal, channel: string): Promise<MobileResult> {
     scope.check()
     switch (input.action) {
+      case 'watch': return signals.watch(scope, input, signal, channel)
       case 'files': return files.list(scope, channel, input)
       case 'preview': return files.preview(scope, channel, input)
       case 'usage': return mobileUsage(options.usage, scope, input)
@@ -250,9 +256,13 @@ export function mobileWorkbench(ctx: Context, options: Options) {
     }
   }
 
-  return new DesktopMobile({
-    db, relay, notify: options.notify, developmentHandle: options.developmentHandle,
-    unbind() { files.clear(); access.unbind() },
+  const desktop: DesktopMobile = new DesktopMobile({
+    db, relay, developmentHandle: options.developmentHandle,
+    notify() {
+      if (!desktop.state?.connections) signals.clear()
+      options.notify()
+    },
+    unbind() { signals.clear(); files.clear(); access.unbind() },
     bind(owner) {
       access.bind(owner)
       return async (input, signal, channel) => {
@@ -261,4 +271,5 @@ export function mobileWorkbench(ctx: Context, options: Options) {
       }
     },
   })
+  return desktop
 }

@@ -119,7 +119,12 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     await expect.poll(first.list).toMatchObject([{ name: '会议室' }])
     const renamed = await first.connect()
     expect(renamed.computerId).not.toBe(link.computerId)
+    const beforeDisable = await renamed.call({ action: 'watch' })
+    if (beforeDisable.action !== 'watch') throw new Error('missing watch')
+    const interrupted = expect(renamed.call({ action: 'watch', cursor: beforeDisable.cursor, background: true }))
+      .rejects.toMatchObject({ status: 410 })
     await button('断开并关闭').click()
+    await interrupted
     await expect.poll(first.list).toHaveLength(0)
     await expect(renamed.pulse()).rejects.toMatchObject({ status: 410 })
     await logout()
@@ -128,6 +133,8 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     // owner tag nor the other account's connection preference can transfer.
     await second.login()
     const other = await second.connect()
+    expect(await other.call({ action: 'watch', cursor: beforeDisable.cursor, background: true }))
+      .toMatchObject({ action: 'watch', reset: true, events: [] })
     expect(await other.call({ action: 'history', ...target })).toEqual({ action: 'error', code: 'not_found' })
     expect(await other.call({ action: 'send', ...target, text: '不能借用旧会话' })).toMatchObject({ action: 'error' })
     await logout()

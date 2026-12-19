@@ -8,6 +8,13 @@ Spark Harness is an AI assistant that runs on your computer. Read project files,
 
 [简体中文](README.zh-CN.md)
 
+## Table of Contents
+
+- [Install](#install)
+- [Usage](#usage)
+- [Contributing](#contributing)
+- [License](#license)
+
 ## Install
 
 Open your team’s **download page** (the relay address followed by `/download/`) and choose the installer for your device. No sign-in is needed to download. Your team’s server address is already set.
@@ -21,6 +28,10 @@ Open your team’s **download page** (the relay address followed by `/download/`
 Open Spark Harness on your computer and sign in with your team account. You can also use DingTalk if your team has enabled it.
 
 **Continue on Android:** Keep the desktop app running and online. Sign in with the same account on your phone. If only one computer is online, it connects automatically. Otherwise, pick a computer. No pairing code or IP address is needed. Tap the workspace name to find another project. Short IDs distinguish workspaces with the same name. Resume conversations, switch models, attach a workspace file or a photo, approve individual reads, ask a friend’s Agent or check usage. To stop an answer, tap Stop before leaving the app. Use your computer for system access or API keys. Rename your computer or disconnect phones in **Settings → Phone connections** (手机连接) on the desktop.
+
+**Task alerts (off by default):** On Android, turn on **Me → Task alerts** (我的 → 任务提醒) and allow notifications. Tap an alert to return to the conversation when a task finishes, stops, or needs an answer or approval. In the background Spark receives task status only, not message text. Tap **Turn off alerts** (关闭提醒) on the ongoing notification to stop. Alerts may be missed while offline or if you or Android stop the app.
+
+Your personal conversations stay on your computer. Your phone loads messages when you open a conversation. Using Spark on your computer alone does not sync a copy of your history to the relay for mobile access.
 
 <details>
 <summary>Changing servers or already set an address manually?</summary>
