@@ -3,12 +3,12 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: '发行版本 X.Y.Z，例如 0.1.3'
+        description: '发行版本 X.Y.Z，例如 0.1.0'
         required: true
         type: string
       android_version_code:
-        description: 'Android versionCode（1–2100000000，留空按版本自动计算）'
-        required: false
+        description: 'Android versionCode（首版填 1，后续递增，最大 2100000000）'
+        required: true
         type: string
 
 env:

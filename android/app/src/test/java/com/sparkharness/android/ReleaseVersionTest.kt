@@ -11,8 +11,7 @@ class ReleaseVersionTest {
         val (major, minor, patch) = name.split('.').map { it.toInt() }
         assertEquals("$major.$minor.$patch", name)
         assertTrue(major in 0..2099 && minor in 0..999 && patch in 0..999)
-        val input = System.getenv("SPARK_ANDROID_VERSION_CODE").orEmpty()
-        val expected = if (input.isEmpty()) major * 1_000_000 + minor * 1_000 + patch + 1 else input.toInt()
+        val expected = if (BuildConfig.DEBUG) 1 else requireNotNull(System.getenv("SPARK_ANDROID_VERSION_CODE")).toInt()
         assertTrue(expected in 1..2_100_000_000)
         assertEquals(expected, BuildConfig.VERSION_CODE)
     }

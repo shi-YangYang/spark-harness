@@ -11,11 +11,12 @@ import { desktopVersion, installerName } from '../src/shared/desktop-release.ts'
 const { releasePlan, assertUnusedRelease, verifyAssets, createDraft, assetFingerprint } = await import(
   new URL('../scripts/release-draft.mjs', import.meta.url).href
 )
-const { releaseVersion, releaseArguments } = await import(new URL('../scripts/release-version.mjs', import.meta.url).href)
+const { androidRelease, releaseVersion, releaseArguments } = await import(new URL('../scripts/release-version.mjs', import.meta.url).href)
 const sha = 'a'.repeat(40)
 const environment = {
   GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
-  GITHUB_SHA: sha, GITHUB_REPOSITORY: 'example/spark-harness', SPARK_RELEASE_VERSION: '0.1.3',
+  GITHUB_SHA: sha, GITHUB_REPOSITORY: 'example/spark-harness',
+  SPARK_RELEASE_VERSION: '0.1.3', SPARK_ANDROID_VERSION_CODE: '4',
 }
 const project = { version: '0.1.1' }
 const plan = releasePlan(project, environment, () => sha)
@@ -44,7 +45,9 @@ test('draft workflow is manual main only and grants write access only after prot
   assert.deepEqual(Object.keys(inputs), ['version', 'android_version_code'])
   assert.equal(inputs.version.required, true)
   assert.equal(inputs.version.type, 'string')
-  assert.equal(inputs.android_version_code.required, false)
+  assert.equal(inputs.version.default, undefined)
+  assert.equal(inputs.android_version_code.required, true)
+  assert.equal(inputs.android_version_code.default, undefined)
   assert.equal(inputs.android_version_code.type, 'string')
   assert.deepEqual(workflow.env, {
     SPARK_RELEASE_VERSION: '${{ inputs.version }}', SPARK_ANDROID_VERSION_CODE: '${{ inputs.android_version_code }}',
@@ -149,7 +152,7 @@ test('release packaging uses the existing full project entry rather than an alte
 test('release plan requires manual main and the exact checked-out SHA, never a tag or moving branch', () => {
   assert.equal(plan.sha, sha)
   assert.equal(plan.tag, 'v0.1.3')
-  assert.equal(plan.androidVersionCode, 1004)
+  assert.equal(plan.androidVersionCode, 4)
   assert.equal(plan.bundle, 'Spark-Harness-0.1.3.spark')
   for (const event of ['push', 'pull_request', 'workflow_run', 'release']) {
     assert.throws(() => releasePlan(project, { ...environment, GITHUB_EVENT_NAME: event }, () => sha), /手动选择 main/)
@@ -161,19 +164,22 @@ test('release plan requires manual main and the exact checked-out SHA, never a t
   assert.throws(() => releasePlan(project, { ...environment, GITHUB_SHA: 'main' }, () => 'main'), /提交/)
 })
 
-test('local and Actions release inputs share strict versions, manual codes and automatic defaults', () => {
-  const local = (...args: string[]) => releaseVersion(project, {}, releaseArguments(args))
+test('local Android and Actions require an explicit code, while desktop builds only need the version', () => {
+  const desktop = (...args: string[]) => releaseVersion(project, {}, releaseArguments(args))
+  const local = (...args: string[]) => androidRelease(project, { SPARK_ANDROID_VERSION_CODE: '999' }, releaseArguments(args))
   const actions = (code?: string) => releasePlan(project, { ...environment, SPARK_ANDROID_VERSION_CODE: code }, () => sha)
-  assert.deepEqual(local(), { version: project.version, androidVersionCode: 1002 })
-  assert.deepEqual(local('--version', plan.version), { version: plan.version, androidVersionCode: 1004 })
-  for (const code of ['', '1', '1200', '2100000000']) {
-    const expected = code ? Number(code) : 1004
-    assert.equal(actions(code).androidVersionCode, expected)
+  assert.deepEqual(desktop(), { version: project.version })
+  assert.deepEqual(desktop('--version', plan.version), { version: plan.version })
+  assert.throws(() => actions(), /android_version_code/)
+  assert.throws(() => local('--version', plan.version), /--android-version-code/)
+  assert.deepEqual(local('--android-version-code', '2'), { version: project.version, androidVersionCode: 2 })
+  for (const code of ['1', '1200', '2100000000']) {
+    assert.equal(actions(code).androidVersionCode, Number(code))
     assert.deepEqual(local('--version', plan.version, '--android-version-code', code), {
-      version: plan.version, androidVersionCode: expected,
+      version: plan.version, androidVersionCode: Number(code),
     })
   }
-  for (const code of ['0', '-1', '+1', '01', ' ', '1 ', ' 1', '1\n', '1.0', '1e3', '0x20', '2100000001', '99999999999']) {
+  for (const code of ['', '0', '-1', '+1', '01', ' ', '1 ', ' 1', '1\n', '1.0', '1e3', '0x20', '2100000001', '99999999999']) {
     assert.throws(() => actions(code), /versionCode/)
     assert.throws(() => local('--android-version-code=' + code), /versionCode/)
   }
@@ -184,6 +190,17 @@ test('local and Actions release inputs share strict versions, manual codes and a
   assert.throws(() => local('--android-version-code', '-1'), /--android-version-code/)
   assert.throws(() => local('--unknown'))
   assert.equal(project.version, '0.1.1')
+})
+
+test('the first release uses 0.1.0 and the manually specified code 1 in both entry points', () => {
+  const first = releasePlan(project, {
+    ...environment, SPARK_RELEASE_VERSION: '0.1.0', SPARK_ANDROID_VERSION_CODE: '1',
+  }, () => sha)
+  assert.equal(first.tag, 'v0.1.0')
+  assert.equal(first.apk, 'Spark-Harness-0.1.0-android.apk')
+  assert.equal(first.androidVersionCode, 1)
+  const args = releaseArguments(['--version', first.version, '--android-version-code', '1'])
+  assert.deepEqual(androidRelease(project, {}, args), { version: first.version, androidVersionCode: first.androidVersionCode })
 })
 
 test('the combined draft requires an Android-compatible version without changing desktop formats', () => {

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
-import { releaseVersion } from './release-version.mjs'
+import { androidRelease } from './release-version.mjs'
 
 const targets = ['darwin-arm64', 'win32-x64']
 const run = (command, args) => execFileSync(command, args, { encoding: 'utf8' }).trim()
@@ -31,7 +31,7 @@ export function releasePlan(project, env, execute = run) {
   }
   const repository = env.GITHUB_REPOSITORY
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '')) throw new Error('无效的 GitHub 仓库')
-  const { version, androidVersionCode } = releaseVersion(project, env)
+  const { version, androidVersionCode } = androidRelease(project, env)
   const installers = targets.map(target => `Spark-Harness-${version}-${target}.${target === 'darwin-arm64' ? 'dmg' : 'exe'}`)
   return { repository, sha, version, androidVersionCode, tag: 'v' + version, installers, bundle: bundleName(version), apk: apkName(version) }
 }

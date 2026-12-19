@@ -20,7 +20,7 @@ test('the hosted signer binds all three payloads to one key, one version and the
   const sha = 'a'.repeat(40)
   const plan = releasePlan(project, {
     GITHUB_REPOSITORY: 'example/project', GITHUB_SHA: sha, GITHUB_REF: 'refs/heads/main',
-    GITHUB_EVENT_NAME: 'workflow_dispatch', SPARK_RELEASE_VERSION: version,
+    GITHUB_EVENT_NAME: 'workflow_dispatch', SPARK_RELEASE_VERSION: version, SPARK_ANDROID_VERSION_CODE: '10',
   }, () => sha)
   writeFileSync(join(cwd, 'package.json'), JSON.stringify(project))
   const installs = join(cwd, 'dist/installers')

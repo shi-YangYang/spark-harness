@@ -3,7 +3,7 @@ import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } 
 import { join } from 'node:path'
 import { ANDROID_PACKAGE } from '../../src/shared/android-version.ts'
 import { apkName } from '../release-draft.mjs'
-import { releaseArguments, releaseVersion } from '../release-version.mjs'
+import { androidRelease, releaseArguments } from '../release-version.mjs'
 import { checkDestination, installerSettings, publishInstaller } from './installer-files.mjs'
 import { directory, readSource } from './publish.mjs'
 import { apkDigest, signApk } from './sign-android.mjs'
@@ -37,7 +37,7 @@ function buildUnsigned(release, relay) {
 }
 
 export async function distributeAndroid(args, readPassword = keychainPassword) {
-  const release = releaseVersion(JSON.parse(readSource('package.json')), process.env, releaseArguments(args))
+  const release = androidRelease(JSON.parse(readSource('package.json')), process.env, releaseArguments(args))
   const name = apkName(release.version)
   checkDestination(name)
   if (process.env.GITHUB_ACTIONS === 'true' || (process.platform !== 'darwin' && readPassword === keychainPassword)) {

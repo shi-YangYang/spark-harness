@@ -1,6 +1,6 @@
 {
   "name": "spark-harness",
-  "version": "0.1.2",
+  "version": "0.1.0",
   "description": "Local AI workspaces and private agent conversations through a self-hosted team relay.",
   "private": true,
   "type": "module",

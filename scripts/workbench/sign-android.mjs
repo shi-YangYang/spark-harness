@@ -6,7 +6,7 @@ import {
 import { isAbsolute, join } from 'node:path'
 import { ANDROID_PACKAGE } from '../../src/shared/android-version.ts'
 import { apkName } from '../release-draft.mjs'
-import { releaseVersion } from '../release-version.mjs'
+import { androidRelease } from '../release-version.mjs'
 
 const input = 'dist/android-input'
 const unsigned = join(input, 'app-release-unsigned.apk')
@@ -129,8 +129,8 @@ export async function signApk(source, path, release, identity, expectedDigest) {
 }
 
 async function signAndroid() {
+  const release = androidRelease(JSON.parse(readFileSync('package.json', 'utf8')))
   const identity = takeIdentity()
-  const release = releaseVersion(JSON.parse(readFileSync('package.json', 'utf8')))
   const name = apkName(release.version)
   if (!lstatSync(input).isDirectory() || readdirSync(input).length !== 1) throw new Error('Android 输入必须是唯一 APK')
   const existing = lstatSync(destination, { throwIfNoEntry: false })

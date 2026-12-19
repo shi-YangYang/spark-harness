@@ -1,4 +1,7 @@
-# 当前 · Spec 031 / 指定发行版本
+# 当前 · Spec 031 / 手填 Android 编号
+EXISTING，dev，S3，见 Decision 045 和 Spec 031 末节。自动编号方案已经取消，没有提交或部署。仅正式发行强制输入 Android 编号，保持桌面单独构建与 Android 调试正常。用户指定正式首版 0.1.0 / 1，授权本机实际打包，用三端新包一次替换中转旧测试包，验证下载后清理旧文件；不中断服务，不改账号或密钥。仅提交并推送 dev，GitHub 合并和发版由用户执行。已完成正式签发和三端切换，旧中转安装包已清理，线上下载现为 0.1.0 / 1。后续发行需同时提高版本号和 Android 编号。下方是旧阶段记录。
+
+# Spec 031 / 指定发行版本
 EXISTING，dev，S3。参见 Decision 045 和 Spec 031 末节。Actions 选择 main 后填写 version 和可选 android_version_code，本地用 --version 与 --android-version-code。中转以 APK 内实际编号防止升级倒退，旧包仍可下载。用户仅授权本次部署 neibu 中转服务并提交推送 dev，未授权合并、触发 CD 或上架任何测试包。独立验收通过，中转已部署，现有安装包未变。下方是旧阶段记录。
 
 # Spec 031 / 下载页和 Android 首次上架
