@@ -18,7 +18,7 @@ function takeIdentity() {
   delete process.env.SPARK_ANDROID_SIGNING_BUNDLE
   const expected = process.env.SPARK_ANDROID_CERT_SHA256
   if (!bundle || !/^[A-F0-9]{64}$/.test(expected ?? '')) {
-    throw new Error('请在 spark-release 设置 SPARK_ANDROID_SIGNING_BUNDLE 和 SPARK_ANDROID_CERT_SHA256')
+    throw new Error('请在 spark-release 设置 Secret SPARK_ANDROID_SIGNING_BUNDLE_V2 和变量 SPARK_ANDROID_CERT_SHA256_V2')
   }
   try {
     const bytes = Buffer.from(bundle, 'base64')

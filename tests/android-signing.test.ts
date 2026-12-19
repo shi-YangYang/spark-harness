@@ -17,7 +17,7 @@ test('Android signing fails closed without both protected settings and never ech
     assert.equal(status, 1)
     assert.equal(stdout, '')
     assert.doesNotMatch(stderr, /invalid-fixture/)
-    assert.match(stderr, fingerprint ? /证书指纹不匹配/ : /SPARK_ANDROID_SIGNING_BUNDLE/)
+    assert.match(stderr, fingerprint ? /证书指纹不匹配/ : /spark-release .*SPARK_ANDROID_SIGNING_BUNDLE_V2.*SPARK_ANDROID_CERT_SHA256_V2/)
   }
 })
 

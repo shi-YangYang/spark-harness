@@ -113,14 +113,7 @@ function PlatformIcon({ target }: { target: Target }) {
 }
 
 function Guide({ file }: { file: Download }) {
-  const [feedback, setFeedback] = useState('')
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(file.sha256)
-      setFeedback('已复制')
-    } catch { setFeedback('请选中校验值后手动复制') }
-  }
-  return <Dialog.Root onOpenChange={() => setFeedback('')}>
+  return <Dialog.Root>
     <Dialog.Trigger className="text-button">
       安装说明<Icon name="right" size={14} />
     </Dialog.Trigger>
@@ -134,9 +127,9 @@ function Guide({ file }: { file: Download }) {
           <Dialog.Description>{file.name}</Dialog.Description>
           <ol>
             {file.target === 'android' ? <>
-              <li>在电脑上登录 Spark Harness，保持应用运行、电脑在线。</li>
+              <li>先在电脑上使用钉钉登录 Spark Harness，保持应用运行和电脑在线。</li>
               <li>在手机上打开下载的 .apk 文件，按提示安装。升级时直接覆盖安装。</li>
-              <li>登录与电脑相同的团队账号，连接自己的电脑。</li>
+              <li>在手机上使用同一钉钉账号登录，连接自己的电脑。</li>
             </> : file.target === 'darwin-arm64' ? <>
               <li>双击打开下载的 .dmg 文件。</li>
               <li>将 Spark Harness 拖到「应用程序」，再从那里打开。</li>
@@ -144,14 +137,8 @@ function Guide({ file }: { file: Download }) {
               <li>双击下载的 .exe 文件。</li>
               <li>按安装向导完成安装，打开 Spark Harness。</li>
             </>}
-            {file.target !== 'android' && <li>使用团队账号登录，或在团队已启用钉钉时选择钉钉登录。</li>}
+            {file.target !== 'android' && <li>使用钉钉登录。</li>}
           </ol>
-          <div className="row">
-            <strong>SHA-256</strong>
-            <button className="text-button" onClick={copy}><Icon name="copy" size={15} />复制校验值</button>
-          </div>
-          <code>{file.sha256}</code>
-          {feedback && <p role="status">{feedback}</p>}
         </section>
       </Dialog.Content>
     </Dialog.Portal>
@@ -188,7 +175,7 @@ function Downloads() {
     {files === null ? <div className="footer" role="alert">
       暂时无法获取安装包，请检查网络。<button className="text-button" onClick={reload}>重试</button>
     </div> : <div className="footer">
-      <span>{files?.length === 0 ? '管理员发布后，就可以在这里下载。' : '安装后，请使用团队账号登录。'}</span>
+      <span>{files?.length === 0 ? '管理员发布后，就可以在这里下载。' : '安装后，请使用钉钉登录。'}</span>
       <button className="text-button" disabled={!files} onClick={reload}><Icon name="refresh" size={15} />刷新版本</button>
     </div>}
   </main>

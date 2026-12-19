@@ -82,7 +82,7 @@ npm run dev
 
 将 `/download/` 分享给团队。如果使用自建反向代理，请同时转发 `/download` 和 `/download/*`。同一版本的安装包要用同一份文件；如果重新打包，请先升版本号。GitHub 草稿不会自动公开。
 
-**首次设置**：升级中转站和电脑版后，手机才能连接。在 GitHub 创建仅允许 `main` 发布的 `spark-release` 环境，把发行私钥（Ed25519 PKCS#8 PEM）保存为环境 Secret `SPARK_UPDATE_PRIVATE_KEY`，把团队 HTTPS 地址保存为仓库变量 `SPARK_INSTALLER_RELAY_URL`。Android 另用环境 Secret `SPARK_ANDROID_SIGNING_BUNDLE`（PKCS#8 私钥和对应的 X.509 证书按顺序拼接 PEM 后做一次 Base64 编码）与环境变量 `SPARK_ANDROID_CERT_SHA256`（证书 SHA-256，大写、无冒号）。GitHub 签名，客户端验证更新。中转站不验签，不需要发行密钥，请只上传你确认来自项目草稿的文件。升级请沿用各平台原签名；未配置过公钥的旧桌面客户端需先安装一次新版。
+**首次设置**：升级中转站和电脑版后，手机才能连接。在 GitHub 创建仅允许 `main` 发布的 `spark-release` 环境，把发行私钥（Ed25519 PKCS#8 PEM）保存为环境 Secret `SPARK_UPDATE_PRIVATE_KEY`，把团队 HTTPS 地址保存为仓库变量 `SPARK_INSTALLER_RELAY_URL`。Android 另用环境 Secret `SPARK_ANDROID_SIGNING_BUNDLE_V2`（PKCS#8 私钥和对应的 X.509 证书按顺序拼接 PEM 后做一次 Base64 编码）与环境变量 `SPARK_ANDROID_CERT_SHA256_V2`（证书 SHA-256，大写、无冒号）。GitHub 签名，客户端验证更新。中转站不验签，不需要发行密钥，只上传自己确认过的正式安装包和更新包。升级请沿用各平台原签名；未配置过公钥的旧桌面客户端需先安装一次新版。
 
 **在本地制作同款桌面安装包**：把首次 Actions 摘要中的公钥值保存为仓库变量 `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`。使用同一版本源码，登录有权读取仓库变量的 GitHub CLI 后，运行 `npm run dist:mac`（Apple Silicon Mac）或 `npm run dist:win`（Mac 或 Windows）。安装包在 `dist/installers/`。
 

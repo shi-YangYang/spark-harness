@@ -90,6 +90,7 @@ test('draft workflow is manual main only and grants write access only after prot
   assert.equal(sign.steps.at(-2).run, 'node scripts/workbench/sign-bundle.mjs')
   assert.equal(sign.outputs.assets_sha256, '${{ steps.bundle.outputs.assets_sha256 }}')
   assert.equal(JSON.stringify(workflow).split('secrets.').length - 1, 3)
+  assert.doesNotMatch(JSON.stringify(workflow), /(?:secrets\.SPARK_ANDROID_SIGNING_BUNDLE|vars\.SPARK_ANDROID_CERT_SHA256)\b/)
   assert.doesNotMatch(JSON.stringify(android), /secrets\.|SPARK_ANDROID_|SPARK_UPDATE_|spark-installer-/)
   assert.doesNotMatch(JSON.stringify(signAndroid), /gradle|npm |SPARK_UPDATE_|spark-installer-/)
   const unsigned = android.steps.find((step: { id?: string }) => step.id === 'build')
@@ -102,8 +103,8 @@ test('draft workflow is manual main only and grants write access only after prot
   assert.equal(android.steps.at(-1).with.name, 'spark-android-unsigned')
   assert.deepEqual(signAndroid.steps.at(-3).with, { name: 'spark-android-unsigned', path: 'dist/android-input' })
   assert.deepEqual(signAndroid.steps.at(-2).env, {
-    SPARK_ANDROID_SIGNING_BUNDLE: '${{ secrets.SPARK_ANDROID_SIGNING_BUNDLE }}',
-    SPARK_ANDROID_CERT_SHA256: '${{ vars.SPARK_ANDROID_CERT_SHA256 }}',
+    SPARK_ANDROID_SIGNING_BUNDLE: '${{ secrets.SPARK_ANDROID_SIGNING_BUNDLE_V2 }}',
+    SPARK_ANDROID_CERT_SHA256: '${{ vars.SPARK_ANDROID_CERT_SHA256_V2 }}',
     SPARK_ANDROID_UNSIGNED_SHA256: '${{ needs.android.outputs.unsigned_sha256 }}',
   })
   assert.equal(signAndroid.steps.at(-2).run, 'node scripts/workbench/sign-android.mjs')

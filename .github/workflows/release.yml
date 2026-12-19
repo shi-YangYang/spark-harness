@@ -156,8 +156,8 @@ jobs:
         id: sign
         env:
           SPARK_ANDROID_UNSIGNED_SHA256: ${{ needs.android.outputs.unsigned_sha256 }}
-          SPARK_ANDROID_SIGNING_BUNDLE: ${{ secrets.SPARK_ANDROID_SIGNING_BUNDLE }}
-          SPARK_ANDROID_CERT_SHA256: ${{ vars.SPARK_ANDROID_CERT_SHA256 }}
+          SPARK_ANDROID_SIGNING_BUNDLE: ${{ secrets.SPARK_ANDROID_SIGNING_BUNDLE_V2 }}
+          SPARK_ANDROID_CERT_SHA256: ${{ vars.SPARK_ANDROID_CERT_SHA256_V2 }}
         run: node scripts/workbench/sign-android.mjs
       - uses: actions/upload-artifact@v4
         with:

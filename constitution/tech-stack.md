@@ -44,7 +44,7 @@ scripts/build-kernel.mjs 用 kernel-runtime.mjs 按锁文件、依赖嵌套及�
 
 ## Android 工作台
 android/ 为独立 Kotlin + Jetpack Compose/Material 工程。Android 使用同一个团队的 HTTPS 地址和账号，不存放模型配置或 API 密钥。中转在已有认证后处理 /v1/mobile/：电脑主动轮询，手机通过电脑注册 ID 选择同账号的在线桌面；两端按信道短时加密传送有类型的工作台请求，无回环端口透传。src/shared/mobile*.ts 负责协议，src/relay/mobile.ts 在内存中维护联系与撤销，src/studio/mobile*.ts 以当前账号、工作区和本人会话为界执行。中转负责登录及公钥发现，不能抵抗被恶意控制的中转。桌面关闭连接或退出后不接受新操作；已交给 DSH 的任务由原生控制器管理，网络恢复不自动重放。
-Android APK 不进入 .spark。正式环境单独使用 SPARK_ANDROID_SIGNING_BUNDLE 和 SPARK_ANDROID_CERT_SHA256，见 [Decision 045](../.ai/decisions/045-android-workbench.md)。Android 构建作业无签名私钥；受保护的签发步骤校验版本、包名和证书。设备升级要求包名相同、沿用签名并递增版本。
+Android APK 不进入 .spark。正式环境单独使用 SPARK_ANDROID_SIGNING_BUNDLE_V2 和 SPARK_ANDROID_CERT_SHA256_V2，见 [Decision 045](../.ai/decisions/045-android-workbench.md)。本地正式签名使用同一证书，加密 PKCS#12 放在 Git 忽略目录，密码单独保存在 Mac 钥匙串。Android 构建作业无签名私钥；受保护的签发步骤校验版本、包名和证书。设备升级要求包名相同、沿用签名并递增版本。
 
 JDK 17、Gradle Wrapper 9.4.1，应用 ID 为 `com.sparkharness.android`（调试版加 `.debug`）。`versionName` 跟随根目录 package.json 的 X.Y.Z，无前导零；X 为 0–2099，Y、Z 为 0–999，`versionCode = X × 1,000,000 + Y × 1,000 + Z + 1`。例如 0.1.2 对应 1003。不改变既有桌面版本格式。
 
