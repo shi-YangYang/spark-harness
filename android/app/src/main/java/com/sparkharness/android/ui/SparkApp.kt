@@ -79,7 +79,8 @@ private fun WorkbenchScreen(hub: Hub, desk: Desktop, pick: (ImportKind) -> Unit)
     BackHandler(enabled = desk.canGoBack || desk.locked) { desk.back() }
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val rail = showNav && maxWidth >= 600.dp
-        val compact = maxHeight < 300.dp
+        val editorOpen = desk.editor != null || desk.agent?.authorized == true
+        val sideNotice = editorOpen && maxHeight < 132.dp && maxWidth >= 480.dp
         Row(Modifier.widthIn(max = if (rail) 864.dp else 760.dp).fillMaxSize()) {
             if (rail) {
                 NavigationRail(windowInsets = WindowInsets(0, 0, 0, 0)) {
@@ -94,36 +95,30 @@ private fun WorkbenchScreen(hub: Hub, desk: Desktop, pick: (ImportKind) -> Unit)
                 }
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                if (desk.seat.uncertain) {
-                    Banner(
-                        if (page == Page.DRAFT) "会话可能已创建，请返回会话列表核对。" else UNKNOWN_RESULT,
-                        button = "已核对",
-                        action = { desk.seat.uncertain = false; desk.refresh(catalog = true) },
-                    )
-                } else if (desk.error != null) {
-                    val retry = desk.retryPage
-                    Banner(
-                        desk.error.orEmpty(), button = if (retry != null) "重试" else "刷新",
-                        action = {
-                            if (retry != null) desk.more(retry, automatic = false) else desk.refresh(catalog = true)
-                        },
-                        dismiss = { desk.error = null },
-                    )
-                } else {
-                    desk.seat.notice?.let { Banner(it, false, dismiss = { desk.seat.notice = null }) }
-                }
-                if (desk.work == Work.WRITE) LinearProgressIndicator(Modifier.fillMaxWidth())
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    when (page) {
-                        Page.SESSIONS -> SessionList(hub, desk, open)
-                        Page.DRAFT -> desk.firstMessage?.let { first -> key(first) { DraftScreen(desk, first, pick) } }
-                        Page.CHAT -> desk.chat?.let { chat -> key(chat) { Conversation(desk, chat, compact, pick) } }
-                        Page.FILES -> FilesScreen(hub, desk, open)
-                        Page.PREVIEW -> PreviewScreen(desk)
-                        Page.FRIENDS -> FriendsScreen(desk)
-                        Page.AGENT -> desk.agent?.let { agent -> key(agent) { AgentScreen(desk, agent, compact) } }
-                        Page.PROFILE -> Profile(hub, desk, open)
-                        Page.USAGE -> UsageScreen(hub, desk)
+                EditorNotice(sideNotice, Modifier.weight(1f).fillMaxWidth(), notice = {
+                    if (sideNotice) {
+                        Box(Modifier.verticalScroll(rememberScrollState())) { WorkbenchNotice(desk) }
+                    } else WorkbenchNotice(desk)
+                }) {
+                    Column(Modifier.fillMaxSize()) {
+                        if (desk.work == Work.WRITE) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                            val layout = EditorLayout(
+                                maxHeight, LocalDensity.current.fontScale, page, keyboard,
+                                desk.editor?.attachment != null, desk.chat?.prompt != null,
+                            )
+                            when (page) {
+                                Page.SESSIONS -> SessionList(hub, desk, open)
+                                Page.DRAFT -> desk.firstMessage?.let { first -> key(first) { DraftScreen(desk, first, layout, pick) } }
+                                Page.CHAT -> desk.chat?.let { chat -> key(chat) { Conversation(desk, chat, layout, pick) } }
+                                Page.FILES -> FilesScreen(hub, desk, open)
+                                Page.PREVIEW -> PreviewScreen(desk)
+                                Page.FRIENDS -> FriendsScreen(desk)
+                                Page.AGENT -> desk.agent?.let { agent -> key(agent) { AgentScreen(desk, agent, layout) } }
+                                Page.PROFILE -> Profile(hub, desk, open)
+                                Page.USAGE -> UsageScreen(hub, desk)
+                            }
+                        }
                     }
                 }
                 if (showNav && !rail) {
@@ -156,5 +151,27 @@ private fun WorkbenchScreen(hub: Hub, desk: Desktop, pick: (ImportKind) -> Unit)
             RowAction("刷新", Icons.Outlined.Refresh) { dismiss(); desk.refresh(catalog = true) }
         }
         null -> Unit
+    }
+}
+
+@Composable
+private fun WorkbenchNotice(desk: Desktop) {
+    if (desk.seat.uncertain) {
+        Banner(
+            if (desk.page == Page.DRAFT) "会话可能已创建，请返回会话列表核对。" else UNKNOWN_RESULT,
+            button = "已核对",
+            action = { desk.seat.uncertain = false; desk.refresh(catalog = true) },
+        )
+    } else if (desk.error != null) {
+        val retry = desk.retryPage
+        Banner(
+            desk.error.orEmpty(), button = if (retry != null) "重试" else "刷新",
+            action = {
+                if (retry != null) desk.more(retry, automatic = false) else desk.refresh(catalog = true)
+            },
+            dismiss = { desk.error = null },
+        )
+    } else {
+        desk.seat.notice?.let { Banner(it, false, dismiss = { desk.seat.notice = null }) }
     }
 }

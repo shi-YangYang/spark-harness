@@ -27,7 +27,7 @@ import com.sparkharness.android.workbench.Desktop
 import com.sparkharness.android.workbench.QuestionForm
 
 @Composable
-internal fun PendingStrip(desk: Desktop, chat: Chat, prompt: Prompt) {
+internal fun PendingStrip(desk: Desktop, chat: Chat, prompt: Prompt, inline: Boolean) {
     val card = prompt.card
     val caption = when (card) {
         is PromptCard.Approval -> when (card.tool) {
@@ -39,7 +39,7 @@ internal fun PendingStrip(desk: Desktop, chat: Chat, prompt: Prompt) {
         PromptCard.Desktop -> null
     }
     if (caption == null) {
-        Banner("这项请求需要在电脑上处理。", false)
+        Banner(if (inline) "请在电脑上处理" else "这项请求需要在电脑上处理。", false)
         return
     }
     var expanded by remember { mutableStateOf(false) }
@@ -49,14 +49,16 @@ internal fun PendingStrip(desk: Desktop, chat: Chat, prompt: Prompt) {
     Surface(
         onClick = { focus.clearFocus(); expanded = true },
         enabled = enabled, color = ink.primaryContainer, contentColor = ink.onPrimaryContainer,
-        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        modifier = (if (inline) Modifier else Modifier.fillMaxWidth()).semantics { liveRegion = LiveRegionMode.Polite },
     ) {
         Row(
-            Modifier.heightIn(min = 60.dp).padding(horizontal = gutter, vertical = 8.dp),
+            Modifier.heightIn(min = 60.dp).padding(horizontal = if (inline) 8.dp else gutter, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(if (approval) Icons.Outlined.VerifiedUser else Icons.AutoMirrored.Outlined.HelpOutline, null)
-            Text(caption, Modifier.weight(1f), style = type.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (!inline) {
+                Icon(if (approval) Icons.Outlined.VerifiedUser else Icons.AutoMirrored.Outlined.HelpOutline, null)
+                Text(caption, Modifier.weight(1f), style = type.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
             Text(if (approval) "查看请求" else "回答问题", style = type.labelLarge)
             Chevron()
         }

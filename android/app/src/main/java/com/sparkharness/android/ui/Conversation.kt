@@ -21,24 +21,27 @@ import com.sparkharness.android.workbench.*
 private enum class ChatMenu { MODEL, ATTACH, MORE }
 
 @Composable
-internal fun Conversation(desk: Desktop, chat: Chat, compact: Boolean, pick: (ImportKind) -> Unit) {
+internal fun Conversation(desk: Desktop, chat: Chat, layout: EditorLayout, pick: (ImportKind) -> Unit) {
     var menu by remember { mutableStateOf<ChatMenu?>(null) }
     val item = chat.session
     val ticket = desk.seat.picking
     val dismiss: () -> Unit = { menu = null }
     LaunchedEffect(ticket?.result, item?.id) { if (ticket != null && item != null) chat.insert(ticket) }
     Column(Modifier.fillMaxSize()) {
-        Header(item?.title ?: "会话", desk.workspace?.label, desk::back) {
-            if (item != null) Tool(Icons.Outlined.MoreHoriz, "会话操作", !desk.locked) { menu = ChatMenu.MORE }
+        val editingOnly = layout.editingOnly && item?.archived == false
+        if (!editingOnly) {
+            Header(item?.title ?: "会话", desk.workspace?.label, desk::back) {
+                if (item != null) Tool(Icons.Outlined.MoreHoriz, "会话操作", !desk.locked) { menu = ChatMenu.MORE }
+            }
+            HorizontalDivider(thickness = .5.dp, color = ink.outlineVariant)
         }
-        HorizontalDivider(thickness = .5.dp, color = ink.outlineVariant)
         val rows = remember(chat.log.rows) {
             chat.log.rows.map { Line(it.index, it.text, it.role == Role.USER, truncated = it.truncated, partial = it.partial) }
         }
         TranscriptView(
-            desk, rows, chat.log.hasEarlier, chat.log.loaded,
+            desk, rows, chat.log.hasEarlier, chat.log.loaded, hidden = editingOnly,
             empty = {
-                if (!compact && item?.running != true && chat.prompt == null) {
+                if (!layout.compact && item?.running != true && chat.prompt == null) {
                     Empty("暂无消息", icon = Icons.Outlined.ChatBubbleOutline)
                 }
             },
@@ -70,24 +73,27 @@ internal fun Conversation(desk: Desktop, chat: Chat, compact: Boolean, pick: (Im
         if (item.archived) {
             Banner("此会话已归档", false, "恢复会话", { desk.sessions.archive(item) })
         } else {
-            chat.prompt?.let { pending -> key(pending.id) { PendingStrip(desk, chat, pending) } }
             if (chat.importing) LinearProgressIndicator(Modifier.fillMaxWidth())
-            chat.attachment?.let { AttachmentRow(chat, it) }
-            Composer(
-                chat::draft, chat::edit, chat.editable, chat.canSend, compact,
-                attach = if (chat.attachment == null) ({ menu = ChatMenu.ATTACH }) else null,
-                stop = if (item.running) chat::stop else null,
-                options = if (compact || chat.prompt != null) null else {
-                    {
-                        ComposerChoice(
-                            Icons.Outlined.Tune, "切换模型", chat.model?.name ?: "请选择可用模型",
-                            chat.idle, Modifier.weight(1f),
-                        ) { menu = ChatMenu.MODEL }
-                        if (chat.draft.length > 12_000) Label("${chat.draft.length} / 16384")
-                    }
-                },
-                send = chat::send,
-            )
+            EditorNotice(layout.singleRow, notice = {
+                chat.prompt?.let { pending -> key(pending.id) { PendingStrip(desk, chat, pending, layout.singleRow) } }
+            }) {
+                Composer(
+                    chat::draft, chat::edit, chat.editable, chat.canSend, layout,
+                    attach = if (chat.attachment == null) ({ menu = ChatMenu.ATTACH }) else null,
+                    stop = if (item.running) chat::stop else null,
+                    details = { chat.attachment?.let { AttachmentRow(chat, it, layout.singleRow) } },
+                    options = if (layout.compact || chat.prompt != null) null else {
+                        {
+                            ComposerChoice(
+                                Icons.Outlined.Tune, "切换模型", chat.model?.name ?: "请选择可用模型",
+                                chat.idle, Modifier.weight(1f),
+                            ) { menu = ChatMenu.MODEL }
+                            if (chat.draft.length > 12_000) Label("${chat.draft.length} / 16384")
+                        }
+                    },
+                    send = chat::send,
+                )
+            }
         }
     }
     when (menu) {
@@ -124,32 +130,40 @@ internal fun AttachmentPicker(
 }
 
 @Composable
-internal fun AttachmentRow(editor: MessageEditor, value: Attachment) {
+internal fun AttachmentRow(editor: MessageEditor, value: Attachment, inline: Boolean) {
+    val inset = if (inline) 6.dp else gutter
     Surface(
-        Modifier.padding(horizontal = gutter).fillMaxWidth(), shape = shape.medium, color = ink.surfaceContainerLow,
+        Modifier.padding(start = inset, end = if (inline) 0.dp else gutter).fillMaxWidth(),
+        shape = shape.medium, color = ink.surfaceContainerLow,
     ) {
         Row(
-            Modifier.padding(start = space, top = 6.dp, bottom = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(space), verticalAlignment = Alignment.CenterVertically,
+            Modifier.padding(start = if (inline) 6.dp else space).padding(vertical = if (inline) 2.dp else 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (inline) 0.dp else space), verticalAlignment = Alignment.CenterVertically,
         ) {
             when (value) {
                 is Attachment.File -> {
-                    Icon(Icons.AutoMirrored.Outlined.InsertDriveFile, null, tint = ink.primary)
+                    if (!inline) Icon(Icons.AutoMirrored.Outlined.InsertDriveFile, null, tint = ink.primary)
                     Column(Modifier.weight(1f)) {
                         Label(value.preview.path, color = ink.onSurface)
-                        Label(if (value.preview.truncated) "随消息发送节选" else "随消息发送全文")
+                        val scope = if (value.preview.truncated) "节选" else "全文"
+                        Label(if (inline) "附带$scope" else "随消息发送$scope")
                     }
                 }
                 is LocalInput.Photo -> {
-                    val image = remember(value) {
-                        BitmapFactory.decodeByteArray(value.jpeg, 0, value.jpeg.size)?.asImageBitmap()
-                    }
-                    if (image != null) {
-                        Image(image, "图片预览", Modifier.size(48.dp).clip(shape.small), contentScale = ContentScale.Crop)
+                    if (!inline) {
+                        val image = remember(value) {
+                            BitmapFactory.decodeByteArray(value.jpeg, 0, value.jpeg.size)?.asImageBitmap()
+                        }
+                        if (image != null) {
+                            Image(image, "图片预览", Modifier.size(48.dp).clip(shape.small), contentScale = ContentScale.Crop)
+                        }
                     }
                     Column(Modifier.weight(1f)) {
-                        Label("${value.width} × ${value.height} · ${(value.jpeg.size + 1023) / 1024} KB", color = ink.onSurface)
-                        Label(if (editor.model?.vision == true) "图片已压缩" else "请切换到支持图片的模型")
+                        val size = "${value.width} × ${value.height} · ${(value.jpeg.size + 1023) / 1024} KB"
+                        Label(if (inline) "图片" else size, color = ink.onSurface)
+                        val supported = editor.model?.vision == true
+                        if (inline) Label(if (supported) "已压缩" else "需换模型")
+                        else Label(if (supported) "图片已压缩" else "请切换到支持图片的模型")
                     }
                 }
             }

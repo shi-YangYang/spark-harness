@@ -1,12 +1,44 @@
 package com.sparkharness.android.workbench
 
+import androidx.compose.ui.unit.dp
 import com.sparkharness.android.team.*
+import com.sparkharness.android.ui.EditorLayout
 import com.sparkharness.android.ui.markdownBlocks
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class WindowTest {
+    @Test fun singleRowKeepsMultilineInputForAllEditorsAndRestoresNavigationOnDismissal() {
+        for (page in listOf(Page.DRAFT, Page.CHAT, Page.AGENT)) {
+            val typing = EditorLayout(86.dp, 1.3f, page, keyboard = true, attachment = false, pending = false)
+            assertTrue(typing.editingOnly)
+            assertTrue(typing.singleRow)
+            assertEquals(1, typing.lines.first)
+            assertTrue("Hardware Enter needs a multiline field on $page", typing.lines.last > 1)
+
+            val closed = EditorLayout(272.dp, 1.3f, page, keyboard = false, attachment = page != Page.AGENT, pending = page == Page.CHAT)
+            assertFalse(closed.editingOnly)
+            val portrait = EditorLayout(540.dp, 1.3f, page, keyboard = false, attachment = false, pending = false)
+            assertFalse(portrait.singleRow)
+            assertEquals(if (page == Page.DRAFT) 3..10 else 1..5, portrait.lines)
+        }
+    }
+
+    @Test fun attachmentsAndApprovalsMoveAlongsideWithoutHidingTheTitleWhenThereIsRoom() {
+        fun draft(ime: Boolean, file: Boolean) =
+            EditorLayout(200.dp, 1.3f, Page.DRAFT, ime, attachment = file, pending = false)
+        assertEquals(2..3, draft(ime = true, file = false).lines)
+        val attached = draft(ime = true, file = true)
+        assertTrue(attached.singleRow)
+        assertFalse(attached.editingOnly)
+        assertFalse(draft(ime = false, file = true).singleRow)
+
+        val approval = EditorLayout(200.dp, 1.3f, Page.CHAT, keyboard = true, attachment = false, pending = true)
+        assertTrue(approval.singleRow)
+        assertFalse(approval.editingOnly)
+    }
+
     @Test fun transcriptKeepsDurableIndicesAndNeverUsesLivePreviewAsACursor() {
         val log = Transcript()
         val session = Session("s", "标题", 1L, running = true)

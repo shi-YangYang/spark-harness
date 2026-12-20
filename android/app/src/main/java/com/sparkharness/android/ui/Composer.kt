@@ -21,6 +21,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -36,69 +37,78 @@ internal fun Composer(
     edit: (String) -> Unit,
     canEdit: Boolean,
     canSend: Boolean,
-    compact: Boolean,
+    layout: EditorLayout,
     placeholder: String = "输入消息",
     attach: (() -> Unit)? = null,
     canAttach: Boolean = canEdit,
     stop: (() -> Unit)? = null,
     focus: FocusRequester? = null,
-    lines: IntRange = if (compact) 1..2 else 1..5,
+    details: @Composable () -> Unit = {},
     options: (@Composable RowScope.() -> Unit)? = null,
     send: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val inline = options == null
+    val inline = layout.singleRow || options == null
+    val inset = if (layout.compact || layout.singleRow) 3.dp else 8.dp
+    val lines = layout.lines
+    val textStyle = type.bodyLarge.copy(color = ink.onSurface)
+    // Constrain only the scrolling text, not the touch target or multiline input.
+    val viewport = if (layout.singleRow) {
+        Modifier.heightIn(max = with(LocalDensity.current) { textStyle.lineHeight.toDp() })
+    } else Modifier
     val add: @Composable () -> Unit = {
         if (attach != null) Tool(Icons.Outlined.Add, "添加附件", canAttach, action = attach)
     }
     val action: @Composable () -> Unit = { MessageAction(if (stop != null) canEdit else canSend, stop, send) }
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = space, vertical = if (compact) 3.dp else 8.dp),
-        color = ink.surfaceContainerLowest, shape = if (inline) shape.extraLarge else shape.large,
-        border = BorderStroke(1.dp, if (focused) ink.primary else ink.outlineVariant),
-    ) {
-        // Keep one field mounted as the keyboard changes the available height.
-        Box(Modifier.padding(4.dp)) {
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = if (inline) 0.dp else 48.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                if (inline) add()
-                val text = draft()
-                // Restore or append at the end. Keep selection and IME composition local.
-                var field by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
-                BasicTextField(
-                    value = if (field.text == text) field else TextFieldValue(text, TextRange(text.length)),
-                    onValueChange = {
-                        if (it.text != draft()) edit(it.text)
-                        if (it.text == draft()) field = it
-                    },
-                    readOnly = !canEdit,
-                    modifier = Modifier.weight(1f).then(if (focus == null) Modifier else Modifier.focusRequester(focus))
-                        .semantics { contentDescription = placeholder },
-                    interactionSource = interaction, textStyle = type.bodyLarge.copy(color = ink.onSurface),
-                    minLines = lines.first, maxLines = lines.last, cursorBrush = SolidColor(ink.primary),
-                    decorationBox = { input ->
-                        Box(
-                            Modifier.heightIn(min = 48.dp).fillMaxWidth().padding(
-                                start = if (inline && attach != null) 0.dp else space,
-                                end = if (inline) 6.dp else space, top = 9.dp, bottom = 9.dp,
-                            ),
-                            contentAlignment = if (lines.first == 1) Alignment.CenterStart else Alignment.TopStart,
-                        ) {
-                            if (text.isEmpty()) Text(placeholder, color = ink.onSurfaceVariant, style = type.bodyLarge)
-                            input()
-                        }
-                    },
-                )
-                if (inline) action()
-            }
-            if (options != null) {
-                Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    add()
-                    options()
-                    action()
+    EditorNotice(layout.singleRow, notice = details) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = space, vertical = inset),
+            color = ink.surfaceContainerLowest, shape = if (inline) shape.extraLarge else shape.large,
+            border = BorderStroke(1.dp, if (focused) ink.primary else ink.outlineVariant),
+        ) {
+            // Keep one field mounted as the keyboard changes the available height.
+            Box(Modifier.padding(4.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = if (inline) 0.dp else 48.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    if (inline) add()
+                    val text = draft()
+                    // Restore or append at the end. Keep selection and IME composition local.
+                    var field by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+                    BasicTextField(
+                        value = if (field.text == text) field else TextFieldValue(text, TextRange(text.length)),
+                        onValueChange = {
+                            if (it.text != draft()) edit(it.text)
+                            if (it.text == draft()) field = it
+                        },
+                        readOnly = !canEdit,
+                        modifier = Modifier.weight(1f).then(if (focus == null) Modifier else Modifier.focusRequester(focus))
+                            .semantics { contentDescription = placeholder },
+                        interactionSource = interaction, textStyle = textStyle,
+                        minLines = lines.first, maxLines = lines.last, cursorBrush = SolidColor(ink.primary),
+                        decorationBox = { input ->
+                            Box(
+                                Modifier.heightIn(min = 48.dp).fillMaxWidth().padding(
+                                    start = if (inline && attach != null) 0.dp else space,
+                                    end = if (inline) 6.dp else space, top = 9.dp, bottom = 9.dp,
+                                ).then(viewport),
+                                contentAlignment = if (lines.first == 1) Alignment.CenterStart else Alignment.TopStart,
+                            ) {
+                                if (text.isEmpty()) Text(placeholder, color = ink.onSurfaceVariant, style = type.bodyLarge)
+                                input()
+                            }
+                        },
+                    )
+                    if (inline) action()
+                }
+                if (options != null && !inline) {
+                    Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        add()
+                        options()
+                        action()
+                    }
                 }
             }
         }

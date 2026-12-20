@@ -83,16 +83,19 @@ private fun FriendRow(friend: Friend, draft: String?, click: () -> Unit) {
 }
 
 @Composable
-internal fun AgentScreen(desk: Desktop, agent: Agent, compact: Boolean) {
+internal fun AgentScreen(desk: Desktop, agent: Agent, layout: EditorLayout) {
     val friend = agent.friend
     val agentName = friend?.let { "${it.name}的 Agent" } ?: "好友 Agent"
     Column(Modifier.fillMaxSize()) {
-        Header(agentName, friend?.let { "@${it.handle}" }, desk::back) {
-            if (!agent.log.loaded && !desk.loading && desk.error == null) {
-                Tool(Icons.Outlined.Refresh, "刷新聊天", !desk.locked) { desk.refresh() }
+        val editingOnly = layout.editingOnly && agent.authorized
+        if (!editingOnly) {
+            Header(agentName, friend?.let { "@${it.handle}" }, desk::back) {
+                if (!agent.log.loaded && !desk.loading && desk.error == null) {
+                    Tool(Icons.Outlined.Refresh, "刷新聊天", !desk.locked) { desk.refresh() }
+                }
             }
+            HorizontalDivider(color = ink.outlineVariant, thickness = .5.dp)
         }
-        HorizontalDivider(color = ink.outlineVariant, thickness = .5.dp)
         val rows = remember(agent.log.rows, friend?.name) {
             val history = agent.log.rows.associateBy { it.id }
             agent.log.rows.map { message ->
@@ -111,9 +114,9 @@ internal fun AgentScreen(desk: Desktop, agent: Agent, compact: Boolean) {
             }
         }
         TranscriptView(
-            desk, rows, agent.log.hasEarlier, agent.log.loaded, viewed = agent::viewed,
+            desk, rows, agent.log.hasEarlier, agent.log.loaded, viewed = agent::viewed, hidden = editingOnly,
             empty = {
-                if (!compact && agent.authorized) Empty("暂无消息", icon = Icons.Outlined.ChatBubbleOutline)
+                if (!layout.compact && agent.authorized) Empty("暂无消息", icon = Icons.Outlined.ChatBubbleOutline)
             },
             tail = {
                 if (agent.waiting && agent.authorized) Label("等待对方 Agent 回复", Modifier.padding(vertical = 6.dp))
@@ -123,10 +126,16 @@ internal fun AgentScreen(desk: Desktop, agent: Agent, compact: Boolean) {
             friend == null -> Unit
             !friend.canAsk -> Banner("请让对方在电脑端「聊天设置」中授权访问 Agent。", false)
             agent.authorized -> {
-                Label("消息由团队服务保存", Modifier.align(Alignment.CenterHorizontally))
                 Composer(
-                    agent::draft, agent::edit, desk.canWrite, agent.canSend, compact,
-                    placeholder = "向 Agent 提问", send = agent::send,
+                    agent::draft, agent::edit, desk.canWrite, agent.canSend, layout,
+                    placeholder = "向 Agent 提问",
+                    details = {
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (editingOnly) Label(agentName, color = ink.onSurface)
+                            Label("消息由团队服务保存", lines = 2)
+                        }
+                    },
+                    send = agent::send,
                 )
             }
         }

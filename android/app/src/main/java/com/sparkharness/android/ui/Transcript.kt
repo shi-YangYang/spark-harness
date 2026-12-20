@@ -35,12 +35,18 @@ internal fun ColumnScope.TranscriptView(
     hasEarlier: Boolean,
     loaded: Boolean,
     viewed: ((Long) -> Unit)? = null,
+    hidden: Boolean = false,
     empty: @Composable () -> Unit,
     tail: @Composable () -> Unit = {},
 ) {
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var following by remember { mutableStateOf(true) }
+    // Keep the reading position, but never mark hidden messages as viewed.
+    if (hidden) {
+        Spacer(Modifier.weight(1f))
+        return
+    }
     val last = rows.lastOrNull()
     val currentRead by rememberUpdatedState(viewed)
     LaunchedEffect(state) {

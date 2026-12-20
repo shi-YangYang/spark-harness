@@ -22,7 +22,7 @@ import com.sparkharness.android.workbench.ImportKind
 private enum class DraftMenu { MODEL, PRESET, ATTACH }
 
 @Composable
-internal fun DraftScreen(desk: Desktop, first: FirstMessage, pick: (ImportKind) -> Unit) {
+internal fun DraftScreen(desk: Desktop, first: FirstMessage, layout: EditorLayout, pick: (ImportKind) -> Unit) {
     val ticket = desk.seat.picking
     LaunchedEffect(ticket?.result) { if (ticket != null) first.insert(ticket) }
     val focus = remember { FocusRequester() }
@@ -47,27 +47,29 @@ internal fun DraftScreen(desk: Desktop, first: FirstMessage, pick: (ImportKind) 
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val compact = maxHeight < 320.dp * scale
         val narrow = maxWidth < 390.dp * scale
         val enabled = first.editable && !desk.loading
-        // Grow with the message. In a very short window scroll the header, not the send button.
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState(), reverseScrolling = true).heightIn(min = maxHeight),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
+        // Bound the editor while typing. With the keyboard closed even a short
+        // split window must allow scrolling back to the title, model and preset.
+        val scroll = rememberScrollState()
+        val viewport = if (visible) Modifier.fillMaxHeight()
+        else Modifier.verticalScroll(scroll, reverseScrolling = true).heightIn(min = maxHeight)
+        Column(Modifier.fillMaxWidth().then(viewport), verticalArrangement = Arrangement.SpaceBetween) {
             Column {
-                Header("新会话", desk.workspace?.label, desk::back) {
-                    if (first.draft.length > 12_000) Label("${first.draft.length} / 16384", Modifier.padding(end = space))
+                if (!layout.editingOnly) {
+                    Header("新会话", desk.workspace?.label, desk::back) {
+                        if (first.draft.length > 12_000) Label("${first.draft.length} / 16384", Modifier.padding(end = space))
+                    }
+                    HorizontalDivider(thickness = .5.dp, color = ink.outlineVariant)
                 }
-                HorizontalDivider(thickness = .5.dp, color = ink.outlineVariant)
             }
             Column {
                 if (desk.loading || first.importing) LinearProgressIndicator(Modifier.fillMaxWidth())
-                first.attachment?.let { AttachmentRow(first, it) }
                 Composer(
-                    first::draft, first::edit, first.editable, first.canSend, compact,
+                    first::draft, first::edit, first.editable, first.canSend, layout,
                     attach = if (first.attachment == null) ({ open(DraftMenu.ATTACH) }) else null,
-                    canAttach = enabled, focus = focus, lines = if (compact) 2..3 else 3..10,
+                    canAttach = enabled, focus = focus,
+                    details = { first.attachment?.let { AttachmentRow(first, it, layout.singleRow) } },
                     options = {
                         ComposerChoice(
                             Icons.Outlined.Tune, "切换模型", first.model?.name ?: if (desk.loading) "读取中…" else "选择模型",
