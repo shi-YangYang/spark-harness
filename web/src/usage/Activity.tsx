@@ -16,7 +16,7 @@ function elapsed(ms: number | null) {
   return Math.floor(minutes / 60) + ' 小时 ' + minutes % 60 + ' 分'
 }
 
-function Metrics({ activity }: { activity: UsageActivity }) {
+function Metrics({ activity, range }: { activity: UsageActivity; range: string }) {
   const { total, peak, longestTaskMs, longestStreak, currentStreak } = activity
   const peakDay = Object.keys(activity.daily).sort().find(date => activity.daily[date] === peak)
   const metrics = [
@@ -26,7 +26,7 @@ function Metrics({ activity }: { activity: UsageActivity }) {
     ['最长连续天数', exact(longestStreak) + ' 天'],
     ['当前连续天数', exact(currentStreak) + ' 天'],
   ]
-  return <div className="spark-usage-metrics" role="group" aria-label="全部时间">
+  return <div className="spark-usage-metrics" role="group" aria-label={range}>
     {metrics.map(([label, value, detail]) => {
       const content = <><strong>{value}</strong><span>{label}</span></>
       return detail ? <Tooltip key={label} label={detail} side="bottom" portal openOnClick>
@@ -41,10 +41,12 @@ type Series = ReturnType<typeof yearSeries>
 function Plot({ series, mode }: { series: Series; mode: Mode }) {
   const { points, columns, rows, lead, length, ratio } = series
   if (mode === 'cumulative') {
-    const line = points.map(({ value }, i) => (i + 0.5) + ',' + (97 - 94 * ratio(value))).join(' ')
+    const levels = points.map(({ value }) => 97 - 94 * ratio(value))
+    const line = levels.map((y, i) => (i + 0.5) + ',' + y).join(' ')
+    const path = '0,' + levels[0] + ' ' + line + ' ' + points.length + ',' + levels[levels.length - 1]
     return <svg aria-hidden="true" viewBox={'0 0 ' + columns + ' 100'} preserveAspectRatio="none">
-      <polygon points={'0.5,100 ' + line + ' ' + (points.length - 0.5) + ',100'} opacity="0.08" fill="currentColor" />
-      <polyline points={line} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+      <polygon points={'0,100 ' + path + ' ' + points.length + ',100'} opacity="0.08" fill="currentColor" />
+      <polyline points={path} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
     </svg>
   }
   return <div aria-hidden="true" className="spark-activity-cells" style={{
@@ -56,15 +58,16 @@ function Plot({ series, mode }: { series: Series; mode: Mode }) {
       const point = points[i]
       if (!point) return <i key={slot} data-level="future" />
       const portion = ratio(point.value)
-      if (mode === 'week') return <i key={slot} data-level={portion ? 3 : 0}
-        style={{ height: Math.max(2, portion * 100) + '%' }} />
-      return <i key={slot} data-level={Math.ceil(Math.sqrt(portion) * 4)} />
+      return <i key={slot} data-level={Math.ceil(Math.sqrt(portion) * 4)}
+        style={rows === 1 ? { height: Math.max(2, portion * 100) + '%' } : undefined} />
     })}
   </div>
 }
 
-function Chart({ activity, year, mode }: { activity: UsageActivity; year: string; mode: Mode }) {
-  const series = useMemo(() => yearSeries(activity, year, mode), [activity, year, mode])
+type Range = { days: number; range: string }
+
+function Chart({ activity, year, mode, days, range }: Range & { activity: UsageActivity; year: string; mode: Mode }) {
+  const series = useMemo(() => yearSeries(activity, year, mode, days), [activity, year, mode, days])
   const plot = useMemo(() => <Plot series={series} mode={mode} />, [series, mode])
   const { columns, rows, lead, points, ratio } = series
   const [cursor, setCursor] = useState<number>()
@@ -74,7 +77,8 @@ function Chart({ activity, year, mode }: { activity: UsageActivity; year: string
   const label = date + (end !== date ? ' 至 ' + end : '') + ' · ' + exact(value) + ' Token'
   const slot = index + lead
   const x = 100 * (Math.floor(slot / rows) + 0.5) / columns
-  const y = mode === 'day' ? 100 * (slot % rows + 0.5) / rows : 97 - 94 * ratio(value)
+  const calendar = rows === 7
+  const y = calendar ? 100 * (slot % rows + 0.5) / rows : 97 - 94 * ratio(value)
 
   function pick(event: PointerEvent<HTMLDivElement>) {
     const box = event.currentTarget.getBoundingClientRect()
@@ -94,36 +98,40 @@ function Chart({ activity, year, mode }: { activity: UsageActivity; year: string
     event.preventDefault()
   }
 
-  return <div className="spark-activity-chart" data-mode={mode}>
+  return <div className="spark-activity-chart" data-view={calendar ? 'calendar' : mode === 'cumulative' ? 'line' : 'bars'}>
     <div className="spark-activity-plot" tabIndex={0} role="slider"
-      aria-label={year + ' 年 Token 活动，' + modes.find(([name]) => name === mode)![1]}
-      aria-description={mode === 'day' ? '上下逐日，左右逐周，Home 和 End 到首尾' : '左右方向键切换，Home 和 End 到首尾'}
+      aria-label={(days ? range : year + ' 年') + ' Token 活动，' + modes.find(([name]) => name === mode)![1]}
+      aria-description={calendar ? '上下逐日，左右逐周，Home 和 End 到首尾' : '左右方向键切换，Home 和 End 到首尾'}
       aria-valuemin={1} aria-valuemax={points.length} aria-valuenow={index + 1} aria-valuetext={label}
       onKeyDown={navigate} onFocus={() => setCursor(last)} onBlur={() => setCursor(undefined)}
       onPointerDown={event => { event.currentTarget.focus({ preventScroll: true }); pick(event) }}
       onPointerMove={pick} onPointerLeave={event => { if (event.pointerType === 'mouse') setCursor(undefined) }}>
       {plot}
       {cursor !== undefined && <>
-        <span className="spark-activity-cursor" style={{ left: x + '%', top: y + '%', width: mode === 'day' ? 100 / columns + '%' : undefined,
-          height: mode === 'day' ? 100 / rows + '%' : undefined }} />
+        <span className="spark-activity-cursor" style={{ left: x + '%', top: y + '%', width: calendar ? 100 / columns + '%' : undefined,
+          height: calendar ? 100 / rows + '%' : undefined }} />
         <span role="tooltip" style={{ left: 'clamp(min(50%, 132px), ' + x + '%, max(50%, 100% - 132px))',
           bottom: 'calc(' + (100 - y) + '% + 15px)' }}>{label}</span>
       </>}
     </div>
-    <div className="spark-activity-months" aria-hidden="true">
+    {days ? <div className="spark-activity-dates" aria-hidden="true">
+      <span>{points[0].date}</span>
+      {days > 1 && <span>{activity.today}</span>}
+    </div> : <div className="spark-activity-months" aria-hidden="true">
       {Array.from({ length: 12 }, (_, i) => <span key={i}>{i + 1}月</span>)}
-    </div>
+    </div>}
   </div>
 }
 
-export function Activity({ activity }: { activity: UsageActivity }) {
+export function Activity({ activity, days, range }: Range & { activity?: UsageActivity }) {
   const [mode, setMode] = useState<Mode>('day')
   const [selected, setSelected] = useState('')
+  if (!activity) return null
   const current = activity.today.slice(0, 4)
-  const years = [...new Set([current, ...Object.keys(activity.daily).map(date => date.slice(0, 4))])].sort().reverse()
+  const years = days ? [current] : [...new Set([current, ...Object.keys(activity.daily).map(date => date.slice(0, 4))])].sort().reverse()
   const year = years.includes(selected) ? selected : current
   return <>
-    <Metrics activity={activity} />
+    <Metrics activity={activity} range={days ? range : '全部时间'} />
     <section className="spark-activity" aria-label="Token 活动">
       <div className="spark-row">
         <h2>Token 活动</h2>
@@ -135,7 +143,7 @@ export function Activity({ activity }: { activity: UsageActivity }) {
             onClick={() => setMode(name)}>{label}</Button>)}
         </div>
       </div>
-      <Chart key={year + mode} activity={activity} year={year} mode={mode} />
+      <Chart key={year + mode + days} activity={activity} year={year} mode={mode} days={days} range={range} />
     </section>
   </>
 }

@@ -117,14 +117,14 @@ a[href="#spark-no-vendor-guide"] {
     --dsw-alias-switch-thumb: var(--spark-surface);
     --dsw-alias-border-l3: color-mix(in srgb, var(--spark-secondary) 66%, var(--spark-surface));
   }
-  :is(.spark-usage, .spark-api, .spark-requests, .spark-contacts) [role="tablist"] {
+  :is(.spark-api, .spark-requests, .spark-contacts) [role="tablist"] {
     --dsw-alias-interactive-bg-hover: var(--spark-control);
     --dsw-alias-bg-layer-1: var(--spark-surface);
   }
-  :is(.spark-usage, .spark-api, .spark-requests, .spark-contacts) [role="tablist"] > [aria-hidden="true"] {
+  :is(.spark-api, .spark-requests, .spark-contacts) [role="tablist"] > [aria-hidden="true"] {
     box-shadow: var(--spark-control-shadow);
   }
-  :is(.spark-usage, .spark-api, .spark-requests, .spark-contacts) [role="tab"][aria-selected="true"] {
+  :is(.spark-api, .spark-requests, .spark-contacts) [role="tab"][aria-selected="true"] {
     color: var(--spark-accent);
     font-weight: 600;
   }

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { Page } from '@playwright/test'
 import { once } from 'node:events'
-import { readFile, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -120,7 +120,11 @@ async function openUsage(page: Page, requests = 2, sessions = 1) {
   expect(stats.recent).toHaveLength(requests)
   expect(JSON.stringify(stats)).not.toMatch(privateContent)
   await expect(region.getByText(String(30 * requests), { exact: true }).first()).toBeVisible()
-  await expect(region).toContainText('spark-demo')
+  expect(response.request().postDataJSON()).toEqual({ channel: 'owner', days: 0 })
+  await expect(region.getByRole('button', { name: '全部', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(region).not.toContainText(/spark-demo|用量明细|按模型|请求明细|缓存|费用|导出|CSV/)
+  await expect(region.getByRole('textbox')).toHaveCount(0)
+  await expect(region.getByRole('listitem')).toHaveCount(0)
   return region
 }
 
@@ -558,175 +562,92 @@ test('native plugin management retains local tools and custom MCP without the ve
   expect(errors).toEqual([])
 })
 
-test('Token usage: search, rank and open requests across pages without changing totals or CSV', async ({ pair }) => {
+test('Token usage: ranges update all five metrics and the visible dates, even across New Year', async ({ pair }) => {
   const { alice, calls, errors } = pair
-  const now = Date.now()
-  const models = Array.from({ length: 64 }, (_, i) => i % 2 ? 'deepseek-flash' : 'demo-' + i)
-  models.push('Atlas+1', 'Atlas+10', 'deepseek-v4-pro')
-  const samples = models.map((model, i) => ({
-    model, time: i ? now - 86_400_000 - i * 60_000 : now,
-    session: 'private-session-' + (i % 21), firstToken: null, speed: null,
-    uncachedInputTokens: model === 'Atlas+1' ? 9000 : i + 1, cacheReadTokens: 2,
-    cacheWriteTokens: 0, outputTokens: model === 'deepseek-v4-pro' ? 800 : 0,
-  }))
-  samples.push({ ...samples[0], session: 'private-peer', model: 'peer-only', time: now - 3 * 86_400_000 })
-  const report = ownerUsageReport(samples, 7)
+  const now = new Date('2025-01-02T12:00:00').getTime()
+  const sample = (day: string, outputTokens: number, seconds: number) => ({
+    time: new Date(day + 'T00:00:00').getTime(), outputTokens, durationMs: seconds * 1000,
+    model: 'private-model', session: 'private-session', firstToken: null, speed: null,
+    uncachedInputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
+  })
+  const data = [
+    sample('2024-12-02', 1010, 9), sample('2024-12-04', 300, 8), sample('2024-12-26', 60, 6),
+    sample('2024-12-27', 70, 5), sample('2024-12-28', 80, 4), sample('2024-12-29', 90, 3),
+    sample('2024-12-30', 100, 2), sample('2024-12-31', 110, 1), sample('2025-01-01', 10, 1),
+    sample('2025-01-02', 20, 1),
+  ]
   const queries: StudioApi['usage'][0][] = []
-  await alice.route('**/spark/usage', route => {
+  const delayed = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const settled = Promise.withResolvers<void>()
+  await alice.route('**/spark/usage', async route => {
     const query = route.request().postDataJSON()
     queries.push(query)
-    return route.fulfill({ json: ownerUsageReport(samples, query.days) })
+    const pause = query.days === 30 && queries.length === 2
+    if (pause) {
+      delayed.resolve()
+      await release.promise
+    }
+    await route.fulfill({ json: ownerUsageReport(data, query.days, 0, now) })
+    if (pause) settled.resolve()
   })
   await navigate(alice, 'Token 用量')
   const usage = alice.getByRole('region', { name: 'Token 用量' })
-  const details = usage.locator('.spark-usage-breakdown')
-  const rows = details.getByRole('listitem')
-  const first = rows.first().locator('.spark-usage-label b')
-  const sort = details.getByRole('combobox', { name: '明细排序' })
-  const search = details.getByRole('textbox', { name: '搜索模型或会话' })
-  const summary = usage.locator('.spark-usage-summary')
-  await expect(first).toHaveText('Atlas+1')
-  await expect(summary).toContainText('次请求未定价，不计入费用')
-  const totals = await summary.innerText()
-  const reads = queries.length
-  await sort.selectOption('requests')
-  await expect(first).toHaveText('deepseek-flash')
-  await sort.selectOption('cost')
-  await expect(first).toHaveText('deepseek-v4-pro')
-  await expect(rows.nth(2)).toContainText('未定价')
-
-  await details.getByRole('textbox', { name: '搜索模型' }).fill(' ATLAS+1 ')
-  await expect(rows).toHaveCount(2)
-  await details.getByRole('button', { name: '查看 Atlas+1 的请求明细' }).press('Enter')
-  await expect(search).toBeFocused()
-  await expect(rows).toHaveCount(1)
-  await expect(first).toHaveText('Atlas+1')
-  await search.press('Escape')
-  await expect(first).toHaveText('demo-0')
-  await details.getByRole('button', { name: '下一页' }).click()
-  await expect(details.getByText('2 / 6')).toBeVisible()
-  await expect(first).toBeInViewport()
-  await sort.selectOption('cost')
-  await expect(first).toHaveText('deepseek-v4-pro')
-  await sort.selectOption('tokens')
-  await expect(first).toHaveText('Atlas+1')
-  await search.fill('aTlAs+1')
-  await expect(rows).toHaveCount(2)
-  await expect(details.getByRole('status')).toContainText('不影响总览和 CSV 导出')
-  expect(await summary.innerText()).toBe(totals)
-  const download = alice.waitForEvent('download')
-  await usage.getByRole('button', { name: '导出 CSV' }).click()
-  const csv = await readFile(await (await download).path(), 'utf8')
-  expect(csv.trim().split(/\r?\n/).slice(1).map(line => line.split(',')[2]))
-    .toEqual(report.recent.map(row => '"' + row.model + '"'))
-  expect(csv).not.toContain('private-session-')
-
-  const session = report.recent[64].session
-  const fragment = session.slice(-8).toUpperCase()
-  await search.fill(fragment)
-  await expect(rows).toHaveCount(4)
-  await details.getByRole('tab', { name: '按会话' }).click()
-  const sessions = details.getByRole('textbox', { name: '搜索会话' })
-  await expect(sessions).toHaveValue('')
-  await sessions.fill(fragment)
-  await expect(first).toHaveText(session)
-  await expect(rows.locator('[data-label="预估费用"]')).toContainText('*')
-  await details.getByRole('button', { name: '查看 ' + session + ' 的请求明细' }).click()
-  await expect(rows).toHaveCount(4)
-  await search.fill('[')
-  await expect(details.getByRole('status')).toContainText('没有匹配的结果')
-  await expect(rows).toHaveCount(0)
-  await details.getByRole('button', { name: '清空搜索' }).click()
-  await expect(search).toBeFocused()
-  await expect(first).toHaveText('demo-0')
-  expect(queries).toHaveLength(reads)
-
-  await search.fill('Atlas')
-  await usage.getByRole('button', { name: '今天', exact: true }).click()
-  await expect(first).toHaveText('demo-0')
-  await expect(search).toHaveValue('')
-  await search.fill('demo')
-  await usage.getByRole('button', { name: '近 30 天' }).click()
-  await expect(search).toHaveValue('')
-  await search.fill('peer-only')
-  await expect(first).toHaveText('peer-only')
-  await expect(usage).not.toContainText(/private-peer|好友任务|个人会话/)
+  const ranges = usage.getByRole('group', { name: '统计范围' })
+  const metrics = usage.locator('.spark-usage-metrics strong')
+  const graph = usage.getByRole('slider')
+  const years = usage.getByRole('combobox', { name: '活动年份' })
+  await expect(ranges.getByRole('button')).toHaveText(['今天', '近 7 天', '近 30 天', '全部'])
+  await expect(metrics).toHaveText(['1850', '1010', '9 秒', '8 天', '8 天'])
+  await expect(years).toBeVisible()
+  await expect(usage).not.toContainText(/private-|个人会话|好友任务|用量明细|导出|CSV/)
+  await ranges.getByRole('button', { name: '近 30 天' }).click()
+  await delayed.promise
+  await expect(usage.getByRole('status')).toHaveText('正在统计用量…')
+  await expect(metrics).toHaveCount(0)
+  await expect(graph).toHaveCount(0)
+  await ranges.getByRole('button', { name: '近 7 天' }).click()
+  await expect(metrics).toHaveText(['480', '110', '5 秒', '7 天', '7 天'])
+  release.resolve()
+  await settled.promise
+  await expect(years).toHaveCount(0)
+  await expect(graph).toHaveAttribute('aria-valuemax', '7')
+  await expect(graph).toHaveAttribute('aria-valuetext', '2025-01-02 · 20 Token')
+  await capture(alice, 'usage-seven')
+  await graph.press('Home')
+  await expect(graph).toHaveAttribute('aria-valuetext', '2024-12-27 · 70 Token')
+  await graph.press('ArrowRight')
+  await expect(graph).toHaveAttribute('aria-valuetext', '2024-12-28 · 80 Token')
+  await usage.getByRole('button', { name: '每周' }).click()
+  await expect(graph).toHaveAttribute('aria-valuetext', '2024-12-30 至 2025-01-02 · 240 Token')
+  await graph.press('Home')
+  await expect(graph).toHaveAttribute('aria-valuetext', '2024-12-27 至 2024-12-29 · 240 Token')
+  await usage.getByRole('button', { name: '累计总量' }).click()
+  await expect(graph).toHaveAttribute('aria-valuetext', '2025-01-02 · 480 Token')
+  await ranges.getByRole('button', { name: '今天' }).click()
+  await expect(metrics).toHaveText(['20', '20', '1 秒', '1 天', '1 天'])
+  await expect(graph).toHaveAttribute('aria-valuemax', '1')
+  await expect(graph).toHaveAttribute('aria-valuetext', '2025-01-02 · 20 Token')
+  expect(await graph.locator('polyline').evaluate(n => (n as SVGPolylineElement).getTotalLength())).toBeGreaterThan(0)
+  await ranges.getByRole('button', { name: '近 30 天' }).click()
+  await expect(metrics).toHaveText(['840', '300', '8 秒', '8 天', '8 天'])
+  await expect(graph).toHaveAttribute('aria-valuemax', '30')
+  await expect(graph).toHaveAttribute('aria-valuetext', '2025-01-02 · 840 Token')
+  await graph.press('Home')
+  await expect(graph).toHaveAttribute('aria-valuetext', '2024-12-04 · 300 Token')
+  await usage.getByRole('button', { name: '每天' }).click()
+  await alice.setViewportSize({ width: 320, height: 820 })
+  // Resize can leave the native drawer covering the earliest bars until its transition finishes.
+  await graph.click({ position: { x: 4, y: 4 } })
+  await expect(usage.getByRole('tooltip')).toHaveText('2024-12-04 · 300 Token')
+  await graph.press('Escape')
+  await capture(alice, 'usage-thirty-narrow')
+  expect(await usage.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await ranges.getByRole('button', { name: '全部' }).click()
+  await expect(metrics).toHaveText(['1850', '1010', '9 秒', '8 天', '8 天'])
+  await expect(years).toBeVisible()
+  expect(queries.map(query => query.days)).toEqual([0, 30, 7, 1, 30, 0])
   expect(queries.every(query => query.channel === 'owner')).toBe(true)
-  expect(queries.slice(-2).map(query => query.days)).toEqual([1, 30])
-  expect(calls).toHaveLength(0)
-  expect(errors).toEqual([])
-})
-
-test('Token usage return: restore the selected model or session after paging through its requests', async ({ pair }) => {
-  const { alice, calls, errors } = pair
-  const now = Date.now()
-  const samples = Array.from({ length: 22 * 13 }, (_, i) => ({
-    model: 'demo-' + (i % 22), session: 'private-' + (i % 22), time: now - i,
-    firstToken: null, speed: null, uncachedInputTokens: (i % 22) + 1,
-    cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0,
-  }))
-  let report = ownerUsageReport(samples, 7)
-  let reads = 0
-  await alice.route('**/spark/usage', route => {
-    reads++
-    return route.fulfill({ json: report })
-  })
-  await navigate(alice, 'Token 用量')
-  const usage = alice.getByRole('region', { name: 'Token 用量' })
-  const details = usage.locator('.spark-usage-breakdown')
-  const search = details.getByRole('textbox')
-  const sort = details.getByRole('combobox', { name: '明细排序' })
-  const next = details.getByRole('button', { name: '下一页' })
-  const back = details.getByRole('button', { name: /^返回(模型|会话)列表$/ })
-  const rows = details.getByRole('listitem')
-  await expect(rows).toHaveCount(12)
-  const initialReads = reads
-  for (const [group, term, order] of [['模型', ' DEMO- ', 'requests'], ['会话', '会话', 'cost']]) {
-    const tab = details.getByRole('tab', { name: '按' + group })
-    await tab.click()
-    await search.fill(term)
-    await sort.selectOption(order)
-    await next.click()
-    const label = await rows.last().locator('.spark-usage-label b').innerText()
-    const open = button(alice, '查看 ' + label + ' 的请求明细')
-    await open.press('Enter')
-    await expect(back).toHaveAccessibleName('返回' + group + '列表')
-    await sort.selectOption('tokens')
-    await next.click()
-    await expect(rows).toHaveCount(1)
-    await back.press('Enter')
-    await expect(tab).toHaveAttribute('aria-selected', 'true')
-    await expect(search).toHaveValue(term)
-    await expect(sort).toHaveValue(order)
-    await expect(details.getByRole('list')).toHaveAccessibleName('第 2 页，共 2 页')
-    await expect(open).toBeFocused()
-    await expect(open).toBeInViewport({ ratio: 1 })
-    await expect(back).toHaveCount(0)
-  }
-
-  const drill = rows.last().getByRole('button')
-  await drill.click()
-  await search.press('Escape')
-  await expect(back).toHaveCount(0)
-  const models = details.getByRole('tab', { name: '按模型' })
-  await models.click()
-  await drill.click()
-  await search.fill('demo')
-  await expect(back).toHaveCount(0)
-  await models.click()
-  await drill.click()
-  await models.click()
-  await expect(search).toHaveValue('')
-  await expect(back).toHaveCount(0)
-  await next.click()
-  await drill.click()
-  expect(reads).toBe(initialReads)
-  report = ownerUsageReport(samples.slice(1, 3), 7)
-  await usage.getByRole('button', { name: '刷新' }).click()
-  await expect(details.getByRole('status')).toContainText('没有匹配的结果')
-  await back.click()
-  await expect(details.getByRole('list')).toHaveAccessibleName('第 1 页，共 1 页')
-  await expect(search).toBeFocused()
   expect(calls).toHaveLength(0)
   expect(errors).toEqual([])
 })
@@ -778,23 +699,9 @@ test('original workspace: native question, settings, session tools and built-in 
   await alice.keyboard.press('Backspace')
   const usage = await openUsage(alice)
   await capture(alice, 'usage')
-  for (const name of ['按会话', '按时间', '请求明细']) {
-    const tab = usage.getByRole('tab', { name })
-    await tab.click()
-    await expect(tab).toHaveAttribute('aria-selected', 'true')
-  }
-  await expect(usage).toContainText('spark-demo')
-  const pending = alice.waitForEvent('download')
-  await usage.getByRole('button', { name: '导出 CSV' }).click()
-  const file = await pending
-  expect(file.suggestedFilename()).toBe('spark-usage-owner-7d.csv')
-  const csv = await readFile(await file.path(), 'utf8')
-  expect(csv.trim().split(/\r?\n/)).toHaveLength(3)
-  expect(csv).toContain('spark-demo')
-  expect(csv).not.toMatch(privateContent)
-  await usage.getByRole('button', { name: '全部', exact: true }).click()
-  await expect(usage.getByText('60', { exact: true }).first()).toBeVisible()
-  await expect(usage.getByRole('button', { name: '导出 CSV' })).toBeEnabled()
+  await usage.getByRole('button', { name: '近 7 天', exact: true }).click()
+  await expect(usage.getByRole('slider')).toHaveAttribute('aria-valuemax', '7')
+  await expect(usage.getByRole('button', { name: '累计 Token 数，60 Token' })).toBeVisible()
   const peer = await alice.evaluate(async () => {
     const response = await fetch('/spark/usage', { method: 'POST',
       headers: { 'content-type': 'application/json', 'x-spark-client': '1' },
@@ -815,7 +722,7 @@ test('original workspace: native question, settings, session tools and built-in 
   expect(errors).toEqual([])
 })
 
-test('Token usage activity: five lifetime metrics, calendar, weekly and cumulative views, range and recovery', async ({ pair }) => {
+test('Token usage activity: calendar, weekly and cumulative views, narrow layouts and recovery', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const now = new Date('2024-12-18T12:00:00').getTime()
   const sample = (time: number, outputTokens: number) => ({
@@ -871,10 +778,6 @@ test('Token usage activity: five lifetime metrics, calendar, weekly and cumulati
   await usage.getByRole('button', { name: '每天' }).click()
   await expect(graph).toHaveAttribute('aria-valuemax', '365')
   expect(reads).toBe(initialReads)
-  await usage.getByRole('button', { name: '今天', exact: true }).click()
-  await expect(usage.locator('.spark-usage-summary')).toContainText('10,000 Token')
-  await expect(graph).toHaveAttribute('aria-valuetext', '2023-12-31 · 11 Token')
-  await expect(metrics.getByRole('button', { name: /累计 Token 数/ })).toHaveAccessibleName('累计 Token 数，' + total + ' Token')
   await usage.getByRole('combobox', { name: '活动年份' }).selectOption('2024')
   await alice.emulateMedia({ colorScheme: 'dark' })
   await expect(alice.locator('body[data-ds-dark-theme]')).toHaveCount(1)
@@ -906,7 +809,7 @@ test('Token usage activity: five lifetime metrics, calendar, weekly and cumulati
       await expect(usage.getByText('此期间暂无用量')).toHaveCount(0)
     }
     await expect(usage.getByText('Token 合计')).toHaveCount(0)
-    await expect(usage.getByRole('button', { name: '导出 CSV' })).toBeDisabled()
+    await expect(usage.getByRole('button', { name: '导出 CSV' })).toHaveCount(0)
   }
   expect(calls).toHaveLength(0)
   expect(errors).toEqual([])

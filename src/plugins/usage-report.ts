@@ -70,8 +70,8 @@ export function usageReport(samples: Iterable<Sample>, partial = 0, today = toda
   }
 }
 
-/** One pass over both local sources. Only selected requests reach the detail
- * report; activity retains neither an identifier nor an individual timestamp. */
+/** Both sources and all metrics share the same host-local reporting window.
+ * Activity retains neither an identifier nor an individual timestamp. */
 export function ownerUsageReport(
   samples: Iterable<Sample & { durationMs?: number }>, days: number, partial = 0, now = Date.now(),
 ): UsageReport {
@@ -82,7 +82,7 @@ export function ownerUsageReport(
   }
   function* selected() {
     for (const sample of samples) {
-      if (!(sample.time >= 0 && sample.time <= now)) continue
+      if (!(sample.time >= since && sample.time <= now)) continue
       const tokens = totalTokens(sample)
       if (tokens > 0) {
         const day = dayKey(sample.time)
@@ -94,7 +94,7 @@ export function ownerUsageReport(
           activity.longestTaskMs = Math.max(activity.longestTaskMs ?? 0, sample.durationMs)
         }
       }
-      if (sample.time >= since) yield sample
+      yield sample
     }
   }
   const report = usageReport(selected(), partial, today)

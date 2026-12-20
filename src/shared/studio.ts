@@ -150,7 +150,7 @@ export type UsageRequest = Counts & {
 }
 
 export type UsageActivity = {
-  /** Sparse, positive local calendar days, independent of the detail window. */
+  /** Sparse, positive local calendar days in the selected reporting window. */
   daily: Record<string, number>
   today: string
   total: number

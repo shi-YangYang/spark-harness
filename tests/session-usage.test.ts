@@ -7,7 +7,6 @@ import { dayKey } from '../src/plugins/vendor/token/shared/dates.ts'
 import { totalTokens } from '../src/plugins/vendor/token/shared/model.ts'
 import type { RawSessionEvent } from '../src/plugins/vendor/token/host/types.ts'
 import { createSessionUsage, type UsageStore } from '../src/studio/session-usage.ts'
-import { usageCsv } from '../web/src/usage/usageCsv.ts'
 
 test('native usage combines pending live changes and persisted logs without replaying fork prefixes', async () => {
   const now = Date.now()
@@ -69,7 +68,7 @@ test('native usage combines pending live changes and persisted logs without repl
   assert.equal(today.recent[0].firstToken, 50)
   assert.ok(today.recent[0].speed! > 0)
   assert.equal(today.totals.costUsd, (5 * 0.3 + 2 * 0.006 + 2 * 1.2) / 1_000_000)
-  assert.doesNotMatch(JSON.stringify(all) + usageCsv(all.recent), /private/)
+  assert.doesNotMatch(JSON.stringify(all), /private/)
   assert.equal((await report(7)).totals.requests, 2)
   assert.equal(closed, 1)
   assert.deepEqual(reads, [undefined])
@@ -99,14 +98,6 @@ test('native usage combines pending live changes and persisted logs without repl
   const personalOnly = createSessionUsage(store, { list: () => [] }, id => id === child.id)
   assert.equal((await personalOnly(0)).totals.requests, 2)
   assert.equal((await personalOnly(0)).sessions.length, 1)
-})
-
-test('usage CSV protects spreadsheet formulas and represents missing measurements as empty cells', () => {
-  const csv = usageCsv([{
-    model: '=BAD("value",1)', session: '  +10', time: 0, uncachedInputTokens: 1, outputTokens: 2,
-    cacheReadTokens: 3, cacheWriteTokens: 4, speed: null, firstToken: null, costUsd: null,
-  }])
-  assert.equal(csv.split('\r\n')[1], `"1970-01-01T00:00:00.000Z","'  +10","'=BAD(""value"",1)",10,1,3,4,2,,,`)
 })
 
 test('owner usage counts native 30 plus ledger 10 once, with measured local turns and no legacy SDK samples', async t => {
@@ -168,7 +159,7 @@ test('owner usage counts native 30 plus ledger 10 once, with measured local turn
   assert.equal(owner.activity?.total, 40)
   assert.equal(owner.activity?.longestTaskMs, 3000)
   assert.equal(owner.totals.costUsd, personal.totals.costUsd! + ledger.report(7, 'peer').totals.costUsd!)
-  assert.doesNotMatch(JSON.stringify(owner) + usageCsv(owner.recent), /private|durationMs|"key"/)
+  assert.doesNotMatch(JSON.stringify(owner), /private|durationMs|"key"/)
   assert.ok(!('activity' in personal))
   incoming.push(turn('turn/end', 3, now + 9000))
   const closed = await report(7, peers)
@@ -183,24 +174,41 @@ test('owner usage counts native 30 plus ledger 10 once, with measured local turn
   assert.equal(unaffected.partial, 0)
 })
 
-test('owner activity is independent of the detail range; streaks use real local days and ignore zero and future usage', () => {
+test('owner activity shares the local date window, clips streaks and ignores zero and future usage', () => {
   const at = (day: string) => new Date(day + 'T12:00:00').getTime()
   const sample = (day: string, outputTokens = 1) => ({
     time: at(day), outputTokens, model: 'demo', session: 'opaque',
     speed: null, firstToken: null, uncachedInputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
   })
   const logs = [
-    sample('2024-02-28'), sample('2024-02-29'), sample('2024-03-01'), sample('2024-03-02', 0),
-    sample('2024-12-31', 10), sample('2024-12-31', 20), sample('2025-01-01', 4), sample('2025-01-02', 999),
+    { ...sample('2024-02-28'), durationMs: 9000 }, sample('2024-02-29'), sample('2024-03-01'), sample('2024-03-02', 0),
+    sample('2024-12-31', 10), { ...sample('2024-12-31', 20), durationMs: 8000 },
+    sample('2025-01-01', 4), sample('2025-01-02', 999),
   ]
   const now = at('2025-01-01')
   const today = ownerUsageReport(logs, 1, 0, now)
   assert.deepEqual(today.activity, {
-    today: dayKey(now), total: 37, peak: 30, longestTaskMs: null, longestStreak: 3, currentStreak: 2,
-    daily: { '2024-02-28': 1, '2024-02-29': 1, '2024-03-01': 1, '2024-12-31': 30, '2025-01-01': 4 },
+    today: dayKey(now), total: 4, peak: 4, longestTaskMs: null, longestStreak: 1, currentStreak: 1,
+    daily: { '2025-01-01': 4 },
   })
   assert.equal(today.recent.length, 1)
   assert.equal(today.totals.outputTokens, 4)
-  assert.deepEqual(ownerUsageReport(logs, 0, 0, now).activity, today.activity)
+  assert.deepEqual(ownerUsageReport(logs, 7, 0, now).activity, {
+    today: dayKey(now), total: 34, peak: 30, longestTaskMs: 8000, longestStreak: 2, currentStreak: 2,
+    daily: { '2024-12-31': 30, '2025-01-01': 4 },
+  })
+  assert.deepEqual(ownerUsageReport(logs, 0, 0, now).activity, {
+    today: dayKey(now), total: 37, peak: 30, longestTaskMs: 9000, longestStreak: 3, currentStreak: 2,
+    daily: { '2024-02-28': 1, '2024-02-29': 1, '2024-03-01': 1, '2024-12-31': 30, '2025-01-01': 4 },
+  })
+  for (const days of [1, 7, 30]) {
+    const start = new Date(2025, 0, 2 - days).getTime()
+    const edges = [start - 1, start, now, now + 1].map((time, i) => ({ ...logs[0], time, outputTokens: 2 ** i }))
+    const report = ownerUsageReport(edges, days, 0, now)
+    assert.equal(report.activity?.total, 6)
+    assert.equal(report.totals.outputTokens, 6)
+    assert.equal(report.activity?.peak, days === 1 ? 6 : 4)
+    assert.equal(report.activity?.daily[dayKey(start)], days === 1 ? 6 : 2)
+  }
   assert.equal(ownerUsageReport(logs, 7, 0, at('2025-01-03')).activity?.currentStreak, 0)
 })
