@@ -1,5 +1,7 @@
-/* Only the native Models header's generic introduction and the marked
-   Spark gateway row duplicate the controls in this section. */
+/* Keep the native provider directory and advanced protocols. The compact
+   editor only replaces the contents of the active add-custom panel. */
+[data-slot="settings.section"] [id$="-custom-panel"]:has(> .spark-api-create) > :not(.spark-api-create),
+[data-slot="settings.section"] div:has(> [id$="-custom-panel"] > .spark-api-create) > div:first-child > p,
 [data-slot="settings.section"] div:has(> .spark-api) > h2 + p,
 li:has(> [data-slot="settings.models.provider-card"] .spark-launch-route),
 ul:has(> li:only-child > [data-slot="settings.models.provider-card"] .spark-launch-route) {
@@ -26,16 +28,22 @@ ul:has(> li:only-child > [data-slot="settings.models.provider-card"] .spark-laun
   gap: 6px;
 }
 .spark-api-editor { padding-top: 4px; gap: 10px; scroll-margin-block: 12px; }
-.spark-api-editor label { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }
-.spark-api-editor label > span, .spark-api-editor select {
+.spark-api label { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }
+.spark-api label > span, .spark-api select {
   box-sizing: border-box;
   height: var(--api-control);
 }
-.spark-api-editor input { box-sizing: border-box; height: 100%; }
+.spark-api input { box-sizing: border-box; height: 100%; }
+.spark-api-model { gap: 8px; }
+.spark-api-checks { flex-wrap: wrap; gap: 6px; }
+.spark-api-checks small { flex: 1 1 16em; line-height: 1.45; }
+.spark-api-checks button { padding-inline: 10px; }
+.spark-api .spark-api-checks button:last-of-type:not([aria-describedby]) { margin-inline-start: auto; }
+.spark-api-create { padding-top: 2px; }
 .spark-api-hint { flex-wrap: wrap; gap: 6px 10px; }
 .spark-api-hint small { flex: 1 1 18em; }
 .spark-api-hint strong { display: block; font-weight: 500; color: var(--dsw-alias-label-primary); }
-.spark-api-editor select {
+.spark-api select {
   min-width: 0;
   border: 1px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-md);
@@ -67,17 +75,16 @@ ul:has(> li:only-child > [data-slot="settings.models.provider-card"] .spark-laun
     font-size: 13px;
     --dsh-button-outline-color: var(--spark-rule);
   }
-  .spark-api [role="tab"]:focus-visible { outline-offset: -2px; }
   .spark-api-editor { gap: 12px; }
-  .spark-api-editor label { font-size: 13px; font-weight: 500; }
-  .spark-api-editor label > span, .spark-api-editor select {
+  .spark-api label { font-size: 13px; font-weight: 500; }
+  .spark-api label > span, .spark-api select {
     padding-inline: 10px;
     border: 1px solid var(--spark-field-border);
     background: color-mix(in srgb, var(--spark-control) 54%, var(--spark-surface));
     font-size: 14px;
     font-weight: 400;
   }
-  .spark-api-editor label > span:focus-within, .spark-api-editor select:focus {
+  .spark-api label > span:focus-within, .spark-api select:focus {
     background: var(--spark-surface);
     border-color: var(--spark-focus);
     box-shadow: var(--spark-halo);
@@ -85,7 +92,7 @@ ul:has(> li:only-child > [data-slot="settings.models.provider-card"] .spark-laun
   .spark-api-editor .spark-api-actions { margin-top: 4px; }
 }
 @media (max-width: 600px), (max-height: 480px) {
-  .spark-api, .spark-api [role="tabpanel"] { gap: 10px; }
+  .spark-api { gap: 10px; }
   .spark-api-default { margin-top: 2px; }
   .spark-api section { padding: 10px 12px; gap: 4px; }
   .spark-api-editor { gap: 8px; }
@@ -95,7 +102,7 @@ ul:has(> li:only-child > [data-slot="settings.models.provider-card"] .spark-laun
 }
 @media (max-width: 600px), (pointer: coarse) {
   .spark-api { --api-control: 40px; }
-  .spark-api-editor input, .spark-api-editor select { font-size: 16px; }
+  .spark-api-editor input, .spark-api select { font-size: 16px; }
   .spark-api button, .spark-api-confirm button { min-height: 40px; }
   .spark-api-confirm button { min-width: 40px; }
 }

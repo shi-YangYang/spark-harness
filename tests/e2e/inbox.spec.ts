@@ -1536,7 +1536,7 @@ test('access setup: distinguish local permission from model setup and return to 
     const panel = alice.locator('[data-shortcut-modal="settings"]')
     await expect(panel).toHaveCount(1)
     await expect(panel.getByRole('button', { name: '模型', exact: true })).toBeFocused()
-    await expect(panel.getByRole('tab', { name: '订阅' })).toHaveAttribute('aria-selected', 'true')
+    await expect(panel.getByRole('region', { name: 'OpenCode Go', exact: true })).toBeVisible()
     await alice.keyboard.press('Escape')
     await expect(setup).toBeFocused()
     await alice.keyboard.press('Escape')

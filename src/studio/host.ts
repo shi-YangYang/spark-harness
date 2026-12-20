@@ -172,7 +172,9 @@ export async function apply(ctx: Context, config: HostOptions) {
   const api = await createModelApi(ctx, db, {
     provider: 'spark-model', model: process.env.DSH_SPARK_MODEL!, go: Boolean(config.goGateway),
     source: config.launchSource ?? 'missing',
-  }, key, () => http.notify())
+  }, key, () => http.notify(), {
+    url: process.env.SPARK_ROUTE_URL!, id: process.env.SPARK_ROUTE_ID!,
+  })
   modelHeaders(ctx, { goGateway: config.goGateway, manualGoGateway: api.manualGoGateway })
   const usage: DesktopUsage = ({ channel, days }) => channel === 'peer'
     ? ledger.report(days, channel)

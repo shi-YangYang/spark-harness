@@ -1,8 +1,11 @@
+import { z } from 'zod'
 import { TeamError } from './team.ts'
 
 export const GO_BASE_URL = 'https://opencode.ai/inference/go/openai/v1'
 export const GO_DEFAULT_MODEL = 'deepseek-v4.1-flash'
 export const DEEPSEEK_BASE_URL = 'https://api.deepseek.com'
+
+export const modelId = z.string().trim().min(1).max(256).refine(id => id.isWellFormed() && !/\p{Cc}/u.test(id))
 
 export function normalizeModelEndpoint(value: string) {
   const url = URL.parse(value)

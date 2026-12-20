@@ -95,7 +95,7 @@ async function capture(page: Page, name: string) {
 
 async function openModels(page: Page) {
   await button(page, '模型').click()
-  await expect(page.getByRole('tab', { name: '订阅' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'OpenCode Go', exact: true })).toBeVisible()
 }
 
 const privateContent = /SPARK_TEST_PERSONAL|请帮我确认地点|书店|确认地点与安排|周五下午见|写会议摘要|帮我整理|spark-ui-/
@@ -443,6 +443,7 @@ test('incoming tasks use the recipient’s live native model, preferences and st
   await button(alice, '添加模型提供商').click()
   await alice.getByRole('tab', { name: '自定义模型 API' }).click()
   const form = alice.getByRole('tabpanel', { name: '自定义模型 API' })
+  await form.getByRole('button', { name: '更多协议与选项' }).click()
   await form.getByLabel('Provider ID', { exact: true }).fill('current-provider')
   await form.getByLabel('显示名称', { exact: true }).fill('当前模型服务')
   await form.getByLabel('API 协议', { exact: true }).selectOption('openai-completions')
@@ -525,6 +526,7 @@ test('native model discovery rejects remote HTTP and lists models on loopback', 
     await alice.getByText('添加模型提供商', { exact: true }).first().click()
     await alice.getByRole('tab', { name: '自定义模型 API' }).click()
     const form = alice.getByRole('tabpanel', { name: '自定义模型 API' })
+    await form.getByRole('button', { name: '更多协议与选项' }).click()
     const endpoint = form.getByRole('textbox', { name: 'API 地址' })
     const getModels = form.getByRole('button', { name: '获取可用模型' })
     await endpoint.fill('http://models.invalid/v1')

@@ -15,10 +15,11 @@ export const modelsSection = 'models'
 function ModelRoutes() {
   const anchor = useRef<HTMLTemplateElement>(null)
   const [header, setHeader] = useState<HTMLElement | null>(null)
+  const [customPanel, setCustomPanel] = useState<HTMLElement | null>(null)
   useLayoutEffect(() => {
     const section = anchor.current?.closest('[data-slot="settings.models.footer"]')?.parentElement
     const heading = section?.querySelector<HTMLElement>(':scope > div:first-child > h2')
-    if (!heading) return
+    if (!section || !heading) return
     heading.scrollIntoView({ block: 'start' })
     // A shortcut from the inspection page removes its button. Keep an existing nav focus.
     if (document.activeElement === document.body) {
@@ -26,10 +27,17 @@ function ModelRoutes() {
       heading.focus()
     }
     setHeader(heading.parentElement)
+    // The native add card keeps visited panels mounted. Bind the compact form
+    // only to the active custom panel, never to a provider's credential fields.
+    const sync = () => setCustomPanel(section.querySelector<HTMLElement>('[id$="-custom-panel"]:not([hidden])'))
+    sync()
+    const observer = new MutationObserver(sync)
+    observer.observe(section, { childList: true, subtree: true, attributeFilter: ['hidden'] })
+    return () => observer.disconnect()
   }, [])
   return <>
     <template ref={anchor} />
-    {header && createPortal(<ModelApiSettings />, header)}
+    {header && createPortal(<ModelApiSettings customPanel={customPanel} />, header)}
   </>
 }
 
@@ -41,7 +49,7 @@ export function registerSettings(ctx: ClientContext) {
   // local gateway as a second editable provider.
   ctx.slots.inject('settings.models.provider-card', () => ctx.slots.register({
     name: 'settings.models.provider-card', key: 'llm-pi-ai',
-  }, ({ provider }) => provider.settingsNs === 'spark-model' ? <template className="spark-launch-route" /> : null))
+  }, ({ provider }) => ['spark-model', 'spark-harness'].includes(provider.settingsNs) ? <template className="spark-launch-route" /> : null))
   ctx.slots.inject('settings.general.group', () => ctx.slots.register({
     name: 'settings.general.group', id: 'updates', priority: -1, order: 60, label: '',
   }, () => null))

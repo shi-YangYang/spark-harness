@@ -29,17 +29,30 @@ export type ModelEndpoint = {
 }
 
 export type ModelApiState = {
+  modelNeedsSetup?: true
   current: { provider: string; model: string }
-  launch: { provider: 'spark-model'; model: string; go: boolean; source: ModelKeySource }
+  launch: {
+    provider: 'spark-model'; model: string; go: boolean; source: ModelKeySource
+    additional?: { provider: string; models: string[] }
+  }
   subscriptions: ModelEndpoint[]
   custom: ModelEndpoint[]
   revision: string
 }
 
-export type ModelApiChange = { ifMatch: string } & (
+export type ModelTarget =
   | { kind: 'launch' }
-  | { kind: 'go' | 'deepseek'; model: string; key?: string }
-  | { kind: 'custom'; model: string; baseUrl: string; key?: string }
+  | { kind: 'go' | 'deepseek'; key?: string }
+  | { kind: 'custom'; baseUrl: string; key?: string }
+
+export type ModelApiChange = { ifMatch: string } & (
+  | { kind: 'launch'; model?: string }
+  | (Exclude<ModelTarget, { kind: 'launch' }> & { model: string })
+)
+
+export type ModelCheck = { ifMatch: string; target: ModelTarget } & (
+  | { action: 'list' }
+  | { action: 'test'; model: string }
 )
 
 export type AnswerStage =
@@ -194,6 +207,7 @@ export type StudioApi = {
   cancelUpdate: [{ id: string }, UpdateState]
   inspectRuntime: [Empty, RuntimeReport]
   modelApi: [Empty, ModelApiState]
+  checkModel: [ModelCheck, { models: string[] } | { ok: true }]
   saveModelApi: [ModelApiChange, ModelApiState]
   clearModelKey: [{ provider: string; ifMatch: string }, ModelApiState]
   usage: [UsageQuery, UsageReport]

@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
 import { modelGateway } from '../sdk/gateway.ts'
 import { GO_BASE_URL } from '../shared/model-endpoint.ts'
 import type { Preferences } from '../shared/studio.ts'
@@ -11,10 +12,13 @@ import { studioModel, studioSettings } from './settings.ts'
 import { kernelRequire } from '../kernel.ts'
 import { launchWorkbench, type Workbench } from '../updates/launcher.ts'
 
-function environment(home: string, token: string, settings: Preferences, source: NodeJS.ProcessEnv) {
+function environment(home: string, gateway: { token: string; url: string }, settings: Preferences, source: NodeJS.ProcessEnv) {
   const env: NodeJS.ProcessEnv = {
     HOME: home, USERPROFILE: home, DSH_HOME: home, DSH_PRIMARY_RUNTIME: '', DSH_TELEMETRY_DISABLED: '1',
-    SPARK_ROUTE_TOKEN: token, DSH_SPARK_PERSONA: settings.persona, DSH_SPARK_MODEL: settings.model,
+    SPARK_ROUTE_TOKEN: gateway.token, SPARK_ROUTE_URL: gateway.url,
+    // Stable per endpoint, unlike the launcher's temporary loopback port. No upstream URL in the child.
+    SPARK_ROUTE_ID: createHash('sha256').update(settings.baseUrl).digest('hex'),
+    DSH_SPARK_PERSONA: settings.persona, DSH_SPARK_MODEL: settings.model,
   }
   // Don't repoint the native profile at the desktop or inherit any desktop API keys.
   const desktopHome = source.HOME || source.USERPROFILE
@@ -99,14 +103,14 @@ export async function startNativeStudio({ home, relay, port, env = process.env, 
     seedProfile(native, runtimeRequire.resolve, route.baseUrl === GO_BASE_URL)
     temp = mkdtempSync(join(home, '.launch-'))
     const patch = join(temp, 'spark.patch.yml')
-    const model = gateway = await modelGateway(route.baseUrl, route.key)
+    const model = gateway = await modelGateway(route.baseUrl, route.key, true)
     const startWeb = async (webPort: number, fallbackFrom?: number) => {
       signal?.throwIfAborted()
       const child = spawn(process.execPath, [
         runtimeRequire.resolve('@deepseek-ai/dsh/lib/bin.js'), '--profile', 'web', '--patch', patch,
         '--host', '127.0.0.1', '--port', String(webPort), '--no-open',
       ], {
-        cwd: settings.workspace, env: environment(native, model.token, settings, env),
+        cwd: settings.workspace, env: environment(native, model, settings, env),
         stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true,
       })
       const stopped = new Promise<void>(resolve => child.once('close', () => resolve()))

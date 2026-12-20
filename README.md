@@ -66,8 +66,9 @@ Your personal workspace opens automatically. You don’t need a team server addr
 
 ### Turn your notes into a meeting agenda
 
-1. Open **Settings → Models** (设置 → 模型). Choose DeepSeek, OpenCode Go or an OpenAI-compatible service. Enter your model and API key as prompted, then select **Save and set as default** (保存并设为默认).
-2. Open the folder with your project notes, start a new chat and try this:
+1. Open **Settings → Models** (设置 → 模型) and choose OpenCode Go or DeepSeek. For an OpenAI-compatible service, select **Add model provider → Custom model API** (添加模型提供商 → 自定义模型 API).
+2. Enter your API key if prompted. Select **Get models** (获取模型), choose a model and save it as the default. To try it first, select **Test connection** (测试连通性). Each test sends one short request that your provider may charge for.
+3. Open the folder with your project notes, start a new chat and try this:
 
 ```text
 Use this week’s project notes to draft a meeting agenda.
