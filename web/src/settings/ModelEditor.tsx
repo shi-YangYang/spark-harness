@@ -15,8 +15,10 @@ export type ModelSource = {
 export type EditorProps = {
   route?: ModelSource
   ifMatch: string
-  editing: boolean
+  mode?: 'edit' | 'pick'
   busy: boolean
+  pick?: () => void
+  conflict: (message: string) => void
   save: (change: ModelApiChange) => void
   cancel: () => void
   clear?: () => void
@@ -37,7 +39,7 @@ function chatBaseAddress(input: string) {
 
 /** Only an explicit submit can change the default. Passwords stay in this editor;
  * existing keys are resolved exclusively by the host, never echoed to a field. */
-export function ModelEditor({ route, ifMatch, editing, busy, save, cancel, clear }: EditorProps) {
+export function ModelEditor({ route, ifMatch, mode, busy, pick, conflict, save, cancel, clear }: EditorProps) {
   const [address, setAddress] = useState('')
   const [keyCleared, setKeyCleared] = useState(false)
   const [hasKey, setHasKey] = useState(false)
@@ -49,17 +51,19 @@ export function ModelEditor({ route, ifMatch, editing, busy, save, cancel, clear
   const password = useRef<HTMLInputElement>(null)
   const hint = useId()
   const fee = useId()
-  const probe = useModelCheck()
+  const probe = useModelCheck(conflict)
   const base = !route && chatBaseAddress(address)
   const configured = route?.configured
   const ids = probe.models?.length ? probe.models : route?.models
   const model = choice || typed.trim()
   const pending = busy || !!probe.pending
   const ready = !pending && !base && (!!route || !!address.trim()) && (configured || hasKey)
-  const showPicker = editing || !!probe.models
+  const editing = mode === 'edit'
+  const showPicker = !!mode
   const canSelect = model !== route?.selected
   const unverified = !!model && route && route.kind !== 'custom' && !route.models.includes(model) &&
     !probe.models?.includes(model) && probe.notice?.tested !== model
+  const showTestHint = !!unverified && !probe.notice
   const launch = route?.kind === 'launch'
 
   function resetConnection() {
@@ -80,22 +84,27 @@ export function ModelEditor({ route, ifMatch, editing, busy, save, cancel, clear
       : { kind: route.kind, key }
   }
   async function listModels() {
+    if (!showPicker) pick?.()
     const models = await probe.check({ action: 'list', ifMatch, target: target() })
     // Only seed a blank draft; fetching is never a change to the saved selection.
     if (!model && models?.length) setChoice(models[0])
   }
   useEffect(() => {
     if (showPicker || probe.notice) form.current?.scrollIntoView({ block: 'nearest' })
-  }, [showPicker, !!choice, probe.notice])
+  }, [showPicker, !!choice, showTestHint, probe.notice])
 
   return <form ref={form} className={editing ? 'spark-api-editor spark-stack' : 'spark-api-model spark-stack'}
     autoComplete="off" onSubmit={event => {
       event.preventDefault()
       if (!ready || !model || unverified || !editing && !canSelect) return
       const endpoint = target()
-      if (password.current) password.current.value = ''
-      setHasKey(false)
-      probe.reset()
+      if (password.current?.value) {
+        password.current.value = ''
+        setHasKey(false)
+        // A failed write must not leave a hidden selection from a discarded key.
+        if (choice && !route?.models.includes(choice)) { setTyped(choice); setChoice('') }
+        probe.reset()
+      }
       save({ ...endpoint, model, ifMatch })
     }}>
     {!route && <>
@@ -116,15 +125,11 @@ export function ModelEditor({ route, ifMatch, editing, busy, save, cancel, clear
         }}>使用基础地址</Button>}
       </div>
     </>}
-    {!showPicker && route && <div className="spark-subtle">
-      {route.source && route.source + ' · '}{model}
-      {route.models.length > 1 && ' 等 ' + route.models.length + ' 个模型'}
-    </div>}
-    {showPicker && !!ids?.length && <label>模型
+    {showPicker && (!!ids?.length || !!choice) && <label>模型
       <select autoFocus={editing && !!route} value={choice} disabled={busy}
         onChange={event => { probe.reset(true); setChoice(event.currentTarget.value); setTyped('') }}>
-        {choice && !ids.includes(choice) && <option value={choice}>{choice}（原选择）</option>}
-        {ids.map(id => <option key={id}>{id}</option>)}
+        {choice && !ids?.includes(choice) && <option value={choice}>{choice}（原选择）</option>}
+        {ids?.map(id => <option key={id}>{id}</option>)}
         <option value="">手动输入模型 ID</option>
       </select>
     </label>}
@@ -151,20 +156,20 @@ export function ModelEditor({ route, ifMatch, editing, busy, save, cancel, clear
         onClick={() => void probe.check({ action: 'test', model, ifMatch, target: target() })}>
         {probe.pending === 'test' ? '测试中…' : '测试连通性'}
       </Button>
+      <small className="spark-subtle" id={fee}>测试发一次短请求，可能产生少量费用</small>
       {!showPicker && !route?.selected &&
         <Button type="submit" size="sm" variant="outline" disabled={pending}>设为默认</Button>}
-      <small className="spark-subtle" id={fee}>测试发送一次短请求，可能产生少量费用</small>
     </div>
     {probe.notice && <div className="spark-api-feedback" role={probe.notice.error ? 'alert' : 'status'}>
       {probe.notice.text}
     </div>}
-    {unverified && !probe.notice && <small className="spark-subtle">请先测试手动输入的模型</small>}
+    {showTestHint && <small className="spark-subtle">请先测试手动输入的模型</small>}
     {showPicker && <div className="spark-row spark-api-actions">
       {editing && configured && !launch &&
         <Button className="spark-api-clear" type="button" size="sm" disabled={pending} onClick={clear}>清除密钥</Button>}
       <Button type="button" disabled={busy} onClick={() => {
-        if (editing) cancel()
-        else { probe.reset(); setChoice(initial); setTyped('') }
+        if (!editing) { probe.reset(); setChoice(initial); setTyped('') }
+        cancel()
       }}>取消</Button>
       {(editing || canSelect) && <Button type="submit" variant="primary" disabled={!ready || !model || !!unverified}>
         {editing ? '保存并设为默认' : '设为默认'}

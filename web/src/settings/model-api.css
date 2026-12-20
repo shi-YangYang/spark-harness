@@ -13,19 +13,22 @@ ul:has(> li:only-child > [data-slot="settings.models.provider-card"] .spark-laun
   color: var(--dsw-alias-label-primary);
   font-size: 14px;
   line-height: 1.6;
-  gap: 16px;
+  gap: 12px;
 }
 .spark-api h3 { margin: 0; font-weight: 500; font-size: 15px; }
-.spark-api-default { margin-top: 6px; }
+.spark-api-default { margin-top: 6px; font-weight: 500; user-select: text; }
 .spark-api button { flex-shrink: 0; white-space: nowrap; }
 .spark-api-title { flex-wrap: wrap; gap: 4px 6px; }
-.spark-api-title h3 { user-select: text; }
+.spark-api-title h3, .spark-api section > small { user-select: text; }
 .spark-api section {
-  padding: 14px 16px;
+  padding: 12px 16px;
   border-radius: var(--dsw-radius-xl);
   border: .5px solid var(--dsw-alias-settings-card-stroke);
   background: var(--dsw-alias-settings-card-fill);
   gap: 6px;
+}
+.spark-api section[data-active] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 44%, var(--dsw-alias-settings-card-stroke));
 }
 .spark-api-editor { padding-top: 4px; gap: 10px; scroll-margin-block: 12px; }
 .spark-api label { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }
@@ -34,17 +37,18 @@ ul:has(> li:only-child > [data-slot="settings.models.provider-card"] .spark-laun
   height: var(--api-control);
 }
 .spark-api input { box-sizing: border-box; height: 100%; }
-.spark-api-model { gap: 8px; }
-.spark-api-checks { flex-wrap: wrap; gap: 6px; }
-.spark-api-checks small { flex: 1 1 16em; line-height: 1.45; }
+.spark-api-model { gap: 8px; scroll-margin-block: 12px; }
+.spark-api-checks { flex-wrap: wrap; gap: 6px 8px; }
+.spark-api-checks small { flex: 1 1 13em; line-height: 1.45; }
 .spark-api-checks button { padding-inline: 10px; }
-.spark-api .spark-api-checks button:last-of-type:not([aria-describedby]) { margin-inline-start: auto; }
+.spark-api-checks button[type="submit"] { margin-inline-start: auto; }
 .spark-api-create { padding-top: 2px; }
 .spark-api-hint { flex-wrap: wrap; gap: 6px 10px; }
 .spark-api-hint small { flex: 1 1 18em; }
 .spark-api-hint strong { display: block; font-weight: 500; color: var(--dsw-alias-label-primary); }
 .spark-api select {
   min-width: 0;
+  text-overflow: ellipsis;
   border: 1px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-md);
   padding-inline: 8px;
@@ -57,7 +61,8 @@ ul:has(> li:only-child > [data-slot="settings.models.provider-card"] .spark-laun
   color: var(--dsw-alias-state-error-primary);
   margin-inline-end: auto;
 }
-.spark-api-feedback { scroll-margin-block: 12px; font-size: 13px; }
+.spark-api-feedback { scroll-margin-block: 12px; font-size: 13px; flex-wrap: wrap; }
+.spark-api-feedback > .spark-grow { flex-basis: 14em; }
 .spark-api-feedback[role="alert"] { color: var(--dsw-alias-state-error-primary); }
 .spark-api :is(button, select):focus-visible {
   outline: 2px solid var(--spark-focus, var(--dsw-alias-state-business-primary));
@@ -66,10 +71,10 @@ ul:has(> li:only-child > [data-slot="settings.models.provider-card"] .spark-laun
 .spark-api-removal { overflow-wrap: anywhere; font-size: 14px; line-height: 22px; }
 .spark-api-removal bdi { display: block; margin-top: 8px; font-weight: 500; user-select: text; }
 @media (min-width: 768px) {
-  .spark-api-default { margin-block: 12px 2px; font-weight: 500; user-select: text; }
+  .spark-api-default { margin-block: 12px 2px; }
   .spark-api h3 { font-weight: 600; letter-spacing: -.01em; }
-  .spark-api section:has(.spark-api-editor) { box-shadow: var(--spark-control-shadow); border-color: transparent; }
-  .spark-api-title + button, .spark-api section > .spark-row > .spark-subtle + button, .spark-api-hint button {
+  .spark-api section[data-active] { box-shadow: var(--spark-control-shadow); }
+  .spark-api-title + button:enabled, .spark-api-hint button, .spark-api-checks button[type="submit"]:enabled {
     color: var(--spark-accent);
     font-weight: 600;
     font-size: 13px;
@@ -96,6 +101,7 @@ ul:has(> li:only-child > [data-slot="settings.models.provider-card"] .spark-laun
   .spark-api-default { margin-top: 2px; }
   .spark-api section { padding: 10px 12px; gap: 4px; }
   .spark-api-editor { gap: 8px; }
+  .spark-api-checks small { order: 1; flex-basis: 100%; }
   .spark-api-actions { gap: 6px; }
   .spark-api-actions button { padding-inline: 9px; }
   .spark-modal.spark-api-confirm { gap: 12px; padding-bottom: 16px; }

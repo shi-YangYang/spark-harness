@@ -1,12 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ModelCheck } from '../../../src/shared/studio.ts'
-import { api, describe } from '../team.ts'
+import { api, ApiError, describe } from '../team.ts'
 
 type Notice = { error?: boolean; text: string; tested?: string }
 
+export function modelConflict(error: unknown) {
+  if (!(error instanceof ApiError)) return
+  if (error.code === 'api_changed') return '模型设置已在其他窗口更改。'
+  if (error.code === 'api_selection_failed') return describe(error)
+}
+
 /** Scope a result to the live draft. Changing the model keeps the catalog;
  * changing the endpoint or credential invalidates both, including in-flight reads. */
-export function useModelCheck() {
+export function useModelCheck(conflict: (message: string) => void) {
   const request = useRef<AbortController | undefined>(undefined)
   const [pending, setPending] = useState<ModelCheck['action']>()
   const [notice, setNotice] = useState<Notice>()
@@ -44,6 +50,8 @@ export function useModelCheck() {
       }
     } catch (error) {
       if (controller.signal.aborted) return
+      const changed = modelConflict(error)
+      if (changed) return conflict(changed)
       if (input.action === 'list') setModels([])
       setNotice({
         error: true, text: error instanceof DOMException && error.name === 'TimeoutError'

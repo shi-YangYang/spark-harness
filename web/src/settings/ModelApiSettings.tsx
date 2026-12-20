@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Button, IconRefreshOutlineRegular, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ModelApiChange, ModelApiState, ModelEndpoint } from '../../../src/shared/studio.ts'
 import { api, describe } from '../team.ts'
 import { ModelEditor, type EditorProps, type ModelSource } from './ModelEditor.tsx'
+import { modelConflict } from './useModelCheck.ts'
 
 const label = (route: ModelEndpoint) => route.kind === 'custom' ? route.baseUrl
   : route.kind === 'go' ? 'OpenCode Go' : 'DeepSeek 官方 API'
 
 type Group = { title: string; id: string; sources: ModelSource[]; managed?: ModelEndpoint }
 
-function groups({ launch, current, subscriptions, custom }: ModelApiState) {
+function groups({ launch, current, subscriptions, custom, modelNeedsSetup }: ModelApiState) {
   const rows: Group[] = []
   const models = [...new Set([launch.model, ...launch.additional?.models ?? []])]
   const active = current.provider === launch.provider && current.model === launch.model ||
@@ -18,7 +19,7 @@ function groups({ launch, current, subscriptions, custom }: ModelApiState) {
   const startup: ModelSource = {
     kind: 'launch', provider: launch.provider, configured: !launch.go || launch.source !== 'missing', models,
     source: !launch.go ? undefined : launch.source === 'dsh' ? '本机 DSH' : '环境配置',
-    selected: active ? current.model : undefined,
+    selected: active && !modelNeedsSetup ? current.model : undefined,
   }
   if (!launch.go) rows.push({ title: '启动配置', id: launch.provider, sources: [startup] })
   for (const managed of [...subscriptions, ...custom]) {
@@ -27,7 +28,8 @@ function groups({ launch, current, subscriptions, custom }: ModelApiState) {
     const sources: ModelSource[] = [{
       ...managed,
       source: managed.configured ? 'Spark 密钥' : '手动输入密钥',
-      selected: current.provider === provider && managed.models.includes(current.model) ? current.model : undefined,
+      selected: !modelNeedsSetup && current.provider === provider && managed.models.includes(current.model)
+        ? current.model : undefined,
     }]
     if (inherited) sources.unshift(startup)
     rows.push({ title: label(managed), id: provider, sources, managed })
@@ -38,111 +40,156 @@ function groups({ launch, current, subscriptions, custom }: ModelApiState) {
 type CardProps = EditorProps & {
   group: Group
   open: () => void
+  locked: boolean
   focus: boolean
   status: ReactNode
 }
 
-function ModelCard({ group: { sources, title }, open, focus, status, ...editor }: CardProps) {
+function ModelCard({ group: { sources, title }, open, locked, focus, status, ...editor }: CardProps) {
   const current = sources.find(source => source.selected && source.configured)
   const [source, setSource] = useState(current ?? sources[0])
-  const { busy, editing } = editor
-  return <section aria-label={title} className="spark-stack">
+  const { busy, mode } = editor
+  const editing = mode === 'edit'
+  const summary = [
+    (!editing || sources.length === 1) && source.source,
+    !mode && !source.selected && source.models[0],
+    !mode && source.models.length > 1 && source.models.length + ' 个模型',
+  ].filter(Boolean).join(' · ')
+  return <section aria-label={title} className="spark-stack" data-active={mode}>
     <div className="spark-row">
       <div className="spark-row spark-grow spark-api-title">
         <h3>{title}</h3>
-        {current ? <Tag tone="info">当前默认</Tag> : <Tag>{source.configured ? '已配置' : '未配置'}</Tag>}
+        {source.selected && source.configured ? <Tag tone="info">当前默认</Tag>
+          : <Tag>{source.configured ? '已配置' : '未配置'}</Tag>}
       </div>
-      {!editing && <Button size="sm" variant="outline" disabled={busy} autoFocus={focus} onClick={open}>
+      {!mode && <Button size="sm" variant="outline" disabled={busy || locked} autoFocus={focus} onClick={open}>
         {source.configured ? '管理' : '配置'}
       </Button>}
     </div>
     {status}
-    {editing && sources.length === 1 && source.configured && source.source && <small className="spark-subtle">{source.source}</small>}
+    {source.configured && summary && <small className="spark-subtle">{summary}</small>}
     {editing && sources.length > 1 && <label>配置来源
       <select disabled={busy} value={source.provider}
-        onChange={event => setSource(sources.find(row => row.provider === event.currentTarget.value)!)}>
+        onChange={event => {
+          open()
+          setSource(sources.find(row => row.provider === event.currentTarget.value)!)
+        }}>
         {sources.map(row => <option key={row.provider} value={row.provider}>{row.source}</option>)}
       </select>
     </label>}
-    {(source.configured || editing) &&
+    {!locked && (source.configured || editing) &&
       <ModelEditor key={source.provider} route={source} {...editor} />}
   </section>
 }
 
-type Feedback = { kind: 'pending' | 'issue' | 'notice'; text: string; target?: string }
+type Feedback = { kind: 'pending' | 'issue' | 'notice'; text: string; target?: string; reload?: boolean }
+type Draft = { target: string; mode: 'edit' | 'pick' }
+const pendingText = { read: '正在读取模型设置…', save: '正在保存…', clear: '正在清除密钥…' }
 
 export function ModelApiSettings({ customPanel }: { customPanel: HTMLElement | null }) {
   const [state, setState] = useState<ModelApiState>()
   const [feedback, setFeedback] = useState<Feedback>()
-  const busy = feedback?.kind === 'pending'
-  const [editing, setEditing] = useState<string>()
+  const pending = feedback?.kind === 'pending'
+  const busy = pending && !!feedback.target
+  const [draft, setDraft] = useState<Draft>()
+  const requestId = useRef(0)
   const [returnFocus, setReturnFocus] = useState<string>()
   const [confirm, setConfirm] = useState<ModelEndpoint>()
   const [advanced, setAdvanced] = useState(false)
   const message = useRef<HTMLDivElement>(null)
 
-  function edit(next?: string, restore?: string) {
-    setEditing(next)
+  function edit(next?: Draft, restore?: string) {
+    // A late response belongs to the previous edit, even if a native panel
+    // closes and reopens with the same provider id.
+    requestId.current++
+    setDraft(next)
     setReturnFocus(restore)
     setFeedback(undefined)
   }
-  useEffect(() => {
-    if (customPanel) edit('new')
-    else setEditing(current => current === 'new' ? undefined : current)
+  useLayoutEffect(() => {
     setAdvanced(false)
-  }, [customPanel])
-  async function request(task: () => Promise<ModelApiState>, pending: string, notice: string, target?: string) {
-    setFeedback({ kind: 'pending', text: pending, target })
+    if (!state || draft && draft.target !== 'new') return
+    if (customPanel) edit({ target: 'new', mode: 'edit' })
+    else if (draft) edit()
+  }, [customPanel, !!state])
+  function conflict(target: string, text: string) {
+    setFeedback({ kind: 'issue', text, target, reload: true })
+  }
+  async function request(operation: keyof typeof pendingText, task: () => Promise<ModelApiState>, target?: string) {
+    const id = ++requestId.current
+    setReturnFocus(undefined)
+    setFeedback({ kind: 'pending', text: pendingText[operation], target })
     try {
       const next = await task()
+      if (id !== requestId.current) return
       setState(next)
-      setEditing(undefined)
-      setReturnFocus(target === 'new' ? next.current.provider : target)
-      setFeedback(notice ? { kind: 'notice', text: notice, target } : undefined)
+      if (target) {
+        setDraft(undefined)
+        setReturnFocus(target === 'new' && operation === 'save' ? next.current.provider : target)
+      }
+      setFeedback(operation === 'clear' ? { kind: 'notice', text: '已清除密钥', target } : undefined)
     } catch (error) {
-      setFeedback({ kind: 'issue', text: describe(error), target })
+      if (id !== requestId.current) return
+      const changed = modelConflict(error)
+      if (target && changed) conflict(target, changed)
+      else setFeedback({ kind: 'issue', text: describe(error), target, reload: operation === 'read' })
     }
   }
-  const refresh = () => request(() => api('modelApi', {}, AbortSignal.timeout(10000)),
-    '正在读取模型设置…', state ? '已刷新' : '')
-  useEffect(() => { void refresh() }, [])
+  const refresh = (target?: string) => request('read', () => api('modelApi', {}, AbortSignal.timeout(10000)), target)
   useEffect(() => {
-    if (!busy) message.current?.focus({ preventScroll: true })
+    void refresh()
+    return () => { requestId.current++ }
+  }, [])
+  useEffect(() => {
+    if (feedback?.kind !== 'issue') return
+    message.current?.focus({ preventScroll: true })
     message.current?.scrollIntoView({ block: 'nearest' })
   }, [feedback])
 
   const issue = feedback?.kind === 'issue'
-  const status = feedback && <div ref={message} tabIndex={-1} className="spark-api-feedback spark-row"
+  const status = feedback && !(state && pending && !busy) && <div ref={message} tabIndex={-1} className="spark-api-feedback spark-row"
     role={issue ? 'alert' : 'status'}>
-    <span className="spark-grow">{feedback.text}</span>
-    {issue && <Button size="sm" onClick={refresh}>{state ? '重新加载' : '重试'}</Button>}
+    <span className="spark-grow">{feedback.text}{issue && feedback.reload && draft && '重新加载将放弃本次编辑。'}</span>
+    {issue && feedback.reload && <Button size="sm" onClick={() => refresh(feedback.target)}>
+      {feedback.target ? '重新加载' : '重试'}
+    </Button>}
   </div>
   if (!state) return <div className="spark-api spark-stack">{status}</div>
 
   const rows = groups(state)
   const save = (input: ModelApiChange, target: string) => void request(
-    () => api('saveModelApi', input, AbortSignal.timeout(15000)), '正在保存…', '', target,
+    'save', () => api('saveModelApi', input, AbortSignal.timeout(15000)), target,
   )
-  const cancel = () => edit(undefined, editing)
+  const cancel = () => edit(undefined, draft?.target)
+  const creating = draft?.target === 'new'
+  const otherDraft = !!draft && !creating
   return <div className="spark-api spark-stack">
     <div className="spark-row spark-api-default">
       <div className="spark-grow" aria-live="polite">默认模型：{state.modelNeedsSetup ? '未配置' : state.current.model}</div>
-      <Button size="sm" icon={<IconRefreshOutlineRegular />} disabled={busy} onClick={refresh}>刷新</Button>
+      <Button size="sm" icon={<IconRefreshOutlineRegular />} disabled={pending || !!draft} onClick={() => refresh()}>
+        {pending && !busy ? '刷新中…' : '刷新'}
+      </Button>
     </div>
     {!feedback?.target && status}
-    {rows.map(group => <ModelCard key={group.id + state.revision + (editing === group.id ? '-editing' : '')}
-      group={group} busy={busy} editing={editing === group.id} focus={returnFocus === group.id}
-      open={() => edit(group.id)} cancel={cancel} clear={() => setConfirm(group.managed)}
-      status={feedback?.target === group.id && status} ifMatch={state.revision}
-      save={change => save(change, group.id)} />)}
+    {rows.map(group => {
+      const target = group.id
+      const mode = draft?.target === target ? draft.mode : undefined
+      return <ModelCard key={target + state.revision + (mode === 'edit' ? '-editing' : '')}
+        group={group} busy={busy} mode={mode} locked={!!draft && !mode} focus={returnFocus === target}
+        open={() => edit({ target, mode: 'edit' })} pick={() => edit({ target, mode: 'pick' })}
+        cancel={cancel} clear={() => setConfirm(group.managed)} conflict={text => conflict(target, text)}
+        status={feedback?.target === target && status} ifMatch={state.revision}
+        save={change => save(change, target)} />
+    })}
     {customPanel && !advanced && createPortal(<div className="spark-api spark-api-create spark-stack">
       {feedback?.target === 'new' && status}
-      {editing === 'new' && <ModelEditor busy={busy} editing ifMatch={state.revision}
-        cancel={cancel} save={change => save(change, 'new')} />}
+      {creating && <ModelEditor busy={busy} mode="edit" ifMatch={state.revision}
+        cancel={cancel} save={change => save(change, 'new')} conflict={text => conflict('new', text)} />}
+      {otherDraft && <small className="spark-subtle">请先保存或取消上方的模型编辑</small>}
       <div className="spark-row spark-api-actions">
-        {editing !== 'new' && <Button autoFocus={returnFocus === 'new'} size="sm" variant="outline" disabled={busy}
-          onClick={() => edit('new')}>快速配置</Button>}
-        <Button size="sm" disabled={busy} onClick={() => { edit(); setAdvanced(true) }}>更多协议与选项</Button>
+        {!creating && <Button autoFocus={returnFocus === 'new'} size="sm" variant="outline" disabled={busy || otherDraft}
+          onClick={() => edit({ target: 'new', mode: 'edit' })}>快速配置</Button>}
+        <Button size="sm" disabled={busy || otherDraft} onClick={() => { edit(); setAdvanced(true) }}>更多协议与选项</Button>
       </div>
     </div>, customPanel)}
     {confirm && <Modal open title="清除密钥？" className="spark-modal spark-api-confirm" contentClassName="spark-scroll"
@@ -152,8 +199,8 @@ export function ModelApiSettings({ customPanel }: { customPanel: HTMLElement | n
         <Button data-modal-autofocus="" onClick={() => setConfirm(undefined)}>取消</Button>
         <Button variant="primary" className="spark-danger" onClick={() => {
           setConfirm(undefined)
-          void request(() => api('clearModelKey', { provider: confirm.provider, ifMatch: state.revision }, AbortSignal.timeout(15000)),
-            '正在清除密钥…', '已清除密钥', confirm.provider)
+          void request('clear', () => api('clearModelKey',
+            { provider: confirm.provider, ifMatch: state.revision }, AbortSignal.timeout(15000)), confirm.provider)
         }}>确认清除</Button>
       </>}>
       <div className="spark-api-removal" tabIndex={0}>
