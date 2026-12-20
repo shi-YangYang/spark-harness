@@ -35,23 +35,24 @@ internal fun Profile(hub: Hub, desk: Desktop, open: (Menu) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Header("我的")
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 14.dp),
+            Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = space),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Flame(54.dp)
             Column(Modifier.weight(1f)) {
-                Text(account.displayName ?: "@${account.handle}", style = type.headlineSmall)
-                if (account.displayName != null) Text("@${account.handle}", style = type.bodyMedium, color = ink.onSurfaceVariant)
+                val handle = "@${account.handle}"
+                val name = account.displayName?.takeUnless { it.removePrefix("@").equals(account.handle, ignoreCase = true) }
+                Text(name ?: handle, style = type.headlineSmall)
+                if (name != null) Text(handle, style = type.bodyMedium, color = ink.onSurfaceVariant)
             }
         }
         Surface(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = space),
             color = ink.surfaceContainerLow, shape = shape.large,
         ) {
             Column {
                 RowAction(
-                    "切换电脑", Icons.Outlined.Computer, computer,
-                    trailing = { Dot(); Label("已连接", color = ink.tertiary); Chevron() },
+                    "切换电脑", Icons.Outlined.Computer, "$computer · 已连接", trailing = { Chevron() },
                 ) { open(Menu.COMPUTERS) }
                 HorizontalDivider(Modifier.padding(horizontal = gutter), color = ink.outlineVariant, thickness = .5.dp)
                 RowAction(
@@ -87,7 +88,7 @@ private fun ReminderRow(hub: Hub, desk: Desktop) {
     val detail = when {
         !desk.eventDriven -> TaskReminders.UNSUPPORTED
         reminders.hint != null -> reminders.hint
-        else -> "开启后显示常驻通知"
+        else -> "开启后通知常驻"
     }
     RowAction(
         "任务提醒", Icons.Outlined.Notifications, detail, enabled = desk.eventDriven,

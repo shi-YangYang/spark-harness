@@ -64,13 +64,11 @@ private fun FriendRow(friend: Friend, draft: String?, click: () -> Unit) {
             Text(friend.name, style = type.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Label("@${friend.handle}")
             val last = friend.last
-            val subtitle = when {
-                !friend.canAsk -> "对方尚未授权"
-                !draft.isNullOrEmpty() -> "草稿 · $draft"
-                last == null -> null
-                else -> last.text + if (last.truncated) "…" else ""
+            when {
+                !friend.canAsk -> Label("对方尚未授权")
+                draft != null -> Label("草稿 · $draft", color = ink.primary)
+                last != null -> Label(last.text + if (last.truncated) "…" else "")
             }
-            if (subtitle != null) Label(subtitle, color = if (!draft.isNullOrEmpty()) ink.primary else ink.onSurfaceVariant)
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             friend.last?.let { Label(timestamp(it.createdAt)) }
@@ -127,7 +125,7 @@ internal fun AgentScreen(desk: Desktop, agent: Agent, compact: Boolean) {
             agent.authorized -> {
                 Label("消息由团队服务保存", Modifier.align(Alignment.CenterHorizontally))
                 Composer(
-                    agent.draft, agent::edit, desk.canWrite, agent.canSend, compact,
+                    agent::draft, agent::edit, desk.canWrite, agent.canSend, compact,
                     placeholder = "向 Agent 提问", send = agent::send,
                 )
             }

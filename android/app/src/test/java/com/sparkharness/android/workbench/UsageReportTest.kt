@@ -39,6 +39,36 @@ class UsageReportTest {
         active()
     }
 
+    @Test fun usageStartsWithAllTimeAndKeepsTheChosenPeriodOnlyForThisComputer() = exercise {
+        openUsage { page(combined, listOf("M" to combined)) }
+        assertEquals(0, desk.usage.report?.days)
+        desk.usage.choose(0)
+        for (days in listOf(1, 7, 30)) {
+            desk.usage.choose(days)
+            active()
+            assertEquals(days, desk.usage.report?.days)
+        }
+        desk.back()
+        active()
+        desk.openPage(Page.USAGE)
+        active()
+        assertEquals(30, desk.usage.report?.days)
+        hub.pause()
+        online = listOf(pc.second)
+        hub.resume()
+        until { !hub.checking && hub.computers.singleOrNull()?.id == pc.second }
+        hub.select(hub.computers.single())
+        active()
+        assertNull(desk.usage.report)
+        desk.openPage(Page.USAGE)
+        active()
+        assertEquals(0, desk.usage.report?.days)
+        val reads = pc.inputs.filter { it["action"].asString == "usage" }
+        assertEquals(listOf(0, 1, 7, 30, 30, 0), reads.map { it["days"].asInt })
+        assertTrue(reads.all { it["channel"].asString == "owner" })
+        leave()
+    }
+
     @Test fun ownerPagesNeverFallBackMidwayAndOnlyRetryTheFailedWindowByChoice() = exercise {
         openUsage {
             when (count("usage")) {
@@ -154,11 +184,11 @@ class UsageReportTest {
         openUsage {
             val days = get("days").asInt
             when {
-                days == 7 -> reject("denied")
+                days == 0 -> reject("denied")
                 get("channel").asString == "owner" -> reject("unsupported")
                 get("channel").asString == "peer" -> reject("busy")
                 days == 1 -> page(personal, listOf("M" to personal))
-                days == 0 -> page(personal, listOf("M" to personal), total = 501)
+                days == 7 -> page(personal, listOf("M" to personal), total = 501)
                 get("offset").asInt == 0 -> page(combined, listOf("A" to personal), total = 2)
                 else -> page(combined, emptyList(), total = 2)
             }
@@ -168,7 +198,7 @@ class UsageReportTest {
         val messages = listOf(
             1 to Problem.BUSY.hint,
             30 to Problem.PROTOCOL.hint,
-            0 to "模型明细过多，请缩短时间范围或更新电脑版。",
+            7 to "模型明细过多，请缩短时间范围或更新电脑版。",
         )
         for ((days, message) in messages) {
             desk.usage.choose(days)
@@ -185,12 +215,12 @@ class UsageReportTest {
         openUsage {
             when {
                 get("channel").asString == "owner" -> reject("unsupported")
-                get("channel").asString == "peer" && get("days").asInt == 7 -> page(peer, listOf("M" to peer))
+                get("channel").asString == "peer" && get("days").asInt == 0 -> page(peer, listOf("M" to peer))
                 else -> page(zero, emptyList())
             }
         }
         assertEquals(peer, desk.usage.report?.totals)
-        desk.usage.choose(0)
+        desk.usage.choose(7)
         active()
         assertEquals(zero, desk.usage.report?.totals)
         assertTrue(checkNotNull(desk.usage.report).models.isEmpty())

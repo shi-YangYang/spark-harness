@@ -2,7 +2,6 @@ package com.sparkharness.android.ui
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
@@ -14,9 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sparkharness.android.team.Outcome
 import com.sparkharness.android.team.Role
@@ -75,34 +71,22 @@ internal fun Conversation(desk: Desktop, chat: Chat, compact: Boolean, pick: (Im
             Banner("此会话已归档", false, "恢复会话", { desk.sessions.archive(item) })
         } else {
             chat.prompt?.let { pending -> key(pending.id) { PendingStrip(desk, chat, pending) } }
-            if (!compact && chat.prompt == null) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        Modifier.weight(1f, fill = false).heightIn(min = 48.dp).clip(shape.medium)
-                            .clickable(enabled = chat.idle) { menu = ChatMenu.MODEL }
-                            .semantics { contentDescription = "切换模型" }.padding(horizontal = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(Icons.Outlined.Tune, null, Modifier.size(17.dp), tint = ink.primary)
-                        Text(
-                            chat.model?.name ?: "请选择可用模型", Modifier.weight(1f, fill = false),
-                            color = if (chat.model == null) ink.primary else ink.onSurfaceVariant,
-                            style = type.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        if (chat.idle) Icon(Icons.Outlined.ExpandMore, null, Modifier.size(18.dp), tint = ink.onSurfaceVariant)
-                    }
-                    if (chat.draft.length > 12_000) Label("${chat.draft.length} / 16384")
-                }
-            }
             if (chat.importing) LinearProgressIndicator(Modifier.fillMaxWidth())
             chat.attachment?.let { AttachmentRow(chat, it) }
             Composer(
-                chat.draft, chat::edit, chat.editable, chat.canSend, compact,
+                chat::draft, chat::edit, chat.editable, chat.canSend, compact,
                 attach = if (chat.attachment == null) ({ menu = ChatMenu.ATTACH }) else null,
-                stop = if (item.running) chat::stop else null, send = chat::send,
+                stop = if (item.running) chat::stop else null,
+                options = if (compact || chat.prompt != null) null else {
+                    {
+                        ComposerChoice(
+                            Icons.Outlined.Tune, "切换模型", chat.model?.name ?: "请选择可用模型",
+                            chat.idle, Modifier.weight(1f),
+                        ) { menu = ChatMenu.MODEL }
+                        if (chat.draft.length > 12_000) Label("${chat.draft.length} / 16384")
+                    }
+                },
+                send = chat::send,
             )
         }
     }

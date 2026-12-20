@@ -101,7 +101,7 @@ internal class Desktop(
         seat.picking = null
         seat.friendId = null
         agent = null
-        enterEditor(Recipient.Existing(target))
+        enterEditor(seat.existing(target))
         return true
     }
 
@@ -356,7 +356,7 @@ internal class Desktop(
     fun openChat(id: String) {
         if (locked || page != Page.SESSIONS) return
         val target = Target(workspace?.id ?: return, id)
-        enterEditor(Recipient.Existing(target), toAttach)
+        enterEditor(seat.existing(target), toAttach)
         refresh()
     }
 
@@ -397,7 +397,7 @@ internal class Desktop(
         if (editor !== source || workspace?.id != target.workspaceId || target in seat.drafts) {
             throw SparkException(Problem.PROTOCOL, mayHaveCommitted = true)
         }
-        val next = Chat(this, Recipient.Existing(target), source.attachment, created)
+        val next = Chat(this, seat.existing(target), source.attachment, created)
         seat.save(next.recipient, source.draft)
         seat.save(source.recipient, "")
         resetRecentSessions()

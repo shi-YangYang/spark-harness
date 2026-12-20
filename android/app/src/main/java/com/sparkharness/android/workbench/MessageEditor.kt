@@ -9,10 +9,12 @@ import com.sparkharness.android.team.Workbench
 
 /** A first message has a workspace, not a session id. Only this in-memory address
  * (never a live attachment or a desktop link) survives a trip to the picker. */
-internal sealed class Recipient(val workspaceId: String) {
-    class Existing(val target: Target) : Recipient(target.workspaceId)
-    class New(workspaceId: String) : Recipient(workspaceId) {
-        var text by mutableStateOf("")
+internal sealed class Recipient(val workspaceId: String, initial: String) {
+    // Keep the live input (including indentation) through a trip to the attachment picker.
+    var text by mutableStateOf(initial)
+
+    class Existing(val target: Target, initial: String) : Recipient(target.workspaceId, initial)
+    class New(workspaceId: String) : Recipient(workspaceId, "") {
         var modelId by mutableStateOf<String?>(null)
         var presetId by mutableStateOf<String?>(null)
     }
@@ -25,10 +27,7 @@ internal sealed class MessageEditor(
 ) {
     var attachment by mutableStateOf(initial)
         private set
-    val draft get() = when (recipient) {
-        is Recipient.Existing -> desk.seat.drafts[recipient.target].orEmpty()
-        is Recipient.New -> recipient.text
-    }
+    val draft get() = recipient.text
     val importing get() = desk.seat.picking?.recipient === recipient
     protected val active get() = desk.editor === this && desk.canWrite && !importing
     protected val validMessage get() = draft.isNotBlank() && model != null &&

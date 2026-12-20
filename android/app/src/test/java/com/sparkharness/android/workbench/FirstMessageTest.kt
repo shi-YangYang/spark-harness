@@ -95,6 +95,41 @@ class FirstMessageTest {
         leave()
     }
 
+    @Test fun whitespaceIsOnlyAnEditingBufferAndIndentedFirstMessagesResumeVerbatim() = exercise {
+        startDraft()
+        first.edit("删除正文")
+        val spaces = "  \t\n\u3000"
+        first.edit(spaces)
+        assertEquals(spaces, first.draft)
+        assertFalse(first.canSend)
+        assertFalse(hub.seat.hasDrafts)
+        first.send()
+        desk.back()
+        active()
+        assertNull(hub.seat.notice)
+        assertTrue(hub.seat.newDrafts.isEmpty())
+        desk.openDraft()
+        active()
+        assertEquals("", first.draft)
+        first.selectPreset("lite")
+        first.edit("  ")
+        first.edit(first.draft + "第一行\n\t第二行  ")
+        desk.back()
+        active()
+        assertTrue(hub.seat.hasDrafts)
+        desk.openDraft()
+        active()
+        val original = "  第一行\n\t第二行  "
+        assertEquals(original, first.draft)
+        assertEquals("lite", first.preset?.id)
+        assertEquals(0, count("create") + count("send"))
+        first.send()
+        active()
+        assertEquals(original, requests("send").single()["text"].asString)
+        assertFalse(hub.seat.hasDrafts)
+        leave()
+    }
+
     @Test fun newAndBackAreReadOnlyAndOneTapCreatesThenSendsToTheAcknowledgedTarget() = exercise {
         startDraft()
         assertEquals(Page.DRAFT, desk.page)

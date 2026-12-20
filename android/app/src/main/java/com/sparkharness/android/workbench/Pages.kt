@@ -29,7 +29,7 @@ internal class Seat {
     var archived by mutableStateOf(false)
     var search by mutableStateOf("")
     var searching by mutableStateOf(false)
-    var days by mutableStateOf(7)
+    var days by mutableStateOf(0)
     var uncertain by mutableStateOf(false)
     var notice by mutableStateOf<String?>(null)
 
@@ -38,16 +38,23 @@ internal class Seat {
     val friendDrafts = mutableStateMapOf<String, String>()
     val readThrough = mutableMapOf<String, Long>()
     var picking by mutableStateOf<ImportTicket?>(null)
-    val hasDrafts get() = newDrafts.isNotEmpty() || drafts.isNotEmpty() || friendDrafts.values.any { it.isNotEmpty() }
+    val hasDrafts get() = newDrafts.isNotEmpty() || drafts.isNotEmpty() || friendDrafts.isNotEmpty()
 
+    fun existing(target: Target) = Recipient.Existing(target, drafts[target].orEmpty())
+
+    // The indexes contain only resumable drafts, never a blank editing buffer.
     fun save(address: Recipient, text: String) {
+        address.text = text
         when (address) {
-            is Recipient.Existing -> if (text.isEmpty()) drafts.remove(address.target) else drafts[address.target] = text
-            is Recipient.New -> {
-                address.text = text
-                if (text.isEmpty()) newDrafts.remove(address.workspaceId) else newDrafts[address.workspaceId] = address
-            }
+            is Recipient.Existing -> drafts.saveText(address.target, text)
+            is Recipient.New -> if (text.isBlank()) newDrafts.remove(address.workspaceId) else newDrafts[address.workspaceId] = address
         }
+    }
+
+    fun saveFriend(id: String, text: String) = friendDrafts.saveText(id, text)
+
+    private fun <K> MutableMap<K, String>.saveText(key: K, text: String) {
+        if (text.isBlank()) remove(key) else this[key] = text
     }
 
     fun clearSearch() {

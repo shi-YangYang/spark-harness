@@ -2,10 +2,10 @@ package com.sparkharness.android.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sparkharness.android.team.Counters
@@ -35,19 +36,7 @@ internal fun UsageScreen(hub: Hub, desk: Desktop) {
         if (desk.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         key(desk, selectedDays) {
             PagedColumn(desk, usage.position, usage.more, Modifier.fillMaxSize(), PaddingValues(vertical = 8.dp)) {
-                item {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = gutter, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        for ((days, label) in listOf(1 to "今天", 7 to "近 7 天", 30 to "近 30 天", 0 to "全部")) {
-                            FilterChip(
-                                selectedDays == days, { usage.choose(days) }, { Text(label) },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            )
-                        }
-                    }
-                }
+                item { UsagePeriods(selectedDays, usage::choose) }
                 if (report != null && report.models.isEmpty() && report.totals.requests == 0L && report.totals.totalTokens == 0L) {
                     item {
                         if (report.partial > 0) {
@@ -103,6 +92,31 @@ internal fun UsageScreen(hub: Hub, desk: Desktop) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UsagePeriods(selectedDays: Int, choose: (Int) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp)
+            .background(ink.surfaceContainerLow, shape.medium).padding(4.dp)
+            .height(IntrinsicSize.Min).selectableGroup(),
+    ) {
+        for ((days, label) in listOf(1 to "今天", 7 to "近 7 天", 30 to "近 30 天", 0 to "全部")) {
+            val selected = days == selectedDays
+            Box(
+                Modifier.weight(if (days == 7 || days == 30) 1.25f else 1f)
+                    .heightIn(min = 48.dp).fillMaxHeight().clip(shape.small)
+                    .background(if (selected) ink.primaryContainer else ink.surfaceContainerLow)
+                    .selectable(selected, role = Role.RadioButton) { choose(days) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label, style = type.labelMedium, textAlign = TextAlign.Center,
+                    color = if (selected) ink.onPrimaryContainer else ink.onSurfaceVariant,
+                )
             }
         }
     }

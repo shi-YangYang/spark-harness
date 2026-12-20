@@ -141,7 +141,7 @@ private fun ConversationRow(desk: Desktop, session: Session, options: () -> Unit
                     CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.5.dp)
                     Label("生成中", color = ink.primary)
                 }
-                if (!draft.isNullOrEmpty() && !session.archived) Label("草稿", color = ink.primary)
+                if (draft != null && !session.archived) Label("草稿", color = ink.primary)
                 if (name != null) Label(name, Modifier.weight(1f, fill = false))
                 Label(timestamp(session.updatedAt))
             }

@@ -52,10 +52,12 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
     private var polls = 0
     private var clientId: String? = null
     private var current by mutableStateOf(false)
-    val draft get() = desk.seat.friendDrafts[id].orEmpty()
+    var draft by mutableStateOf(desk.seat.friendDrafts[id].orEmpty())
+        private set
+    private val active get() = desk.agent === this
     val authorized get() = current && friend?.canAsk == true && friend?.taskRevision != null
     val waiting get() = log.rows.lastOrNull()?.let { it.mine && it.kind == FriendKind.ASK } == true
-    val canSend get() = desk.canWrite && log.loaded && authorized && draft.isNotBlank()
+    val canSend get() = active && desk.canWrite && log.loaded && authorized && draft.isNotBlank()
 
     suspend fun load(work: Work) {
         try {
@@ -85,13 +87,14 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
     }
 
     fun edit(value: String) {
-        if (value == draft) return
+        if (!active || value == draft) return
         if (value.length > Workbench.MAX_TEXT) {
             desk.error = "问题最多 16,384 字。"
             return
         }
         clientId = null
-        if (value.isEmpty()) desk.seat.friendDrafts.remove(id) else desk.seat.friendDrafts[id] = value
+        draft = value
+        desk.seat.saveFriend(id, value)
     }
 
     fun send() {

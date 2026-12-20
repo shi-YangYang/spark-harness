@@ -1,6 +1,7 @@
 package com.sparkharness.android.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
@@ -9,64 +10,122 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun Composer(
-    draft: String,
+    draft: () -> String,
     edit: (String) -> Unit,
     canEdit: Boolean,
     canSend: Boolean,
     compact: Boolean,
     placeholder: String = "输入消息",
     attach: (() -> Unit)? = null,
+    canAttach: Boolean = canEdit,
     stop: (() -> Unit)? = null,
+    focus: FocusRequester? = null,
+    lines: IntRange = if (compact) 1..2 else 1..5,
+    options: (@Composable RowScope.() -> Unit)? = null,
     send: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val inline = options == null
+    val add: @Composable () -> Unit = {
+        if (attach != null) Tool(Icons.Outlined.Add, "添加附件", canAttach, action = attach)
+    }
+    val action: @Composable () -> Unit = { MessageAction(if (stop != null) canEdit else canSend, stop, send) }
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (compact) 3.dp else 9.dp),
-        color = ink.surfaceContainerLowest, shape = shape.extraLarge,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = space, vertical = if (compact) 3.dp else 8.dp),
+        color = ink.surfaceContainerLowest, shape = if (inline) shape.extraLarge else shape.large,
         border = BorderStroke(1.dp, if (focused) ink.primary else ink.outlineVariant),
     ) {
-        Row(
-            Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.Bottom,
-        ) {
-            if (attach != null) Tool(Icons.Outlined.Add, "添加附件", canEdit, action = attach)
-            else Spacer(Modifier.width(14.dp))
-            BasicTextField(
-                value = draft, onValueChange = edit, readOnly = !canEdit,
-                modifier = Modifier.weight(1f).semantics { contentDescription = placeholder },
-                interactionSource = interaction, textStyle = type.bodyLarge.copy(color = ink.onSurface),
-                maxLines = if (compact) 2 else 5, cursorBrush = SolidColor(ink.primary),
-                decorationBox = { field ->
-                    Box(
-                        Modifier.heightIn(min = 48.dp).fillMaxWidth().padding(end = 6.dp, top = 9.dp, bottom = 9.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (draft.isEmpty()) Text(placeholder, color = ink.onSurfaceVariant, style = type.bodyLarge)
-                        field()
-                    }
-                },
-            )
-            MessageAction(if (stop != null) canEdit else canSend, stop, send)
+        // Keep one field mounted as the keyboard changes the available height.
+        Box(Modifier.padding(4.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = if (inline) 0.dp else 48.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                if (inline) add()
+                val text = draft()
+                // Restore or append at the end. Keep selection and IME composition local.
+                var field by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+                BasicTextField(
+                    value = if (field.text == text) field else TextFieldValue(text, TextRange(text.length)),
+                    onValueChange = {
+                        if (it.text != draft()) edit(it.text)
+                        if (it.text == draft()) field = it
+                    },
+                    readOnly = !canEdit,
+                    modifier = Modifier.weight(1f).then(if (focus == null) Modifier else Modifier.focusRequester(focus))
+                        .semantics { contentDescription = placeholder },
+                    interactionSource = interaction, textStyle = type.bodyLarge.copy(color = ink.onSurface),
+                    minLines = lines.first, maxLines = lines.last, cursorBrush = SolidColor(ink.primary),
+                    decorationBox = { input ->
+                        Box(
+                            Modifier.heightIn(min = 48.dp).fillMaxWidth().padding(
+                                start = if (inline && attach != null) 0.dp else space,
+                                end = if (inline) 6.dp else space, top = 9.dp, bottom = 9.dp,
+                            ),
+                            contentAlignment = if (lines.first == 1) Alignment.CenterStart else Alignment.TopStart,
+                        ) {
+                            if (text.isEmpty()) Text(placeholder, color = ink.onSurfaceVariant, style = type.bodyLarge)
+                            input()
+                        }
+                    },
+                )
+                if (inline) action()
+            }
+            if (options != null) {
+                Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    add()
+                    options()
+                    action()
+                }
+            }
         }
     }
 }
 
+@Composable
+internal fun ComposerChoice(
+    icon: ImageVector, action: String, value: String, enabled: Boolean, modifier: Modifier,
+    narrow: Boolean = false, click: () -> Unit,
+) {
+    Row(
+        modifier.heightIn(min = 48.dp).clip(shape.medium).clickable(enabled, role = Role.Button, onClick = click)
+            .semantics { contentDescription = action }.padding(horizontal = if (narrow) 2.dp else 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(icon, null, Modifier.size(17.dp), tint = if (enabled) ink.primary else ink.onSurfaceVariant)
+        Text(
+            value, Modifier.weight(1f, fill = false), style = type.labelMedium, color = ink.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        if (!narrow && enabled) Icon(Icons.Outlined.ExpandMore, null, Modifier.size(18.dp), tint = ink.onSurfaceVariant)
+    }
+}
 
 @Composable
-internal fun MessageAction(enabled: Boolean, stop: (() -> Unit)? = null, send: () -> Unit) {
+private fun MessageAction(enabled: Boolean, stop: (() -> Unit)?, send: () -> Unit) {
     val focus = LocalFocusManager.current
     FilledIconButton(
         onClick = {
