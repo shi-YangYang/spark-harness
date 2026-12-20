@@ -37,6 +37,12 @@ body[data-ds-dark-theme] .spark-usage {
 .spark-usage h1 { font-size: calc(20px + var(--dsh-content-font-delta, 0px)); letter-spacing: -.02em; }
 .spark-usage h2 { font-size: calc(15px + var(--dsh-content-font-delta, 0px)); }
 .spark-usage p { margin: 0; text-align: center; padding-block: var(--usage-gap); color: var(--usage-secondary); }
+.spark-usage .spark-usage-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding-block: clamp(32px, 18dvh, 160px);
+}
 .spark-usage [role="alert"] { color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
 .spark-usage :is(button, [role="slider"], select):focus-visible {
   outline: 2px solid var(--spark-focus, var(--dsw-alias-state-business-primary));

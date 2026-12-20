@@ -592,7 +592,9 @@ test('Token usage summary: skip empty data, weight cache hits and distinguish pa
   const usage = alice.getByRole('region', { name: 'Token 用量' })
   const summary = usage.getByRole('region', { name: '用量汇总' })
   await expect(usage.getByRole('status')).toHaveText('此期间暂无用量')
-  await expect(summary.locator('dd')).toHaveText(['0', '0', '—'])
+  await expect(summary).toHaveCount(0)
+  await expect(usage.getByRole('slider')).toHaveCount(0)
+  await expect(usage.getByRole('group', { name: '全部时间' })).toHaveCount(0)
   expect(costs).toBe(0)
   ready = true
   await usage.getByRole('button', { name: '刷新' }).click()
@@ -610,6 +612,68 @@ test('Token usage summary: skip empty data, weight cache hits and distinguish pa
   await alice.keyboard.press('Escape')
   await summary.getByRole('button', { name: '缓存命中率说明' }).press('Enter')
   await expect(alice.getByText('缓存读取量占全部输入 Token 的比例')).toBeVisible()
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
+test('Token usage: zero-token requests retain their prices, partial results and chart selection', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const now = new Date('2025-01-10T12:00:00').getTime()
+  const zero = {
+    time: new Date('2025-01-09T12:00:00').getTime(), model: 'unknown', session: 'private', speed: null, firstToken: null,
+    uncachedInputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0,
+  }
+  const history = { ...zero, time: new Date('2024-12-31T12:00:00').getTime(), model: 'free', outputTokens: 120 }
+  let partial = 0
+  let catalogs = 0
+  await alice.route('**/spark/usage', route => route.fulfill({
+    json: ownerUsageReport([history, zero], route.request().postDataJSON().days, partial, now),
+  }))
+  await alice.route('**/spark/usagePricing', route => {
+    catalogs++
+    const free = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, request: 0 }
+    const rates = { free, unknown: null, metered: { ...free, request: 0.03 } }
+    return route.fulfill({ json: { rates, expiresAt: Date.now() + 86_400_000 } })
+  })
+  await navigate(alice, 'Token 用量')
+  const usage = alice.getByRole('region', { name: 'Token 用量' })
+  const summary = usage.getByRole('region', { name: '用量汇总' })
+  const graph = usage.getByRole('slider')
+  const refresh = usage.getByRole('button', { name: '刷新' })
+  await usage.getByRole('combobox', { name: '活动年份' }).selectOption('2024')
+  await usage.getByRole('button', { name: '每周' }).click()
+  await usage.getByRole('button', { name: '近 7 天' }).click()
+  await expect(summary).toContainText('暂无价格')
+  await expect(summary.locator('strong')).toHaveText('—')
+  await expect(summary.locator('dd')).toHaveText(['1', '0', '—'])
+  await expect(usage.getByRole('status')).toHaveCount(0)
+  await expect(usage.locator('.spark-usage-metrics strong')).toHaveText(['0', '0', '—', '0 天', '0 天'])
+  await expect(graph).toHaveAttribute('aria-valuetext', '2025-01-06 至 2025-01-10 · 0 Token')
+
+  partial = 2
+  zero.model = 'metered'
+  await refresh.click()
+  await expect(usage.getByRole('alert')).toHaveText('2 个会话未能更新，统计可能不完整。')
+  await expect(usage.getByRole('status')).toHaveCount(0)
+  await expect(summary.locator('strong')).toHaveText('$0.03')
+  await expect(summary.locator('dd')).toHaveText(['1', '0', '—'])
+  await expect(graph).toBeVisible()
+
+  partial = 0
+  zero.model = 'free'
+  await refresh.click()
+  await expect(summary.locator('strong')).toHaveText('$0.00')
+  await expect(summary).toContainText('OpenRouter')
+  await expect(usage.getByRole('alert')).toHaveCount(0)
+  await usage.getByRole('button', { name: '今天' }).click()
+  await expect(usage.getByRole('status')).toHaveText('此期间暂无用量')
+  await expect(graph).toHaveCount(0)
+  await expect(summary).toHaveCount(0)
+  await usage.getByRole('button', { name: '全部', exact: true }).click()
+  await expect(graph).toHaveAccessibleName('2024 年 Token 活动，每周')
+  await expect(graph).toHaveAttribute('aria-valuetext', '2024-12-30 至 2024-12-31 · 120 Token')
+  await expect(summary.locator('dd')).toHaveText(['2', '120', '—'])
+  expect(catalogs).toBe(1)
   expect(calls).toHaveLength(0)
   expect(errors).toEqual([])
 })
@@ -881,13 +945,15 @@ test('Token usage activity: calendar, weekly and cumulative views, narrow layout
     await usage.getByRole('button', { name: '刷新' }).click()
     if (state === 'empty') {
       await expect(usage.getByRole('status')).toHaveText('此期间暂无用量')
-      await expect(metrics.locator('strong')).toHaveText(['0', '0', '—', '0 天', '0 天'])
+      await expect(usage.getByRole('alert')).toHaveCount(0)
+      expect(await usage.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
     } else {
       await expect(usage.getByRole('alert')).toContainText(state === 'error' ? '无法读取用量' : '统计可能不完整')
-      await expect(metrics).toHaveCount(0)
       await expect(usage.getByText('此期间暂无用量')).toHaveCount(0)
-      await expect(summary).toHaveCount(0)
     }
+    await expect(metrics).toHaveCount(0)
+    await expect(graph).toHaveCount(0)
+    await expect(summary).toHaveCount(0)
     await expect(usage.getByText('Token 合计')).toHaveCount(0)
     await expect(usage.getByRole('button', { name: '导出 CSV' })).toHaveCount(0)
   }

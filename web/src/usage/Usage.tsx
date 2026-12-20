@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Button, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, IconDataOutlineRegular, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { UsagePricing, UsageQuery, UsageReport } from '../../../src/shared/studio.ts'
 import { api, describe } from '../team.ts'
 import { Activity } from './Activity.tsx'
 import { Summary } from './Summary.tsx'
 
 const windows = [[1, '今天'], [7, '近 7 天'], [30, '近 30 天'], [0, '全部']] as const
-type Report = Pick<UsageReport, 'activity' | 'totals' | 'models' | 'partial'>
-type Result = { query: UsageQuery; report?: Report; error?: string }
+type Report = Required<Pick<UsageReport, 'activity' | 'totals' | 'models'>>
+type Result = { query: UsageQuery; partial?: number; report?: Report; error?: string }
 
 // The public catalog is independent of the range. Keep one pending request
 // through filter changes and always apply its result to the visible report.
@@ -36,7 +36,9 @@ export function Usage() {
     const controller = new AbortController()
     api('usage', query, controller.signal).then(({ activity, partial, models, totals }) => {
       if (controller.signal.aborted) return
-      setResult(activity ? { query, report: { activity, partial, models, totals } } : { query, error: '无法读取用量' })
+      if (!activity) return setResult({ query, error: '无法读取用量' })
+      // A request can have a per-call price even when the activity total is zero.
+      setResult({ query, partial, report: totals.requests ? { activity, models, totals } : undefined })
     }).catch(error => {
       if (!controller.signal.aborted) setResult({ query, error: describe(error) })
     })
@@ -46,9 +48,8 @@ export function Usage() {
   const { days } = query
   const range = windows.find(([value]) => value === days)![1]
   const report = current?.report
-  const partial = report?.partial
-  const activity = partial && !report?.activity?.total ? undefined : report?.activity
-  const prices = usePricing(!!result?.report?.totals.requests)
+  const partial = current?.partial
+  const prices = usePricing(!!result?.report)
   return <section className="spark-usage" aria-label="Token 用量">
     <div className="spark-usage-body">
       <header className="spark-usage-filters">
@@ -63,9 +64,11 @@ export function Usage() {
       {!current && <p role="status">正在统计用量…</p>}
       {current?.error && <p role="alert">{current.error}</p>}
       {!!partial && <p role="alert">{partial} 个会话未能更新，统计可能不完整。</p>}
-      <Activity activity={activity} days={days} range={range} />
-      {activity && report && <Summary totals={report.totals} models={report.models} total={activity.total} {...prices} />}
-      {activity?.total === 0 && <p role="status">此期间暂无用量</p>}
+      {partial === 0 && !report && <p role="status" className="spark-usage-empty">
+        <IconDataOutlineRegular size={32} aria-hidden="true" />此期间暂无用量
+      </p>}
+      <Activity activity={report?.activity} days={days} range={range} />
+      {report && <Summary totals={report.totals} models={report.models} total={report.activity.total} {...prices} />}
     </div>
   </section>
 }
