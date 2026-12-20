@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ModelApiChange, ModelTarget } from '../../../src/shared/studio.ts'
 import { useModelCheck } from './useModelCheck.ts'
@@ -22,6 +22,7 @@ export type EditorProps = {
   save: (change: ModelApiChange) => void
   cancel: () => void
   clear?: () => void
+  renderActions?: (filled: boolean) => ReactNode
 }
 
 // Suggest only a literal suffix removal. Do not serialize the parsed URL:
@@ -39,7 +40,7 @@ function chatBaseAddress(input: string) {
 
 /** Only an explicit submit can change the default. Passwords stay in this editor;
  * existing keys are resolved exclusively by the host, never echoed to a field. */
-export function ModelEditor({ route, ifMatch, mode, busy, pick, conflict, save, cancel, clear }: EditorProps) {
+export function ModelEditor({ route, ifMatch, mode, busy, pick, conflict, save, cancel, clear, renderActions }: EditorProps) {
   const [address, setAddress] = useState('')
   const [keyCleared, setKeyCleared] = useState(false)
   const [hasKey, setHasKey] = useState(false)
@@ -93,7 +94,7 @@ export function ModelEditor({ route, ifMatch, mode, busy, pick, conflict, save, 
     if (showPicker || probe.notice) form.current?.scrollIntoView({ block: 'nearest' })
   }, [showPicker, !!choice, showTestHint, probe.notice])
 
-  return <form ref={form} className={editing ? 'spark-api-editor spark-stack' : 'spark-api-model spark-stack'}
+  const editor = <form ref={form} className={editing ? 'spark-api-editor spark-stack' : 'spark-api-model spark-stack'}
     autoComplete="off" onSubmit={event => {
       event.preventDefault()
       if (!ready || !model || unverified || !editing && !canSelect) return
@@ -176,4 +177,5 @@ export function ModelEditor({ route, ifMatch, mode, busy, pick, conflict, save, 
       </Button>}
     </div>}
   </form>
+  return <>{editor}{renderActions?.(!!(address || model || hasKey))}</>
 }

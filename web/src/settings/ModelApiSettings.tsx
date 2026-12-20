@@ -95,7 +95,7 @@ export function ModelApiSettings({ customPanel }: { customPanel: HTMLElement | n
   const requestId = useRef(0)
   const [returnFocus, setReturnFocus] = useState<string>()
   const [confirm, setConfirm] = useState<ModelEndpoint>()
-  const [advanced, setAdvanced] = useState(false)
+  const [advancedPanel, setAdvancedPanel] = useState<HTMLElement | null>(null)
   const message = useRef<HTMLDivElement>(null)
 
   function edit(next?: Draft, restore?: string) {
@@ -107,11 +107,18 @@ export function ModelApiSettings({ customPanel }: { customPanel: HTMLElement | n
     setFeedback(undefined)
   }
   useLayoutEffect(() => {
-    setAdvanced(false)
+    setAdvancedPanel(null)
     if (!state || draft && draft.target !== 'new') return
     if (customPanel) edit({ target: 'new', mode: 'edit' })
     else if (draft) edit()
   }, [customPanel, !!state])
+  // Removing the quick editor reveals the native fields. Focus only on this
+  // explicit switch, never on a later render or on a revealed password.
+  useLayoutEffect(() => {
+    advancedPanel?.querySelector<HTMLInputElement>(
+      'input[type="text"]:enabled:not([readonly], [autocomplete$="password"])',
+    )?.focus()
+  }, [advancedPanel])
   function conflict(target: string, text: string) {
     setFeedback({ kind: 'issue', text, target, reload: true })
   }
@@ -163,6 +170,13 @@ export function ModelApiSettings({ customPanel }: { customPanel: HTMLElement | n
   const cancel = () => edit(undefined, draft?.target)
   const creating = draft?.target === 'new'
   const otherDraft = !!draft && !creating
+  const customActions = (filled: boolean) => <div className="spark-row spark-api-actions">
+    {!creating && <Button autoFocus={returnFocus === 'new'} size="sm" variant="outline" disabled={busy || otherDraft}
+      onClick={() => edit({ target: 'new', mode: 'edit' })}>快速配置</Button>}
+    <Button size="sm" type="button" disabled={busy || otherDraft} onClick={() => { edit(); setAdvancedPanel(customPanel) }}>
+      {filled ? '清空本次填写并切换协议' : '更多协议与选项'}
+    </Button>
+  </div>
   return <div className="spark-api spark-stack">
     <div className="spark-row spark-api-default">
       <div className="spark-grow" aria-live="polite">默认模型：{state.modelNeedsSetup ? '未配置' : state.current.model}</div>
@@ -181,16 +195,12 @@ export function ModelApiSettings({ customPanel }: { customPanel: HTMLElement | n
         status={feedback?.target === target && status} ifMatch={state.revision}
         save={change => save(change, target)} />
     })}
-    {customPanel && !advanced && createPortal(<div className="spark-api spark-api-create spark-stack">
+    {customPanel && customPanel !== advancedPanel && createPortal(<div className="spark-api spark-api-create spark-stack">
       {feedback?.target === 'new' && status}
-      {creating && <ModelEditor busy={busy} mode="edit" ifMatch={state.revision}
+      {creating && <ModelEditor busy={busy} mode="edit" ifMatch={state.revision} renderActions={customActions}
         cancel={cancel} save={change => save(change, 'new')} conflict={text => conflict('new', text)} />}
       {otherDraft && <small className="spark-subtle">请先保存或取消上方的模型编辑</small>}
-      <div className="spark-row spark-api-actions">
-        {!creating && <Button autoFocus={returnFocus === 'new'} size="sm" variant="outline" disabled={busy || otherDraft}
-          onClick={() => edit({ target: 'new', mode: 'edit' })}>快速配置</Button>}
-        <Button size="sm" disabled={busy || otherDraft} onClick={() => { edit(); setAdvanced(true) }}>更多协议与选项</Button>
-      </div>
+      {!creating && customActions(false)}
     </div>, customPanel)}
     {confirm && <Modal open title="清除密钥？" className="spark-modal spark-api-confirm" contentClassName="spark-scroll"
       tone="warning" closeLabel="关闭"
