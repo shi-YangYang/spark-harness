@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import type { Account } from '../../../src/relay/accounts.ts'
 import { type AccountQuery, type AdminAPI, firstPage } from './api.ts'
 import {
-  Badge, Empty, FailureNotice, Feedback, Filter, type Filters, PageHeader, Pager, Search, Toolbar, useAction, useData,
+  Badge, Empty, FailureNotice, Feedback, Filter, type Filters, ListPanel, PageHeader, Search, useAction, useData,
 } from './controls.tsx'
 import { Confirm, Drawer } from './dialogs.tsx'
 import { Icon } from './icons.tsx'
@@ -115,7 +115,8 @@ export function Accounts({ api, filters, writing }: {
   const load = useCallback((query: AccountQuery) => api.accounts({
     ...query, q: query.q.trim().replace(/^@([a-z0-9_-]+)$/i, '$1'),
   }), [api])
-  const { data, query, refresh, loading, error, notice } = useData(load, accountDefaults, { filters })
+  const list = useData(load, accountDefaults, { filters })
+  const { query, refresh, loading, error, notice } = list
   const [form, setForm] = useState<{ member?: Account }>()
   const [target, setTarget] = useState<Account>()
   const action = useAction()
@@ -128,7 +129,7 @@ export function Accounts({ api, filters, writing }: {
       writing(true)
       try {
         const result = await api.toggle(account)
-        refresh({}, (result.enabled ? '已恢复 ' : '已停用 ') + '@' + account.handle)
+        refresh(undefined, (result.enabled ? '已恢复 ' : '已停用 ') + '@' + account.handle)
       } finally { writing(false) }
     })
   }
@@ -139,18 +140,15 @@ export function Accounts({ api, filters, writing }: {
         <Icon name="plus" />新建账号
       </button>
     </PageHeader>
-    <Feedback error={error} notice={notice} reload={reload} />
-    <FailureNotice error={action.error} reload={reload} />
-    {loading && !data && <p role="status">正在读取账号…</p>}
-    {data && !error && <section className="panel" aria-label="成员账号" aria-busy={loading || !!action.busy}>
-      <Toolbar title="成员账号" total={data.total} loading={loading}
-        reset={filtered ? () => refresh(accountDefaults) : undefined}>
+    <Feedback error={action.error} notice={notice} reload={reload} />
+    <ListPanel title="成员账号" list={list} blocked={action.blocked}
+      reset={filtered ? () => refresh(accountDefaults) : undefined} filters={<>
         <Search label="搜索账号或昵称" value={query.q} change={q => refresh({ page: 1, q })} />
         <Filter label="账号来源" options={sources} value={query.source} change={source => refresh({ page: 1, source })} />
         <Filter label="账号状态" options={{ all: '全部状态', enabled: '已启用', disabled: '已停用' }}
           value={query.status} change={status => refresh({ page: 1, status })} />
-      </Toolbar>
-      {data.items.length ? <table className="accounts">
+      </>}>
+      {data => data.items.length ? <table className="accounts">
         <thead><tr><th>成员</th><th>登录来源</th><th>状态</th><th>操作</th></tr></thead>
         <tbody>{data.items.map(member => <tr key={member.handle}>
           <td>
@@ -172,10 +170,9 @@ export function Accounts({ api, filters, writing }: {
         </tr>)}</tbody>
       </table> : filtered ? <Empty name="search" title="没有匹配的账号" />
         : <Empty name="users" title="还没有成员账号" />}
-      <Pager data={data} loading={disabled} change={page => refresh({ page })} />
-    </section>}
+    </ListPanel>
     {form && <AccountForm api={api} member={form.member} close={() => setForm(undefined)}
-      finish={message => { setForm(undefined); refresh(form.member ? {} : accountDefaults, message) }} />}
+      finish={message => { setForm(undefined); refresh(form.member ? undefined : accountDefaults, message) }} />}
     {target && <Confirm title={(target.enabled ? '停用' : '恢复') + ' @' + target.handle + '？'}
       description={target.enabled ? revoke : '账号恢复后，成员需要重新登录并重新授权。'}
       label={target.enabled ? '确认停用' : '确认恢复'} danger={target.enabled}

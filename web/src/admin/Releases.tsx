@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReleaseItem, ReleaseQuery, ReleaseState } from '../../../src/relay/releases.ts'
 import { type AdminAPI, allReleases, channelDetails, channelNames, type ReleaseAPI, type ReleaseChannel } from './api.ts'
 import {
-  Badge, Empty, Feedback, Filter, type Filters, Notice, PageHeader, Pager, Search, size, time, Toolbar, useData,
+  Badge, Empty, Feedback, Filter, type Filters, ListPanel, Notice, PageHeader, Search, size, time, useData,
 } from './controls.tsx'
 import { Icon } from './icons.tsx'
 import { ReleaseDrawer, statuses } from './ReleaseDrawer.tsx'
@@ -15,7 +15,7 @@ function Distribution({ state, inspect, loading }: {
   const last = history[0]
   const paused = !active && last?.version === floor && last.withdrawnAt === null
   const version = active ?? (paused ? last : null)
-  return <section className="distribution panel" aria-label="当前分发">
+  return <section className="distribution" aria-label="当前分发">
     <div className={'signal' + (active ? ' live' : '')}><Icon name="broadcast" size={27} /></div>
     <div className="current">
       <div className="line">
@@ -98,16 +98,17 @@ export function Releases({ api, back, view }: { api: AdminAPI; back(): void; vie
 function Catalog({ api, select, back, filters }: {
   api: ReleaseAPI; select(target: ReleaseChannel): void; back(): void; filters: Filters<ReleaseQuery>
 }) {
-  const { data, query, loading, refresh, notice, error } = useData(api.releases, allReleases, { filters })
+  const list = useData(api.releases, allReleases, { filters })
+  const { data, query, loading, refresh, notice } = list
   const [drawer, setDrawer] = useState<{ state: ReleaseState; id?: string }>()
-  const inspect = (id?: string) => { if (data && !loading && !error) setDrawer({ state: data, id }) }
+  const inspect = (id?: string) => { if (data && !loading) setDrawer({ state: data, id }) }
   const filtered = !!query.q || query.status !== 'all' || query.page > 1
   const full = data && data.draftCount >= data.maxDrafts
   const reload = () => refresh()
 
   return <>
     <PageHeader title="历史版本管理" reload={reload} loading={loading}>
-      <button className="primary" onClick={() => inspect()} disabled={loading || !!error || !data || full}>
+      <button className="primary" onClick={() => inspect()} disabled={loading || !data || full}>
         <Icon name="plus" />新建版本
       </button>
     </PageHeader>
@@ -120,30 +121,27 @@ function Catalog({ api, select, back, filters }: {
       </div>
       <small>{channelDetails[api.target]}</small>
     </div>
-    <Feedback error={error} notice={notice} reload={reload} />
-    {loading && !data && <p role="status">正在读取版本…</p>}
-    {!error && data && <>
-      {full && <Notice>已达到 {data.maxDrafts} 份草稿上限，请发布或删除草稿后再新建。</Notice>}
-      <Distribution state={data} inspect={inspect} loading={loading} />
-      <section className="panel" aria-label="版本记录" aria-busy={loading}>
-        <Toolbar title="版本记录" total={data.total} loading={loading}
-          reset={filtered ? () => refresh(allReleases) : undefined}>
-          <Search label="搜索版本、标题或说明" value={query.q} change={q => refresh({ q, page: 1 })} />
-          <Filter label="版本状态" options={{ all: '全部状态', ...statuses }} value={query.status}
-            change={status => refresh({ status, page: 1 })} />
-        </Toolbar>
-        {data.items.length ? <Records items={data.items} inspect={inspect} loading={loading} />
+    <Feedback notice={notice} reload={reload} />
+    <ListPanel title="版本记录" list={list} reset={filtered ? () => refresh(allReleases) : undefined}
+      filters={<>
+        <Search label="搜索版本、标题或说明" value={query.q} change={q => refresh({ q, page: 1 })} />
+        <Filter label="版本状态" options={{ all: '全部状态', ...statuses }} value={query.status}
+          change={status => refresh({ status, page: 1 })} />
+      </>}>
+      {state => <>
+        {full && <Notice>已达到 {state.maxDrafts} 份草稿上限，请发布或删除草稿后再新建。</Notice>}
+        <Distribution state={state} inspect={inspect} loading={loading} />
+        {state.items.length ? <Records items={state.items} inspect={inspect} loading={loading} />
           : filtered ? <Empty name="search" title="没有匹配的版本" /> : <Empty name="package" title="还没有版本记录">
             <p>单通道更新先保存为草稿，再确认发布。</p>
           </Empty>}
-        <Pager data={data} loading={loading} change={page => refresh({ page })} />
-      </section>
-    </>}
+      </>}
+    </ListPanel>
     {drawer && <ReleaseDrawer {...drawer} api={api} close={() => setDrawer(undefined)}
-      saved={created => refresh(created ? allReleases : {})}
+      saved={created => refresh(created ? allReleases : undefined)}
       finish={message => {
         setDrawer(undefined)
-        refresh({}, message)
+        refresh(undefined, message)
       }} />}
   </>
 }

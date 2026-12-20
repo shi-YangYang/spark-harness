@@ -24,7 +24,7 @@ function currentSystem(): Target | undefined {
 }
 
 const system = currentSystem()
-const supported: Target[] = ['darwin-arm64', 'win32-x64', 'android']
+const supported = Object.keys(platforms) as Target[]
 const targets = system ? [system, ...supported.filter(target => target !== system)] : supported
 const downloadPath = /^\/v1\/downloads\/([^/]+)\/[a-f0-9]{64}$/
 
@@ -47,7 +47,7 @@ async function readInstallers(signal: AbortSignal): Promise<Download[] | null> {
       typeof item.name === 'string' && item.name && typeof item.version === 'string' && /^\d+\.\d+\.\d+$/.test(item.version) &&
       Number.isSafeInteger(item.size) && item.size > 0 && typeof item.sha256 === 'string' && /^[a-f0-9]{64}$/.test(item.sha256)
     ) || new Set(installers.map(item => item.target)).size !== installers.length) return null
-    return installers
+    return installers.sort((a, b) => targets.indexOf(a.target) - targets.indexOf(b.target))
   } catch {
     return null
   }
@@ -229,28 +229,29 @@ function Guide({ file, signIn, focusOwner }: GuideOptions & { file: Download }) 
   </Dialog.Root>
 }
 
-function Installer({ target, file, ...guide }: GuideOptions & { target: Target; file?: Download }) {
+function Installer({ file, ...guide }: GuideOptions & { file: Download }) {
+  const { target } = file
   const { name, description } = platforms[target]
-  const current = target === system && !!file
+  const current = target === system
   return <article aria-label={name} className={current ? 'current' : undefined}>
     <div className="platform">
       <PlatformIcon target={target} />
       <div>
-        <h2>{name}</h2>
+        <div className="platform-title">
+          <h2>{name}</h2>
+          {current && <span className="system">当前系统</span>}
+        </div>
         <p id={target + '-format'}>{description}</p>
       </div>
-      {current && <span className="system">当前系统</span>}
     </div>
-    {file ? <>
-      <a href={file.url} download={file.name} className="download"
-        aria-describedby={target + '-format ' + target + '-version'}>
-        <Icon name="download" size={20} />下载 {name} 版
-      </a>
-      <div className="row">
-        <span id={target + '-version'}>v{file.version} · {size(file.size)}</span>
-        <Guide key={file.url} file={file} {...guide} />
-      </div>
-    </> : <button className="download" disabled>暂未发布</button>}
+    <a href={file.url} download={file.name} className="download" aria-label={'下载 ' + name + ' 版'}
+      aria-describedby={target + '-format ' + target + '-version'}>
+      <Icon name="download" size={20} /><span>下载<span> {name} 版</span></span>
+    </a>
+    <div className="row">
+      <span id={target + '-version'}>v{file.version} · {size(file.size)}</span>
+      <Guide key={file.url} file={file} {...guide} />
+    </div>
   </article>
 }
 
@@ -258,6 +259,7 @@ function Downloads() {
   const { files, dingTalk, retry } = useDownloads()
   const focusOwner = useRef<EventTarget | null>(null)
   const signIn = dingTalk ? '使用钉钉登录 Spark' : '登录 Spark'
+  const missing = supported.filter(target => !files?.some(file => file.target === target))
   return <main>
     <Ember />
     <h1>下载 <span>Spark Harness</span></h1>
@@ -268,13 +270,17 @@ function Downloads() {
       <p className="intro" role="status">
         {files === undefined ? '正在获取安装包…' : files.length === 0 ? '暂无可下载的安装包。' : <>
           <span>安装后，请{signIn}。</span>
-          {system === 'android' && files.some(file => file.target === system) && <span>使用手机时，请保持电脑在线。</span>}
+          {system === 'android' && !missing.includes(system) && <span>使用手机时，请保持电脑在线。</span>}
         </>}
       </p>
-      {files && <section className="platforms" aria-label="安装包">
-        {targets.map(target => <Installer key={target} target={target}
-          file={files.find(item => item.target === target)} signIn={signIn} focusOwner={focusOwner} />)}
-      </section>}
+      {!!files?.length && <>
+        <section className="platforms" aria-label="安装包">
+          {files.map(file => <Installer key={file.target} file={file} signIn={signIn} focusOwner={focusOwner} />)}
+        </section>
+        {missing.length > 0 && <p className="missing" aria-live="polite">
+          暂无安装包：{missing.map(target => platforms[target].name).join('、')}
+        </p>}
+      </>}
     </>}
   </main>
 }

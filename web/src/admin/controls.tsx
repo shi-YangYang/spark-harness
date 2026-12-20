@@ -26,7 +26,7 @@ export function useData<Q extends object, T>(load: (query: Q) => Promise<T>, ini
   const [loading, setLoading] = useState(!seed)
   const [notice, setNotice] = useState('')
   const skip = useRef(!!seed)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (skip.current) { skip.current = false; return }
     const typing = 'q' in query && query.q && 'q' in previous.current && query.q !== previous.current.q
     previous.current = query
@@ -39,6 +39,7 @@ export function useData<Q extends object, T>(load: (query: Q) => Promise<T>, ini
         setLoading(false)
       }, reason => {
         if (!current) return
+        setData(undefined)
         setError({ ...failure(reason), stale: true })
         setLoading(false)
       })
@@ -50,6 +51,8 @@ export function useData<Q extends object, T>(load: (query: Q) => Promise<T>, ini
   }, [query, load, filters])
 
   function refresh(change?: Partial<Q>, message = '') {
+    // Only an unchanged query can retain its disabled rows during refresh (e.g. drawer focus).
+    if (change) setData(undefined)
     setLoading(true)
     setError(undefined)
     setNotice(message)
@@ -154,9 +157,11 @@ export function useAction() {
   return { busy, error, run, clear, blocked: !!busy || !!error?.stale }
 }
 
-export function FailureNotice({ error, reload }: { error?: Failure; reload(): void }) {
+export function FailureNotice({ error, reload, autoFocus = true }: {
+  error?: Failure; reload(): void; autoFocus?: boolean
+}) {
   const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => { if (error) ref.current?.focus() }, [error])
+  useEffect(() => { if (error && autoFocus) ref.current?.focus() }, [error, autoFocus])
   if (!error) return null
   return <div ref={ref} tabIndex={-1} className="notice error" role="alert">
     <Icon name="info" /><span>{error.text}</span>
@@ -206,20 +211,35 @@ export function Empty({ name, title, children }: { name: SymbolName; title: stri
   </div>
 }
 
-export function Toolbar({ title, total, loading, reset, children }: {
-  title: string; total?: number; loading: boolean; reset?: () => void; children: ReactNode
+export function ListPanel<T extends Page>({ title, list, filters, reset, blocked, children }: {
+  title: string; list: { data?: T; loading: boolean; error?: Failure; refresh(change?: { page: number }): void }
+  filters: ReactNode; reset?: () => void; blocked?: boolean; children(data: T): ReactNode
 }) {
-  return <div className="toolbar">
-    <div className="list-title">
-      <h2 tabIndex={-1}>{title}</h2>
-      <small aria-live="polite">{loading ? '读取中…' : total !== undefined && '共 ' + total + ' 条'}</small>
+  const { data, loading, error, refresh } = list
+  const toolbar = useRef<HTMLDivElement>(null)
+  function focusFilters() {
+    toolbar.current?.querySelector<HTMLElement>('input, select')?.focus({ preventScroll: true })
+  }
+  return <section className="panel" aria-label={title}>
+    <div className="toolbar" ref={toolbar}>
+      <div className="list-title">
+        <h2 tabIndex={-1}>{title}</h2>
+        <small aria-live="polite">{loading ? '读取中…' : data && '共 ' + data.total + ' 条'}</small>
+        {reset && <button className="plain reset-filter" onClick={() => {
+          focusFilters()
+          reset()
+        }}>清除筛选</button>}
+      </div>
+      {filters}
     </div>
-    {children}
-    {reset && <button className="plain reset-filter" onClick={event => {
-      event.currentTarget.parentElement?.querySelector('h2')?.focus({ preventScroll: true })
-      reset()
-    }}>清除筛选</button>}
-  </div>
+    <div className="results" aria-busy={loading}>
+      <FailureNotice error={error} autoFocus={false} reload={() => { focusFilters(); refresh() }} />
+      {data && <>
+        {children(data)}
+        <Pager data={data} loading={loading || !!blocked} change={page => refresh({ page })} />
+      </>}
+    </div>
+  </section>
 }
 
 export function Search({ value, label, change }: { value: string; label: string; change(text: string): void }) {
@@ -241,7 +261,7 @@ export function Filter<K extends string>({ value, label, options, change }: {
   </label>
 }
 
-export function Pager({ data, change, loading }: { data: Page; change(page: number): void; loading: boolean }) {
+function Pager({ data, change, loading }: { data: Page; change(page: number): void; loading: boolean }) {
   const { page, limit, total } = data
   const count = Math.max(1, Math.ceil(total / limit))
   useEffect(() => {

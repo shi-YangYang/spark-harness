@@ -1,6 +1,6 @@
 import type { AuditEntry } from '../../../src/relay/audit.ts'
 import { type AdminAPI, type AuditQuery, channelNames, firstPage } from './api.ts'
-import { Copy, Empty, Feedback, Filter, type Filters, PageHeader, Pager, time, Toolbar, useData } from './controls.tsx'
+import { Copy, Empty, Filter, type Filters, ListPanel, PageHeader, time, useData } from './controls.tsx'
 import { Icon } from './icons.tsx'
 
 const platformNames = { ...channelNames, android: 'Android' }
@@ -41,20 +41,18 @@ function Target({ entry, loading, lookUp }: { entry: AuditEntry; loading: boolea
 export function Audit({ api, filters, lookUp }: {
   api: AdminAPI; filters: Filters<AuditQuery>; lookUp(handle: string): void
 }) {
-  const { data, query, refresh, loading, error } = useData(api.audit, defaults, { filters })
+  const list = useData(api.audit, defaults, { filters })
+  const { query, refresh, loading } = list
   const filtered = query.category !== 'all' || query.page > 1
   const reload = () => refresh()
   return <>
     <PageHeader title="操作记录" loading={loading} reload={reload} />
-    <Feedback error={error} reload={reload} />
-    {loading && !data && <p role="status">正在读取操作记录…</p>}
-    {data && !error && <section className="panel" aria-label="变更历史" aria-busy={loading}>
-      <Toolbar title="变更历史" total={data.total} loading={loading}
-        reset={filtered ? () => refresh(defaults) : undefined}>
+    <ListPanel title="变更历史" list={list} reset={filtered ? () => refresh(defaults) : undefined}
+      filters={
         <Filter label="操作类别" options={categories} value={query.category}
           change={category => refresh({ category, page: 1 })} />
-      </Toolbar>
-      {data.items.length ? <table className="audit">
+      }>
+      {data => data.items.length ? <table className="audit">
         <thead><tr><th>时间</th><th>类别</th><th>操作</th><th>对象</th></tr></thead>
         <tbody inert={loading}>{data.items.map(entry => <tr key={entry.seq}>
           <td><time>{time(entry.at)}</time></td>
@@ -63,7 +61,6 @@ export function Audit({ api, filters, lookUp }: {
           <td><Target entry={entry} loading={loading} lookUp={lookUp} /></td>
         </tr>)}</tbody>
       </table> : <Empty name="clock" title={filtered ? '没有匹配的记录' : '暂无操作记录'} />}
-      <Pager data={data} loading={loading} change={page => refresh({ page })} />
-    </section>}
+    </ListPanel>
   </>
 }

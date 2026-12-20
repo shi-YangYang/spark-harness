@@ -13,7 +13,7 @@ type Panel = 'installer' | 'bundle'
 type Selection = Preview | InstallerPreview
 const pickers = {
   installer: { label: '选择安装包', accept: '.dmg,.exe,.apk', hint: '.dmg、.exe 或 .apk' },
-  bundle: { label: '选择更新包', accept: '.spark', hint: '合并的 .spark 文件' },
+  bundle: { label: '选择更新包', accept: '.spark', hint: '合并包 .spark' },
 }
 
 function Picker({ panel, input, disabled, choose }: {
@@ -26,7 +26,7 @@ function Picker({ panel, input, disabled, choose }: {
       event.currentTarget.value = ''
     }} />
     <Icon name="upload" size={19} /><strong>{label}</strong>
-    <small><span className="drop-cue">或拖入一个 </span>{hint}</small>
+    <small><span className="drop-cue">或拖入 </span>{hint}</small>
   </label>
 }
 
@@ -122,12 +122,13 @@ export function ReleaseBundle({ api, seed, history, publishing }: {
     // Both cards accept a drop. Browse controls keep their explicit type restrictions.
     const name = transfer.files[0]?.name ?? ''
     const target = /\.spark$/i.test(name) ? 'bundle' : /\.(dmg|exe|apk)$/i.test(name) ? 'installer' : undefined
+    const fallback = zone === 'installer' ? 'installer' : 'bundle'
     if (!target && transfer.files.length === 1) {
-      setPanel(zone === 'installer' ? 'installer' : 'bundle')
+      setPanel(fallback)
       reset('请拖入一个 .dmg、.exe、.apk 安装包或 .spark 更新包，不支持文件夹')
       return
     }
-    choose(target ?? (zone === 'installer' ? 'installer' : 'bundle'), transfer)
+    choose(target ?? fallback, transfer)
   })
   function remove() {
     reset()
@@ -185,8 +186,11 @@ export function ReleaseBundle({ api, seed, history, publishing }: {
   const panelClass = 'panel bundle-panel' + (dragging ? ' dragging' : '')
   return <>
     <PageHeader title="版本管理" reload={reload} loading={loading || !!action.busy}>
-      <a className="download-page" href="/download/" target="_blank" rel="noopener noreferrer">
-        打开下载页<Icon name="external" size={16} />
+      <button className="bundle-history" aria-label="历史版本管理" disabled={!!action.busy} onClick={history}>
+        <Icon name="clock" size={16} />历史版本
+      </button>
+      <a className="download-page" aria-label="打开下载页" href="/download/" target="_blank" rel="noopener noreferrer">
+        下载页<Icon name="external" size={16} />
       </a>
     </PageHeader>
     <Feedback error={error ?? (stale ? action.error : undefined)} notice={notice} reload={reload} />
@@ -195,7 +199,7 @@ export function ReleaseBundle({ api, seed, history, publishing }: {
       <section className={panelClass} data-drop="installer" aria-labelledby="installers">
         <div className="line">
           <h2 id="installers">新版本安装包</h2>
-          <small>单独更新一个平台的下载</small>
+          <small>按平台发布，在线更新不变</small>
         </div>
         <Picker panel="installer" input={installer} disabled={blocked} choose={choose} />
         {panel === 'installer' && feedback}
@@ -205,15 +209,12 @@ export function ReleaseBundle({ api, seed, history, publishing }: {
         <div className="line">
           <h2 id="updates">在线更新</h2>
           {data.workbench && <Badge tone="active">工作台当前版本 {data.workbench.version}</Badge>}
-          <small>更新工作台和桌面安装包，不含 Android</small>
+          <small>工作台和桌面端，不含 Android</small>
         </div>
         <Picker panel="bundle" input={bundle} disabled={blocked} choose={choose} />
         {panel === 'bundle' && feedback}
       </section>
     </>}
-    <button className="plain bundle-history" disabled={!!action.busy} onClick={history}>
-      <Icon name="clock" size={16} />历史版本管理<Icon name="right" size={15} />
-    </button>
     {withdrawal && <Confirm title="撤回安装包？" danger label="确认撤回" cancel={() => setWithdrawal(undefined)}
       description={platforms[withdrawal.target] + ' ' + withdrawal.version +
         ' 将停止下载，在线更新不受影响。再次上架需用更高版本。'}

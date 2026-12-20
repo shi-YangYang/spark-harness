@@ -656,6 +656,125 @@ test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, d
   await expect(rows.first()).toContainText('删除草稿')
 })
 
+test('relay admin: a failed search keeps focus and retry never restores an earlier account result', async ({ page, relay }) => {
+  const { button, label, rows, signIn } = controls(page)
+  const search = label('搜索账号或昵称')
+  const accounts = page.getByRole('region', { name: '成员账号' })
+  const alert = accounts.getByRole('alert')
+  const writes: string[] = []
+  page.on('request', request => { if (request.method() !== 'GET') writes.push(request.method()) })
+  await page.setViewportSize({ width: 1152, height: 720 })
+  await signIn()
+  expect(await page.locator('.brand strong').evaluate(node =>
+    node.clientHeight <= Math.ceil(parseFloat(getComputedStyle(node).lineHeight)) &&
+    node.parentElement!.scrollWidth <= node.parentElement!.clientWidth)).toBe(true)
+  await button('账号管理').click()
+  await expect(rows.first()).toContainText('周予安')
+  const before = await search.boundingBox()
+  const query = (q: string) => (url: URL) => url.origin === relay.origin &&
+    url.pathname === '/v1/admin/accounts' && url.searchParams.get('q') === q
+  const started = Promise.withResolvers<void>()
+  const late = Promise.withResolvers<void>()
+  await page.route(query('予安'), async route => {
+    const response = await route.fetch()
+    started.resolve()
+    await late.promise
+    await route.fulfill({ response })
+  }, { times: 1 })
+  await page.route(query('周'), route =>
+    route.fulfill({ status: 503, json: { message: '暂时无法读取账号' } }), { times: 1 })
+  try {
+    await search.fill('予安')
+    await started.promise
+    await search.fill('周')
+    await expect(alert).toContainText('暂时无法读取账号')
+    await expect(search).toBeFocused()
+    await expect(search).toHaveValue('周')
+    await expect(button('新建账号')).toBeDisabled()
+    await expect(button('清除筛选')).toBeEnabled()
+    expect(await search.boundingBox()).toEqual(before)
+    const response = page.waitForResponse(res => query('予安')(new URL(res.url())))
+    late.resolve()
+    await (await response).finished()
+  } finally { late.resolve() }
+  await expect(alert).toBeVisible()
+  await expect(rows).toHaveCount(0)
+  await expect(accounts).not.toContainText(/共 .* 条/)
+  const retry = Promise.withResolvers<void>()
+  const reading = Promise.withResolvers<void>()
+  await page.route(query('周'), async route => {
+    reading.resolve()
+    await retry.promise
+    await route.fallback()
+  }, { times: 1 })
+  try {
+    await button('重新加载').click()
+    await reading.promise
+    await expect(search).toBeFocused()
+    await expect(rows).toHaveCount(0)
+    await expect(button('停用')).toHaveCount(0)
+    await expect(button('新建账号')).toBeDisabled()
+  } finally { retry.resolve() }
+  await expect(rows.first()).toContainText('周予安')
+  await expect(button('新建账号')).toBeEnabled()
+  await expect(search).toHaveValue('周')
+  expect(writes).toEqual([])
+})
+
+test('relay admin: history and audit filters survive failed reads and allow correction without a write', async ({ page, relay }) => {
+  const { button, label, rows, signIn, capture } = controls(page)
+  const fail = (path: string) => page.route(url => url.pathname === '/v1/admin/' + path,
+    route => route.abort(), { times: 1 })
+  const alert = page.getByRole('alert')
+  const category = label('操作类别')
+  const search = label('搜索版本、标题或说明')
+  const status = label('版本状态')
+  const writes: string[] = []
+  page.on('request', request => { if (request.method() !== 'GET') writes.push(request.method()) })
+  await seedVersions(relay)
+  await page.setViewportSize({ width: 885, height: 620 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await signIn()
+  await fail('audit')
+  await button('操作记录').click()
+  await expect(alert).toContainText('检查网络')
+  await expect(category).toBeEnabled()
+  await category.selectOption('release')
+  await expect(rows.first()).toContainText('发布版本')
+  await fail('audit')
+  await category.focus()
+  await category.selectOption('account')
+  await expect(alert).toContainText('检查网络')
+  await expect(category).toBeFocused()
+  await expect(category).toHaveValue('account')
+  await expect(rows).toHaveCount(0)
+  await button('清除筛选').click()
+  await expect(category).toHaveValue('all')
+  await expect(rows.first()).toContainText('发布版本')
+  await button('版本管理').click()
+  await button('历史版本管理').click()
+  await expect(rows).toHaveCount(5)
+  await page.setViewportSize({ width: 360, height: 740 })
+  const before = await search.boundingBox()
+  await fail('releases')
+  await search.fill('1.3')
+  await status.focus()
+  await expect(alert).toContainText('检查网络')
+  await expect(status).toBeFocused()
+  await expect(search).toHaveValue('1.3')
+  expect(await search.boundingBox()).toEqual(before)
+  await expect(rows).toHaveCount(0)
+  await expect(button('查看详情')).toHaveCount(0)
+  await expect(button('新建版本')).toBeDisabled()
+  await capture('history-read-error')
+  await search.fill('1.3.0')
+  await expect(rows).toHaveCount(1)
+  await expect(button('查看 1.3.0 详情')).toBeEnabled()
+  await expect(search).toBeFocused()
+  await expect(alert).toHaveCount(0)
+  expect(writes).toEqual([])
+})
+
 test('relay admin: optional nickname, account lookup and fresh filters belong to one admin session', async ({ page, relay }) => {
   const { button, label, rows, dialog, capture, signIn } = controls(page)
   const password = randomBytes(12).toString('hex')
@@ -1094,8 +1213,10 @@ test.describe('public installer downloads', () => {
     })
     await page.clock.fastForward(3_000)
     await expect(guide).toHaveCount(0)
-    await expect(windows.getByRole('button', { name: '暂未发布' })).toBeDisabled()
-    await expect(windows.getByRole('link')).toHaveCount(0)
+    await expect(windows).toHaveCount(0)
+    await expect(page.getByText('暂无安装包：Windows', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Windows 安装说明' })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: '下载 Windows 版' })).toHaveCount(0)
     await expect(page.getByText('当前系统')).toHaveCount(0)
     await expect(page.getByRole('link')).toHaveCount(2)
     expect([lists, methods]).toEqual([3, 3])
@@ -1219,16 +1340,18 @@ test.describe('public installer downloads', () => {
       if (/violates.*content security policy/i.test(entry.text())) problems.push('policy')
     })
     const refresh = () => visitor.evaluate(() => window.dispatchEvent(new Event('focus')))
-    const off = visitor.getByRole('button', { name: '暂未发布' })
+    const missing = visitor.getByText(/^暂无安装包：/)
     const link = (os: string) => visitor.getByRole('link', { name: '下载 ' + os + ' 版' })
     await expect(visitor).toHaveURL(origin + '/download/')
     await expect(visitor.getByRole('heading', { name: '下载 Spark Harness' })).toBeVisible()
-    await expect(off).toHaveCount(3)
+    await expect(visitor.getByRole('status')).toHaveText('暂无可下载的安装包。')
+    await expect(visitor.getByRole('article')).toHaveCount(0)
+    await expect(visitor.getByRole('link')).toHaveCount(0)
+    await expect(visitor.getByRole('button')).toHaveCount(0)
+    await expect(missing).toHaveCount(0)
     expect(await visitor.evaluate(() => !!window.opener)).toBe(false)
     await expect(visitor.getByText(/管理令牌|历史版本|iOS/i)).toHaveCount(0)
     const android = visitor.getByRole('article', { name: 'Android' })
-    await expect(android).toContainText('8.0 及以上 · APK')
-    await expect(android.getByRole('button', { name: '暂未发布' })).toBeDisabled()
     const choose = (name: string, buffer: Buffer) =>
       label('选择安装包').setInputFiles({ name, buffer, mimeType: 'application/octet-stream' })
     const confirm = button('确认发布安装包')
@@ -1242,7 +1365,8 @@ test.describe('public installer downloads', () => {
     await expect(confirm).toHaveCount(0)
     await page.setViewportSize(mobile)
     for (const [os, target, extension, remaining] of [
-      ['macOS', 'darwin-arm64', 'dmg', 2], ['Windows', 'win32-x64', 'exe', 1], ['Android', 'android', 'apk', 0],
+      ['macOS', 'darwin-arm64', 'dmg', 'Windows、Android'], ['Windows', 'win32-x64', 'exe', 'Android'],
+      ['Android', 'android', 'apk', ''],
     ] as const) {
       const name = 'Spark-Harness-1.2.3-' + target + '.' + extension
       const bytes = target === 'android' ? apkFixture() : installerFixture(target)
@@ -1273,7 +1397,9 @@ test.describe('public installer downloads', () => {
       expect(latest.status).toBe(target === 'android' ? 404 : 204)
       await refresh()
       await expect(link(os)).toHaveAttribute('download', name)
-      await expect(off).toHaveCount(remaining)
+      if (remaining) await expect(missing).toHaveText('暂无安装包：' + remaining)
+      else await expect(missing).toHaveCount(0)
+      await expect(visitor.getByRole('button', { disabled: true })).toHaveCount(0)
       const pending = visitor.waitForEvent('download')
       await link(os).click()
       const file = await pending
@@ -1286,6 +1412,7 @@ test.describe('public installer downloads', () => {
     await capture('raw-installers')
     await page.setViewportSize(desktop)
     await capture('all-platforms')
+    await expect(android).toContainText('8.0 及以上 · APK')
     await expect(android).toContainText('v1.2.3 · ')
     const articles = visitor.getByRole('article')
     expect(await articles.evaluateAll(nodes => new Set(nodes.map(n => n.getBoundingClientRect().top)).size)).toBe(1)
@@ -1305,6 +1432,7 @@ test.describe('public installer downloads', () => {
     await visitor.reload()
     await expect(articles.first()).toHaveAccessibleName('Android')
     await expect(link('Android')).toBeInViewport({ ratio: 1 })
+    await expect(articles.last().getByRole('button')).toBeInViewport({ ratio: 1 })
     await shot('small')
     const hiddenDetails = /钉钉|团队账号|SHA-256|校验值|[a-f0-9]{64}/i
     await expect(visitor.getByText('安装后，请登录 Spark。')).toBeVisible()
@@ -1334,6 +1462,9 @@ test.describe('public installer downloads', () => {
     await visitor.keyboard.press('Escape')
     await expect(help).toBeFocused()
 
+    await visitor.setViewportSize({ width: 740, height: 358 })
+    await expect(articles.last().getByRole('button')).toBeInViewport({ ratio: 1 })
+    await shot('compact-landscape')
     await visitor.setViewportSize({ width: 844, height: 390 })
     await expect(link('Android')).toBeInViewport({ ratio: 1 })
     await shot('landscape')
