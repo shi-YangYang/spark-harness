@@ -195,8 +195,10 @@ function Login() {
   }, [])
 
   return <section className="panel" aria-labelledby="title">
-    <div className="brand"><img alt="" width="46" height="46" src="/spark.svg" /><span>Spark Harness</span></div>
-    <h1 id="title">{form ? '登录 Spark' : waiting ? '等待钉钉授权' : status === 'opening' ? '正在打开工作台' : '恢复登录'}</h1>
+    <h1 id="title" className="brand">
+      <img alt="" width="42" height="42" src="/spark.svg" />
+      {form ? '登录 Spark Harness' : waiting ? '等待钉钉授权' : status === 'opening' ? '正在打开工作台' : '恢复登录'}
+    </h1>
     <form hidden={!form} onSubmit={submit} onInput={() => setError('')}>
       <label>账号<input ref={account} name="handle" placeholder="输入账号" autoComplete="username"
         enterKeyHint="next" onKeyDown={event => advanceToPassword(event, password.current)}

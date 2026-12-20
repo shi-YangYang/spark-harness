@@ -87,7 +87,11 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal(login.headers.get('location'), './')
     const cookie = login.headers.get('set-cookie')!.split(';')[0]
     const page = await (await fetch(origin, { headers: { cookie } })).text()
-    assert.ok(page.includes('<title>spark-harness</title>'))
+    assert.ok(page.includes('<title>Spark Harness</title>'))
+    assert.ok(page.includes('name="apple-mobile-web-app-title" content="Spark Harness"'))
+    const manifest = await (await fetch(origin + '/manifest.webmanifest')).json()
+    assert.equal(manifest.name, 'Spark Harness')
+    assert.equal(manifest.short_name, 'Spark Harness')
     assert.ok(page.includes('./spark.svg'))
     assert.ok(!page.includes('private-test-key'))
     const registry = JSON.parse(readFileSync(join(home, 'native', 'storages', 'workspace.json'), 'utf8'))

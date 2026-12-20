@@ -40,6 +40,7 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
   })
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const panel = page.locator('.spark-mobile')
+  const retry = panel.getByRole('button', { name: '重试', exact: true })
   const devices = panel.getByRole('list', { name: '登录中的设备' }).getByRole('listitem')
   const presence = devices.locator('.spark-device-presence')
   const origin = new URL(desktop.url).origin
@@ -217,14 +218,38 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     await button('设备管理').click()
     await expect(panel).toContainText('升级服务后查看登录设备')
     await expect(devices).toHaveCount(0)
+    await expect(retry).toHaveCount(0)
     const restored = await first.connect()
     await expect(name).toHaveAccessibleDescription(/断开当前连接/)
     await expect(panel).not.toContainText(retired)
     await button('模型').click()
     legacy = undefined
-    await button('设备管理').click()
+    let reads = 0
+    const releaseRead = Promise.withResolvers<void>()
+    await page.route('**/spark/signedDevices', async route => {
+      expect(route.request().postDataJSON()).toEqual({})
+      if (++reads === 1) return route.fulfill({ status: 503, json: { code: 'devices_unavailable' } })
+      await releaseRead.promise
+      await route.continue()
+    }, { times: 2 })
+    try {
+      await button('设备管理').click()
+      await expect(panel).toContainText('暂时无法获取登录设备')
+      await expect(devices).toHaveCount(0)
+      await name.fill('待确认的名称')
+      await retry.click()
+      await expect(panel).toContainText('正在获取登录设备')
+      await expect.poll(() => reads).toBe(2)
+      await expect(retry).toHaveCount(0)
+      await expect(name).toBeFocused()
+    } finally { releaseRead.resolve() }
     await expect(devices).toHaveCount(2)
     await expect(presence).toHaveText(['在线', '在线'])
+    await expect(retry).toHaveCount(0)
+    await expect(name).toHaveValue('待确认的名称')
+    await expect(name).toBeFocused()
+    await expect(name).toHaveAccessibleDescription(/断开当前连接/)
+    expect(changes).toBe(1)
     expect(await restored.call({ action: 'history', ...target })).toMatchObject({ messages: [...previous.messages, ...latest.messages] })
     expect(await restored.call({ action: 'rename', ...target, title: '活动备忘' }))
       .toMatchObject({ session: { id: target.sessionId, title: '活动备忘' } })
@@ -243,13 +268,16 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
         .get(relay, 'first')).toEqual({ name: '会议室电脑', enabled: 0 })
     } finally { saved.close() }
     await button('模型').click()
-    for (const label of ['书房', '书房', '书房（1）', null, 'Mac']) await first.signInMac(label)
+    const longName = 'Workstation-'.repeat(4)
+    for (const label of ['书房', '书房', '书房（1）', null, 'Mac', longName]) await first.signInMac(label)
     await first.list() // Back at the phone's computer picker, without connecting.
     await button('设备管理').click()
     await expect(devices.locator('.spark-grow')).toHaveText([
-      '会议室电脑', 'Android 手机', '书房（2）', '书房（3）', '书房（1）', 'Mac（1）', 'Mac（2）',
+      '会议室电脑', 'Android 手机', '书房（2）', '书房（3）', '书房（1）', 'Mac（1）', 'Mac（2）', longName,
     ])
-    await expect(presence).toHaveText(['在线', '在线', '离线', '离线', '离线', '离线', '离线'])
+    await expect(presence).toHaveText(['在线', '在线', '离线', '离线', '离线', '离线', '离线', '离线'])
+    await page.setViewportSize({ width: 900, height: 600 })
+    expect(await devices.last().evaluate(row => row.scrollWidth <= row.clientWidth)).toBe(true)
     expect(errors).toEqual([])
   } finally {
     await desktop.close()

@@ -43,7 +43,9 @@ const localCopy = new Set([
 function productText(template: string, key: string, brand: string) {
   // Remove only the introductory comparison to the vendor's web chat.
   if (key === 'presetChatDescription') return template.replace(/^[^。.:：]*DeepSeek[^。.:：]*[。.:：]\s*/u, '')
-  return template.replaceAll('DeepSeek Harness', brand).replace(/\bDSH\b/g, brand)
+  // These templates become a draft for the agent, not a display label.
+  const name = key.startsWith('createPrompt.') || key === 'recommend.pluginCompat.prompt' ? 'spark-harness' : brand
+  return template.replaceAll('DeepSeek Harness', name).replace(/\bDSH\b/g, name)
 }
 
 /** Adapt the current app's public locale face, not the prototype or any registered dictionary. */
@@ -97,7 +99,7 @@ export function brandLocale(ctx: Pick<Context, 'locale' | 'effect'>, brand: stri
   // The normal dictionary lifecycle also refreshes the renderer's cached
   // translators on install/unload, without ever changing the language choice.
   ctx.effect(() => ctx.locale.register('spark-harness', 'zh', {
-    'hero.headline': '探索 ' + brand,
+    'hero.headline': '需要我帮你做什么？',
     'chat.deepDiving': brand + ' 正在思考',
     'chat.deepDivingFor': brand + ' 正在思考，用时 {duration} ···',
     install: '管理插件',

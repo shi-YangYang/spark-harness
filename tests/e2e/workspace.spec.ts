@@ -502,12 +502,12 @@ test('incoming tasks use the recipient’s live native model, preferences and st
 
 test('native activity label uses the product name without changing quoted text', async ({ pair }) => {
   const { alice, errors } = pair
-  const quote = '请保留原文：DeepSeek Harness、DSH、深度求索中。'
+  const quote = '请保留原文：DeepSeek Harness、DSH、spark-harness、深度求索中。'
   const release = pair.holdReply()
   try {
     await personal(alice, quote)
     const active = alice.locator('[data-chat-running]:not([data-holding])')
-    await expect(active).toContainText('spark-harness')
+    await expect(active).toContainText('Spark Harness 正在思考')
     await expect(active).not.toContainText('深度求索中')
     await expect(alice.getByText(quote, { exact: true }).last()).toBeVisible()
   } finally { release() }
@@ -730,6 +730,8 @@ test('original workspace: native question, settings, session tools and built-in 
   await expect(button(alice, '插件')).toBeVisible()
   await expect(alice.locator('img[src="/spark.svg"]')).toBeVisible()
   await expect(alice.locator('img[src="/spark.png"]')).toBeVisible()
+  await expect(alice.locator('[data-slot="sidebar.brand.name"]')).toHaveText('Spark Harness')
+  await expect(alice.getByText('需要我帮你做什么？', { exact: true })).toBeVisible()
   await navigate(alice, '设置')
   await openModels(alice)
   await expect(alice.getByText('添加模型提供商', { exact: true })).toBeVisible()
@@ -748,7 +750,7 @@ test('original workspace: native question, settings, session tools and built-in 
   await button(alice, '提交').click()
   await expect(alice.getByText('地点定在书店。', { exact: true }).first()).toBeVisible()
   await expect(alice.getByRole('tab', { name: '轨迹' })).toBeVisible()
-  await expect(alice).toHaveTitle(/确认地点与安排.*spark-harness/)
+  await expect(alice).toHaveTitle(/确认地点与安排.*Spark Harness$/)
   expect(titleCalls).toHaveLength(1)
   const actions = alice.locator('[data-turn-tail]')
   await expect(actions.getByRole('button', { name: '复制', exact: true })).toBeVisible()

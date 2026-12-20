@@ -126,7 +126,7 @@ export const test = base.extend<{ pair: Pair }>({
       ])
       expect(digest(await bundle.body())).toBe(installed)
       expect(new URL(page.url()).search).toBe('')
-      await expect(page).toHaveTitle('spark-harness')
+      await expect(page).toHaveTitle('Spark Harness')
       await expect(page.locator('[data-composer-input="true"]')).toBeVisible()
       await expect(page.getByRole('button', { name: '选择模型，当前 spark-demo' })).toBeVisible()
       await expect(page.locator('body')).not.toContainText(/DeepSeek Harness|DSH 本地构建|DeepSeek API|插件市场/)

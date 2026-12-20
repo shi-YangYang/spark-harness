@@ -14,14 +14,16 @@
 .spark-mobile p { margin: 0; }
 .spark-mobile .spark-subtle { font-size: 13px; }
 .spark-mobile [role="alert"] { color: var(--dsw-alias-state-error-primary); }
-.spark-device-list {
+.spark-device-list, .spark-device-message {
   margin: 0;
   padding: 0 16px;
-  list-style: none;
   border: 1px solid var(--dsw-alias-settings-card-stroke);
   border-radius: var(--dsw-radius-xl);
   background: var(--dsw-alias-settings-card-fill);
 }
+.spark-device-message { box-sizing: border-box; min-height: 64px; padding-block: 8px; }
+.spark-device-message button { flex: none; }
+.spark-device-list { list-style: none; }
 .spark-device-list li { min-height: 44px; padding: 9px 0; gap: 10px; }
 .spark-device-list li + li { border-top: 1px solid var(--dsw-alias-settings-card-stroke); }
 .spark-device-list svg { flex: none; color: var(--dsw-alias-label-secondary); }

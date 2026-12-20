@@ -35,7 +35,7 @@ import apiStyles from './settings/model-api.css'
 import updateStyles from './settings/updates.css'
 import usageStyles from './usage/usage.css'
 
-const brand = 'spark-harness'
+const brand = 'Spark Harness'
 const panel = 'spark-friends' as MainPanelId
 const usagePanel = 'spark-token-usage' as MainPanelId
 const inspectionSection = 'spark-inspection'

@@ -75,14 +75,15 @@ export function guardModelDiscovery(ctx: Context) {
 }
 
 function brand(ctx: Context) {
+  const displayName = 'Spark Harness'
   const assets = new URL(import.meta.url.endsWith('.ts') ? '../../web/public/' : '../../web/', import.meta.url)
   const icons = [
     { src: './spark.svg', sizes: 'any', type: 'image/svg+xml' },
     { src: './spark.png', sizes: '1254x1254', type: 'image/png' },
   ]
   ctx.effect(() => ctx.webServer.tapIndex(html => html
-    .replace('<title>DeepSeek Harness</title>', '<title>spark-harness</title>')
-    .replace('name="apple-mobile-web-app-title" content="DSH"', 'name="apple-mobile-web-app-title" content="spark-harness"')
+    .replace('<title>DeepSeek Harness</title>', `<title>${displayName}</title>`)
+    .replace('name="apple-mobile-web-app-title" content="DSH"', `name="apple-mobile-web-app-title" content="${displayName}"`)
     .replaceAll(/\.\/favicon(?:-dark)?\.svg/g, './spark.svg')
     .replace('./apple-touch-icon.png', './spark.png')))
   for (const { src, type } of icons) {
@@ -95,7 +96,7 @@ function brand(ctx: Context) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact', path: '/manifest.webmanifest', auth: 'anonymous',
     resource: async () => Response.json({
-      name, short_name: name, start_url: './', scope: './', display: 'standalone',
+      name: displayName, short_name: displayName, start_url: './', scope: './', display: 'standalone',
       icons,
     }, { headers: { 'content-type': 'application/manifest+json' } }),
   }))

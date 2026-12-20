@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import {
-  IconLinkOutlineRegular, IconRemoteConnectionOutlineRegular, IconWindowOutlineRegular,
+  Button, IconLinkOutlineRegular, IconRemoteConnectionOutlineRegular, IconWindowOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SignedDevice } from '../../../src/shared/team.ts'
 import { api, ApiError } from '../team.ts'
 
-const unavailable = '暂时无法获取登录设备。'
+type Notice = { message: string; retry?: () => void }
 
 function deviceRows(devices: SignedDevice[]) {
   const rows = devices.map(({ current, name, platform, online }) => {
@@ -50,7 +50,7 @@ function DeviceList({ devices }: { devices: SignedDevice[] }) {
 
 // Only a visible, mounted settings section owns a refresh timer or an in-flight read.
 export function SignedDevices({ connections }: { connections: number }) {
-  const [result, setResult] = useState<SignedDevice[] | string>()
+  const [result, setResult] = useState<SignedDevice[] | Notice>()
   useEffect(() => {
     let pending: AbortController | undefined
     let timer: number | undefined
@@ -62,17 +62,26 @@ export function SignedDevices({ connections }: { connections: number }) {
       stop()
       if (document.hidden) return setResult(undefined)
       const { signal } = pending = new AbortController()
+      // A click and the scheduled refresh share one attempt. Starting either
+      // retires the other, even if its handler is still on screen.
+      const refresh = () => { if (!signal.aborted) void load() }
+      setResult(previous => !Array.isArray(previous) && previous?.retry ? undefined : previous)
       let interval = 12_000
       try {
         const devices = await api('signedDevices', {}, signal)
         if (!signal.aborted) setResult(devices)
       } catch (error) {
         if (signal.aborted) return
-        const unsupported = error instanceof ApiError && error.code === 'devices_unsupported'
-        if (unsupported) interval = 60_000
-        setResult(unsupported ? '请联系管理员升级服务后查看登录设备。' : unavailable)
+        if (error instanceof ApiError && error.code === 'devices_unsupported') {
+          interval = 60_000
+          setResult({ message: '请联系管理员升级服务后查看登录设备。' })
+        } else if (error instanceof ApiError && ['signed_out', 'expired', 'session_changed', 'forbidden'].includes(error.code)) {
+          return setResult({ message: '登录状态已变化，请重新登录。' })
+        } else {
+          setResult({ message: '暂时无法获取登录设备。', retry: refresh })
+        }
       }
-      if (!signal.aborted) timer = window.setTimeout(load, interval)
+      if (!signal.aborted) timer = window.setTimeout(refresh, interval)
     }
     document.addEventListener('visibilitychange', load)
     void load()
@@ -81,6 +90,10 @@ export function SignedDevices({ connections }: { connections: number }) {
       document.removeEventListener('visibilitychange', load)
     }
   }, [connections])
-  return Array.isArray(result) ? <DeviceList devices={result} />
-    : <p role="status" className="spark-subtle">{result ?? '正在获取登录设备…'}</p>
+  if (Array.isArray(result)) return <DeviceList devices={result} />
+  return <div className="spark-row spark-device-message">
+    <p role="status" className="spark-grow spark-subtle">{result?.message ?? '正在获取登录设备…'}</p>
+    {result?.retry && <Button type="button" variant="outline"
+      onMouseDown={event => event.preventDefault()} onClick={result.retry}>重试</Button>}
+  </div>
 }
