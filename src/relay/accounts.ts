@@ -5,7 +5,7 @@ import {
 } from '../shared/team.ts'
 import { transaction } from '../shared/database.ts'
 import type { AdminAudit } from './audit.ts'
-import { revokeTaskAccess } from './contacts.ts'
+import { grantPeers, revokeTaskAccess } from './contacts.ts'
 import type { RelayServer } from './events.ts'
 
 const lifetime = 30 * 24 * 3600_000
@@ -24,7 +24,8 @@ function derive(password: string, salt: Uint8Array) {
   })
 }
 
-export type Principal = { handle: string; hash: Uint8Array; expires: number }
+export type LoginPlatform = 'Desktop' | 'Android'
+export type Principal = { handle: string; hash: Uint8Array; expires: number; platform: string | null }
 // Internal value key for matching a live connection to one login, never a wire identifier.
 export const loginKey = ({ hash }: Pick<Principal, 'hash'>) => Buffer.from(hash).toString('hex')
 export type Account = User & { source: 'local' | 'dingtalk'; enabled: boolean; revision: string }
@@ -223,31 +224,33 @@ export class Accounts {
     return result
   }
 
-  async login({ handle, password }: Credentials) {
+  async login({ handle, password }: Credentials, platform: LoginPlatform = 'Desktop') {
     const record = this.#db.prepare(`
       SELECT u.salt, u.verifier, a.revision FROM users u JOIN account_summary a USING(handle)
       WHERE u.handle = ? AND a.source = 'local' AND a.enabled
     `).get(handle) as { salt: Uint8Array; verifier: Uint8Array; revision: string } | undefined
     // Missing, disabled and enterprise accounts still incur the password derivation cost.
     const key = await this.#derive(password, record?.salt ?? randomBytes(16))
-    return transaction(this.#db, () => {
+    const { session, notify } = transaction(this.#db, () => {
       // A disable/re-enable cycle or password reset during scrypt invalidates the attempt.
       const current = record && this.#get(handle)
       if (!record || !current?.enabled || current.revision !== record.revision || !timingSafeEqual(key, record.verifier)) {
         throw new TeamError(401, 'credentials', '账号或密码不正确')
       }
-      return this.#issue({ handle, displayName: current.displayName })
+      return this.#issue({ handle, displayName: current.displayName }, platform)
     })
+    notify()
+    return session
   }
 
-  enterpriseLogin({ corpId, unionId, displayName }: DingTalkIdentity) {
-    const { session, created } = transaction(this.#db, () => {
+  enterpriseLogin({ corpId, unionId, displayName }: DingTalkIdentity, platform: LoginPlatform = 'Desktop') {
+    const { session, notify, created } = transaction(this.#db, () => {
       const bound = this.#db.prepare('SELECT handle FROM dingtalk_identities WHERE corpId = ? AND unionId = ?')
         .get(corpId, unionId)
       if (bound) {
         const current = this.#get(String(bound.handle))
         if (!current.enabled) throw new TeamError(403, 'account_disabled', '账号已停用，请联系管理员')
-        return { session: this.#issue({ handle: current.handle, displayName: current.displayName }), created: false }
+        return { ...this.#issue({ handle: current.handle, displayName: current.displayName }, platform), created: false }
       }
       const handle = 'ding_' + randomBytes(10).toString('hex')
       // Random unusable material satisfies the legacy NOT NULL columns; no password login path.
@@ -256,19 +259,29 @@ export class Accounts {
       this.#db.prepare('INSERT INTO dingtalk_identities (corpId, unionId, handle) VALUES (?, ?, ?)').run(corpId, unionId, handle)
       this.#control(handle, true)
       this.#audit.account('dingtalk-create', handle)
-      return { session: this.#issue({ handle, displayName }), created: true }
+      return { ...this.#issue({ handle, displayName }, platform), created: true }
     })
+    notify()
     if (created) this.#teamChanged(corpId)
     return session
   }
 
-  #issue(user: User) {
+  // Called inside the successful sign-in transaction. Older desktop sessions
+  // may have only a display platform or no device description at all.
+  #issue(user: User, platform: LoginPlatform) {
     const token = randomBytes(32).toString('base64url')
+    const hash = digest(token)
     const now = Date.now()
     this.#db.prepare('DELETE FROM sessions WHERE expires <= ?').run(now)
+    const replaced = this.#db.prepare(`
+      SELECT s.*, d.platform FROM sessions s LEFT JOIN session_devices d USING(hash)
+      WHERE s.handle = ? AND (COALESCE(d.platform, 'Desktop') = 'Android') = ?
+    `).all(user.handle, Number(platform === 'Android')) as Principal[]
+    const retired = replaced.map(session => this.#retire(session))
     this.#db.prepare('INSERT INTO sessions (hash, handle, expires) VALUES (?, ?, ?)')
-      .run(digest(token), user.handle, now + lifetime)
-    return { token, user }
+      .run(hash, user.handle, now + lifetime)
+    this.#db.prepare('INSERT INTO session_devices (hash, platform) VALUES (?, ?)').run(hash, platform)
+    return { session: { token, user }, notify() { for (const close of retired) close() } }
   }
 
   authenticate(authorization?: string): Principal {
@@ -280,7 +293,8 @@ export class Accounts {
   #session(hash: Uint8Array): Principal {
     const now = Date.now()
     const session = this.#db.prepare(`
-      SELECT s.* FROM sessions s JOIN account_summary a USING(handle) WHERE hash = ? AND expires > ? AND a.enabled
+      SELECT s.*, d.platform FROM sessions s JOIN account_summary a USING(handle)
+      LEFT JOIN session_devices d USING(hash) WHERE s.hash = ? AND s.expires > ? AND a.enabled
     `).get(hash, now) as Principal | undefined
     if (!session) throw new TeamError(401, 'unauthenticated', '请重新登录团队账号')
     if (session.expires <= now + lifetime - renewalInterval) {
@@ -294,15 +308,13 @@ export class Accounts {
     return session
   }
 
-  // Display hints belong to one login, never to an account or a persistent device ID.
-  describeDevice(session: Principal, device: DesktopDevice | { platform: 'Android'; name: null }) {
-    const { platform, name } = device
-    // In particular, repeated Android identity checks are read-only after the first hint.
-    if (this.#db.prepare('SELECT 1 FROM session_devices WHERE hash = ? AND platform = ? AND name IS ?')
-      .get(session.hash, platform, name)) return
+  // Naming a desktop may refine its display platform, never change its login slot.
+  describeDevice(session: Principal, { platform, name }: DesktopDevice) {
+    if (session.platform === 'Android') throw new TeamError(403, 'desktop_only', '请在电脑上修改设备名称')
     this.#db.prepare(`
       INSERT INTO session_devices (hash, platform, name) VALUES (?, ?, ?)
       ON CONFLICT(hash) DO UPDATE SET platform = excluded.platform, name = excluded.name
+      WHERE platform <> excluded.platform OR name IS NOT excluded.name
     `).run(session.hash, platform, name)
   }
 
@@ -338,7 +350,19 @@ export class Accounts {
     }
   }
 
-  logout(session: Principal) {
+  // The foreign key closes only this login's task grants. End its live channels
+  // and invalidate any affected friends' views only after a successful commit.
+  #retire(session: Principal) {
+    const peers = grantPeers(this.#db, session)
     this.#db.prepare('DELETE FROM sessions WHERE hash = ?').run(session.hash)
+    return () => {
+      this.#server.revoke(session)
+      if (peers.length) this.#server.refresh(session.handle, ...peers)
+    }
+  }
+
+  logout(session: Principal) {
+    const notify = transaction(this.#db, () => this.#retire(session))
+    notify()
   }
 }

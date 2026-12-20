@@ -2,9 +2,9 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { z } from 'zod'
 import { TeamError } from '../shared/team.ts'
-import type { Accounts, DingTalkIdentity } from './accounts.ts'
+import type { Accounts, DingTalkIdentity, LoginPlatform } from './accounts.ts'
 import { authorizationUrl, verifyIdentity } from './dingtalk-provider.ts'
-import { json, Limits, parse, readJson } from './http.ts'
+import { json, Limits, loginPlatform, parse, readJson } from './http.ts'
 import { callbackPath, type LoginSettings } from './login.ts'
 
 const opaque = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
@@ -94,7 +94,7 @@ export class DingTalkLogin {
     redirect(res, pending.port, state, { ticket })
   }
 
-  #exchange({ state, ticket, verifier }: z.infer<typeof exchangeInput>) {
+  #exchange({ state, ticket, verifier }: z.infer<typeof exchangeInput>, platform: LoginPlatform) {
     const pending = this.#pending.get(state)
     if (!pending || pending.expiresAt <= Date.now()) {
       this.#drop(state)
@@ -105,7 +105,7 @@ export class DingTalkLogin {
     }
     this.#drop(state)
     this.#settings.current()
-    return this.#accounts.enterpriseLogin(pending.verified.identity)
+    return this.#accounts.enterpriseLogin(pending.verified.identity, platform)
   }
 
   async route(req: IncomingMessage, res: ServerResponse, url: URL) {
@@ -134,7 +134,7 @@ export class DingTalkLogin {
         return json(res, { ok: true })
       }
       case 'POST /v1/auth/dingtalk/exchange':
-        return json(res, this.#exchange(parse(exchangeInput, await readJson(req))))
+        return json(res, this.#exchange(parse(exchangeInput, await readJson(req)), loginPlatform(req)))
       default:
         throw new TeamError(404, 'not_found', '接口不存在')
     }

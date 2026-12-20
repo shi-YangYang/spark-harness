@@ -197,6 +197,7 @@ export class MobileRelay {
           return json(res, { computers: devices.filter(pc => pc.ready && !same(pc.session, session))
             .map(({ id, name }) => ({ id, name })) })
         case 'POST /v1/mobile/open': {
+          if (session.platform === 'Android') throw new TeamError(403, 'desktop_only', '请在电脑上开启工作台')
           const input = parse(mobileOpen, body)
           const old = devices.find(pc => same(pc.session, session))
           if (old) this.#drop(old, offline())
@@ -224,6 +225,7 @@ export class MobileRelay {
           this.#drop(computer(parse(mobileComputer, body).computerId, true), offline())
           return json(res, { ok: true })
         case 'POST /v1/mobile/connect': {
+          if (session.platform !== 'Android') throw offline()
           const { computerId, publicKey } = parse(mobileConnect, body)
           const pc = computer(computerId, false)
           if (pc.phones.size >= MOBILE_DEVICES && !Array.from(pc.phones.values()).some(p => same(p.session, session))) throw busy()

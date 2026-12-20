@@ -6,7 +6,7 @@ import type { Locator, Page } from '@playwright/test'
 import { TeamClient } from '../../src/shared/team.ts'
 import type { StudioApi } from '../../src/shared/studio.ts'
 import { assertProgramRule } from '../provider.ts'
-import { createAccount, provision } from '../team-account.ts'
+import { createAccount, loginPhone, provision } from '../team-account.ts'
 import { presetTurn, selectPreset } from './preset-chat.ts'
 import { test, expect } from './team-fixture.ts'
 
@@ -39,16 +39,15 @@ async function contacts(page: Page) {
   }
   const state = async () => (await post('state', {})).team
   const relay = (await state()).relay
-  const guest = new TeamClient(relay)
   async function member(handle: string, displayName: string, password: string = randomUUID()) {
     const account = await provision(relay, { handle, displayName, password })
     return new TeamClient(relay, account.token)
   }
-  return { post, state, member, guest, relay }
+  return { post, state, member, relay }
 }
 
 async function inbox(page: Page, open = true) {
-  const { post, state, member, guest, relay } = await contacts(page)
+  const { post, state, member, relay } = await contacts(page)
   const password = randomUUID()
   await createAccount(relay, { handle: 'alpha', displayName: '阿青', password })
   await post('login', { handle: 'alpha', password })
@@ -64,7 +63,7 @@ async function inbox(page: Page, open = true) {
       // Seed incoming Agent messages without starting a local responder. The
       // grant belongs to a separate, controlled login, not the browser's host.
       async grantElsewhere() {
-        secondary ??= new TeamClient(relay, (await guest.login({ handle: 'alpha', password })).token)
+        secondary ??= new TeamClient(relay, (await loginPhone(relay, { handle: 'alpha', password })).token)
         const revision = (await current())!.agentAccess!.revision
         const grant = await secondary.taskAccess(handle, friendshipId, true, revision)
         await expect.poll(async () => (await current())?.agentAccess).toMatchObject({

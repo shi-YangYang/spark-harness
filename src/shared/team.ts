@@ -421,6 +421,7 @@ export class TeamClient {
       const headers = new Headers({ Accept: path === '/events' ? 'text/event-stream' : 'application/json' })
       if (path.startsWith('/pending?')) headers.set('X-Spark-Task-Access', '1')
       if (path.startsWith('/snapshot?')) headers.set('X-Spark-Team-Directory', '1')
+      if (path === '/login' || path === '/auth/dingtalk/exchange') headers.set('X-Spark-Platform', 'Desktop')
       if (path === '/devices') headers.set('X-Spark-Device-Presence', '1')
       if (this.#token) headers.set('Authorization', 'Bearer ' + this.#token)
       if (etag) headers.set('If-None-Match', etag)

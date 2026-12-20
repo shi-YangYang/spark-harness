@@ -25,6 +25,14 @@ export function revokeTaskAccess(db: DatabaseSync, handle: string) {
   return links.filter(link => revoke.run(link.id).changes).map(link => String(link.peer))
 }
 
+export function grantPeers(db: DatabaseSync, session: Principal) {
+  return db.prepare(`
+    SELECT CASE WHEN f.lo = a.recipient THEN f.hi ELSE f.lo END AS peer
+    FROM task_access a JOIN friendships f ON f.id = a.friendshipId
+    WHERE a.sessionHash = ? AND a.recipient = ? AND f.state = 'accepted'
+  `).all(session.hash, session.handle).map(row => String(row.peer))
+}
+
 export class Contacts {
   readonly #db: DatabaseSync
 
@@ -87,14 +95,6 @@ export class Contacts {
     const rule = this.#access(friendshipId, recipient)
     if (!rule?.sessionHash) throw askDenied()
     if (rule.revision !== revision) throw accessChanged()
-  }
-
-  grantPeers(session: Principal) {
-    return this.#db.prepare(`
-      SELECT CASE WHEN f.lo = a.recipient THEN f.hi ELSE f.lo END AS peer
-      FROM task_access a JOIN friendships f ON f.id = a.friendshipId
-      WHERE a.sessionHash = ? AND a.recipient = ? AND f.state = 'accepted'
-    `).all(session.hash, session.handle).map(row => String(row.peer))
   }
 
   taskAccess(session: Principal, { peer, friendshipId, allowed, revision }: TaskAccessInput): Grant {

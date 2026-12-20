@@ -43,6 +43,9 @@ scripts/build-kernel.mjs 用 kernel-runtime.mjs 按锁文件、依赖嵌套及�
 原依赖及本机DSH不变；旧版每用户数据保留但不再决定内核。构建执行语法与真实SDK握手预检后发布，输入不变且产物校验通过时复用。
 
 
+## 登录与接续
+密码登录和钉钉换票统一由账号模块发放登录，同一账号最多同时保留一个桌面登录和一个 Android 登录；同类新登录成功后，撤销原登录及其连接。见 [Decision 070](../.ai/decisions/070-login-limits.md)。
+
 ## Android 工作台
 android/ 为独立 Kotlin + Jetpack Compose/Material 工程。Android 使用同一个团队的 HTTPS 地址和账号，不存放模型配置或 API 密钥。中转在已有认证后处理 /v1/mobile/：电脑主动轮询，手机通过电脑注册 ID 选择同账号的在线桌面；两端按信道短时加密传送有类型的工作台请求，无回环端口透传。src/shared/mobile*.ts 负责协议，src/relay/mobile.ts 在内存中维护联系与撤销，src/studio/mobile*.ts 以当前账号、工作区和本人会话为界执行。中转负责登录及公钥发现，不能抵抗被恶意控制的中转。桌面退出登录或关闭工作台后不接受新操作；已交给 DSH 的任务由原生控制器管理，网络恢复不自动重放。
 设备管理（[Decision 051](../.ai/decisions/051-device-presence.md)）：GET /v1/devices 按本账号有效登录返回设备。新桌面协商每项在线状态，中转按现有事件流、电脑和手机活动在内存判断，不持久化活跃历史，不改变授权。

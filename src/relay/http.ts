@@ -2,6 +2,17 @@ import { createHmac } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { z } from 'zod'
 import { TeamError } from '../shared/team.ts'
+import type { LoginPlatform } from './accounts.ts'
+
+// Select a login slot, never an identity or an authorization grant. The original
+// Android release sent only OkHttp's default User-Agent; desktop used Node.
+export function loginPlatform(req: IncomingMessage): LoginPlatform {
+  const platform = req.headers['x-spark-platform']
+  if (platform === undefined) return req.headers['user-agent'] === 'okhttp/4.12.0' ? 'Android' : 'Desktop'
+  if (platform === 'Android') return 'Android'
+  if (platform === 'Desktop' || platform === 'Mac' || platform === 'Windows' || platform === 'Linux') return 'Desktop'
+  throw new TeamError(400, 'invalid_input', '不支持的登录平台')
+}
 
 export class Limits {
   readonly #counters = new Map<string, number>()

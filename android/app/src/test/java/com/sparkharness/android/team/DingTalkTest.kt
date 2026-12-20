@@ -77,6 +77,7 @@ class DingTalkTest {
             }
             assertEquals("alice", account.handle)
             val exchange = relay.ledger.single { it.route == "auth/dingtalk/exchange" }
+            assertEquals("Android", exchange.platform)
             assertEquals(state, exchange.body["state"].asString)
             assertEquals(ticket, exchange.body["ticket"].asString)
             val hash = MessageDigest.getInstance("SHA-256").digest(exchange.body["verifier"].asString.toByteArray())

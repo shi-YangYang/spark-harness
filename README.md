@@ -27,9 +27,9 @@ Open your team’s relay address to go straight to the **download page**. Choose
 
 Open Spark Harness on your computer and sign in with your team account. You can also use DingTalk if your team has enabled it.
 
-**Continue on Android:** Keep the desktop app running and online. Sign in with the same account on your phone. If only one computer is online, it connects automatically. Otherwise, pick a computer. No pairing code or IP address is needed. Tap the workspace name to search for another project by name. Resume conversations, switch models, attach a workspace file or a photo, approve individual reads, ask a friend’s Agent or check usage. To stop an answer, tap Stop before leaving the app. Use your computer for system access or API keys.
+**Continue on Android:** Keep the desktop app running and online. Sign in with the same account on your phone to connect automatically. No pairing code or IP address is needed. Tap the workspace name to search for another project by name. Resume conversations, switch models, attach a workspace file or a photo, approve individual reads, ask a friend’s Agent or check usage. To stop an answer, tap Stop before leaving the app. Use your computer for system access or API keys.
 
-**Device management:** On your computer, open **Settings → Device management** (设备管理) to see which devices are signed in to your account or rename this computer.
+**Device management:** You can sign in on one computer and one Android phone at the same time. Signing in on another computer signs out only the previous computer. Switching phones signs out only the previous phone. On your computer, open **Settings → Device management** (设备管理) to see which devices are signed in to your account or rename this computer.
 
 **Task alerts (off by default):** On Android, turn on **Me → Task alerts** (我的 → 任务提醒) and allow notifications. Tap an alert to return to the conversation when a task finishes, stops, or needs an answer or approval. In the background Spark receives task status only, not message text. Tap **Turn off alerts** (关闭提醒) on the ongoing notification to stop. Alerts may be missed while offline or if you or Android stop the app.
 

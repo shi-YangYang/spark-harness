@@ -171,9 +171,14 @@ class WorkbenchFlowTest {
         assertEquals("电脑", hub.selectedLabel)
         chat.edit("未发送")
         hub.pause()
-        online = listOf(pc.second)
+        online = emptyList()
         hub.resume()
+        until { !hub.checking && hub.computers.isEmpty() && hub.hint != null }
+        assertEquals(Problem.OFFLINE.hint, hub.hint)
+        online = listOf(pc.second)
+        hub.refreshComputers()
         until { !hub.checking && hub.computers.singleOrNull()?.id == pc.second }
+        assertEquals("原电脑已离线，请选择在线电脑", hub.hint)
         assertNull(hub.desk)
         assertEquals(pc.first, hub.selected?.id)
         assertNotEquals(hub.selectedLabel, hub.computerLabel(hub.computers.single()))

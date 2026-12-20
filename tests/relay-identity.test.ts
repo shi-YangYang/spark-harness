@@ -16,7 +16,7 @@ import { openDatabase } from '../src/shared/database.ts'
 import { connectMobile } from '../src/shared/mobile-client.ts'
 import { mobileKey, mobilePublic } from '../src/shared/mobile-crypto.ts'
 import { TeamClient, type Session } from '../src/shared/team.ts'
-import { adminToken, createAccount, provision } from './team-account.ts'
+import { adminToken, createAccount, loginPhone, provision } from './team-account.ts'
 
 const alice = { handle: 'alice', displayName: '小艾', password: 'test-password' }
 const key = () => randomBytes(32).toString('hex')
@@ -54,9 +54,11 @@ async function start(t: TestContext, config: Partial<RelayOptions> = {}, develop
   }
   const save = (body: unknown, revision: string, status = 200) => admin('login', 'PUT', body, revision, status)
   const methods = () => fetch(api + '/auth/methods').then(response => response.json())
-  async function post(path: string, body: unknown, status = 200) {
+  async function post(path: string, body: unknown, status = 200, platform?: string) {
     const response = await fetch(api + '/auth/dingtalk/' + path, {
-      method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' },
+      method: 'POST', body: JSON.stringify(body), headers: {
+        'Content-Type': 'application/json', ...(platform && { 'X-Spark-Platform': platform }),
+      },
     })
     assert.equal(response.status, status)
     return response.json()
@@ -193,26 +195,108 @@ test('local development member: one login, isolated policy, no password reset or
   await assert.rejects(new TeamClient(standalone.url).login({ handle, password }), invalid)
 })
 
+test('logins: desktop and Android slots survive restarts; old clients replace only their own kind', async t => {
+  const database = storage(t)
+  const { server, url } = await start(t, { database })
+  await createAccount(url, alice)
+  const credentials = { handle: alice.handle, password: alice.password }
+  const guest = new TeamClient(url)
+  const headers = (token: string) => ({ Authorization: 'Bearer ' + token })
+  async function signIn(extra: Record<string, string>, status = 200): Promise<Session> {
+    const res = await fetch(url + '/v1/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...extra }, body: JSON.stringify(credentials),
+    })
+    assert.equal(res.status, status)
+    return res.json()
+  }
+  const oldDesktop = await signIn({ 'User-Agent': 'node' })
+  const oldPhone = await signIn({ 'User-Agent': 'okhttp/4.12.0' })
+  const desktop = new TeamClient(url, oldDesktop.token)
+  const phone = new TeamClient(url, oldPhone.token)
+  await desktop.describeDesktop({ platform: 'Mac', name: '书房' }, AbortSignal.timeout(5000))
+  await signIn({ 'X-Spark-Platform': 'Unknown' }, 400)
+  await assert.rejects(guest.login({ ...credentials, password: 'wrong-password' }), { status: 401 })
+  const refresh = await fetch(url + '/v1/session', {
+    headers: { ...headers(oldDesktop.token), 'X-Spark-Platform': 'Android' },
+  })
+  assert.deepEqual(await refresh.json(), { handle: alice.handle })
+  assert.deepEqual((await phone.signedDevices()).map(row => row.platform), ['Android', 'Mac'])
+  const stream = await fetch(url + '/v1/events', { headers: headers(oldDesktop.token), signal: AbortSignal.timeout(5000) })
+  const pc = await signIn({ 'X-Spark-Platform': 'Windows', 'User-Agent': 'okhttp/4.12.0' })
+  assert.match(await stream.text(), /refresh/)
+  await assert.rejects(desktop.logout(), sessionDenied)
+  assert.deepEqual((await phone.snapshot()).me, oldPhone.user)
+  const android = await loginPhone(url, alice)
+  await assert.rejects(phone.snapshot(), sessionDenied)
+  const active = new TeamClient(url, pc.token)
+  assert.deepEqual((await active.signedDevices()).map(row => row.platform), ['Desktop', 'Android'])
+  await server[Symbol.asyncDispose]()
+
+  const reopened = await start(t, { database })
+  const client = (session: Session) => new TeamClient(reopened.url, session.token)
+  for (const old of [oldDesktop, oldPhone]) await assert.rejects(client(old).snapshot(), sessionDenied)
+  for (const current of [pc, android]) assert.deepEqual((await client(current).snapshot()).me, current.user)
+  const sent: unknown[] = []
+  reopened.server.on('request', req => { if (req.url === '/v1/login') sent.push(req.headers['x-spark-platform']) })
+  const login = () => new TeamClient(reopened.url).login(credentials)
+  const race = await Promise.all([login(), login()])
+  assert.deepEqual(sent, ['Desktop', 'Desktop'])
+  const statuses = await Promise.all(race.map(async ({ token }) => {
+    const res = await fetch(reopened.url + '/v1/session', { headers: headers(token) })
+    return res.status
+  }))
+  assert.deepEqual(statuses.sort(), [200, 401])
+  await assert.rejects(client(pc).snapshot(), sessionDenied)
+  assert.deepEqual((await client(android).signedDevices()).map(row => row.platform), ['Android', 'Desktop'])
+})
+
+test('logins: a failed database write preserves the previous login and does not close its stream', async t => {
+  const db = openDatabase(':memory:')
+  t.after(() => db.close())
+  const server = new RelayServer()
+  const revoke = t.mock.method(server, 'revoke')
+  const accounts = new Accounts(db, new AdminAudit(db), server)
+  new Contacts(db)
+  await accounts.create(alice)
+  const auth = 'Bearer ' + (await accounts.login(alice)).token
+  db.exec(`CREATE TRIGGER refuse_login BEFORE INSERT ON session_devices
+           BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END`)
+  await assert.rejects(accounts.login(alice), /fixture write failure/)
+  assert.equal(accounts.authenticate(auth).platform, 'Desktop')
+  assert.equal(revoke.mock.callCount(), 0)
+  db.exec('DROP TRIGGER refuse_login')
+  await accounts.login(alice)
+  assert.throws(() => accounts.authenticate(auth), sessionDenied)
+  assert.equal(revoke.mock.callCount(), 1)
+})
+
 test('signed devices: only this account’s valid logins, including disconnected and legacy clients', async t => {
   const database = storage(t)
   const { url, admin } = await start(t, { database })
   const { revision } = await createAccount(url, alice)
   const guest = new TeamClient(url)
   const login = () => guest.login({ handle: alice.handle, password: alice.password })
-  const desktop = new TeamClient(url, (await login()).token)
-  const other = new TeamClient(url, (await login()).token)
-  const phone = await login()
   const legacy = new TeamClient(url, (await login()).token)
+  const db = new DatabaseSync(database)
+  t.after(() => db.close())
+  db.exec('DELETE FROM session_devices') // Simulate a retained session from before device descriptions.
+  const phone = await loginPhone(url, alice)
+  const mobile = new TeamClient(url, phone.token)
+  assert.deepEqual(await legacy.signedDevices(), [
+    { current: true, platform: null, name: null, online: true },
+    { current: false, platform: 'Android', name: null, online: false },
+  ])
+  const desktop = new TeamClient(url, (await login()).token)
+  await assert.rejects(legacy.signedDevices(), sessionDenied)
   const bob = new TeamClient(url, (await provision(url, { ...alice, handle: 'bob' })).token)
   const name = '书房电脑'
   const signal = () => AbortSignal.timeout(5000)
-  for (const client of [desktop, other]) await client.describeDesktop({ platform: 'Mac', name }, signal())
+  await desktop.describeDesktop({ platform: 'Mac', name }, signal())
+  await assert.rejects(mobile.describeDesktop({ platform: 'Mac', name }, signal()), { status: 403, code: 'desktop_only' })
   await bob.describeDesktop({ platform: 'Windows', name: '其他账号' }, signal())
   const headers = { Authorization: 'Bearer ' + phone.token, 'X-Spark-Platform': 'Android' }
   const identity = () => fetch(url + '/v1/session', { headers }).then(res => res.json())
   assert.deepEqual(await identity(), { handle: 'alice' })
-  const db = new DatabaseSync(database)
-  t.after(() => db.close())
   const version = () => db.prepare('PRAGMA data_version').get()!.data_version
   const before = version()
   assert.deepEqual(await identity(), { handle: 'alice' })
@@ -225,39 +309,38 @@ test('signed devices: only this account’s valid logins, including disconnected
   const first = { current: true, platform: 'Mac', name }
   const second = { ...first, current: false }
   const android = { current: false, platform: 'Android', name: null }
-  const unknown = { current: false, platform: null, name: null }
   const original = await fetch(url + '/v1/devices', { headers })
-  assert.deepEqual(await original.json(), [{ ...android, current: true }, second, second, unknown])
+  assert.deepEqual(await original.json(), [{ ...android, current: true }, second])
   assert.deepEqual(await desktop.signedDevices(), [
-    { ...first, online: true }, { ...second, online: false }, { ...android, online: false }, { ...unknown, online: false },
+    { ...first, online: true }, { ...android, online: false },
   ])
   assert.deepEqual(await bob.signedDevices(), [{ current: true, platform: 'Windows', name: '其他账号', online: true }])
-  const stop = other.subscribe(() => {})
+  const stop = desktop.subscribe(() => {})
   t.after(stop)
-  await t.waitFor(async () => assert.equal((await desktop.signedDevices())[1].online, true))
+  await t.waitFor(async () => assert.equal((await mobile.signedDevices())[1].online, true))
   stop()
-  await t.waitFor(async () => assert.equal((await desktop.signedDevices())[1].online, false))
-  await other.describeDesktop({ platform: 'Mac', name: '客厅' }, signal())
-  assert.equal((await desktop.signedDevices())[1].name, '客厅')
-  await other.logout()
-  await assert.rejects(other.signedDevices(), sessionDenied)
+  await t.waitFor(async () => assert.equal((await mobile.signedDevices())[1].online, false))
+  await desktop.describeDesktop({ platform: 'Mac', name: '客厅' }, signal())
+  assert.equal((await mobile.signedDevices())[1].name, '客厅')
+  await desktop.logout()
+  await assert.rejects(desktop.signedDevices(), sessionDenied)
+  assert.deepEqual(await mobile.signedDevices(), [{ ...android, current: true, online: true }])
+  const fresh = new TeamClient(url, (await login()).token)
   db.exec("UPDATE sessions SET expires = 1 WHERE hash IN (SELECT hash FROM session_devices WHERE platform = 'Android')")
-  assert.deepEqual(await desktop.signedDevices(), [{ ...first, online: true }, { ...unknown, online: false }])
-  await assert.rejects(new TeamClient(url, phone.token).signedDevices(), sessionDenied)
+  assert.deepEqual(await fresh.signedDevices(), [{ current: true, platform: 'Desktop', name: null, online: true }])
+  await assert.rejects(mobile.signedDevices(), sessionDenied)
   await admin('accounts/alice', 'PATCH', { enabled: false }, revision)
-  for (const client of [desktop, legacy]) await assert.rejects(client.signedDevices(), sessionDenied)
+  await assert.rejects(fresh.signedDevices(), sessionDenied)
   assert.equal(db.prepare('SELECT count(*) AS n FROM session_devices').get()!.n, 1)
 })
 
 test('signed devices: discovery, ready computers and mobile channels follow each login, not the viewer', async t => {
   const database = storage(t)
   const { url } = await start(t, { database })
-  const desktop = new TeamClient(url, (await provision(url, alice)).token)
-  const login = () => new TeamClient(url).login({ handle: alice.handle, password: alice.password })
-  const peer = await login()
-  const other = new TeamClient(url, peer.token)
-  const phone = new TeamClient(url, (await login()).token)
-  const states = async () => (await desktop.signedDevices()).map(row => row.online)
+  const peer = await provision(url, alice)
+  const desktop = new TeamClient(url, peer.token)
+  const phone = new TeamClient(url, (await loginPhone(url, alice)).token)
+  const states = async (viewer: TeamClient) => (await viewer.signedDevices()).map(row => row.online)
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)
 
@@ -265,29 +348,29 @@ test('signed devices: discovery, ready computers and mobile channels follow each
   now += 5000
   await phone.mobile.computers()
   now += 8000
-  assert.deepEqual(await states(), [true, false, true])
+  assert.deepEqual(await states(desktop), [true, true])
   now += 5000
-  assert.deepEqual(await states(), [true, false, false])
+  assert.deepEqual(await states(desktop), [true, false])
 
-  const { computerId } = await other.mobile.open({ name: '书房', publicKey: mobilePublic(mobileKey()) })
-  assert.deepEqual(await states(), [true, false, false])
-  await other.mobile.poll(computerId)
-  assert.deepEqual(await states(), [true, true, false])
+  const { computerId } = await desktop.mobile.open({ name: '书房', publicKey: mobilePublic(mobileKey()) })
+  assert.deepEqual(await states(phone), [true, false])
+  await desktop.mobile.poll(computerId)
+  assert.deepEqual(await states(phone), [true, true])
   await phone.mobile.computers()
   const channel = await connectMobile(phone, computerId)
-  assert.deepEqual(await states(), [true, true, true])
+  assert.deepEqual(await states(desktop), [true, true])
   await phone.mobile.computers()
   await channel.disconnect()
-  assert.deepEqual(await states(), [true, true, false])
+  assert.deepEqual(await states(desktop), [true, false])
 
   // The list cannot renew another session or keep its phone online past that session's expiry.
   await connectMobile(phone, computerId)
   const db = new DatabaseSync(database)
   t.after(() => db.close())
   db.prepare('UPDATE sessions SET expires = ? WHERE hash = ?').run(now + 1000, createHash('sha256').update(peer.token).digest())
-  assert.deepEqual(await states(), [true, true, true])
+  assert.deepEqual(await states(phone), [true, true])
   now += 1000
-  assert.deepEqual(await states(), [true, false])
+  assert.deepEqual(await states(phone), [true])
 })
 
 test('accounts: legacy data, search, password reset, session streams, grants, disable and restore', async t => {
@@ -302,7 +385,7 @@ test('accounts: legacy data, search, password reset, session streams, grants, di
   const credentials = { handle: alice.handle, password: alice.password }
   const guest = new TeamClient(url)
   const first = await guest.login(credentials)
-  const second = await guest.login(credentials)
+  const second = await loginPhone(url, credentials)
   const member = new TeamClient(url, first.token)
   const peer = new TeamClient(url, (await provision(url, { ...alice, handle: 'bob', displayName: '小布' })).token)
   const stream = await fetch(url + '/v1/events', {
@@ -501,7 +584,11 @@ test('DingTalk directory: verified company only, paginated search, account chang
   assert.deepEqual(joined.friends, [])
   assert.deepEqual((await second.teamMembers()).items, [first.user])
   assert.deepEqual((await new TeamClient(url, other.token).teamMembers()).items, [])
-  assert.deepEqual((await enter('peer', '小布')).user, peer.user)
+  const repeat = await enter('peer', '小布')
+  assert.deepEqual(repeat.user, peer.user)
+  await assert.rejects(second.teamMembers(), sessionDenied)
+  const current = new TeamClient(url, repeat.token)
+  assert.deepEqual((await current.teamMembers()).items, [first.user])
   assert.equal((await client.snapshot()).teamRevision, joined.teamRevision)
   const third = await enter('third', 'Spark')
   await t.waitFor(() => assert.equal(events, 3))
@@ -520,12 +607,12 @@ test('DingTalk directory: verified company only, paginated search, account chang
   const disabled = (await client.snapshot()).teamRevision
   assert.notEqual(disabled, all)
   assert.deepEqual((await client.teamMembers()).items, [third.user])
-  await assert.rejects(second.teamMembers(), sessionDenied)
+  await assert.rejects(current.teamMembers(), sessionDenied)
   await admin(path, 'PATCH', { enabled: true }, off.revision)
   await t.waitFor(() => assert.equal(events, 5))
   assert.notEqual((await client.snapshot()).teamRevision, disabled)
   assert.deepEqual((await client.teamMembers()).items, [third.user, peer.user])
-  await assert.rejects(second.teamMembers(), sessionDenied)
+  await assert.rejects(current.teamMembers(), sessionDenied)
   await client.friend('request', peer.user.handle)
   const back = new TeamClient(url, (await enter('peer', '小布')).token)
   assert.deepEqual((await back.snapshot()).incoming, [first.user])
@@ -537,7 +624,7 @@ test('DingTalk directory: verified company only, paginated search, account chang
 
 test('DingTalk: corporate proof, one-use verifier exchange, stable independent identity and revocation', async t => {
   const mock = provider(t)
-  const { url, admin, post, begin, callback, verified, methods, save } = await start(t, options)
+  const { server, url, admin, post, begin, callback, verified, methods, save } = await start(t, options)
   const local = await provision(url, alice)
   await assert.rejects(createAccount(url, { ...alice, handle: 'another' }, local.token), { status: 401 })
   const configured = await save(app, (await admin('login')).revision)
@@ -577,8 +664,21 @@ test('DingTalk: corporate proof, one-use verifier exchange, stable independent i
   assert.equal(first.user.displayName, local.user.displayName)
   assert.equal((await fetch(url + '/v1/admin/login', { headers: { Authorization: 'Bearer ' + first.token } })).status, 401)
   mock.me = { unionId: 'union-identity', nick: '改名' }
-  const second = await post('exchange', await verified())
+  const second = await post('exchange', await verified(), 200, 'Android')
   assert.deepEqual(second.user, first.user)
+  const desk = new TeamClient(url, first.token)
+  const mobile = new TeamClient(url, second.token)
+  const next = await verified()
+  await post('exchange', { ...next, verifier: opaque() }, 403, 'Desktop')
+  assert.deepEqual((await desk.signedDevices()).map(row => row.platform), ['Desktop', 'Android'])
+  const request = once(server, 'request')
+  const desktopLogin = await new TeamClient(url).exchangeDingTalk(next.state, next.ticket, next.verifier)
+  assert.equal((await request)[0].headers['x-spark-platform'], 'Desktop')
+  await assert.rejects(desk.snapshot(), sessionDenied)
+  assert.deepEqual((await mobile.snapshot()).me, first.user)
+  const phoneLogin = await post('exchange', await verified(), 200, 'Android')
+  await assert.rejects(mobile.snapshot(), sessionDenied)
+  assert.deepEqual((await new TeamClient(url, desktopLogin.token).snapshot()).me, first.user)
   const list = await admin('accounts?source=dingtalk')
   assert.equal(list.total, 1)
   assert.doesNotMatch(JSON.stringify(list), /union-identity|ding-team|access-token/)
@@ -588,8 +688,8 @@ test('DingTalk: corporate proof, one-use verifier exchange, stable independent i
   await assert.rejects(new TeamClient(url).login({ handle: first.user.handle, password: alice.password }), { status: 401 })
   const pending = await verified()
   const off = await admin(path, 'PATCH', { enabled: false }, revision)
-  await assert.rejects(new TeamClient(url, first.token).snapshot(), sessionDenied)
-  await assert.rejects(new TeamClient(url, second.token).snapshot(), sessionDenied)
+  await assert.rejects(new TeamClient(url, desktopLogin.token).snapshot(), sessionDenied)
+  await assert.rejects(new TeamClient(url, phoneLogin.token).snapshot(), sessionDenied)
   await post('exchange', await verified(), 403)
   await admin(path, 'PATCH', { enabled: true }, off.revision)
   await post('exchange', pending, 410)

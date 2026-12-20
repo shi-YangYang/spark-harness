@@ -10,7 +10,7 @@ import { test, type TestContext } from 'node:test'
 import { createRelay } from '../src/relay/index.ts'
 import { fetchRelay } from '../src/shared/relay-http.ts'
 import { TeamClient, TeamError, type SendMessage, type TeamChannel } from '../src/shared/team.ts'
-import { adminToken, createAccount, provision } from './team-account.ts'
+import { adminToken, createAccount, loginPhone, provision } from './team-account.ts'
 
 function storage(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'spark-relay-'))
@@ -82,7 +82,7 @@ test('relay: refuse legacy registration, admin creation, scrypt login, token exp
   assert.deepEqual(user, { handle: 'alice', displayName: '小艾' })
   await assert.rejects(createAccount(url, alice), denied(409, 'taken'))
   await assert.rejects(client.login({ handle: alice.handle, password: 'bad-password' }), denied(401))
-  const second = await client.login({ handle: alice.handle, password: alice.password })
+  const second = await loginPhone(url, alice)
   assert.notEqual(second.token, token)
   await new TeamClient(url, second.token).logout()
   await server[Symbol.asyncDispose]()
@@ -181,9 +181,8 @@ test('relay pages: fixed download redirects and a single admin entry', async t =
 
 test('relay pending: validators are private to a live session and exact page, including empty pages', async t => {
   const url = await start(t, createRelay({ database: ':memory:', adminToken }))
-  const guest = new TeamClient(url)
   const { token } = await provision(url, alice)
-  const second = await guest.login({ handle: alice.handle, password: alice.password })
+  const second = await loginPhone(url, alice)
   const page = (session: string, tag?: string, after = 0, limit = 2, tasks = true) =>
     fetch(url + '/v1/pending?after=' + after + '&limit=' + limit, {
       headers: { Authorization: 'Bearer ' + session, ...(tag && { 'If-None-Match': tag }),
@@ -218,12 +217,11 @@ test('team pending: revalidate every cursor, isolate caller edits and notice an 
     if (req.url?.startsWith('/v1/pending?')) res.once('finish', () => transfers.push(res.statusCode))
   })
   const url = await start(t, server)
-  const guest = new TeamClient(url)
   const sender = new TeamClient(url, (await provision(url, alice)).token)
   const bob = { ...alice, handle: 'bob' }
   const { token } = await provision(url, bob)
   const reader = new TeamClient(url, token)
-  const other = new TeamClient(url, (await guest.login({ handle: bob.handle, password: bob.password })).token)
+  const other = new TeamClient(url, (await loginPhone(url, bob)).token)
   await sender.friend('request', 'bob')
   await reader.friend('accept', 'alice')
   const { friendshipId } = (await reader.snapshot()).friends[0]
@@ -468,11 +466,10 @@ test('task login: survive restart, prevent takeover, revoke on logout and expire
   const database = storage(t)
   const server = createRelay({ database, adminToken })
   const url = await start(t, server)
-  const guest = new TeamClient(url)
   const aliceToken = (await provision(url, alice)).token
   const bob = { handle: 'bob', password: alice.password }
   const firstToken = (await provision(url, { ...bob, displayName: '阿布' })).token
-  const secondToken = (await guest.login(bob)).token
+  const secondToken = (await loginPhone(url, bob)).token
   const owner = new TeamClient(url, firstToken)
   const sender = new TeamClient(url, aliceToken)
   await sender.friend('request', 'bob')
@@ -539,6 +536,24 @@ test('task login: survive restart, prevent takeover, revoke on logout and expire
   assert.deepEqual(await fresh.taskAccess('alice', friendshipId, true, 6), { revision: 7, through: third.id })
   assert.deepEqual(await fresh.pending(), [])
   await assert.rejects(fresh.send({ ...reply, replyTo: third.id }), denied(409, 'agent_request_revoked'))
+
+  const waiting = await client.send({ ...ask, clientId: 'waiting', taskRevision: 7 })
+  const phone = new TeamClient(reopened, (await loginPhone(reopened, bob)).token)
+  const subscribed = notifications()
+  t.after(client.subscribe(() => events.emit('sender')))
+  t.after(phone.subscribe(() => events.emit('owner')))
+  await subscribed
+  const revoked = notifications()
+  const replacement = new TeamClient(reopened, (await new TeamClient(reopened).login(bob)).token)
+  await revoked
+  await assert.rejects(fresh.pending(), denied(401))
+  assert.equal((await access(client)).canAsk, false)
+  assert.deepEqual(await check(waiting.clientId), { id: waiting.id, status: 'revoked' })
+  for (const current of [phone, replacement]) {
+    assert.equal((await access(current)).allowed, false)
+    assert.deepEqual(await current.pending(), [])
+    await assert.rejects(current.send({ ...reply, replyTo: waiting.id }), denied(409, 'agent_request_revoked'))
+  }
 })
 
 test('upgrade: keep old answers and history without promoting question rights or queued questions to tasks', async t => {

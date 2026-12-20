@@ -14,7 +14,7 @@ import { connectMobile, serveMobile, type MobileHostOptions, type MobileHostStat
 import { computerCipher, correlation, mobileKey, mobilePublic, phoneCipher } from '../src/shared/mobile-crypto.ts'
 import { MOBILE_BYTES, MOBILE_LIFETIME } from '../src/shared/mobile-wire.ts'
 import { TeamClient } from '../src/shared/team.ts'
-import { adminToken, createAccount } from './team-account.ts'
+import { adminToken, createAccount, loginPhone } from './team-account.ts'
 
 const authorize = { status: 401, code: 'unauthenticated' }
 const offline = { status: 410, code: 'computer_offline' }
@@ -46,8 +46,9 @@ async function start(t: TestContext, database = ':memory:') {
   let password = randomBytes(18).toString('hex')
   const member = (handle: string) => createAccount(url, { handle, displayName: '同名', password })
   const account = await member('alice')
-  async function login(handle = 'alice') {
-    const { token } = await guest.login({ handle, password })
+  async function login(platform: 'Desktop' | 'Android' = 'Desktop', handle = 'alice') {
+    const credentials = { handle, password }
+    const { token } = platform === 'Android' ? await loginPhone(url, credentials) : await guest.login(credentials)
     return { client: new TeamClient(url, token), hash: createHash('sha256').update(token).digest() }
   }
   async function admin(update: { enabled: boolean } | { password: string }) {
@@ -150,13 +151,12 @@ test('mobile: bounded history keeps its cursor, flags excerpts and never forward
   assert.deepEqual(mobileOutput(input, page), { action: 'error', code: 'failed' })
 })
 
-test('mobile HTTP: independent logins, same-name account isolation, multiple computers, switch, disconnect and re-open', async t => {
+test('mobile HTTP: role and account isolation, replace a computer or phone, disconnect and re-open', async t => {
   const { login, guest, member } = await start(t)
   await member('bob')
-  const { client: phone } = await login()
-  const { client: bob } = await login('bob')
+  const { client: phone } = await login('Android')
+  const { client: bob } = await login('Android', 'bob')
   const { client: first } = await login()
-  const { client: second } = await login()
   await assert.rejects(guest.mobile.computers(), authorize)
   assert.deepEqual(await phone.mobile.computers(), { computers: [] })
   const received: MobileAction[] = []
@@ -164,8 +164,8 @@ test('mobile HTTP: independent logins, same-name account isolation, multiple com
     received.push(input)
     return input.action === 'overview' ? catalog : { action: 'send', session }
   })
-  const b = await host(t, second, async () => ({ action: 'error', code: 'busy' }))
-  assert.deepEqual(await phone.mobile.computers(), { computers: [a, b].map(({ computerId }) => ({ id: computerId, name: '办公室' })) })
+  await assert.rejects(phone.mobile.open({ name: '办公室', publicKey: mobilePublic(mobileKey()) }), { status: 403, code: 'desktop_only' })
+  assert.deepEqual(await phone.mobile.computers(), { computers: [{ id: a.computerId, name: '办公室' }] })
   assert.deepEqual(await bob.mobile.computers(), { computers: [] })
   for (const outsider of [first, bob]) await assert.rejects(connectMobile(outsider, a.computerId), offline)
   await assert.rejects(phone.mobile.close(a.computerId), offline)
@@ -174,35 +174,46 @@ test('mobile HTTP: independent logins, same-name account isolation, multiple com
   assert.deepEqual(await active.call(overview), catalog)
   assert.deepEqual(await active.call(send), { action: 'send', session })
   await active.pulse()
-  const next = await connectMobile(phone, b.computerId)
-  await a.count(0)
-  await b.count(1)
+  const renewed = await connectMobile(phone, a.computerId)
   await assert.rejects(active.call(send), disconnected)
+  const { client: second } = await login()
+  assert.equal((await a.finished).code, 'unauthenticated')
+  await assert.rejects(first.mobile.computers(), authorize)
+  await assert.rejects(renewed.call(send), offline)
+  const b = await host(t, second, async () => ({ action: 'error', code: 'busy' }))
+  assert.deepEqual(await phone.mobile.computers(), { computers: [{ id: b.computerId, name: '办公室' }] })
+  const next = await connectMobile(phone, b.computerId)
+  await b.count(1)
   assert.deepEqual(await next.call(send), { action: 'error', code: 'busy' })
   assert.deepEqual(received, [overview, send])
   await next.disconnect()
   await b.count(0)
-  a.stop.abort()
-  assert.equal(await a.finished, undefined)
-  await assert.rejects(connectMobile(phone, a.computerId), offline)
-  const replacement = await host(t, first, async () => catalog)
-  assert.notEqual(replacement.computerId, a.computerId)
-  assert.deepEqual(await (await connectMobile(phone, replacement.computerId)).call(overview), catalog)
-  await first.logout()
+  b.stop.abort()
+  assert.equal(await b.finished, undefined)
+  await assert.rejects(connectMobile(phone, b.computerId), offline)
+  const replacement = await host(t, second, async () => catalog)
+  assert.notEqual(replacement.computerId, b.computerId)
+  const old = await connectMobile(phone, replacement.computerId)
+  await replacement.count(1)
+  const { client: newPhone } = await login('Android')
+  await replacement.count(0)
+  await assert.rejects(old.call(overview), authorize)
+  await assert.rejects(phone.logout(), authorize)
+  assert.deepEqual(await (await connectMobile(newPhone, replacement.computerId)).call(overview), catalog)
+  await second.logout()
   assert.equal((await replacement.finished).code, 'unauthenticated')
-  assert.deepEqual(await phone.mobile.computers(), { computers: [{ id: b.computerId, name: '办公室' }] })
+  assert.deepEqual(await newPhone.mobile.computers(), { computers: [] })
 })
 
 test('mobile HTTP: queued, claimed, replayed, cancelled and stale calls bind both live sessions and one response', async t => {
   const { login } = await start(t)
   const { client: desktop } = await login()
-  const { client: mobile } = await login()
-  const { client: other } = await login()
+  const { client: mobile } = await login('Android')
   const { computerId, envelope, box, desktopBox } = await manual(desktop, mobile)
   const request = envelope()
   assert.doesNotMatch(JSON.stringify(request), /会话正文|workspaceId|sessionId/)
   const header = correlation(request)
-  await assert.rejects(other.mobile.call(request), disconnected)
+  await assert.rejects(mobile.mobile.call({ ...request, channelId: randomUUID() }), disconnected)
   await assert.rejects(desktop.mobile.claim(header), stale)
   const delivery = desktop.mobile.poll(computerId)
   const pending = mobile.mobile.call(request)
@@ -232,7 +243,7 @@ test('mobile HTTP: queued, claimed, replayed, cancelled and stale calls bind bot
 test('mobile HTTP: the in-memory queue is bounded and an unpolled computer disappears', async t => {
   const { login } = await start(t)
   const { client: desktop } = await login()
-  const { client: mobile } = await login()
+  const { client: mobile } = await login('Android')
   const { computerId, channelId, envelope } = await manual(desktop, mobile)
   const requests = Array.from({ length: 9 }, () => mobile.mobile.call(envelope()).then(() => 'unexpected', error => error.code))
   assert.equal(await Promise.race(requests), 'mobile_busy')
@@ -248,7 +259,7 @@ test('mobile HTTP: the in-memory queue is bounded and an unpolled computer disap
 test('mobile HTTP: cancelling a request or signing out interrupts a claimed job; a new login cannot inherit it', async t => {
   const { login } = await start(t)
   const { client: desktop } = await login()
-  const { client: mobile } = await login()
+  const { client: mobile } = await login('Android')
   let started = 0
   let aborted = 0
   const pc = await host(t, desktop, async (_input, signal) => {
@@ -271,9 +282,15 @@ test('mobile HTTP: cancelling a request or signing out interrupts a claimed job;
   await pc.count(0)
   await t.waitFor(() => assert.equal(aborted, 2))
   await assert.rejects(channel.call(send), authorize)
-  const { client: fresh } = await login()
+  const { client: fresh } = await login('Android')
   assert.deepEqual(await fresh.mobile.computers(), { computers: [{ id: pc.computerId, name: '办公室' }] })
+  const next = await connectMobile(fresh, pc.computerId)
+  const replaced = assert.rejects(next.call(overview), authorize)
+  await t.waitFor(() => assert.equal(started, 3))
+  await login('Android')
+  await replaced
   await pc.count(0)
+  await t.waitFor(() => assert.equal(aborted, 3))
 })
 
 test('mobile HTTP: expiry, disable, password reset and server shutdown remove waiting work', async t => {
@@ -282,7 +299,7 @@ test('mobile HTTP: expiry, disable, password reset and server shutdown remove wa
   const db = new DatabaseSync(database)
   try {
     const desktop = await login()
-    const { client: mobile } = await login()
+    const { client: mobile } = await login('Android')
     const { computerId, envelope } = await manual(desktop.client, mobile)
     const pending = assert.rejects(mobile.mobile.call(envelope()), offline)
     const offered = await desktop.client.mobile.poll(computerId)
@@ -293,7 +310,7 @@ test('mobile HTTP: expiry, disable, password reset and server shutdown remove wa
     await assert.rejects(desktop.client.mobile.claim(correlation(offered.request.envelope)), authorize)
     for (const change of ['disable', 'password', 'shutdown']) {
       const { client: pc } = await login()
-      const { client: phone } = await login()
+      const { client: phone } = await login('Android')
       const link = await manual(pc, phone)
       const reason = change === 'shutdown' ? { code: 'stopping' } : authorize
       const call = assert.rejects(phone.mobile.call(link.envelope()), reason)

@@ -14,7 +14,7 @@ import { Contacts } from './contacts.ts'
 import { createDesktopReleases } from './desktop-releases.ts'
 import { DingTalkLogin } from './dingtalk.ts'
 import { RelayServer } from './events.ts'
-import { conditionalJson, json, limitBodyTime, Limits, parse, readJson, respondError, TRANSFER_TIMEOUT } from './http.ts'
+import { conditionalJson, json, limitBodyTime, Limits, loginPlatform, parse, readJson, respondError, TRANSFER_TIMEOUT } from './http.ts'
 import { LoginSettings } from './login.ts'
 import { Messages } from './messages.ts'
 import { MobileRelay } from './mobile.ts'
@@ -99,7 +99,7 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
       const local = localLogin && address && typeof address === 'object' && loopback(address.address)
       const input = local ? parse(localLogin, body, '请检查账号和密码格式') : parse(credentials, body, authHelp)
       limits.take('login:' + input.handle, 12)
-      return json(res, await accounts.login(input))
+      return json(res, await accounts.login(input, loginPlatform(req)))
     }
 
     const session = accounts.authenticate(req.headers.authorization)
@@ -119,18 +119,10 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
     // Validate every occurrence before Object.fromEntries can discard an earlier value.
     if (url.searchParams.getAll('channel').some(value => value !== 'agent')) throw agentOnly()
     switch (route) {
-      case 'POST /v1/logout': {
-        const peers = contacts.grantPeers(session)
+      case 'POST /v1/logout':
         accounts.logout(session)
-        server.revoke(session)
-        if (peers.length) server.refresh(me, ...peers)
         return json(res, { ok: true })
-      }
       case 'GET /v1/session':
-        if (req.headers['x-spark-platform'] === 'Android') {
-          try { accounts.describeDevice(session, { platform: 'Android', name: null }) }
-          catch { /* Optional display data must not prevent sign-in or restore. */ }
-        }
         return json(res, { handle: me })
       case 'POST /v1/session/device':
         accounts.describeDevice(session, parse(desktopDevice, body))

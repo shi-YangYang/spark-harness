@@ -11,7 +11,7 @@ import { connectMobile } from '../../src/shared/mobile-client.ts'
 import { TeamClient } from '../../src/shared/team.ts'
 import type { startDesktopStudio as StartDesktopStudio } from '../../src/studio/entry.ts'
 import { startProvider, type Answer } from '../provider.ts'
-import { adminToken, provision } from '../team-account.ts'
+import { adminToken, createAccount, loginPhone } from '../team-account.ts'
 
 test('mobile: settle native questions and one-time approvals, select a workspace excerpt, and report usage', async ({ page }) => {
   const { startDesktopStudio }: { startDesktopStudio: typeof StartDesktopStudio } =
@@ -24,7 +24,8 @@ test('mobile: settle native questions and one-time approvals, select a workspace
   await once(server, 'listening')
   const relay = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
   const password = randomUUID()
-  const { token } = await provision(relay, { handle: 'member', displayName: '本机', password })
+  await createAccount(relay, { handle: 'member', displayName: '本机', password })
+  const { token } = await loginPhone(relay, { handle: 'member', password })
   const phone = new TeamClient(relay, token)
   let next: Answer | undefined = { tool: 'ask_user_question', args: {
     questions: [{ id: 'place', question: '选择见面地点', options: [{ label: '书店' }, { label: '咖啡馆' }] }],

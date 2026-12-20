@@ -19,6 +19,7 @@ class TeamClientTest {
     private val target = Target("w", "s")
     private suspend fun TestRelay.signIn() {
         assertEquals("alice", client.login(" ALICE ", "synthetic-password").handle)
+        assertEquals("Android", ledger.last { it.route == "login" }.platform)
         assertTrue(vault.value == token)
     }
 

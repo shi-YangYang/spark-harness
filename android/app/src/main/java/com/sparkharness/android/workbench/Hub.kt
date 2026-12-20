@@ -290,7 +290,11 @@ internal class Hub(
                     if (found == null) {
                         reminders.disable()
                         checking = false
-                        hint = if (target == null) null else Problem.OFFLINE.hint
+                        hint = when {
+                            target == null -> null
+                            online.isEmpty() -> Problem.OFFLINE.hint
+                            else -> "原电脑已离线，请选择在线电脑"
+                        }
                         delay(5_000)
                     } else {
                         selected = found

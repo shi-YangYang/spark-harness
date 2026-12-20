@@ -25,7 +25,9 @@ internal class Reply(
     val headers: Map<String, String> = emptyMap(),
 )
 
-internal class RequestRecord(val route: String, val body: JsonObject, val authenticated: Boolean, val peerPort: Int)
+internal class RequestRecord(
+    val route: String, val body: JsonObject, val authenticated: Boolean, val peerPort: Int, val platform: String?,
+)
 internal fun opaque() = ByteArray(32).also(SecureRandom()::nextBytes).base64Url()
 
 /** Translate only the fixture origin to an ephemeral HTTP listener. No DNS, accounts or providers. */
@@ -52,8 +54,11 @@ internal class TestRelay : AutoCloseable {
                     val body = if (bytes.isNotEmpty()) parse(bytes) else json()
                     val auth = it.requestHeaders.getFirst("Authorization")
                     if (auth != null) assertTrue(auth == "Bearer " + token)
-                    assertEquals(if (route == "session") "Android" else null, it.requestHeaders.getFirst("X-Spark-Platform"))
-                    val record = RequestRecord(route, body, auth != null, it.remoteAddress.port)
+                    val platform = it.requestHeaders.getFirst("X-Spark-Platform")
+                    if (route != "login" && route != "auth/dingtalk/exchange") {
+                        assertEquals(if (route == "session") "Android" else null, platform)
+                    }
+                    val record = RequestRecord(route, body, auth != null, it.remoteAddress.port, platform)
                     ledger.add(record)
                     reply(record)
                 } catch (error: Throwable) {

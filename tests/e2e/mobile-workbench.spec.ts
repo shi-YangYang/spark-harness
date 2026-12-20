@@ -12,7 +12,7 @@ import { connectMobile } from '../../src/shared/mobile-client.ts'
 import { TeamClient } from '../../src/shared/team.ts'
 import type { startDesktopStudio as StartDesktopStudio } from '../../src/studio/entry.ts'
 import { startProvider } from '../provider.ts'
-import { adminToken, provision } from '../team-account.ts'
+import { adminToken, createAccount, loginPhone } from '../team-account.ts'
 
 test('mobile workbench: desktop login, private session pages, archive, revoke and switch accounts', async ({ page }) => {
   const { startDesktopStudio }: { startDesktopStudio: typeof StartDesktopStudio } =
@@ -50,7 +50,8 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
   page.on('pageerror', error => errors.push(error.name))
   async function user(handle: string) {
     const password = randomBytes(16).toString('hex')
-    const { token } = await provision(relay, { handle, displayName: '同名', password })
+    await createAccount(relay, { handle, displayName: '同名', password })
+    const { token } = await loginPhone(relay, { handle, password })
     const identity = await fetch(relay + '/v1/session', {
       headers: { Authorization: 'Bearer ' + token, 'X-Spark-Platform': 'Android' },
     })
@@ -269,7 +270,14 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     } finally { saved.close() }
     await button('模型').click()
     const longName = 'Workstation-'.repeat(4)
-    for (const label of ['书房', '书房', '书房（1）', null, 'Mac', longName]) await first.signInMac(label)
+    // Old relays can still return several desktops. Keep label and overflow coverage
+    // without opening extra sessions against the current relay.
+    await page.route('**/spark/signedDevices', async route => {
+      const response = await route.fetch()
+      const extra = ['书房', '书房', '书房（1）', null, 'Mac', longName]
+        .map(name => ({ platform: 'Mac', name, current: false, online: false }))
+      await route.fulfill({ response, json: [...await response.json(), ...extra] })
+    }, { times: 1 })
     await first.list() // Back at the phone's computer picker, without connecting.
     await button('设备管理').click()
     await expect(devices.locator('.spark-grow')).toHaveText([
@@ -278,6 +286,9 @@ test('mobile workbench: desktop login, private session pages, archive, revoke an
     await expect(presence).toHaveText(['在线', '在线', '离线', '离线', '离线', '离线', '离线', '离线'])
     await page.setViewportSize({ width: 900, height: 600 })
     expect(await devices.last().evaluate(row => row.scrollWidth <= row.clientWidth)).toBe(true)
+    await first.signInMac('新电脑')
+    await expect(page.locator('input[name=handle]')).toBeVisible()
+    expect(await first.list()).toEqual([])
     expect(errors).toEqual([])
   } finally {
     await desktop.close()
