@@ -608,7 +608,7 @@ test('Token usage summary: skip empty data, weight cache hits and distinguish pa
   expect(costs).toBe(1)
   await capture(alice, 'usage-summary')
   await summary.getByRole('button', { name: '实际消耗 Token说明' }).click({ timeout: 5000 })
-  await expect(alice.getByText('包含缓存读取和写入，与顶部累计值一致')).toBeVisible()
+  await expect(alice.getByText('仅统计本机记录的会话用量，含缓存读写，不含自动生成标题等额外请求。总量与顶部一致。')).toBeVisible()
   await alice.keyboard.press('Escape')
   await summary.getByRole('button', { name: '缓存命中率说明' }).press('Enter')
   await expect(alice.getByText('缓存读取量占全部输入 Token 的比例')).toBeVisible()

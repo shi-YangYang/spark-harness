@@ -33,7 +33,7 @@ export function Summary({ totals, models, total, pricing, updating }: Props) {
     <dl>
       <div><dt>总请求数</dt><dd>{exact(totals.requests)}</dd></div>
       <div>
-        <Label name="实际消耗 Token" detail="包含缓存读取和写入，与顶部累计值一致" />
+        <Label name="实际消耗 Token" detail="仅统计本机记录的会话用量，含缓存读写，不含自动生成标题等额外请求。总量与顶部一致。" />
         <dd>{exact(total)}</dd>
       </div>
       <div>
