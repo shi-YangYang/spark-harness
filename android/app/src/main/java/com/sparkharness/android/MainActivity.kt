@@ -46,6 +46,11 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations) hub.pause()
         super.onStop()
     }
+
+    override fun onDestroy() {
+        if (!isChangingConfigurations) hub.clearLoginName()
+        super.onDestroy()
+    }
 }
 
 /** One identity and one selected link shared with the opt-in service, even

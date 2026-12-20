@@ -63,6 +63,42 @@ class WorkbenchFlowTest {
         assertNull(options.hint)
     }
 
+    @Test fun loginNameRetainsTheCaretAndSelectionDirectionWithoutSubmitting() = exercise {
+        relay.vault.clear()
+        hub.resume()
+        until { hub.canDingTalk }
+        hub.editLoginName(LoginName("mi", 2))
+        hub.resume()
+        assertEquals(LoginName("mi", 2, 2), hub.loginName)
+        hub.editLoginName(LoginName("mira", 4))
+        hub.editLoginName(LoginName("mira", 2))
+        assertEquals(LoginName("mira", 2, 2), hub.loginName)
+        hub.editLoginName(LoginName("mira", 3, 1))
+        hub.pause()
+        hub.resume()
+        assertEquals(LoginName("mira", 3, 1), hub.loginName)
+        assertEquals(listOf("auth/methods"), relay.ledger.map { it.route })
+    }
+
+    @Test fun loginNameSurvivesBackgroundingButNotAbandoningOrCancellingSignIn() = exercise {
+        relay.vault.clear()
+        hub.resume()
+        until { hub.canDingTalk }
+        hub.editLoginName(LoginName("mira", 1, 3))
+        hub.pause()
+        hub.resume()
+        assertEquals(LoginName("mira", 1, 3), hub.loginName)
+
+        hub.pause()
+        hub.clearLoginName()
+        hub.resume()
+        assertEquals(LoginName(), hub.loginName)
+        hub.editLoginName(LoginName("alice", 5))
+        leave()
+        assertEquals(LoginName(), hub.loginName)
+        assertEquals(listOf("auth/methods"), relay.ledger.map { it.route })
+    }
+
     @Test fun discoveryFailureNeverMasksCredentialsOrBlocksAPasswordLogin() = exercise {
         relay.vault.clear()
         val original = relay.reply
@@ -79,14 +115,20 @@ class WorkbenchFlowTest {
         assertEquals("暂时无法获取登录方式，请检查网络。", hub.methodsHint)
         assertFalse(hub.canDingTalk)
         assertNull(hub.hint)
-        hub.login("wrong", "password")
+        hub.editLoginName(LoginName("wrong", 5))
+        hub.login(hub.loginName.text, "password")
         until { hub.auth == Auth.SIGNED_OUT }
         assertEquals(Problem.CREDENTIALS.hint, hub.hint)
+        assertEquals(LoginName("wrong", 5), hub.loginName)
         hub.pause()
         hub.resume()
-        hub.login("alice", "password")
+        hub.editLoginName(LoginName("alice", 5))
+        hub.login(hub.loginName.text, "password")
         active()
         assertEquals(Auth.SIGNED_IN, hub.auth)
+        assertEquals(LoginName(), hub.loginName)
+        hub.editLoginName(LoginName("late edit", 9))
+        assertEquals(LoginName(), hub.loginName)
         assertEquals(1, relay.ledger.count { it.route == "auth/methods" })
         assertEquals(2, relay.ledger.count { it.route == "login" })
     }

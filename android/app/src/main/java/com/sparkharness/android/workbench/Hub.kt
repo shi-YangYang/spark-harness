@@ -28,6 +28,9 @@ import kotlinx.coroutines.sync.withLock
 
 internal enum class Auth { START, RETRY, SIGNED_OUT, PASSWORD, DINGTALK, SIGNED_IN, EXIT }
 
+// Keep both endpoints in edit order. IME composition and passwords belong to the current form.
+internal data class LoginName(val text: String = "", val selectionStart: Int = 0, val selectionEnd: Int = selectionStart)
+
 /** Main-thread owner of one verified team identity and at most one live desktop. */
 internal class Hub(
     private val team: TeamClient,
@@ -37,6 +40,8 @@ internal class Hub(
     var auth by mutableStateOf(Auth.START)
         private set
     var account by mutableStateOf<Account?>(null)
+        private set
+    var loginName by mutableStateOf(LoginName())
         private set
     private val methods = LoginOptions(scope, team::loginMethods)
     val canDingTalk get() = methods.dingTalk
@@ -145,6 +150,14 @@ internal class Hub(
         if (user == null) signedOut() else signedIn(user)
     }
 
+    fun editLoginName(value: LoginName) {
+        if (foreground && auth == Auth.SIGNED_OUT) loginName = value
+    }
+
+    fun clearLoginName() {
+        loginName = LoginName()
+    }
+
     fun login(name: String, password: String) {
         if (auth != Auth.SIGNED_OUT) return
         authenticate(Auth.PASSWORD) { signedIn(team.login(name, password)) }
@@ -162,6 +175,7 @@ internal class Hub(
 
     fun logout(reason: String? = null) {
         if (auth == Auth.EXIT) return
+        clearLoginName()
         reminders.disable()
         stopWatching()
         account = null
@@ -183,6 +197,7 @@ internal class Hub(
     }
 
     private fun signedIn(user: Account) {
+        clearLoginName()
         account = user
         auth = Auth.SIGNED_IN
         hint = null

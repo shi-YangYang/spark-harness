@@ -17,7 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -26,21 +25,32 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.sparkharness.android.workbench.Auth
 import com.sparkharness.android.workbench.Hub
+import com.sparkharness.android.workbench.LoginName
 
 @Composable
 internal fun SignIn(hub: Hub) {
+    // SparkApp already excludes the system bars and keyboard from these bounds.
+    BoxWithConstraints(Modifier.widthIn(max = 448.dp).fillMaxSize()) {
+        SignInForm(hub, maxWidth < 280.dp, maxHeight)
+    }
+}
+
+@Composable
+private fun SignInForm(hub: Hub, narrow: Boolean, height: Dp) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     val next = remember { FocusRequester() }
-    var name by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var reveal by remember { mutableStateOf(false) }
     var validation by remember { mutableStateOf<String?>(null) }
@@ -49,37 +59,36 @@ internal fun SignIn(hub: Hub) {
     val submit = {
         if (enabled) {
             validation = when {
-                name.isBlank() -> "请输入账号。"
+                hub.loginName.text.isBlank() -> "请输入账号。"
                 password.isEmpty() -> "请输入密码。"
                 password.length !in 8..256 -> "密码应为 8 到 256 位。"
                 else -> null
             }
             if (validation == null) {
                 focus.clearFocus()
-                hub.login(name, password)
+                hub.login(hub.loginName.text, password)
                 password = ""
                 reveal = false
             }
         }
     }
     BackHandler(waiting) { hub.logout() }
-    val window = LocalConfiguration.current
-    val narrow = window.screenWidthDp < 280
-    val tiny = narrow || window.screenHeightDp < 420
-    val compact = window.screenHeightDp < 520 || WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val tiny = narrow || height < 420.dp
+    val compact = height < 520.dp || keyboard
     val gap = if (tiny) 6.dp else space
     val inset = if (tiny) 4.dp else if (compact) 12.dp else null
     Column(
-        Modifier.widthIn(max = 448.dp).fillMaxSize().verticalScroll(rememberScrollState())
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = if (narrow) 14.dp else 28.dp)
             .padding(top = inset ?: 28.dp, bottom = inset ?: 64.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        if (tiny) {
+        if (tiny && !keyboard) {
             Box(Modifier.semantics { contentDescription = "Spark Harness"; heading() }) { Flame(28.dp) }
             Spacer(Modifier.height(gap))
-        } else {
+        } else if (!tiny) {
             Flame(if (compact) 40.dp else 72.dp)
             Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
             Text(
@@ -99,8 +108,16 @@ internal fun SignIn(hub: Hub) {
                 focusedLabelColor = ink.onSurface, unfocusedContainerColor = ink.surfaceContainerLow,
                 focusedContainerColor = ink.surface, disabledBorderColor = ink.outlineVariant,
             )
+            val name = hub.loginName
+            var composition by remember(enabled) { mutableStateOf<TextRange?>(null) }
             OutlinedTextField(
-                name, { name = it; validation = null }, Modifier.fillMaxWidth(), enabled = enabled,
+                value = TextFieldValue(name.text, TextRange(name.selectionStart, name.selectionEnd), composition),
+                onValueChange = {
+                    if (it.text != hub.loginName.text) validation = null
+                    hub.editLoginName(LoginName(it.text, it.selection.start, it.selection.end))
+                    composition = it.composition
+                },
+                modifier = Modifier.fillMaxWidth(), enabled = enabled,
                 shape = shape.medium, colors = fields, label = { Text("账号") }, singleLine = true,
                 leadingIcon = if (narrow) null else { { Icon(Icons.Outlined.PersonOutline, null, Modifier.size(21.dp)) } },
                 keyboardOptions = KeyboardOptions(
