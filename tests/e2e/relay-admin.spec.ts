@@ -1089,6 +1089,11 @@ test.describe('public installer downloads', () => {
 
   test('OS priority keeps other platforms reachable without guessing compatibility or starting a download', async ({ page, relay }) => {
     const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'
+    const mobileFiles = installers.map(file => ({
+      ...file,
+      version: file.target === 'win32-x64' ? '2099.999.999' : file.version,
+      size: file.target === 'darwin-arm64' ? Math.round(325.9 * 1024 * 1024) : file.size,
+    }))
     const downloads: string[] = []
     for (const [userAgent, maxTouchPoints, width, colorScheme, preferred] of [
       ['Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 0, 1360, 'light', 'Windows'],
@@ -1106,7 +1111,8 @@ test.describe('public installer downloads', () => {
         }, { userAgent, maxTouchPoints })
         await visitor.emulateMedia({ colorScheme })
         await visitor.setViewportSize({ width, height: 620 })
-        await visitor.route(relay.origin + '/v1/downloads', route => route.fulfill({ json: { installers } }))
+        const files = preferred === 'Android' ? mobileFiles : installers
+        await visitor.route(relay.origin + '/v1/downloads', route => route.fulfill({ json: { installers: files } }))
         await visitor.goto(relay.origin + '/download/')
         const links = visitor.getByRole('link')
         const current = visitor.getByText('当前系统', { exact: true })
@@ -1116,6 +1122,20 @@ test.describe('public installer downloads', () => {
         await expect(visitor.getByRole('article', { name: 'macOS' })).toContainText('Apple 芯片 · DMG')
         await expect(visitor.getByRole('article', { name: 'Windows' })).toContainText('x64 · EXE')
         await expect(visitor.getByRole('article', { name: 'Android' })).toContainText('8.0 及以上 · APK')
+        if (preferred === 'Android') {
+          const card = visitor.getByRole('article', { name: 'macOS' })
+          await visitor.locator('article .row, article p').evaluateAll(nodes => {
+            for (const node of nodes) (node as HTMLElement).style.fontSize = '17px'
+          })
+          await expect(card.getByRole('link')).toHaveAccessibleDescription('Apple 芯片 · DMG v0.1.0 · 325.90 MB')
+          expect(await card.getByText('325.90 MB').evaluate(label => {
+            const range = document.createRange()
+            range.selectNodeContents(label.lastChild!)
+            return range.getClientRects().length
+          })).toBe(1)
+          expect(await visitor.locator('article, article p, article .row > span').evaluateAll(nodes =>
+            nodes.every(node => node.scrollWidth <= node.clientWidth))).toBe(true)
+        }
         if (preferred) {
           const first = visitor.getByRole('article').first()
           await expect(first).toHaveAccessibleName(preferred)

@@ -129,7 +129,22 @@ a.download:hover { background: var(--hover); }
   color: var(--muted);
   font-size: 14px;
 }
-.row span { flex: 1; overflow-wrap: anywhere; }
+.row .file-info { flex: 1; min-width: min-content; overflow-wrap: anywhere; }
+.file-info {
+  --separator-width: .9em;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--separator-width);
+  overflow: hidden;
+}
+.file-info > span { white-space: nowrap; }
+/* The separator occupies the gap and falls outside the line when the second group wraps. */
+.file-info .separator {
+  display: inline-block;
+  width: var(--separator-width);
+  margin-inline-start: calc(-1 * var(--separator-width));
+  text-align: center;
+}
 .text-button {
   display: inline-flex;
   align-items: center;

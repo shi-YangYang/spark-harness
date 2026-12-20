@@ -232,6 +232,8 @@ function Guide({ file, signIn, focusOwner }: GuideOptions & { file: Download }) 
 function Installer({ file, ...guide }: GuideOptions & { file: Download }) {
   const { target } = file
   const { name, description } = platforms[target]
+  const [requirement, format] = description.split(' · ')
+  const detail = (value: string) => <span><span className="separator"> · </span>{value}</span>
   const current = target === system
   return <article aria-label={name} className={current ? 'current' : undefined}>
     <div className="platform">
@@ -241,7 +243,7 @@ function Installer({ file, ...guide }: GuideOptions & { file: Download }) {
           <h2>{name}</h2>
           {current && <span className="system">当前系统</span>}
         </div>
-        <p id={target + '-format'}>{description}</p>
+        <p className="file-info" id={target + '-format'}>{requirement}{detail(format)}</p>
       </div>
     </div>
     <a href={file.url} download={file.name} className="download" aria-label={'下载 ' + name + ' 版'}
@@ -249,7 +251,7 @@ function Installer({ file, ...guide }: GuideOptions & { file: Download }) {
       <Icon name="download" size={20} /><span>下载<span> {name} 版</span></span>
     </a>
     <div className="row">
-      <span id={target + '-version'}>v{file.version} · {size(file.size)}</span>
+      <span className="file-info" id={target + '-version'}>v{file.version}{detail(size(file.size))}</span>
       <Guide key={file.url} file={file} {...guide} />
     </div>
   </article>
