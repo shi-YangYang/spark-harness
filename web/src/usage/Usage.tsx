@@ -1,11 +1,31 @@
 import { useEffect, useState } from 'react'
 import { Button, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { UsageActivity, UsageQuery } from '../../../src/shared/studio.ts'
+import type { UsagePricing, UsageQuery, UsageReport } from '../../../src/shared/studio.ts'
 import { api, describe } from '../team.ts'
 import { Activity } from './Activity.tsx'
+import { Summary } from './Summary.tsx'
 
 const windows = [[1, '今天'], [7, '近 7 天'], [30, '近 30 天'], [0, '全部']] as const
-type Result = { query: UsageQuery; activity?: UsageActivity; partial?: number; error?: string }
+type Report = Pick<UsageReport, 'activity' | 'totals' | 'models' | 'partial'>
+type Result = { query: UsageQuery; report?: Report; error?: string }
+
+// The public catalog is independent of the range. Keep one pending request
+// through filter changes and always apply its result to the visible report.
+function usePricing(hasRequests: boolean) {
+  const [pricing, setPricing] = useState<UsagePricing>()
+  const updating = hasRequests && (!pricing || pricing.expiresAt <= Date.now())
+  useEffect(() => {
+    if (!updating) return
+    const controller = new AbortController()
+    api('usagePricing', {}, controller.signal).then(data => {
+      if (!controller.signal.aborted) setPricing(data)
+    }).catch(() => {
+      if (!controller.signal.aborted) setPricing({ rates: {}, expiresAt: Date.now() + 300_000 })
+    })
+    return () => controller.abort()
+  }, [updating])
+  return { pricing, updating }
+}
 
 export function Usage() {
   const [query, setQuery] = useState<UsageQuery>({ channel: 'owner', days: 0 })
@@ -14,9 +34,9 @@ export function Usage() {
   const current = result?.query === query ? result : undefined
   useEffect(() => {
     const controller = new AbortController()
-    api('usage', query, controller.signal).then(({ activity, partial }) => {
+    api('usage', query, controller.signal).then(({ activity, partial, models, totals }) => {
       if (controller.signal.aborted) return
-      setResult(activity ? { query, activity, partial } : { query, error: '无法读取用量' })
+      setResult(activity ? { query, report: { activity, partial, models, totals } } : { query, error: '无法读取用量' })
     }).catch(error => {
       if (!controller.signal.aborted) setResult({ query, error: describe(error) })
     })
@@ -25,7 +45,10 @@ export function Usage() {
 
   const { days } = query
   const range = windows.find(([value]) => value === days)![1]
-  const activity = current?.activity
+  const report = current?.report
+  const partial = report?.partial
+  const activity = partial && !report?.activity?.total ? undefined : report?.activity
+  const prices = usePricing(!!result?.report?.totals.requests)
   return <section className="spark-usage" aria-label="Token 用量">
     <div className="spark-usage-body">
       <header className="spark-usage-filters">
@@ -39,9 +62,10 @@ export function Usage() {
       </header>
       {!current && <p role="status">正在统计用量…</p>}
       {current?.error && <p role="alert">{current.error}</p>}
-      {!!current?.partial && <p role="alert">{current.partial} 个会话未能更新，统计可能不完整。</p>}
-      <Activity activity={current?.partial && !activity?.total ? undefined : activity} days={days} range={range} />
-      {!current?.partial && activity?.total === 0 && <p role="status">此期间暂无用量</p>}
+      {!!partial && <p role="alert">{partial} 个会话未能更新，统计可能不完整。</p>}
+      <Activity activity={activity} days={days} range={range} />
+      {activity && report && <Summary totals={report.totals} models={report.models} total={activity.total} {...prices} />}
+      {activity?.total === 0 && <p role="status">此期间暂无用量</p>}
     </div>
   </section>
 }

@@ -2,6 +2,7 @@
 
 Node.js 24.24.0（.nvmrc），npm 锁文件，TypeScript ESM。src/relay 使用 node:http、node:sqlite；
 src/studio 组装原生 Web 宿主、模型配置、用量与团队服务，src/sdk 接入独立 SDK 子进程，src/shared 放协议与客户端。
+桌面用量页通过本机 usagePricing 按需匿名读取 OpenRouter 公开价目表，工作台进程短期缓存；用量与模型只在本机匹配，离线回退到内置价格。仅用于基础费用估算，不查询个人账单。
 桌面由 src/desktop 启动 Electron 44.8.0，固定入口 scripts/workbench/desktop/main.cjs 管理窗口和登录。锁定的 Web Profile 只用于应用内渲染；6666 由桌面主进程提供限本次会话的回环连接，保持原生宿主认证。web/src/plugin.tsx 只向原生 Client 提供界面扩展，复用宿主 React、
 UI 原语与插槽，不渲染应用外壳。src/plugins 下的模板和计量代码作为库编译，不另装插件。
 本机 SQLite 保存自定义接口与模型元数据、好友任务用量、团队授权、认领位置和受托会话指针。旧个人提示覆盖不再读写；显式启动配置和原生预设独立保留。会话内容使用原生持久化。

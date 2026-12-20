@@ -163,6 +163,12 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
       assert.equal((await post(method, {})).status, 404)
     }
 
+    // The native workbench is a child process. Valid catalog reads are mocked in usage-pricing.test.ts.
+    assert.equal((await post('usagePricing', {}, { cookie: '' })).status, 401)
+    assert.equal((await post('usagePricing', {}, { origin: 'https://external.invalid' })).status, 403)
+    assert.equal((await post('usagePricing', {}, { 'x-spark-client': '' })).status, 403)
+    assert.equal((await post('usagePricing', { model: 'private' })).status, 400)
+
     const usage = { channel: 'personal', days: 7 }
     assert.equal((await post('usage', usage, { cookie: '' })).status, 401)
     assert.equal((await post('usage', usage, { origin: 'https://external.invalid' })).status, 403)

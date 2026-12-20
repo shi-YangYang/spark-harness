@@ -12,6 +12,7 @@ import type { createRuntimeInspector } from './inspection.ts'
 import type { MobilePrompts } from './mobile-prompts.ts'
 import type { ModelApi } from './model-api.ts'
 import type { Social } from './social.ts'
+import { createUsagePricing } from './usage-pricing.ts'
 
 export const empty = z.strictObject({})
 const updateId = z.string().regex(/^[0-9a-f]{64}$/)
@@ -76,6 +77,7 @@ export function studioRoutes(social: Social, friendRecipient: (sessionId: string
   inspect: ReturnType<typeof createRuntimeInspector>, updates: ReturnType<typeof createUpdates> | undefined,
   usage: (query: UsageQuery) => UsageReport | Promise<UsageReport>, prompts: MobilePrompts, developmentHandle?: string) {
   const login = loginSchema(developmentHandle)
+  const usagePricing = createUsagePricing()
   const methods: Methods = {
     state(input) {
       empty.parse(input)
@@ -102,6 +104,10 @@ export function studioRoutes(social: Social, friendRecipient: (sessionId: string
     saveModelApi: input => api.save(saveModelApi.parse(input)),
     clearModelKey: input => api.clear(clearModelKey.parse(input)),
     usage: input => usage(usageQuery.parse(input)),
+    usagePricing(input) {
+      empty.parse(input)
+      return usagePricing()
+    },
     setFriendSummaries: input => social.setFriendSummaries(friendSummaries.parse(input)),
     friendRecipient: input => friendRecipient(recipientQuery.parse(input).sessionId),
     async loginMethods(input) {

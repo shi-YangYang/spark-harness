@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { UsageActivity, UsageReport, UsageRequest, UsageRow } from '../shared/studio.ts'
-import { BUILTIN_PRICE_UPDATED, builtinPriceFor } from './vendor/token/shared/builtin-prices.ts'
+import { snapshotRate } from './usage-rates.ts'
+import { BUILTIN_PRICE_UPDATED } from './vendor/token/shared/builtin-prices.ts'
 import { addDays, dayKey, hourKey, hourLabel, todayKey } from './vendor/token/shared/dates.ts'
 import { addBuckets, cloneBuckets, emptyBuckets, totalTokens } from './vendor/token/shared/model.ts'
 import { costOf } from './vendor/token/shared/pricing.ts'
@@ -24,8 +25,12 @@ function group(rows: Map<string, UsageRow>, label: string) {
   return rows.get(label)!
 }
 
+// Only allow OpenRouter's rolling aliases, not arbitrary ~user/path strings.
+const rollingAlias = /^~(?!sk-)[a-z0-9]+(?:-[a-z0-9]+)*\/(?!sk-)[a-z0-9]+(?:-[a-z0-9]+)*-latest(?::free|:tee)?$/
+
 // Accept model ids (including vendor/model and model:version), never URLs or file paths.
 function modelLabel(model: string) {
+  if (model.startsWith('~')) return rollingAlias.test(model) ? model : '未知模型'
   return /^[\p{L}\d][\p{L}\d._+-]*(?:\/[\p{L}\d][\p{L}\d._+-]*)?(?::[\p{L}\d._+-]+)?$/u.test(model)
     && !/^sk-/i.test(model) ? model : '未知模型'
 }
@@ -39,7 +44,7 @@ export function usageReport(samples: Iterable<Sample>, partial = 0, today = toda
   const sessions = new Map<string, UsageRow>()
   const recent: UsageRequest[] = []
   const aliases = new Map<string, string>()
-  const rates = new Map<string, ReturnType<typeof builtinPriceFor>>()
+  const rates = new Map<string, ReturnType<typeof snapshotRate>>()
   for (const sample of samples) {
     const { time, speed, firstToken } = sample
     if (!aliases.has(sample.session)) {
@@ -47,7 +52,7 @@ export function usageReport(samples: Iterable<Sample>, partial = 0, today = toda
     }
     const session = aliases.get(sample.session)!
     const model = modelLabel(sample.model)
-    if (!rates.has(model)) rates.set(model, builtinPriceFor(model))
+    if (!rates.has(model)) rates.set(model, snapshotRate(model))
     const costUsd = costOf(sample, rates.get(model))
     recent.push({ time, speed, firstToken, session, model, costUsd, ...cloneBuckets(sample) })
     const day = dayKey(time)

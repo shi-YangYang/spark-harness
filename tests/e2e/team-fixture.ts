@@ -115,6 +115,10 @@ export const test = base.extend<{ pair: Pair }>({
       const studio = await start(name, persona)
       const page = await browser.newPage({ viewport: { width, height: 860 }, locale: 'zh-CN' })
       pages.push(page)
+      // Keep the native workbench from contacting the public catalog during CI.
+      await page.route('**/spark/usagePricing', route => route.fulfill({
+        json: { rates: {}, expiresAt: Date.now() + 300_000 },
+      }))
       page.on('pageerror', err => errors.push(err.message))
       const [bundle] = await Promise.all([
         page.waitForResponse(r => new URL(r.url()).pathname === '/' + entry),

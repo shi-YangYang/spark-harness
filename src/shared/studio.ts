@@ -173,6 +173,10 @@ export type UsageActivity = {
   currentStreak: number
 }
 
+/** USD per token, except request which is USD per call. Null means no fixed price. */
+export type UsageRate = { input: number; output: number; cacheRead: number; cacheWrite: number; request: number }
+export type UsagePricing = { rates: Record<string, UsageRate | null>; expiresAt: number }
+
 export type UsageReport = {
   /** Only returned by the owner view, never the legacy source reports. */
   activity?: UsageActivity
@@ -211,6 +215,7 @@ export type StudioApi = {
   saveModelApi: [ModelApiChange, ModelApiState]
   clearModelKey: [{ provider: string; ifMatch: string }, ModelApiState]
   usage: [UsageQuery, UsageReport]
+  usagePricing: [Empty, UsagePricing]
   setFriendSummaries: [{ enabled: boolean; ifMatch: string }, Result]
   friendRecipient: [{ sessionId: string }, FriendRecipient]
   loginMethods: [Empty, LoginMethods & { developmentHandle?: string }]

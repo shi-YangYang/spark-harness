@@ -122,7 +122,11 @@ async function openUsage(page: Page, requests = 2, sessions = 1) {
   await expect(region.getByText(String(30 * requests), { exact: true }).first()).toBeVisible()
   expect(response.request().postDataJSON()).toEqual({ channel: 'owner', days: 0 })
   await expect(region.getByRole('button', { name: '全部', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await expect(region).not.toContainText(/spark-demo|用量明细|按模型|请求明细|缓存|费用|导出|CSV/)
+  const summary = region.getByRole('region', { name: '用量汇总' })
+  await expect(summary.locator('dd')).toHaveText([String(requests), String(30 * requests), '13.0%'])
+  await expect(summary.locator('strong')).toHaveText('—')
+  await expect(summary).toContainText('暂无价格')
+  await expect(region).not.toContainText(/spark-demo|用量明细|按模型|请求明细|未缓存输入|缓存读取|缓存写入|预估费用|导出|CSV/)
   await expect(region.getByRole('textbox')).toHaveCount(0)
   await expect(region.getByRole('listitem')).toHaveCount(0)
   return region
@@ -564,6 +568,52 @@ test('native plugin management retains local tools and custom MCP without the ve
   expect(errors).toEqual([])
 })
 
+test('Token usage summary: skip empty data, weight cache hits and distinguish partial pricing', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const now = Date.now()
+  const data = [
+    { time: now, session: 'private', model: 'priced', speed: null, firstToken: null,
+      uncachedInputTokens: 1500, cacheReadTokens: 0, cacheWriteTokens: 180, outputTokens: 200 },
+    { time: now, session: 'private', model: 'unpriced', speed: null, firstToken: null,
+      uncachedInputTokens: 0, cacheReadTokens: 118320, cacheWriteTokens: 0, outputTokens: 3256 },
+  ]
+  let ready = false
+  let costs = 0
+  await alice.route('**/spark/usage', route => route.fulfill({
+    json: ownerUsageReport(ready ? data : [], 0, 0, now),
+  }))
+  await alice.route('**/spark/usagePricing', route => {
+    costs++
+    expect(route.request().postDataJSON()).toEqual({})
+    const priced = { input: 1e-6, output: 1e-6, cacheRead: 0, cacheWrite: 2e-6, request: 0 }
+    return route.fulfill({ json: { rates: { priced }, expiresAt: Date.now() + 86_400_000 } })
+  })
+  await navigate(alice, 'Token 用量')
+  const usage = alice.getByRole('region', { name: 'Token 用量' })
+  const summary = usage.getByRole('region', { name: '用量汇总' })
+  await expect(usage.getByRole('status')).toHaveText('此期间暂无用量')
+  await expect(summary.locator('dd')).toHaveText(['0', '0', '—'])
+  expect(costs).toBe(0)
+  ready = true
+  await usage.getByRole('button', { name: '刷新' }).click()
+  await expect(usage.getByRole('button', { name: '累计 Token 数，123,456 Token' })).toBeVisible()
+  await expect(summary.locator('h2')).toHaveText('预估总成本')
+  await expect(summary.locator('dt')).toHaveText(['总请求数', '实际消耗 Token', '缓存命中率'])
+  await expect(summary.locator('dd')).toHaveText(['2', '123,456', '98.6%'])
+  await expect(summary.locator('strong')).toHaveText('$0.00206')
+  await expect(summary).toContainText('OpenRouter')
+  await expect(summary).toContainText('部分估算 · 1 次请求未定价')
+  expect(costs).toBe(1)
+  await capture(alice, 'usage-summary')
+  await summary.getByRole('button', { name: '实际消耗 Token说明' }).click({ timeout: 5000 })
+  await expect(alice.getByText('包含缓存读取和写入，与顶部累计值一致')).toBeVisible()
+  await alice.keyboard.press('Escape')
+  await summary.getByRole('button', { name: '缓存命中率说明' }).press('Enter')
+  await expect(alice.getByText('缓存读取量占全部输入 Token 的比例')).toBeVisible()
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
 test('Token usage: ranges update all five metrics and the visible dates, even across New Year', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const now = new Date('2025-01-02T12:00:00').getTime()
@@ -579,6 +629,14 @@ test('Token usage: ranges update all five metrics and the visible dates, even ac
     sample('2025-01-02', 20, 1),
   ]
   const queries: StudioApi['usage'][0][] = []
+  const prices = Promise.withResolvers<void>()
+  let catalogs = 0
+  await alice.route('**/spark/usagePricing', async route => {
+    catalogs++
+    await prices.promise
+    const rates = { 'private-model': { input: 0, output: 0.001, cacheRead: 0, cacheWrite: 0, request: 0 } }
+    await route.fulfill({ json: { rates, expiresAt: Date.now() + 86_400_000 } })
+  })
   const delayed = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   const settled = Promise.withResolvers<void>()
@@ -597,19 +655,26 @@ test('Token usage: ranges update all five metrics and the visible dates, even ac
   const usage = alice.getByRole('region', { name: 'Token 用量' })
   const ranges = usage.getByRole('group', { name: '统计范围' })
   const metrics = usage.locator('.spark-usage-metrics strong')
+  const summary = usage.getByRole('region', { name: '用量汇总' })
   const graph = usage.getByRole('slider')
   const years = usage.getByRole('combobox', { name: '活动年份' })
   await expect(ranges.getByRole('button')).toHaveText(['今天', '近 7 天', '近 30 天', '全部'])
   await expect(metrics).toHaveText(['1850', '1010', '9 秒', '8 天', '8 天'])
   await expect(years).toBeVisible()
   await expect(usage).not.toContainText(/private-|个人会话|好友任务|用量明细|导出|CSV/)
+  await expect(summary.locator('dd')).toHaveText(['10', '1,850', '—'])
+  await expect(summary).toContainText('正在更新价格')
   await ranges.getByRole('button', { name: '近 30 天' }).click()
   await delayed.promise
   await expect(usage.getByRole('status')).toHaveText('正在统计用量…')
   await expect(metrics).toHaveCount(0)
   await expect(graph).toHaveCount(0)
+  await expect(summary).toHaveCount(0)
   await ranges.getByRole('button', { name: '近 7 天' }).click()
   await expect(metrics).toHaveText(['480', '110', '5 秒', '7 天', '7 天'])
+  prices.resolve()
+  await expect(summary.locator('strong')).toHaveText('$0.48')
+  await expect(summary.locator('dd')).toHaveText(['7', '480', '—'])
   release.resolve()
   await settled.promise
   await expect(years).toHaveCount(0)
@@ -628,11 +693,15 @@ test('Token usage: ranges update all five metrics and the visible dates, even ac
   await expect(graph).toHaveAttribute('aria-valuetext', '2025-01-02 · 480 Token')
   await ranges.getByRole('button', { name: '今天' }).click()
   await expect(metrics).toHaveText(['20', '20', '1 秒', '1 天', '1 天'])
+  await expect(summary.locator('strong')).toHaveText('$0.02')
+  await expect(summary.locator('dd')).toHaveText(['1', '20', '—'])
   await expect(graph).toHaveAttribute('aria-valuemax', '1')
   await expect(graph).toHaveAttribute('aria-valuetext', '2025-01-02 · 20 Token')
   expect(await graph.locator('polyline').evaluate(n => (n as SVGPolylineElement).getTotalLength())).toBeGreaterThan(0)
   await ranges.getByRole('button', { name: '近 30 天' }).click()
   await expect(metrics).toHaveText(['840', '300', '8 秒', '8 天', '8 天'])
+  await expect(summary.locator('strong')).toHaveText('$0.84')
+  await expect(summary.locator('dd')).toHaveText(['9', '840', '—'])
   await expect(graph).toHaveAttribute('aria-valuemax', '30')
   await expect(graph).toHaveAttribute('aria-valuetext', '2025-01-02 · 840 Token')
   await graph.press('Home')
@@ -648,6 +717,8 @@ test('Token usage: ranges update all five metrics and the visible dates, even ac
   await ranges.getByRole('button', { name: '全部' }).click()
   await expect(metrics).toHaveText(['1850', '1010', '9 秒', '8 天', '8 天'])
   await expect(years).toBeVisible()
+  await expect(summary.locator('strong')).toHaveText('$1.85')
+  expect(catalogs).toBe(1)
   expect(queries.map(query => query.days)).toEqual([0, 30, 7, 1, 30, 0])
   expect(queries.every(query => query.channel === 'owner')).toBe(true)
   expect(calls).toHaveLength(0)
@@ -750,6 +821,9 @@ test('Token usage activity: calendar, weekly and cumulative views, narrow layout
   await navigate(alice, 'Token 用量')
   const usage = alice.getByRole('region', { name: 'Token 用量' })
   const metrics = usage.getByRole('group', { name: '全部时间' })
+  const summary = usage.getByRole('region', { name: '用量汇总' })
+  await expect(summary.locator('dd')).toHaveText([String(data.length), total, '—'])
+  await expect(summary).toContainText('内置价格')
   await expect(metrics.locator('span')).toHaveText(['累计 Token 数', 'Token 用量峰值', '最长任务用时', '最长连续天数', '当前连续天数'])
   await expect(metrics.locator('strong')).toHaveText([/万$/, '2万', '1 小时 1 分', '98 天', '2 天'])
   const graph = usage.getByRole('slider')
@@ -789,6 +863,7 @@ test('Token usage activity: calendar, weekly and cumulative views, narrow layout
     // Wait for the native drawer's resize animation to clear the first cell.
     await graph.click({ position: { x: 4, y: 4 }, trial: true, timeout: 5000 })
     await capture(alice, 'usage-narrow-' + width)
+    await expect(summary.locator('dd')).toHaveText([String(data.length), total, '—'])
     expect(await usage.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
     const months = await usage.locator('.spark-activity-months').boundingBox()
     const plot = await graph.boundingBox()
@@ -809,6 +884,7 @@ test('Token usage activity: calendar, weekly and cumulative views, narrow layout
       await expect(usage.getByRole('alert')).toContainText(state === 'error' ? '无法读取用量' : '统计可能不完整')
       await expect(metrics).toHaveCount(0)
       await expect(usage.getByText('此期间暂无用量')).toHaveCount(0)
+      await expect(summary).toHaveCount(0)
     }
     await expect(usage.getByText('Token 合计')).toHaveCount(0)
     await expect(usage.getByRole('button', { name: '导出 CSV' })).toHaveCount(0)

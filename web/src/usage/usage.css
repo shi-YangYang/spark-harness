@@ -72,6 +72,36 @@ body[data-ds-dark-theme] .spark-usage {
 .spark-usage .spark-usage-metrics button:hover:not(:disabled) { background: none; }
 .spark-usage-metrics button:hover strong { text-decoration: underline dotted; text-underline-offset: 3px; }
 
+.spark-usage-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: var(--usage-gap);
+  border-top: var(--usage-line);
+  padding-block: var(--usage-gap);
+  overflow-wrap: anywhere;
+}
+.spark-usage-cost { display: grid; gap: 3px; }
+.spark-usage-cost strong {
+  font-size: calc(26px + var(--dsh-content-font-delta, 0px));
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+}
+.spark-usage-cost span { color: var(--usage-secondary); font-size: var(--usage-small); }
+.spark-usage-summary dl { margin: 0; }
+.spark-usage-summary dl div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+  padding-block: 8px;
+}
+.spark-usage-summary dl div + div { border-top: var(--usage-line); }
+.spark-usage-summary dt { display: flex; align-items: center; color: var(--usage-secondary); }
+.spark-usage-summary dt button { width: 24px; height: 24px; padding: 0; color: inherit; cursor: help; }
+.spark-usage-summary dd { margin: 0 0 0 auto; font-weight: 500; }
+
 .spark-activity { min-width: 0; margin-block: 15px; }
 .spark-activity > .spark-row { flex-wrap: wrap; }
 .spark-activity select {
@@ -193,6 +223,7 @@ body[data-ds-dark-theme] .spark-usage {
 }
 @container (max-width: 530px) {
   .spark-usage h1 { font-size: 18px; }
+  .spark-usage-summary { grid-template-columns: minmax(0, 1fr); }
   .spark-usage header button { padding-inline: 8px; }
   .spark-usage-metrics span { font-size: 12px; }
   .spark-activity-months { font-size: clamp(10px, 3cqi, 11px); }
