@@ -41,7 +41,7 @@ function Console({ session, logout }: { session: Session; logout(): void }) {
   return <div className="console">
     <aside>
       <div className="brand">
-        <img width="36" height="36" alt="" src="/admin/spark.svg" />
+        <img width="36" height="36" alt="" src="/myadmin/spark.svg" />
         <strong>Spark 管理台</strong>
       </div>
       <nav aria-label="管理控制台">
@@ -122,7 +122,7 @@ function Admin() {
   if (session) return <Console session={session} logout={() => logout()} />
   return <main className="entrance">
     <form className="sign-in" autoComplete="off" onSubmit={event => { event.preventDefault(); void signIn() }}>
-      <img width="58" height="58" alt="" src="/admin/spark.svg" />
+      <img width="58" height="58" alt="" src="/myadmin/spark.svg" />
       <h1>Spark 管理台</h1>
       {secure ? <>
         <label htmlFor="credential">管理令牌</label>

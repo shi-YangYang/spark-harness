@@ -17,7 +17,7 @@ Spark Harness 是一款在电脑上工作的 AI 助手。用它读文件、整�
 
 ## 安装
 
-打开团队管理员发来的**下载页**（中转站地址后加 `/download/`），选择适合你设备的安装包。下载无需登录，安装包已设好团队地址。
+打开管理员发来的中转站地址，即可进入**下载页**。选择适合你设备的安装包。下载无需登录，安装包已设好团队地址。
 
 | 设备 | 安装方法 |
 | --- | --- |
@@ -91,12 +91,12 @@ npm run dev
 <details>
 <summary>团队管理员：如何发布新版？</summary>
 
-合入 `main` 后，在 GitHub **Actions → Draft Release** 选择 `main`，手动填写 `version` 和 `android_version_code`，两项必填。首版填 `0.1.0` 和 `1`，以后每次升级都要提高两项，例如 `0.1.1` 和 `2`。运行一次，从草稿下载文件，打开中转站 `/admin/` 的「版本管理」：
+合入 `main` 后，在 GitHub **Actions → Draft Release** 选择 `main`，手动填写 `version` 和 `android_version_code`，两项必填。首版填 `0.1.0` 和 `1`，以后每次升级都要提高两项，例如 `0.1.1` 和 `2`。运行一次，从草稿下载文件，打开中转站 `/myadmin` 的「版本管理」：
 
 - **桌面安装包和在线更新**：在「在线更新」选择一个 `.spark`，核对版本并确认。Mac 和 Windows 安装包会一起上架，不用再单独上传。已有用户可在应用内检查更新。
 - **单独发布安装包**：在「新版本安装包」上传原文件名的 `.dmg`、`.exe` 或 `.apk`，只更改对应平台的下载。Android 不在 `.spark` 内，升级时下载新版 APK 覆盖安装。
 
-将 `/download/` 分享给团队。如果使用自建反向代理，请同时转发 `/download` 和 `/download/*`。同一版本的安装包要用同一份文件；如果重新打包，请先升版本号。GitHub 草稿不会自动公开。
+将中转站 HTTPS 地址分享给团队，打开后会自动跳转到 `/download/`。如果反向代理按路径分流，请保留原有接口转发，另转发根路径 `/`（精确匹配）、`/download`、`/download/*`、`/myadmin` 和 `/myadmin/*`。同一版本的安装包要用同一份文件；如果重新打包，请先升版本号。GitHub 草稿不会自动公开。
 
 **首次设置**：升级中转站和电脑版后，手机才能连接。在 GitHub 创建仅允许 `main` 发布的 `spark-release` 环境，把发行私钥（Ed25519 PKCS#8 PEM）保存为环境 Secret `SPARK_UPDATE_PRIVATE_KEY`，把团队 HTTPS 地址保存为仓库变量 `SPARK_INSTALLER_RELAY_URL`。Android 另用环境 Secret `SPARK_ANDROID_SIGNING_BUNDLE_V2`（PKCS#8 私钥和对应的 X.509 证书按顺序拼接 PEM 后做一次 Base64 编码）与环境变量 `SPARK_ANDROID_CERT_SHA256_V2`（证书 SHA-256，大写、无冒号）。GitHub 签名，客户端验证更新。中转站不验签，不需要发行密钥，只上传自己确认过的正式安装包和更新包。升级请沿用各平台原签名；未配置过公钥的旧桌面客户端需先安装一次新版。
 

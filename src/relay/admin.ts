@@ -23,10 +23,10 @@ type AdminServices = {
 }
 const assets = new URL(import.meta.url.endsWith('.ts') ? '../../dist/admin/' : '../../admin/', import.meta.url)
 const files = new Map([
-  ['/admin/', ['index.html', 'text/html; charset=utf-8']],
-  ['/admin/admin.js', ['admin.js', 'text/javascript; charset=utf-8']],
-  ['/admin/admin.css', ['admin.css', 'text/css; charset=utf-8']],
-  ['/admin/spark.svg', ['spark.svg', 'image/svg+xml']],
+  ['/myadmin', ['index.html', 'text/html; charset=utf-8']],
+  ['/myadmin/admin.js', ['admin.js', 'text/javascript; charset=utf-8']],
+  ['/myadmin/admin.css', ['admin.css', 'text/css; charset=utf-8']],
+  ['/myadmin/spark.svg', ['spark.svg', 'image/svg+xml']],
   ['/download/', ['download.html', 'text/html; charset=utf-8']],
   ['/download/download.js', ['download.js', 'text/javascript; charset=utf-8']],
   ['/download/download.css', ['download.css', 'text/css; charset=utf-8']],
@@ -69,7 +69,8 @@ function revisionResponse(res: ServerResponse, data: { revision: string }, statu
 }
 
 async function servePage(res: ServerResponse, path: string) {
-  if (path === '/admin' || path === '/download') return res.writeHead(308, { Location: path + '/' }).end()
+  if (path === '/' || path === '/download') return res.writeHead(308, { Location: '/download/' }).end()
+  if (path === '/myadmin/') return res.writeHead(308, { Location: '/myadmin' }).end()
   const entry = files.get(path)
   if (!entry) throw new TeamError(404, 'not_found', '页面不存在')
   const data = await readFile(new URL(entry[0], assets))
@@ -97,7 +98,7 @@ export function createAdmin({ adminToken, dingtalkKey, updatePublicKey }: AdminO
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
     const route = req.method + ' ' + path
     const { releases, desktop, installers, bundle, audit, accounts, login, dingtalk } = services
-    if (req.method === 'GET' && !path.startsWith('/v1/')) return servePage(res, path)
+    if ((req.method === 'GET' || req.method === 'HEAD') && !path.startsWith('/v1/')) return servePage(res, path)
     if (route === 'GET /v1/downloads') {
       limits.take('installer-list:' + req.socket.remoteAddress, 600)
       return json(res, await bundle.downloads())

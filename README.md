@@ -17,7 +17,7 @@ Spark Harness is an AI assistant that runs on your computer. Read project files,
 
 ## Install
 
-Open your team’s **download page** (the relay address followed by `/download/`) and choose the installer for your device. No sign-in is needed to download. Your team’s server address is already set.
+Open your team’s relay address to go straight to the **download page**. Choose the installer for your device. No sign-in is needed to download. Your team’s server address is already set.
 
 | Device | How to install |
 | --- | --- |
@@ -91,12 +91,12 @@ Your chosen model service receives your question and the material it needs for t
 <details>
 <summary>Team admins: how do I ship an update?</summary>
 
-After merging into `main`, choose `main` in GitHub **Actions → Draft Release** and fill in both fields: `version` and `android_version_code`. For the first release, enter `0.1.0` and `1`. Increase both for each upgrade, for example to `0.1.1` and `2`. Run the workflow once, download the files from the draft and open **Versions** (版本管理) at `/admin/` on your relay.
+After merging into `main`, choose `main` in GitHub **Actions → Draft Release** and fill in both fields: `version` and `android_version_code`. For the first release, enter `0.1.0` and `1`. Increase both for each upgrade, for example to `0.1.1` and `2`. Run the workflow once, download the files from the draft and open **Versions** (版本管理) at `/myadmin` on your relay.
 
 - **Desktop installers and in-app updates:** Under **Online update** (在线更新), choose the single `.spark` file, review the version and confirm. This also publishes both installers. Existing users can check for updates in the app.
 - **Individual installers:** Under **Installers** (新版本安装包), upload the original `.dmg`, `.exe` or `.apk`. Only that platform’s download changes. Android is separate from `.spark`. Users upgrade by installing the new APK over the existing app.
 
-Share `/download/` with your team. If you use your own reverse proxy, forward both `/download` and `/download/*`. Use the same installer file for a given version. Bump the version before rebuilding it. The GitHub release stays in draft.
+Share the relay’s HTTPS address with your team. It redirects to `/download/`. If your proxy routes by path, forward the exact root `/`, `/download`, `/download/*`, `/myadmin` and `/myadmin/*` alongside the existing API routes. Use the same installer file for a given version. Bump the version before rebuilding it. The GitHub release stays in draft.
 
 **First-time setup:** Upgrade the relay and desktop app before connecting a phone. Restrict the GitHub environment `spark-release` to `main` and save the signing key (Ed25519 PKCS#8 PEM) as its `SPARK_UPDATE_PRIVATE_KEY` secret. Set the repository variable `SPARK_INSTALLER_RELAY_URL` to the team's HTTPS origin. Android uses a separate environment secret, `SPARK_ANDROID_SIGNING_BUNDLE_V2` (Base64 of the PKCS#8 private key PEM followed by the matching X.509 certificate PEM), and environment variable `SPARK_ANDROID_CERT_SHA256_V2` (uppercase certificate SHA-256 without colons). GitHub signs updates and the app verifies them. The relay doesn’t check signatures or need a release key, so upload only verified builds from your own release process. Keep each platform’s signing key for upgrades. Older desktop clients without a trusted key need a one-time reinstall.
 

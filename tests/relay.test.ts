@@ -156,7 +156,27 @@ test('local relay on 6667: JSON, conditional requests, SSE cancellation and publ
   const latest = await read('/v1/updates/latest')
   assert.equal(latest.status, 204)
   assert.equal(latest.body, null)
-  await assert.rejects(read('/admin'), /重定向/)
+  await assert.rejects(read('/'), /重定向/)
+})
+
+test('relay pages: fixed download redirects and a single admin entry', async t => {
+  const origin = await start(t, createRelay({ database: ':memory:', adminToken }))
+  const requestPage = (path: string, method = 'GET') => fetch(origin + path, { method, redirect: 'manual' })
+  for (const method of ['GET', 'HEAD']) {
+    for (const path of ['/', '/?ref=test', '/download']) {
+      const response = await requestPage(path, method)
+      assert.equal(response.status, 308)
+      assert.equal(response.headers.get('location'), '/download/')
+    }
+  }
+  const admin = await requestPage('/myadmin/')
+  assert.equal(admin.status, 308)
+  assert.equal(admin.headers.get('location'), '/myadmin')
+  for (const path of ['/admin', '/admin/', '/admin/admin.js', '/myadmin/unknown']) {
+    assert.equal((await requestPage(path)).status, 404)
+  }
+  assert.equal((await requestPage('/', 'POST')).headers.get('location'), null)
+  assert.equal((await requestPage('/v1/admin/bundle')).status, 401)
 })
 
 test('relay pending: validators are private to a live session and exact page, including empty pages', async t => {

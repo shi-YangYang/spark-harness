@@ -85,7 +85,8 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
     if (route === 'POST /v1/register') throw new TeamError(410, 'registration_closed', '请联系管理员开通团队账号')
     if (url.pathname.startsWith('/v1/auth/')) return dingtalk.route(req, res, url)
     const path = url.pathname
-    if (path === '/admin' || path.startsWith('/admin/') || path === '/download' || path.startsWith('/download/') ||
+    if (route === 'GET /' || route === 'HEAD /' || path === '/myadmin' || path.startsWith('/myadmin/') ||
+      path === '/admin' || path.startsWith('/admin/') || path === '/download' || path.startsWith('/download/') ||
       path === '/v1/downloads' || path.startsWith('/v1/downloads/') ||
       path.startsWith('/v1/admin/') || path.startsWith('/v1/updates/')) {
       return admin(req, res, url, { releases, desktop: desktop.channels, installers: desktop.installers, bundle, audit, accounts, login, dingtalk })

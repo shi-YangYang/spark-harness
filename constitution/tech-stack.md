@@ -18,7 +18,7 @@ scripts/workbench/desktop/ 共用窗口、菜单、隔离会话及退出逻辑�
 macOS 使用 hiddenInset 和原生窗口按钮。preload 只标记 data-spark-platform 和全屏状态；web/src/plugin.tsx 等 Web Profile 快捷键服务初始化后再设置 data-platform，避免误选 DSH 桌面键盘接口。其他平台保留系统标题栏。
 npm run dist 按本机构建；dist:mac 生成 Apple Silicon DMG，dist:win 在 Mac 或 Windows 使用 NSIS 生成 Windows x64 安装程序。scripts/workbench/distribution-*.mjs 通过隔离的 npm ci 组装一份生产内核，打包器和 Fuses 用于封装 ASAR 及设置完整性检查。Electron、Node、内核和宿主编译产物随应用交付；安装包与校验值在 dist/installers/。此命令不使用发行证书、不公证、不上传。
 compose.yaml 让 Caddy 终止 HTTPS、持久化 certs/，代理到单实例中转及其 relay-data 卷。入口从安装目录的 .env 或 SPARK_ENV_FILE 选择配置，进程值优先，Docker 只传服务所需变量。
-web/src/admin 分开构建 React 管理页 /admin/ 和访客下载页 /download/。管理页通过 Radix 确认操作；scripts/build-admin.mjs 用 esbuild 生成静态资源，不向中转引入 DSH。独立包 dist/relay 的运行依赖只有 zod。版本、账号、登录设置与审计只接受独立管理令牌，不接受团队会话。relay.sqlite 保存草稿、发行记录、版本下限、安装包索引、账号与审计；管理员可改管理信息，签名内容只能由发行机重新打包。
+web/src/admin 分开构建 React 管理页 /myadmin 和访客下载页 /download/。根路径重定向至 /download/，管理接口仍在 /v1/admin/（[Decision 069](../.ai/decisions/069-relay-entry.md)）。管理页通过 Radix 确认操作；scripts/build-admin.mjs 用 esbuild 生成静态资源，不向中转引入 DSH。独立包 dist/relay 的运行依赖只有 zod。版本、账号、登录设置与审计只接受独立管理令牌，不接受团队会话。relay.sqlite 保存草稿、发行记录、版本下限、安装包索引、账号与审计；管理员可改管理信息，签名内容只能由发行机重新打包。
 团队不提供自助注册。管理员创建本地密码账号；可开启限定 CorpId 的钉钉企业登录。中转以独立的 SPARK_DINGTALK_KEY 加密应用密钥，从固定公网 HTTPS 回调验证企业和用户身份。桌面通过系统浏览器授权，以回环端口、随机挑战和一次性票据完成登录。团队令牌不经过浏览器，后台令牌不进入工作台。
 企业名册复用 dingtalk_identities 和现有账号状态。GET /v1/team-members 只按当前会话查询本企业其他启用成员，按需搜索和分页。支持该功能的客户端在快照中协商 teamRevision，通过现有 SSE 刷新打开的名册。成员关系不产生好友关系或 Agent 授权。
 源码桌面自带的回环中转默认从 scripts/workbench/dev-member.env 读取公开测试身份。macOS 和 Windows 直接运行 npm run dev 即可使用。SPARK_HOME/development/.env 中的 SPARK_DEV_HANDLE 和初始 SPARK_DEV_PASSWORD 可指定其他测试身份。只为选定成员接受三位起的口令，不覆盖已有账号。默认数据不随独立中转或正式桌面交付，外部连接不创建成员。

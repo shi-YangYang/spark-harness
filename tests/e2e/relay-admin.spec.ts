@@ -55,7 +55,7 @@ const test = base.extend<{ configured: boolean; relay: Relay }>({
     })
     try {
       await page.setViewportSize(desktop)
-      const response = await page.goto(origin + '/admin/')
+      const response = await page.goto(origin + '/myadmin')
       expect(response?.headers()['content-security-policy']).toContain("connect-src 'self'; frame-ancestors 'none'")
       await use({ origin, publisher })
       expect(problems).toEqual([])
@@ -149,6 +149,14 @@ async function seedVersions({ origin, publisher }: Relay) {
     }
   }
 }
+
+test('relay entry: admin sign-in at /myadmin and public downloads from the root', async ({ page, relay }) => {
+  await expect(page).toHaveURL(relay.origin + '/myadmin')
+  await controls(page).signIn()
+  await page.goto(relay.origin + '/')
+  await expect(page).toHaveURL(relay.origin + '/download/')
+  await expect(page.getByRole('heading', { name: '下载 Spark Harness' })).toBeVisible()
+})
 
 test('relay admin: one drop routes by type and only the latest valid preview can publish', async ({ page, relay }) => {
   const { signIn, button, label, capture } = controls(page)
