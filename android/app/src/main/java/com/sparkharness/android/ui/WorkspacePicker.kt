@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.sparkharness.android.workbench.Desktop
 import com.sparkharness.android.workbench.matching
@@ -26,10 +27,12 @@ internal fun WorkspacePicker(desk: Desktop, dismiss: () -> Unit) {
         workspaces.matching(query).sortedByDescending { it.id == current }
     }
     val enabled = !desk.loading && !desk.locked
-    Sheet("切换工作区", dismiss, scrollContent = false) {
+    Sheet("切换工作区", dismiss, scrollContent = false, hasInput = true) { layout ->
         val focus = LocalFocusManager.current
         Row(
-            Modifier.fillMaxWidth().padding(start = gutter, end = 6.dp, top = 4.dp, bottom = space),
+            Modifier.fillMaxWidth().padding(
+                start = gutter, end = 6.dp, top = 4.dp, bottom = if (layout.compact) 4.dp else space,
+            ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OutlinedTextField(
@@ -45,11 +48,19 @@ internal fun WorkspacePicker(desk: Desktop, dismiss: () -> Unit) {
             )
             Tool(Icons.Outlined.Refresh, "刷新工作区", enabled) { desk.refresh(catalog = true) }
         }
+        if (layout.inputOnly) return@Sheet
         if (desk.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         desk.error?.let { Banner(it, dismiss = { desk.error = null }) }
         key(query) {
             LazyColumn(Modifier.fillMaxWidth()) {
                 when {
+                    results.isEmpty() && layout.compact -> item {
+                        Text(
+                            if (workspaces.isEmpty()) "电脑上还没有工作区，请先在电脑上打开项目文件夹。" else "没有匹配的工作区",
+                            Modifier.fillMaxWidth().padding(gutter), style = type.bodyLarge,
+                            textAlign = TextAlign.Center, color = ink.onSurfaceVariant,
+                        )
+                    }
                     workspaces.isEmpty() -> item {
                         Empty("电脑上还没有工作区", "在电脑上打开项目文件夹，再刷新这里。", Icons.Outlined.FolderOpen)
                     }

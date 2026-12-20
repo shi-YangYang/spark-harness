@@ -70,7 +70,7 @@ internal fun PendingStrip(desk: Desktop, chat: Chat, prompt: Prompt, inline: Boo
     }
     when (card) {
         is PromptCard.Approval -> Sheet(
-            "确认本次操作", { expanded = false },
+            caption, { expanded = false },
             footer = {
                 Row(horizontalArrangement = Arrangement.spacedBy(space), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(
@@ -80,16 +80,18 @@ internal fun PendingStrip(desk: Desktop, chat: Chat, prompt: Prompt, inline: Boo
                     Primary("仅允许这次", enabled, modifier = Modifier.weight(1.7f)) { respond(Answer.Approval(true)) }
                 }
             },
-        ) {
-            Column(Modifier.padding(gutter), verticalArrangement = Arrangement.spacedBy(space)) {
-                Text(caption, style = type.titleMedium, color = ink.primary)
+        ) { layout ->
+            Column(
+                Modifier.padding(horizontal = gutter, vertical = if (layout.compact) 8.dp else gutter),
+                verticalArrangement = Arrangement.spacedBy(space),
+            ) {
                 SelectionContainer { Text(card.reason, style = type.bodyLarge) }
-                Text("只对本次请求生效，不会更改电脑上的权限。", style = type.bodySmall, color = ink.onSurfaceVariant)
+                Text("不会更改电脑上的权限。", style = type.bodySmall, color = ink.onSurfaceVariant)
             }
         }
         is PromptCard.Questions -> chat.answers?.let { form ->
             Sheet(
-                "回答问题", { expanded = false },
+                "回答问题", { expanded = false }, hasInput = true,
                 footer = {
                     Row(horizontalArrangement = Arrangement.spacedBy(space), verticalAlignment = Alignment.CenterVertically) {
                         if (card.cancellable) {
@@ -100,18 +102,22 @@ internal fun PendingStrip(desk: Desktop, chat: Chat, prompt: Prompt, inline: Boo
                         }
                     }
                 },
-            ) { Questions(form, enabled) }
+            ) { layout -> Questions(form, enabled, layout) }
         }
         PromptCard.Desktop -> Unit
     }
 }
 
 @Composable
-private fun Questions(form: QuestionForm, enabled: Boolean) {
+private fun Questions(form: QuestionForm, enabled: Boolean, layout: SheetLayout) {
     val questions = form.card.questions
+    val gap = if (layout.compact) 4.dp else 7.dp
     questions.forEachIndexed { index, question ->
         val choice = form.choices[index]
-        Column(Modifier.padding(horizontal = gutter, vertical = space), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Column(
+            Modifier.padding(horizontal = gutter, vertical = if (layout.compact) gap else space),
+            verticalArrangement = Arrangement.spacedBy(gap),
+        ) {
             val selectors = if (question.options.isEmpty()) null else if (question.multi) "多选" else "单选"
             val progress = if (questions.size > 1) "${index + 1} / ${questions.size}" else null
             val title = listOfNotNull(progress, question.header, selectors)
@@ -134,13 +140,18 @@ private fun Questions(form: QuestionForm, enabled: Boolean) {
                     }
                 }
             }
+            val length = choice.custom?.length ?: 0
+            val count: (@Composable () -> Unit)? = if (length > 1700) {
+                { Text("$length / 2048", style = type.bodySmall) }
+            } else null
+            // Bound the field, not its line count: multiline edits scroll to the caret even
+            // when the parent is itself a scrollable list of questions.
             OutlinedTextField(
-                choice.custom.orEmpty(), { form.custom(index, it) }, Modifier.fillMaxWidth(),
+                choice.custom.orEmpty(), { form.custom(index, it) }, Modifier.fillMaxWidth().heightIn(max = layout.fieldLimit),
                 label = { Text(if (question.options.isEmpty()) "你的回答" else "自定义回答") },
                 maxLines = 5, enabled = enabled, shape = shape.medium,
-                supportingText = if ((choice.custom?.length ?: 0) > 1700) {
-                    { Text("${choice.custom?.length} / 2048") }
-                } else null,
+                suffix = if (layout.inputOnly) count else null,
+                supportingText = if (layout.inputOnly) null else count,
             )
         }
         if (index < questions.lastIndex) HorizontalDivider(color = ink.outlineVariant)

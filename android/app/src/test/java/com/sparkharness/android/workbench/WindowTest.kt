@@ -3,12 +3,31 @@ package com.sparkharness.android.workbench
 import androidx.compose.ui.unit.dp
 import com.sparkharness.android.team.*
 import com.sparkharness.android.ui.EditorLayout
+import com.sparkharness.android.ui.SheetLayout
 import com.sparkharness.android.ui.markdownBlocks
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class WindowTest {
+    @Test fun shortSheetYieldsToTheImeAndRestoresControlsWithoutDependingOnFocus() {
+        for (footer in listOf(false, true)) {
+            val typing = SheetLayout(86.dp, 1.3f, keyboard = true, footer = footer)
+            assertTrue(typing.inputOnly)
+            assertEquals(86.dp, typing.fieldLimit)
+            val closed = SheetLayout(272.dp, 1.3f, keyboard = false, footer = footer)
+            assertTrue(closed.compact)
+            assertFalse(closed.inputOnly)
+            assertTrue(closed.fieldLimit >= 150.dp)
+            assertFalse(SheetLayout(86.dp, 1.3f, keyboard = false, footer = footer).inputOnly)
+        }
+        assertFalse(SheetLayout(152.dp, 1.3f, keyboard = true, footer = false).inputOnly)
+        assertTrue(SheetLayout(152.dp, 1.3f, keyboard = true, footer = true).inputOnly)
+        val portrait = SheetLayout(480.dp, 1.3f, keyboard = true, footer = true)
+        assertFalse(portrait.compact)
+        assertFalse(portrait.inputOnly)
+    }
+
     @Test fun singleRowKeepsMultilineInputForAllEditorsAndRestoresNavigationOnDismissal() {
         for (page in listOf(Page.DRAFT, Page.CHAT, Page.AGENT)) {
             val typing = EditorLayout(86.dp, 1.3f, page, keyboard = true, attachment = false, pending = false)

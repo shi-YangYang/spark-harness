@@ -84,22 +84,27 @@ internal fun SessionActions(desk: Desktop, session: Session, dismiss: () -> Unit
                     desk.sessions.rename(session, text)
                 }
             }
-            AlertDialog(
-                onDismissRequest = dismiss, containerColor = ink.surface,
-                title = { Text("重命名会话", style = type.titleLarge) },
-                text = {
-                    LaunchedEffect(Unit) { focus.requestFocus() }
-                    OutlinedTextField(
-                        title, { title = it }, modifier = Modifier.focusRequester(focus), singleLine = true,
-                        isError = !valid, label = { Text("会话标题") },
-                        supportingText = { Text("${text.length} / 160") },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { save() }),
-                    )
+            Sheet(
+                "重命名会话", dismiss, hasInput = true,
+                footer = {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(space)) {
+                        TextButton(onClick = dismiss) { Text("取消") }
+                        Primary("保存", canSave, modifier = Modifier.weight(1f), click = save)
+                    }
                 },
-                dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
-                confirmButton = { TextButton(onClick = save, enabled = canSave) { Text("保存") } },
-            )
+            ) { layout ->
+                LaunchedEffect(Unit) { focus.requestFocus() }
+                val count: @Composable () -> Unit = { Text("${text.length} / 160", style = type.bodySmall) }
+                OutlinedTextField(
+                    title, { title = it }, singleLine = true, shape = shape.medium,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp).focusRequester(focus),
+                    isError = !valid, label = { Text("会话标题") },
+                    suffix = if (layout.inputOnly) count else null,
+                    supportingText = if (layout.inputOnly) null else count,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { save() }),
+                )
+            }
         }
         Action.ARCHIVE -> Confirmation(
             "归档会话？", "归档后保留消息，恢复会话后可继续提问。", "归档", dismiss,

@@ -15,6 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -113,27 +115,61 @@ internal fun RowAction(
     }
 }
 
+/** The sheet window already reserves space for the keyboard and system bars. */
+internal class SheetLayout(height: Dp, fontScale: Float, keyboard: Boolean, footer: Boolean) {
+    private val scale = fontScale.coerceAtLeast(1f)
+    val compact = height < 320.dp * scale
+    private val heading = maxOf(48.dp, 28.dp * scale)
+    private val actions = if (footer) maxOf(52.dp, 24.dp * scale + 16.dp) + 8.dp else 0.dp
+    private val field = 25.dp * scale + 48.dp
+    val inputOnly = keyboard && height < heading + actions + field
+    val fieldLimit = if (inputOnly) height else maxOf(field, height - heading - actions)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun Sheet(
     title: String, dismiss: () -> Unit,
     footer: (@Composable ColumnScope.() -> Unit)? = null,
     scrollContent: Boolean = true,
-    content: @Composable ColumnScope.() -> Unit,
+    hasInput: Boolean = false,
+    content: @Composable ColumnScope.(SheetLayout) -> Unit,
 ) {
+    val shortWindow = with(LocalDensity.current) {
+        LocalWindowInfo.current.containerSize.height.toDp() < 360.dp * fontScale.coerceAtLeast(1f)
+    }
     ModalBottomSheet(
         onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = ink.surface, contentColor = ink.onSurface,
+        dragHandle = if (shortWindow) null else { { BottomSheetDefaults.DragHandle() } },
     ) {
-        Row(Modifier.fillMaxWidth().padding(start = gutter, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Heading(title, Modifier.weight(1f))
-            Tool(Icons.Outlined.Close, "关闭", action = dismiss)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val density = LocalDensity.current
+            val keyboard = hasInput && WindowInsets.ime.getBottom(density) > 0
+            val layout = SheetLayout(maxHeight, density.fontScale, keyboard, footer != null)
+            Column {
+                if (!layout.inputOnly) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = gutter, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Heading(title, Modifier.weight(1f))
+                        Tool(Icons.Outlined.Close, "关闭", action = dismiss)
+                    }
+                }
+                val scroll = if (scrollContent) Modifier.verticalScroll(rememberScrollState()) else Modifier
+                Column(
+                    Modifier.fillMaxWidth().weight(1f, fill = false).then(scroll)
+                        .padding(bottom = if (layout.compact) 0.dp else space),
+                ) { content(layout) }
+                if (footer != null && !layout.inputOnly) {
+                    val padding = if (layout.compact) 4.dp else 10.dp
+                    Column(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = padding)) {
+                        footer()
+                    }
+                }
+            }
         }
-        val scroll = if (scrollContent) Modifier.verticalScroll(rememberScrollState()) else Modifier
-        Column(Modifier.fillMaxWidth().weight(1f, fill = false).then(scroll).padding(bottom = 12.dp)) {
-            content()
-        }
-        if (footer != null) Column(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 10.dp)) { footer() }
     }
 }
 
