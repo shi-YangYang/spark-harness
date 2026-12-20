@@ -1,0 +1,81 @@
+name: Deploy Relay
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spark-harness-relay-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.bundle.outputs.digest }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build and verify the relay, admin console and download page
+        id: bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          image="spark-harness-relay:$GITHUB_SHA"
+          docker build --platform linux/amd64 --tag "$image" .
+          digest=$(bash scripts/relay-cd/bundle.sh "$image" "$GITHUB_SHA" "$RUNNER_TEMP/relay.zip")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload
+        with:
+          name: relay-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/relay.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: build
+    environment: spark-relay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/delivery
+      - name: Send the verified application to the relay
+        shell: bash
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+          TARGET: ${{ secrets.SPARK_RELAY_SSH_TARGET }}
+          HOST_KEY: ${{ secrets.SPARK_RELAY_SSH_HOST_KEY }}
+          SSH_KEY: ${{ secrets.SPARK_RELAY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          package="$RUNNER_TEMP/delivery/relay.zip"
+          [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ && $DIGEST =~ ^[0-9a-f]{64}$ ]]
+          [[ -f $package && ! -L $package && $(sha256sum "$package" | cut -d' ' -f1) == "$DIGEST" ]]
+          [[ $TARGET =~ ^[a-zA-Z_][a-zA-Z_0-9.-]*@[a-zA-Z0-9.-]+$ ]]
+          [[ $HOST_KEY =~ ^ssh-ed25519[[:blank:]][a-zA-Z0-9+/]+=*$ && -n $SSH_KEY ]]
+          umask 077
+          keys=$(mktemp -d)
+          trap 'rm -rf -- "$keys"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$keys/key"
+          printf 'spark-relay %s\n' "$HOST_KEY" > "$keys/known_hosts"
+          unset SSH_KEY HOST_KEY
+          ssh -F /dev/null -T -i "$keys/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none \
+            -o ClearAllForwardings=yes -o ForwardAgent=no -o StrictHostKeyChecking=yes \
+            -o HostKeyAlias=spark-relay -o HostKeyAlgorithms=ssh-ed25519 \
+            -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$keys/known_hosts" \
+            -o LogLevel=QUIET -o ConnectTimeout=15 -o ServerAliveInterval=15 \
+            "$TARGET" "deploy $GITHUB_SHA $DIGEST" < "$package"

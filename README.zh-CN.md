@@ -91,7 +91,9 @@ npm run dev
 <details>
 <summary>团队管理员：如何发布新版？</summary>
 
-合入 `main` 后，在 GitHub **Actions → Draft Release** 选择 `main`，手动填写 `version` 和 `android_version_code`，两项必填。首版填 `0.1.0` 和 `1`，以后每次升级都要提高两项，例如 `0.1.1` 和 `2`。运行一次，从草稿下载文件，打开中转站 `/myadmin` 的「版本管理」：
+**只更新中转站**：在 GitHub 选择 **Actions → Deploy Relay → main → Run workflow**，一次更新中转服务、下载页和管理台。不需要填写版本，也不会发布客户端。[首次配置与回退](docs/relay-cd.md)。
+
+**发布客户端**：合入 `main` 后，在 GitHub **Actions → Draft Release** 选择 `main`，手动填写 `version` 和 `android_version_code`，两项必填。首版填 `0.1.0` 和 `1`，以后每次升级都要提高两项，例如 `0.1.1` 和 `2`。运行一次，从草稿下载文件，打开中转站 `/myadmin` 的「版本管理」：
 
 - **桌面安装包和在线更新**：在「在线更新」选择一个 `.spark`，核对版本并确认。Mac 和 Windows 安装包会一起上架，不用再单独上传。已有用户可在应用内检查更新。
 - **单独发布安装包**：在「新版本安装包」上传原文件名的 `.dmg`、`.exe` 或 `.apk`，只更改对应平台的下载。Android 不在 `.spark` 内，升级时下载新版 APK 覆盖安装。

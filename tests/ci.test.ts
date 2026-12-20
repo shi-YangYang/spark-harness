@@ -49,6 +49,7 @@ test('code changes require non-empty test additions in the same PR, including la
     { filename: 'web/src/app.css', status: 'removed' },
     { filename: 'notes.md', previous_filename: 'scripts/workbench/dist.mjs' },
     { filename: '.github/workflows/ci.yml' },
+    { filename: 'scripts/relay-cd/receive.py' },
   ]) assert.match(check([[file]]).stderr, /必须同步更新/)
   for (const file of [
     { ...unit, filename: 'tests/fixture.ts' },

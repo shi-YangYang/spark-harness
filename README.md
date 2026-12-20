@@ -91,7 +91,9 @@ Your chosen model service receives your question and the material it needs for t
 <details>
 <summary>Team admins: how do I ship an update?</summary>
 
-After merging into `main`, choose `main` in GitHub **Actions → Draft Release** and fill in both fields: `version` and `android_version_code`. For the first release, enter `0.1.0` and `1`. Increase both for each upgrade, for example to `0.1.1` and `2`. Run the workflow once, download the files from the draft and open **Versions** (版本管理) at `/myadmin` on your relay.
+**Relay only:** Choose **Actions → Deploy Relay → main → Run workflow** to update the service, download page and admin console together. No version input or client release is needed. [Setup and rollback](docs/relay-cd.md).
+
+**Client release:** After merging into `main`, choose `main` in GitHub **Actions → Draft Release** and fill in both fields: `version` and `android_version_code`. For the first release, enter `0.1.0` and `1`. Increase both for each upgrade, for example to `0.1.1` and `2`. Run the workflow once, download the files from the draft and open **Versions** (版本管理) at `/myadmin` on your relay.
 
 - **Desktop installers and in-app updates:** Under **Online update** (在线更新), choose the single `.spark` file, review the version and confirm. This also publishes both installers. Existing users can check for updates in the app.
 - **Individual installers:** Under **Installers** (新版本安装包), upload the original `.dmg`, `.exe` or `.apk`. Only that platform’s download changes. Android is separate from `.spark`. Users upgrade by installing the new APK over the existing app.

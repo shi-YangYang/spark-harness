@@ -30,6 +30,7 @@ src/updates 管理版本。开发模式仍用源码；格式 1 工作台包保�
 src/program-paths.ts 和 src/sdk/program-files.ts 负责本地运行时的工作区、原生文件工具目标检查。宿主从基础安装加载，SDK 经静态配置加载；编译和桌面打包共用 stageSdkPolicy。受托任务另保留原登录、授权和工作区约束，不对任意系统命令或外部插件作沙箱承诺。
 程序文件保护的行为要求通过原生 systemPrompt.section 注册。完整预设由内置补丁 #40 在 systemPrompt 组装中保留该 section，不改个人预设文件或外发的用户文本。终端行为要求不替代工具执行权限。
 检查入口：npm run lint（ESLint）、npm run typecheck、npm test、npm run test:e2e。GitHub Verify 的 CI 作业仅在 pull_request.opened 运行一次，按 github.sha 检出创建时的合并预览，在 PR Checks 展示状态，按分页文件清单校验代码和测试同步；测试用锁内 yaml 解析工作流。
+GitHub Deploy Relay（[Decision 071](../.ai/decisions/071-relay-cd.md)）仅手动选择 main，固定事件 SHA。沿用 Linux amd64 Dockerfile 构建；scripts/relay-cd 将中转、下载页和管理页的 /app 一起打包，部署作业只在独立 spark-relay 环境通过受限 SSH 交付。服务器预装 Python 3 标准库接收器，沿用已登记的 Docker Compose 运行时与 /data，只切换 relay 的只读应用目录。HTTPS 检查失败回退应用，不自动迁移或回退业务数据；不触发客户端发行。
 GitHub Draft Release 仅手动选择 main，绑定事件 SHA，version 和 android_version_code 均须手填，无默认编号。版本经 SPARK_RELEASE_VERSION 和 SPARK_ANDROID_VERSION_CODE 传入，scripts/release-version.mjs 解析发行参数，不改写项目或依赖版本。构建两个完整 DSH 安装包，结合工作台生成一个格式 3 的合并签名包。草稿提供 DMG、EXE、独立 APK、.spark 与四份 SHA-256；只有草稿作业有 contents: write，不自动公开、部署或向团队分发。
 受保护的 spark-release 环境仅向直接解析与签名的 Node 步骤提供 SPARK_UPDATE_PRIVATE_KEY。桌面安装包和更新应用前复核都信任内置公钥，显式 SPARK_UPDATE_PUBLIC_KEY 优先。中转不需要发行密钥，不验签；接收时校验格式、平台、版本、大小及文件完整性，原样分发用户端所需的清单及签名。旧本地打包命令仍可用。
 中转管理接口 GET /v1/admin/bundle 提供组合版本标识和现有安装包链接；POST 同一路径用 If-Match 提交一次合并包。由同一数据库事务切换工作台和两个桌面通道，提交后才替换内存状态和清理旧文件。客户端下载仍使用原格式 1/2 接口。管理员可独立上传 DMG、EXE 或 APK 到 /v1/admin/installers/:target/:version，不改变桌面在线更新。GET /v1/downloads 仅列出当前可用的安装包。

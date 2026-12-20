@@ -15,7 +15,7 @@ if (files.length !== expected || files.some(file => !file.filename) ||
 }
 
 function code(path) {
-  return /^(?:src|web\/src|scripts)\/[\s\S]+\.(?:[cm]?[jt]sx?|css|html|nsi|sh|ps1)$/.test(path)
+  return /^(?:src|web\/src|scripts)\/[\s\S]+\.(?:[cm]?[jt]sx?|css|html|nsi|sh|ps1|py)$/.test(path)
     || /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path)
 }
 
