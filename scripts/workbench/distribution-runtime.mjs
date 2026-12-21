@@ -11,6 +11,7 @@ import { prepareKernel } from '../build-kernel.mjs'
 import { buildExtension } from './build-extension.mjs'
 import { runtimeIntegrity } from './desktop/integrity.cjs'
 import { installNode } from './distribution-inputs.mjs'
+import { installerSettings } from './installer-files.mjs'
 import { readSource, stageSdkPolicy } from './publish.mjs'
 
 const desktopModules = [
@@ -53,26 +54,24 @@ async function dependencies(work, project, lock, { platform, arch }) {
   return root
 }
 
-// Only local builds may omit the team endpoint. Never copy a build host's .env.
+export function installerConfig(env, execute) {
+  return installerSettings('SPARK_INSTALLER_UPDATE_PUBLIC_KEY', env, execute)
+}
+
 export function installerManifest(project, env = process.env) {
   const value = env.SPARK_INSTALLER_RELAY_URL
-  let sparkRelayUrl
-  if (value !== undefined || env.GITHUB_ACTIONS === 'true') {
-    const url = URL.parse(value ?? '')
-    // URL.parse normalizes shorthand and octal IPv4. Never ship a different IP.
-    const host = /^https:\/\/(\[[a-f\d:.]+\]|[^\\/:?#@\s]+)(?::\d+)?\/?$/i.exec(value)?.[1]
-    if (!url || !host || url.port === '0' ||
-        (isIPv4(url.hostname) && host !== url.hostname) ||
-        (!host.startsWith('[') && !isDnsHostname(url.hostname.replace(/\.$/, '')))) {
-      throw new Error('SPARK_INSTALLER_RELAY_URL 必须是完整的 HTTPS 地址，不能含凭据、路径、查询参数或片段')
-    }
-    sparkRelayUrl = url.origin
+  const url = URL.parse(value ?? '')
+  // URL.parse normalizes shorthand and octal IPv4. Never ship a different IP.
+  const host = /^https:\/\/(\[[a-f\d:.]+\]|[^\\/:?#@\s]+)(?::\d+)?\/?$/i.exec(value)?.[1]
+  if (!url || !host || url.port === '0' ||
+      (isIPv4(url.hostname) && host !== url.hostname) ||
+      (!host.startsWith('[') && !isDnsHostname(url.hostname.replace(/\.$/, '')))) {
+    throw new Error('SPARK_INSTALLER_RELAY_URL 必须是完整的 HTTPS 地址，不能含凭据、路径、查询参数或片段')
   }
+  const sparkRelayUrl = url.origin
   const sparkUpdatePublicKey = env.SPARK_INSTALLER_UPDATE_PUBLIC_KEY
-  if (sparkUpdatePublicKey !== undefined || env.GITHUB_ACTIONS === 'true') {
-    try { parseReleasePublicKey(sparkUpdatePublicKey) }
-    catch { throw new Error('SPARK_INSTALLER_UPDATE_PUBLIC_KEY 必须是发行用 Ed25519 公钥') }
-  }
+  try { parseReleasePublicKey(sparkUpdatePublicKey) }
+  catch { throw new Error('SPARK_INSTALLER_UPDATE_PUBLIC_KEY 必须是发行用 Ed25519 公钥') }
   const { name, version, type, license, exports, dsh, dependencies } = project
   return { name, version, type, license, exports, dsh, dependencies, sparkRuntime: 'desktop-v1', sparkRelayUrl, sparkUpdatePublicKey }
 }
@@ -80,8 +79,11 @@ export function installerManifest(project, env = process.env) {
 // This tree is shared by the host, the SDK, DSH and the signed workbench.
 // Do not run prepareWorkbench: it publishes over a potentially live dist/.
 export async function stageRuntime(work, project, target) {
-  const manifest = installerManifest(project)
-  const lock = readSource('package-lock.json')
+  const manifest = installerManifest(project, installerConfig())
+  // Change only the staged app's own metadata, never the checkout or dependency versions.
+  const staged = JSON.parse(readSource('package-lock.json'))
+  staged.version = staged.packages[''].version = project.version
+  const lock = JSON.stringify(staged, null, 2) + '\n'
   const root = await dependencies(work, project, lock, target)
   const runtime = join(work, 'runtime')
   await mkdir(runtime)

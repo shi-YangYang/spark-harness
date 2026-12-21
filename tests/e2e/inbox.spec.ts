@@ -6,7 +6,7 @@ import type { Locator, Page } from '@playwright/test'
 import { TeamClient } from '../../src/shared/team.ts'
 import type { StudioApi } from '../../src/shared/studio.ts'
 import { assertProgramRule } from '../provider.ts'
-import { createAccount, provision } from '../team-account.ts'
+import { createAccount, loginPhone, provision } from '../team-account.ts'
 import { presetTurn, selectPreset } from './preset-chat.ts'
 import { test, expect } from './team-fixture.ts'
 
@@ -39,16 +39,15 @@ async function contacts(page: Page) {
   }
   const state = async () => (await post('state', {})).team
   const relay = (await state()).relay
-  const guest = new TeamClient(relay)
   async function member(handle: string, displayName: string, password: string = randomUUID()) {
     const account = await provision(relay, { handle, displayName, password })
     return new TeamClient(relay, account.token)
   }
-  return { post, state, member, guest, relay }
+  return { post, state, member, relay }
 }
 
 async function inbox(page: Page, open = true) {
-  const { post, state, member, guest, relay } = await contacts(page)
+  const { post, state, member, relay } = await contacts(page)
   const password = randomUUID()
   await createAccount(relay, { handle: 'alpha', displayName: '阿青', password })
   await post('login', { handle: 'alpha', password })
@@ -64,7 +63,7 @@ async function inbox(page: Page, open = true) {
       // Seed incoming Agent messages without starting a local responder. The
       // grant belongs to a separate, controlled login, not the browser's host.
       async grantElsewhere() {
-        secondary ??= new TeamClient(relay, (await guest.login({ handle: 'alpha', password })).token)
+        secondary ??= new TeamClient(relay, (await loginPhone(relay, { handle: 'alpha', password })).token)
         const revision = (await current())!.agentAccess!.revision
         const grant = await secondary.taskAccess(handle, friendshipId, true, revision)
         await expect.poll(async () => (await current())?.agentAccess).toMatchObject({
@@ -152,7 +151,7 @@ test('first contact: copy only my account, recover from a blocked write and add 
   await expect(cancel).toBeFocused()
   await alice.route('**/spark/logout', route => route.fulfill({ status: 503, json: { message: '暂时无法退出' } }), { times: 1 })
   await button(alice, '确认退出').click()
-  const failure = alice.getByRole('dialog', { name: '退出团队账号？' }).getByRole('alert')
+  const failure = alice.getByRole('dialog', { name: '退出登录？' }).getByRole('alert')
   await expect(failure).toHaveText('暂时无法退出')
   await expect(failure).toBeFocused()
   await cancel.press('Enter')
@@ -256,8 +255,8 @@ test('share sign-in: cancel, retry and choose a friend without leaving the answe
   await presetTurn(alice, '明天会场怎么布置？', text)
   const share = button(alice, '发给好友 Agent')
   const picker = alice.getByRole('dialog', { name: '发给好友 Agent' })
-  const trigger = picker.getByRole('button', { name: '登录团队' })
-  const login = alice.getByRole('dialog', { name: '登录团队' })
+  const trigger = picker.getByRole('button', { name: '登录 Spark' })
+  const login = alice.getByRole('dialog', { name: '登录 Spark' })
   const account = login.getByLabel('账号', { exact: true })
   const password = login.getByLabel('密码', { exact: true })
   await share.press('Enter')
@@ -271,7 +270,11 @@ test('share sign-in: cancel, retry and choose a friend without leaving the answe
   await account.fill('alpha')
   await password.fill('temporary-input')
   await password.press('Enter')
-  await expect(login.getByRole('alert')).toBeFocused()
+  await expect(login.getByRole('alert')).toContainText('账号或密码不正确')
+  await expect(password).toHaveAccessibleDescription(/账号或密码不正确/)
+  await expect(password).toBeFocused()
+  await expect(password).toHaveValue('')
+  await expect(account).toHaveValue('alpha')
   await login.getByRole('button', { name: '关闭' }).click()
   await expect(trigger).toBeFocused()
   await trigger.press('Enter')
@@ -312,6 +315,8 @@ test('share recipients show complete accounts for namesakes in the picker and ch
   const search = picker.getByRole('textbox', { name: '搜索好友' })
   const recipient = (suffix: string) => button(alice, '选择 @' + prefix + suffix)
   await expect(search).toBeFocused()
+  await expect(picker).toContainText('只将这条答复的正文放入聊天草稿，不会自动发送')
+  await expect(picker).not.toContainText(text)
   await search.fill('找不到的昵称')
   await expect(picker.getByRole('status')).toContainText('没有找到好友')
   await search.fill('林夏')
@@ -327,6 +332,8 @@ test('share recipients show complete accounts for namesakes in the picker and ch
   await search.press('ArrowDown')
   await expect(search).toBeFocused()
   await search.fill('@' + prefix.toUpperCase() + '1')
+  await search.dispatchEvent('keydown', { key: 'ArrowDown', keyCode: 229 })
+  await expect(search).toBeFocused()
   await search.press('ArrowDown')
   await expect(recipient('1')).toBeFocused()
   await recipient('1').press('ArrowUp')
@@ -448,8 +455,8 @@ async function firstFriendTurn(page: Page, answer: string) {
 
 test('friend sign-in: cancel and retry in the composer, then sign in separately from Friends', async ({ pair }) => {
   const { alice, calls, errors } = pair
-  const trigger = button(alice, '登录团队')
-  const login = alice.getByRole('dialog', { name: '登录团队' })
+  const trigger = button(alice, '登录 Spark')
+  const login = alice.getByRole('dialog', { name: '登录 Spark' })
   const account = alice.getByLabel('账号', { exact: true })
   const password = alice.getByLabel('密码', { exact: true })
   const handle = 'dev-' + 'a'.repeat(28)
@@ -527,7 +534,7 @@ test('friend picker: ignore stale lookups, protect ambiguous drafts and route lo
     await route.continue()
   })
   await selectPreset(alice, '好友模式', 'spark-demo')
-  await expect(button(alice, '登录团队')).toBeVisible()
+  await expect(button(alice, '登录 Spark')).toBeVisible()
   await selectPreset(alice, '标准模式', 'spark-demo')
   const { beta, coco } = await inbox(alice, false)
   await beta.allow(true)
@@ -695,6 +702,13 @@ test('friend context: no first-turn prompt, no import by default, after revocati
   await button(alice, '新建会话').last().click()
   await firstFriendTurn(alice, '权限已变化。')
   expect(calls).toHaveLength(4)
+  for (const call of [calls[0], calls[1], calls[3]]) {
+    expect(call.tools?.map(t => t.function.name).sort()).toEqual(['ask_friend_agent', 'get_friend_reply', 'list_friends'])
+  }
+  const personal = calls[2].tools?.map(t => t.function.name)
+  expect(personal).toContain('read')
+  expect(personal).not.toContain('ask_friend_agent')
+  if (['darwin', 'win32'].includes(process.platform)) expect(personal).toContain('cua_run_code')
   expect(JSON.stringify(calls)).not.toContain('PRIVATE_LOCAL_SUMMARY')
   expect(JSON.stringify(calls)).not.toContain('本机 DSH：扫描')
   expect(errors).toEqual([])
@@ -720,6 +734,7 @@ test('friend context: the opt-in resets on restart, imported summaries survive w
   await presetTurn(restored, '重启后继续整理。', '重启后继续。')
   expect(calls).toHaveLength(3)
   for (const call of calls) {
+    expect(call.tools?.map(t => t.function.name).sort()).toEqual(['ask_friend_agent', 'get_friend_reply', 'list_friends'])
     const input = JSON.stringify(call.messages)
     expect(input.match(/FIRST_BOUNDED_SUMMARY/g)).toHaveLength(1)
     expect(input).not.toContain('LATER_DESKTOP_SUMMARY')
@@ -877,10 +892,19 @@ test('friend search: self, an existing friend and a live incoming request never 
   await expect(alice.getByText('这是你的账号')).toBeVisible()
   await expect(button(alice, '添加为好友')).toHaveCount(0)
   await search.fill('@beta')
-  await expect(agentEntry(alice, 'beta')).toBeVisible()
+  const entry = agentEntry(alice, 'beta')
+  await expect(entry).toBeVisible()
+  await entry.press('Control+f')
+  await expect(search).toBeFocused()
+  await alice.keyboard.insertText('@ALPHA')
+  await expect(search).toHaveValue('@ALPHA')
+  await expect(alice.getByRole('log')).toHaveCount(0)
+  await search.fill('@beta')
   await button(alice, '添加好友').click()
   const input = alice.getByLabel('好友账号', { exact: true })
   await expect(input).toHaveValue('')
+  await input.dispatchEvent('keydown', { key: 'f', metaKey: true })
+  await expect(input).toBeFocused()
   await input.fill('@BETA')
   await expect(alice.getByText('你们已经是好友')).toBeVisible()
   await expect(button(alice, '发送申请')).toBeDisabled()
@@ -1355,7 +1379,7 @@ test('one entry per friend: focus, selection, unread counts and both directions 
   expect(errors).toEqual([])
 })
 
-test('first message: explain one-way permissions and offer editable starters only with a current grant', async ({ pair }) => {
+test('first message: preserve one-way permissions and start in the real composer without examples', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const { beta } = await inbox(alice)
   const writes = await allowFirstCopy(alice)
@@ -1367,11 +1391,11 @@ test('first message: explain one-way permissions and offer editable starters onl
   })
   const editor = alice.getByLabel('消息', { exact: true })
   const send = button(alice, '发送消息')
-  const example = button(alice, '给展览取名')
+  const examples = alice.getByRole('button', { name: /给展览取名|准备会议/ })
   await agentEntry(alice, 'beta').click()
   await expect(editor).toBeDisabled()
   await expect(send).toBeDisabled()
-  await expect(example).toHaveCount(0)
+  await expect(examples).toHaveCount(0)
   await expect(button(alice, '请好友开启')).toHaveCount(0)
   await expect(alice.locator('.spark-editor').getByRole('status')).toHaveText('何知夏未开启权限')
   expect(writes).toEqual([])
@@ -1390,20 +1414,30 @@ test('first message: explain one-way permissions and offer editable starters onl
   expect(attempts).toEqual([])
   expect((await beta.history()).messages).toEqual([])
   await beta.allow(true)
-  await example.press('Enter')
+  await expect(editor).toBeEnabled()
   await expect(copy).toHaveCount(0)
+  await button(alice, '返回好友列表').click()
+  await agentEntry(alice, 'beta').press('Enter')
   await expect(editor).toBeFocused()
-  await expect(editor).toHaveValue(/插画展/)
-  const meeting = button(alice, '准备会议')
-  await expect(meeting).toBeDisabled()
-  await editor.fill('')
-  await meeting.click()
+  await expect(editor).toHaveValue('')
+  await expect(alice.getByRole('log')).toContainText('发送给 @beta 的 Agent')
+  await expect(examples).toHaveCount(0)
+  await expect(send).toBeDisabled()
+  const original = '请核对明天的场地安排。'
+  await editor.fill(original)
+  await expect(send).toBeEnabled()
+  await editor.press('Escape')
+  await expect(agentEntry(alice, 'beta')).toBeFocused()
+  await alice.keyboard.press('Enter')
   await expect(editor).toBeFocused()
-  await expect(editor).toHaveValue(/议程/)
-  const original = await editor.inputValue()
+  await editor.dispatchEvent('keydown', { key: 'Enter', repeat: true })
+  await editor.dispatchEvent('keydown', { key: 'Escape', isComposing: true })
+  await expect(editor).toHaveValue(original)
+  await expect(examples).toHaveCount(0)
+  expect(attempts).toEqual([])
   await beta.allow(false)
   await expect(editor).toBeDisabled()
-  await expect(example).toHaveCount(0)
+  await expect(examples).toHaveCount(0)
   await expect(editor).toHaveValue(original)
   await copy.click()
   const manual = alice.getByRole('dialog', { name: '开通说明' })
@@ -1415,14 +1449,14 @@ test('first message: explain one-way permissions and offer editable starters onl
   await expect(manual).toHaveCount(0)
   await expect(editor).toBeEnabled()
   await expect(editor).toHaveValue(original)
-  await expect(example).toBeDisabled()
+  await expect(examples).toHaveCount(0)
   await expect(send).toBeDisabled()
   await editor.press('Enter')
   expect(attempts).toEqual([])
   await editor.fill('邀请朋友周六来看展。')
   await editor.press('Enter')
   await expect(alice.getByRole('log')).toContainText('邀请朋友周六来看展。')
-  await expect(example).toHaveCount(0)
+  await expect(examples).toHaveCount(0)
   await expect(editor).toHaveValue('')
   await expect(editor).toBeFocused()
   expect(attempts.map(a => [a.kind, a.taskRevision])).toEqual([['ask', 3]])
@@ -1489,7 +1523,7 @@ test('access setup: distinguish local permission from model setup and return to 
   const editor = alice.getByLabel('消息', { exact: true })
   await editor.fill('待核对的计划')
   const settings = alice.getByRole('dialog', { name: '聊天设置' })
-  const setup = settings.getByRole('button', { name: '去配置 API' })
+  const setup = settings.getByRole('button', { name: '去配置模型' })
   const requests: string[] = []
   alice.on('request', request => {
     const path = new URL(request.url()).pathname
@@ -1500,8 +1534,8 @@ test('access setup: distinguish local permission from model setup and return to 
     await setup.press('Enter')
     const panel = alice.locator('[data-shortcut-modal="settings"]')
     await expect(panel).toHaveCount(1)
-    await expect(panel.getByRole('button', { name: 'API', exact: true })).toBeFocused()
-    await expect(panel.getByRole('tab', { name: '订阅' })).toHaveAttribute('aria-selected', 'true')
+    await expect(panel.getByRole('button', { name: '模型', exact: true })).toBeFocused()
+    await expect(panel.getByRole('region', { name: 'OpenCode Go', exact: true })).toBeVisible()
     await alice.keyboard.press('Escape')
     await expect(setup).toBeFocused()
     await alice.keyboard.press('Escape')
@@ -1609,7 +1643,7 @@ test('unsaved warning: scope deletion to one friendship and count affected chats
   await coco.allow(true)
   const editor = alice.getByLabel('消息', { exact: true })
   const removal = alice.getByRole('dialog', { name: '删除好友？' })
-  const logout = alice.getByRole('dialog', { name: '退出团队账号？' })
+  const logout = alice.getByRole('dialog', { name: '退出登录？' })
   const cancel = button(alice, '取消')
   const writes: string[] = []
   alice.on('request', request => {
@@ -1774,7 +1808,7 @@ test('old relay or unsynchronized connection disables sending and omits starters
     snapshot.team.status = status
     snapshot.team.taskAccessSupported = status !== 'online'
     await refresh()
-    await expect(alice.locator('.spark-editor')).toContainText(status === 'offline' ? '待同步' : '升级中转')
+    await expect(alice.locator('.spark-editor')).toContainText(status === 'offline' ? '待同步' : '升级服务')
     await expect(alice.locator('.spark-editor')).not.toContainText('未开启权限')
     await expect(button(alice, '给展览取名')).toHaveCount(0)
     await expect(button(alice, '复制开通说明')).toHaveCount(0)
@@ -1788,7 +1822,7 @@ test('old relay or unsynchronized connection disables sending and omits starters
       await alice.keyboard.press('Escape')
     } else {
       await expect(row).toHaveCount(0)
-      await expect(access).toHaveAccessibleDescription('需升级中转')
+      await expect(access).toHaveAccessibleDescription('需升级服务')
     }
     await alice.keyboard.press('Escape')
   }
@@ -2086,7 +2120,7 @@ test('history reconnect: fetch a missing page once, keep the draft and search lo
   async function connection(status: 'offline' | 'online') {
     snapshot.team.status = status
     await alice.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-    await expect(alice.getByText('团队中转已离线，正在重连')).toHaveCount(status === 'offline' ? 1 : 0)
+    await expect(alice.getByText('连接已断开，正在重连')).toHaveCount(status === 'offline' ? 1 : 0)
   }
   const requests: string[] = []
   alice.on('request', request => {
@@ -2316,7 +2350,7 @@ test('a closed stream still shows a valid snapshot and stops retrying on an auth
     await alice.clock.install()
     await alice.clock.pauseAt(new Date(Date.now() + 1000))
   } finally { release.resolve() }
-  const dialog = alice.getByRole('dialog', { name: '登录团队' })
+  const dialog = alice.getByRole('dialog', { name: '登录 Spark' })
   const retry = dialog.getByRole('button', { name: '立即重试' })
   await expect(button(alice, '登录')).toBeVisible()
   await expect(retry).toBeVisible()
@@ -2748,11 +2782,11 @@ test('covered chat reads only the latest visible tail after dialogs and the draw
   const second = await beta.receive('导航盖住了聊天。')
   await expect(log).toContainText(second.text)
   await button(bob, '设置').click()
-  await expect(button(bob, 'API')).toBeVisible()
+  await expect(button(bob, '模型')).toBeVisible()
   const last = await beta.receive('关闭设置后导航仍然打开。')
   await expect(log).toContainText(last.text)
   await bob.keyboard.press('Escape')
-  await expect(button(bob, 'API')).toHaveCount(0)
+  await expect(button(bob, '模型')).toHaveCount(0)
   await expect(nav).toHaveAttribute('aria-modal', 'true')
   expect(await beta.unread()).toBe(2)
   expect(reads).toEqual([first.id])
@@ -3055,7 +3089,22 @@ test('history search: reach each literal hit inside a long answer without changi
   await expect(open).toBeFocused()
   await expect(hit).toHaveCount(0)
   expect(await log.evaluate(node => node.scrollTop)).toBe(top)
+  await editor.focus()
+  await editor.dispatchEvent('keydown', { key: 'f', ctrlKey: true, isComposing: true })
+  await editor.dispatchEvent('keydown', { key: 'f', metaKey: true, shiftKey: true })
+  await expect(bar).toHaveCount(0)
+  await editor.press('Control+f')
+  await expect(input).toBeFocused()
+  await input.fill('旧关键字')
+  await input.press('Meta+f')
+  await alice.keyboard.insertText(token)
+  await expect(input).toHaveValue(token)
+  await expect(counter).toHaveText('3 / 3')
+  await input.press('Escape')
+  await expect(bar).toHaveCount(0)
+  await expect(editor).toBeFocused()
   await expect(editor).toHaveValue('保留草稿')
+  expect((await beta.history()).messages).toHaveLength(2)
   expect(calls).toEqual([])
   expect(errors).toEqual([])
 })

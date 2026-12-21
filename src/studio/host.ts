@@ -22,6 +22,10 @@ import { friendConversations } from './friend-conversations.ts'
 import { StudioHttp } from './http.ts'
 import { createRuntimeInspector } from './inspection.ts'
 import { localSpeech } from './local-speech.ts'
+import { mobileFiles } from './mobile-files.ts'
+import { mobilePrompts } from './mobile-prompts.ts'
+import type { DesktopUsage } from './mobile-team.ts'
+import { mobileWorkbench } from './mobile-workbench.ts'
 import { createModelApi } from './model-api.ts'
 import { peerResponder } from './responder.ts'
 import { studioRoutes } from './routes.ts'
@@ -30,7 +34,7 @@ import { Social } from './social.ts'
 import { launchStyle, personalStyleVariable, personalTemplate } from './unregulated.ts'
 
 export const name = 'spark-harness'
-export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'sessionPersistence', 'workspaceRegistry',
+export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'sessionPersistence', 'workspaceRegistry', 'sessionQuery',
   'llm', 'sessionController', 'agents', 'subagents', 'tools', 'workingDirectory', 'fs', 'agentDefaultModel',
   'piAiProviders', 'credentials', 'agentPresets', 'userQuestions']
 
@@ -71,14 +75,15 @@ export function guardModelDiscovery(ctx: Context) {
 }
 
 function brand(ctx: Context) {
+  const displayName = 'Spark Harness'
   const assets = new URL(import.meta.url.endsWith('.ts') ? '../../web/public/' : '../../web/', import.meta.url)
   const icons = [
     { src: './spark.svg', sizes: 'any', type: 'image/svg+xml' },
     { src: './spark.png', sizes: '1254x1254', type: 'image/png' },
   ]
   ctx.effect(() => ctx.webServer.tapIndex(html => html
-    .replace('<title>DeepSeek Harness</title>', '<title>spark-harness</title>')
-    .replace('name="apple-mobile-web-app-title" content="DSH"', 'name="apple-mobile-web-app-title" content="spark-harness"')
+    .replace('<title>DeepSeek Harness</title>', `<title>${displayName}</title>`)
+    .replace('name="apple-mobile-web-app-title" content="DSH"', `name="apple-mobile-web-app-title" content="${displayName}"`)
     .replaceAll(/\.\/favicon(?:-dark)?\.svg/g, './spark.svg')
     .replace('./apple-touch-icon.png', './spark.png')))
   for (const { src, type } of icons) {
@@ -91,7 +96,7 @@ function brand(ctx: Context) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact', path: '/manifest.webmanifest', auth: 'anonymous',
     resource: async () => Response.json({
-      name, short_name: name, start_url: './', scope: './', display: 'standalone',
+      name: displayName, short_name: displayName, start_url: './', scope: './', display: 'standalone',
       icons,
     }, { headers: { 'content-type': 'application/manifest+json' } }),
   }))
@@ -168,13 +173,23 @@ export async function apply(ctx: Context, config: HostOptions) {
   const api = await createModelApi(ctx, db, {
     provider: 'spark-model', model: process.env.DSH_SPARK_MODEL!, go: Boolean(config.goGateway),
     source: config.launchSource ?? 'missing',
-  }, key, () => http.notify())
+  }, key, () => http.notify(), {
+    url: process.env.SPARK_ROUTE_URL!, id: process.env.SPARK_ROUTE_ID!,
+  })
   modelHeaders(ctx, { goGateway: config.goGateway, manualGoGateway: api.manualGoGateway })
+  const usage: DesktopUsage = ({ channel, days }) => channel === 'peer'
+    ? ledger.report(days, channel)
+    : sessionUsage(days, channel === 'owner' ? () => ledger.peerSamples() : undefined)
+  const files = mobileFiles(config.home)
+  const prompts = mobilePrompts(ctx, files, () => social.mobileState, () => http.notify())
+  social.installMobile(mobileWorkbench(ctx, {
+    api, db, ledger, files, prompts, social, usage, relay: social.relay, notify: () => http.notify(), developmentHandle: config.developmentHandle,
+  }))
   const inspect = createRuntimeInspector(db, social, api.configuredModel, authority)
   const updates = config.updates && createUpdates(config.home, config.relay, config.updates, () => http.notify(), undefined, authority)
   ctx.effect(() => () => updates?.close())
-  const handler = http.handler(studioRoutes(social, friends.friendRecipient, currentModel, api, inspect, updates, ({ channel, days }) =>
-    channel === 'peer' ? ledger.report(days, channel) : sessionUsage(days), config.developmentHandle))
+  const handler = http.handler(studioRoutes(social, friends.friendRecipient, currentModel, api, inspect, updates,
+    usage, prompts, config.developmentHandle))
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))
   // Check once per host, independent of pages, team logins, and account refreshes.
   if (config.updates?.source) void updates?.check()

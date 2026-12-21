@@ -1,31 +1,36 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AdminError } from './api.ts'
 import { Icon, type SymbolName } from './icons.tsx'
 
-export const time = (date: number) => new Date(date).toLocaleString('sv-SE', { hour12: false })
-export const size = (n: number) => n < 1024 ? n + ' B' : n < 1024 * 1024
-  ? (n / 1024).toFixed(1) + ' KB' : (n / 1024 / 1024).toFixed(2) + ' MB'
+export { time, size } from './format.ts'
 
 type Failure = { text: string; stale: boolean }
 type Page = { page: number; limit: number; total: number }
+export type Filters<Q> = RefObject<Q | undefined>
 
 function failure(error: unknown): Failure {
   return {
     text: error instanceof Error ? error.message : '操作失败，请重试',
-    stale: error instanceof AdminError && [0, 404, 412].includes(error.status),
+    stale: error instanceof AdminError && ([0, 404, 412].includes(error.status) || error.status >= 500),
   }
 }
 
 // A newer filter, refresh or navigation takes precedence over outstanding reads.
-export function useData<Q extends object, T>(load: (query: Q) => Promise<T>, initial: Q, seed?: T) {
-  const [query, setQuery] = useState(initial)
+export function useData<Q extends object, T>(load: (query: Q) => Promise<T>, initial: Q,
+  { seed, filters }: { seed?: T; filters?: Filters<Q> } = {}) {
+  // Only the query survives a view change. Never restore rows, revisions or pending edits.
+  const [query, setQuery] = useState(() => filters?.current ?? initial)
+  const previous = useRef(query)
   const [data, setData] = useState(seed)
   const [error, setError] = useState<Failure>()
   const [loading, setLoading] = useState(!seed)
   const [notice, setNotice] = useState('')
   const skip = useRef(!!seed)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (skip.current) { skip.current = false; return }
+    const typing = 'q' in query && query.q && 'q' in previous.current && query.q !== previous.current.q
+    previous.current = query
+    if (filters) filters.current = query
     let current = true
     const timer = window.setTimeout(() => {
       void load(query).then(next => {
@@ -34,23 +39,101 @@ export function useData<Q extends object, T>(load: (query: Q) => Promise<T>, ini
         setLoading(false)
       }, reason => {
         if (!current) return
+        setData(undefined)
         setError({ ...failure(reason), stale: true })
         setLoading(false)
       })
-    }, 'q' in query && query.q ? 220 : 0)
+    }, typing ? 220 : 0)
     return () => {
       current = false
       window.clearTimeout(timer)
     }
-  }, [query, load])
+  }, [query, load, filters])
 
   function refresh(change?: Partial<Q>, message = '') {
+    // Only an unchanged query can retain its disabled rows during refresh (e.g. drawer focus).
+    if (change) setData(undefined)
     setLoading(true)
     setError(undefined)
     setNotice(message)
     setQuery(previous => ({ ...previous, ...change }))
   }
   return { data, setData, query, loading, refresh, notice, error }
+}
+
+function fileDrag(event: DragEvent) {
+  const transfer = event.dataTransfer
+  return transfer && (transfer.types.includes('Files') || transfer.files.length) ? transfer : null
+}
+
+// Prevent the browser opening a file (including over a modal, sign-in or a disabled view).
+export function preventFileNavigation(event: DragEvent) {
+  if (fileDrag(event)) event.preventDefault()
+}
+
+export function useDropFiles(receive?: (transfer: DataTransfer, zone?: string) => void) {
+  const [dragging, setDragging] = useState(false)
+  useLayoutEffect(() => {
+    function clear() { setDragging(false) }
+    function leave(event: DragEvent) { if (!event.relatedTarget) clear() }
+    function handle(event: DragEvent) {
+      const transfer = fileDrag(event)
+      if (!transfer) return
+      const zone = event.target instanceof Element
+        ? event.target.closest<HTMLElement>('[data-drop]')?.dataset.drop : undefined
+      if (event.type === 'drop') {
+        clear()
+        receive?.(transfer, zone)
+      } else {
+        const active = !!(receive && zone)
+        transfer.dropEffect = active ? 'copy' : 'none'
+        setDragging(active)
+      }
+    }
+    window.addEventListener('dragover', handle)
+    window.addEventListener('drop', handle)
+    window.addEventListener('dragleave', leave)
+    window.addEventListener('dragend', clear)
+    window.addEventListener('blur', clear)
+    return () => {
+      window.removeEventListener('dragover', handle)
+      window.removeEventListener('drop', handle)
+      window.removeEventListener('dragleave', leave)
+      window.removeEventListener('dragend', clear)
+      window.removeEventListener('blur', clear)
+    }
+  }, [receive])
+  return dragging
+}
+
+// Local file reads can overlap. A new choice, even an invalid one, supersedes the previous preview.
+export function useFilePreview<T>() {
+  const generation = useRef(0)
+  const [state, setState] = useState<{ id: number; selection?: T; reading?: boolean; error?: Failure }>({ id: 0 })
+  useLayoutEffect(() => () => { generation.current++ }, [])
+  function clear(message?: string) {
+    setState({ id: ++generation.current, error: message ? { text: message, stale: false } : undefined })
+  }
+  async function read(source: FileList | DataTransfer | null, inspect: (file: File) => T | Promise<T>) {
+    const id = ++generation.current
+    setState({ id, reading: true })
+    try {
+      const files = source && 'files' in source ? source.files : source
+      const entries = source && 'items' in source ? Array.from(source.items).filter(item => item.kind === 'file') : []
+      if (files?.length !== 1 || entries.length > 1 || entries[0]?.webkitGetAsEntry?.()?.isDirectory) {
+        throw new Error('请只选择一个文件，不支持文件夹')
+      }
+      const selection = await inspect(files[0])
+      if (id === generation.current) setState({ id, selection })
+    } catch (reason) {
+      if (id !== generation.current) return
+      const text = reason instanceof Error && !(reason instanceof DOMException)
+        ? reason.message : '无法读取文件，请重新选择'
+      setState({ id, error: { text, stale: false } })
+    }
+  }
+  const current = () => generation.current === state.id && !state.reading && !state.error
+  return { ...state, read, clear, current }
 }
 
 // Lock on the event itself, not on the next render. A stale write must never retry silently.
@@ -74,9 +157,11 @@ export function useAction() {
   return { busy, error, run, clear, blocked: !!busy || !!error?.stale }
 }
 
-export function FailureNotice({ error, reload }: { error?: Failure; reload(): void }) {
+export function FailureNotice({ error, reload, autoFocus = true }: {
+  error?: Failure; reload(): void; autoFocus?: boolean
+}) {
   const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => { if (error) ref.current?.focus() }, [error])
+  useEffect(() => { if (error && autoFocus) ref.current?.focus() }, [error, autoFocus])
   if (!error) return null
   return <div ref={ref} tabIndex={-1} className="notice error" role="alert">
     <Icon name="info" /><span>{error.text}</span>
@@ -126,6 +211,37 @@ export function Empty({ name, title, children }: { name: SymbolName; title: stri
   </div>
 }
 
+export function ListPanel<T extends Page>({ title, list, filters, reset, blocked, children }: {
+  title: string; list: { data?: T; loading: boolean; error?: Failure; refresh(change?: { page: number }): void }
+  filters: ReactNode; reset?: () => void; blocked?: boolean; children(data: T): ReactNode
+}) {
+  const { data, loading, error, refresh } = list
+  const toolbar = useRef<HTMLDivElement>(null)
+  function focusFilters() {
+    toolbar.current?.querySelector<HTMLElement>('input, select')?.focus({ preventScroll: true })
+  }
+  return <section className="panel" aria-label={title}>
+    <div className="toolbar" ref={toolbar}>
+      <div className="list-title">
+        <h2 tabIndex={-1}>{title}</h2>
+        <small aria-live="polite">{loading ? '读取中…' : data && '共 ' + data.total + ' 条'}</small>
+        {reset && <button className="plain reset-filter" onClick={() => {
+          focusFilters()
+          reset()
+        }}>清除筛选</button>}
+      </div>
+      {filters}
+    </div>
+    <div className="results" aria-busy={loading}>
+      <FailureNotice error={error} autoFocus={false} reload={() => { focusFilters(); refresh() }} />
+      {data && <>
+        {children(data)}
+        <Pager data={data} loading={loading || !!blocked} change={page => refresh({ page })} />
+      </>}
+    </div>
+  </section>
+}
+
 export function Search({ value, label, change }: { value: string; label: string; change(text: string): void }) {
   return <label className="search">
     <Icon name="search" />
@@ -145,33 +261,44 @@ export function Filter<K extends string>({ value, label, options, change }: {
   </label>
 }
 
-export function Pager({ data, change, loading }: { data: Page; change(page: number): void; loading: boolean }) {
+function Pager({ data, change, loading }: { data: Page; change(page: number): void; loading: boolean }) {
   const { page, limit, total } = data
   const count = Math.max(1, Math.ceil(total / limit))
-  if (!total && page === 1) return null
+  useEffect(() => {
+    if (!loading && page > count) change(count)
+  }, [loading, page, count, change])
+  if (count === 1) return null
+  function turn(button: HTMLButtonElement, next: number) {
+    const toolbar = button.closest('section')?.querySelector('.toolbar')
+    toolbar?.querySelector('h2')?.focus({ preventScroll: true })
+    toolbar?.scrollIntoView({ block: 'start' })
+    change(next)
+  }
   return <footer className="pager">
-    <span>共 {total} 条</span>
-    <button className="icon-button" aria-label="上一页" disabled={loading || page <= 1}
-      onClick={() => change(Math.min(count, page - 1))}><Icon name="left" size={16} /></button>
-    <span>{page} / {count}</span>
-    <button className="icon-button" aria-label="下一页" disabled={loading || page >= count}
-      onClick={() => change(page + 1)}><Icon name="right" size={16} /></button>
+    <span>第 {Math.min(page, count)} / {count} 页</span>
+    <button aria-label="上一页" disabled={loading || page <= 1}
+      onClick={event => turn(event.currentTarget, page - 1)}><Icon name="left" size={16} />上一页</button>
+    <button aria-label="下一页" disabled={loading || page >= count}
+      onClick={event => turn(event.currentTarget, page + 1)}>下一页<Icon name="right" size={16} /></button>
   </footer>
 }
 
-export function Copy({ value, label }: { value: string; label: string }) {
+export function Copy({ value, label, showLabel }: { value: string; label: string; showLabel?: boolean }) {
   const [tip, setTip] = useState('')
   useEffect(() => {
     if (!tip) return
     const timer = window.setTimeout(() => setTip(''), 2500)
     return () => window.clearTimeout(timer)
   }, [tip])
-  return <button className="copy icon-button" type="button" aria-label={'复制' + label} title={'复制' + label}
+  return <button className={showLabel ? 'copy' : 'copy icon-button'} type="button"
+    aria-label={'复制' + label} title={'复制' + label}
     onClick={async () => {
+      setTip('')
       try { await navigator.clipboard.writeText(value); setTip('已复制') }
-      catch { setTip('请手动复制') }
+      catch { setTip('请允许访问剪贴板后重试') }
     }}>
     <Icon name={tip === '已复制' ? 'check' : 'copy'} size={16} />
+    {showLabel && '复制' + label}
     {tip && <span role="status">{tip}</span>}
   </button>
 }

@@ -1,0 +1,151 @@
+package com.sparkharness.android.ui
+
+import android.content.ClipData
+import android.os.Build
+import android.os.PersistableBundle
+import android.widget.Toast
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.sparkharness.android.workbench.Desktop
+import kotlinx.coroutines.launch
+
+internal data class Line(
+    val id: Long, val text: String, val human: Boolean, val author: String? = null,
+    val truncated: Boolean = false, val partial: Boolean = false, val reference: String? = null,
+)
+
+/** Reverse layout keeps the newest edge stable while streaming. Durable keys hold the
+ * reading position when older pages arrive or the user has scrolled away from the end. */
+@Composable
+internal fun ColumnScope.TranscriptView(
+    desk: Desktop,
+    rows: List<Line>,
+    hasEarlier: Boolean,
+    loaded: Boolean,
+    viewed: ((Long) -> Unit)? = null,
+    hidden: Boolean = false,
+    empty: @Composable () -> Unit,
+    tail: @Composable () -> Unit = {},
+) {
+    val state = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var following by remember { mutableStateOf(true) }
+    // Keep the reading position, but never mark hidden messages as viewed.
+    if (hidden) {
+        Spacer(Modifier.weight(1f))
+        return
+    }
+    val last = rows.lastOrNull()
+    val currentRead by rememberUpdatedState(viewed)
+    LaunchedEffect(state) {
+        snapshotFlow { state.isScrollInProgress to state.canScrollBackward }.collect { (moving, away) ->
+            if (moving || !away) following = !away
+        }
+    }
+    LaunchedEffect(last?.id, last?.partial, last?.text?.length) {
+        if (following && !state.isScrollInProgress) state.scrollToItem(0)
+    }
+    if (viewed != null) {
+        LaunchedEffect(state, desk.work) {
+            if (desk.work == null) {
+                snapshotFlow { state.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? Long }.maxOrNull() }
+                    .collect { id -> if (id != null) currentRead?.invoke(id) }
+            }
+        }
+    }
+    Box(Modifier.weight(1f).fillMaxWidth()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(), state = state, reverseLayout = true,
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Top),
+        ) {
+            item(key = "state") { tail() }
+            items(
+                rows.asReversed(), key = { if (it.partial) "partial" else it.id },
+                contentType = { it.human },
+            ) { row -> Message(row) }
+            if (hasEarlier) item { More(desk, "加载更早的消息") }
+        }
+        if (rows.isEmpty() && !hasEarlier) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (loaded) empty() else if (desk.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+            }
+        }
+        if (!following && rows.isNotEmpty()) {
+            FilledTonalIconButton(
+                onClick = { scope.launch { state.animateScrollToItem(0); following = true } },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).size(48.dp),
+            ) { Icon(Icons.Outlined.ArrowDownward, "跳到最新消息") }
+        }
+    }
+}
+
+@Composable
+private fun Message(row: Line) {
+    Column(
+        Modifier.fillMaxWidth(),
+        horizontalAlignment = if (row.human) Alignment.End else Alignment.Start,
+    ) {
+        if (!row.human || row.author != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (!row.human) Flame(22.dp)
+                Text(row.author ?: "Spark", style = type.titleSmall, color = ink.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+        row.reference?.let {
+            Label(it, Modifier.padding(bottom = 6.dp), lines = 2)
+        }
+        if (row.human) {
+            Surface(
+                modifier = Modifier.widthIn(max = 580.dp).padding(start = 28.dp),
+                color = ink.secondaryContainer, contentColor = ink.onSurface, shape = shape.medium,
+            ) {
+                SelectionContainer {
+                    Text(row.text, Modifier.padding(horizontal = 15.dp, vertical = 10.dp), style = type.bodyLarge)
+                }
+            }
+        } else {
+            SelectionContainer { Markdown(row.text) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (row.truncated) Label("内容较长，仅显示节选", color = ink.primary)
+            if (row.partial) Label("正在生成…", color = ink.primary)
+            else Copy(row.text)
+        }
+    }
+}
+
+@Composable
+internal fun Copy(value: String, label: String = "复制消息") {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    Tool(Icons.Outlined.ContentCopy, label, tint = ink.onSurfaceVariant, size = 17.dp) {
+        scope.launch {
+            val clip = ClipData.newPlainText("Spark Harness", value)
+            clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+            try {
+                clipboard.setClipEntry(ClipEntry(clip))
+                if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+            } catch (_: SecurityException) {
+                Toast.makeText(context, "无法访问剪贴板", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+}

@@ -47,6 +47,45 @@ test('switching to Go migrates only the exact saved local factory selection', t 
   assert.equal(readFileSync(file, 'utf8'), custom)
 })
 
+test('computer use is an editable platform default and preserves explicit preferences across upgrades', t => {
+  const supported = process.platform === 'darwin' || process.platform === 'win32'
+  const native = directory(t)
+  const file = join(native, 'profiles/web/cordis.patch.yml')
+  const config = () => (parseEntryYaml(readFileSync(file, 'utf8')) as { id: string; config: unknown }[])
+    .filter(row => row.id === 'ui-cua').map(row => row.config)
+  seedProfile(native)
+  assert.deepEqual(config(), supported ? [{ enabled: true }] : [])
+  const settings = studioSettings(native, { SPARK_MODEL: 'test', SPARK_BASE_URL: 'https://models.example/v1' })
+  assert.ok(!profile(native, 'http://127.0.0.1:6667', settings, 'http://127.0.0.1:23456/v1')
+    .some(row => row.id === 'ui-cua'))
+  for (const source of [
+    '# no setting yet\n- id: ui-settings-general\n',
+    '[]\n',
+    '- id: ui-cua\n  config:\n    blockPreview: true # keep my choice\n',
+    '- {id: ui-cua, config: {blockPreview: true}} # keep my choice\n',
+  ]) {
+    writeFileSync(file, source)
+    seedProfile(native)
+    const first = readFileSync(file, 'utf8')
+    if (!supported) assert.equal(first, source)
+    else if (source.includes('blockPreview')) {
+      assert.deepEqual(config(), [{ enabled: true, blockPreview: true }])
+      assert.match(first, /# keep my choice/)
+    } else assert.deepEqual(config(), [{ enabled: true }])
+    seedProfile(native)
+    assert.equal(readFileSync(file, 'utf8'), first)
+  }
+  for (const enabled of [true, false]) {
+    const user = `- {id: ui-cua, config: {enabled: ${enabled}, blockPreview: true}} # user\n`
+    const extra = '- id: ui-cua\n  config: { blockPreview: true }\n'
+    for (const source of [user, user + extra, extra + user]) {
+      writeFileSync(file, source)
+      seedProfile(native)
+      assert.equal(readFileSync(file, 'utf8'), source)
+    }
+  }
+})
+
 test('native presets keep workspace tools; one host uses live native settings without a peer profile', t => {
   const home = directory(t)
   const native = join(home, 'native')
@@ -89,7 +128,7 @@ test('native presets keep workspace tools; one host uses live native settings wi
     'plugin-manager', 'ui-plugin-manager', 'mcp-manager', 'ui-connector-account', 'mcp-account',
     'entry-customization', 'action-cards', 'client-ui-action-cards', 'creation-recommendations',
     'client-ui-creation-recommendations']) assert.equal(disabled.has(id), false, id)
-  for (const id of ['llm-deepseek', 'deepseek-auth', 'ui-settings-account', 'deepseek-account',
+  for (const id of ['llm-deepseek', 'deepseek-auth', 'remote-connection', 'ui-settings-account', 'deepseek-account',
     'message-feedback', 'ui-message-feedback', 'command-feedback', 'ui-settings-session-log',
     'plugin-market', 'ui-plugin-market', 'plugin-recommendations', 'session-telemetry-otel',
     'session-log-deepseek', 'plugin-package-inventory-deepseek',
@@ -115,7 +154,7 @@ test('upgrade restores only exact old factory presets, preserving adjacent user 
     row.config.plugins.find(p => p.id === 'skill-filesystem')!.config = { customSkillDirs: [] }
   }
   custom.config.plugins.find(p => p.id === 'persona')!.config = { prefix: 'My custom preset' }
-  const tail = stringifyEntryYaml([custom]) + '# user settings\n- id: agent-default-model\n  config: { model: mine }\n'
+  const tail = stringifyEntryYaml([custom]) + '- id: ui-cua\n  config: { enabled: false }\n# user settings\n- id: agent-default-model\n  config: { model: mine }\n'
   writeFileSync(path, stringifyEntryYaml([standard]) + tail)
   seedProfile(native)
   assert.equal(readFileSync(path, 'utf8'), expected + tail)
@@ -156,18 +195,19 @@ test('old profiles gain the complete templates without replacing custom chat or 
   persona.prefix = '你是 spark-harness 个人助手。'
   const old = stringifyEntryYaml([chat])
   const customMinimal = "- {id: 'preset-minimal', config: {plugins: []}} # user override\n"
+  const preference = '- id: ui-cua\n  config: { enabled: false }\n'
   const upgrade = (source: string) => {
-    writeFileSync(path, source)
+    writeFileSync(path, preference + source)
     seedProfile(native)
     return readFileSync(path, 'utf8')
   }
-  assert.equal(upgrade(old), minimal + expected)
-  assert.equal(upgrade(old + customMinimal), expected + customMinimal)
+  assert.equal(upgrade(old), minimal + preference + expected)
+  assert.equal(upgrade(old + customMinimal), preference + expected + customMinimal)
   persona.prefix = 'My own complete instructions'
   const customChat = stringifyEntryYaml([chat])
-  assert.equal(upgrade(customChat), minimal + customChat)
+  assert.equal(upgrade(customChat), minimal + preference + customChat)
   const differentlyFormatted = old.replace('id: preset-chat', "id: 'preset-chat'")
-  assert.equal(upgrade(differentlyFormatted + customMinimal), differentlyFormatted + customMinimal)
+  assert.equal(upgrade(differentlyFormatted + customMinimal), preference + differentlyFormatted + customMinimal)
 })
 
 test('native manager keeps local capabilities and user plugins, excluding the market and unsolicited offers', async () => {

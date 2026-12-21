@@ -1,4 +1,4 @@
-import { expect, test as base, type Page } from '@playwright/test'
+import { devices, expect, test as base, type Locator, type Page } from '@playwright/test'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -12,6 +12,7 @@ import { RelayServer } from '../../src/relay/events.ts'
 import type { createRelay } from '../../src/relay/index.ts'
 import type { ReleaseDetail, ReleaseState } from '../../src/relay/releases.ts'
 import { openDatabase } from '../../src/shared/database.ts'
+import { apkFixture } from '../apk-fixture.ts'
 import { installerFixture, releaseFixture } from '../release-fixture.ts'
 import { adminToken, createAccount } from '../team-account.ts'
 
@@ -54,7 +55,7 @@ const test = base.extend<{ configured: boolean; relay: Relay }>({
     })
     try {
       await page.setViewportSize(desktop)
-      const response = await page.goto(origin + '/admin/')
+      const response = await page.goto(origin + '/myadmin')
       expect(response?.headers()['content-security-policy']).toContain("connect-src 'self'; frame-ancestors 'none'")
       await use({ origin, publisher })
       expect(problems).toEqual([])
@@ -88,6 +89,28 @@ function controls(page: Page) {
   }
   const upload = (buffer: Buffer) => label('选择更新包').setInputFiles({ name: 'spark-harness.spark', mimeType: 'application/octet-stream', buffer })
   return { button, label, rows, dialog, capture, signIn, upload }
+}
+
+async function dropFiles(target: Locator, ...files: { name: string; buffer: Buffer; directory?: boolean }[]) {
+  const prevented = await target.evaluate((element, items) => {
+    const dataTransfer = new DataTransfer()
+    for (const item of items) {
+      const file = new File([Uint8Array.from(item.bytes)], item.name, { type: 'application/octet-stream' })
+      dataTransfer.items.add(file)
+    }
+    const original = DataTransferItem.prototype.webkitGetAsEntry
+    if (items.some(item => item.directory)) {
+      DataTransferItem.prototype.webkitGetAsEntry = () => ({ isDirectory: true } as FileSystemEntry)
+    }
+    try {
+      return ['dragover', 'drop'].map(type => {
+        const event = new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer })
+        element.dispatchEvent(event)
+        return event.defaultPrevented
+      })
+    } finally { DataTransferItem.prototype.webkitGetAsEntry = original }
+  }, files.map(({ name, buffer, directory }) => ({ name, bytes: Array.from(buffer), directory })))
+  expect(prevented).toEqual([true, true])
 }
 
 async function seedVersions({ origin, publisher }: Relay) {
@@ -127,6 +150,110 @@ async function seedVersions({ origin, publisher }: Relay) {
   }
 }
 
+test('relay entry: admin sign-in at /myadmin and public downloads from the root', async ({ page, relay }) => {
+  await expect(page).toHaveURL(relay.origin + '/myadmin')
+  await controls(page).signIn()
+  await page.goto(relay.origin + '/')
+  await expect(page).toHaveURL(relay.origin + '/download/')
+  await expect(page.getByRole('heading', { name: '下载 Spark Harness' })).toBeVisible()
+})
+
+test('relay admin: one drop routes by type and only the latest valid preview can publish', async ({ page, relay }) => {
+  const { signIn, button, label, capture } = controls(page)
+  const installers = page.getByRole('region', { name: '新版本安装包' })
+  const updates = page.getByRole('region', { name: '在线更新' })
+  const publishInstaller = button('确认发布安装包')
+  const publishUpdate = button('确认发布')
+  const alert = page.getByRole('alert')
+  const installer = { name: 'Spark-Harness-1.1.0-win32-x64.exe', buffer: installerFixture('win32-x64') }
+  const bundle = { name: 'Spark.spark', buffer: relay.publisher.bundle({ version: '1.0.0', notes: '改进工作台' }) }
+  const writes: string[] = []
+  page.on('request', request => {
+    if (request.method() !== 'GET') writes.push(new URL(request.url()).pathname)
+  })
+  await signIn()
+  await dropFiles(updates, installer)
+  await expect(installers).toContainText('Windows x64 · 1.1.0')
+  await expect(publishInstaller).toBeEnabled()
+  await expect(publishUpdate).toHaveCount(0)
+  await dropFiles(label('选择安装包'), installer, bundle)
+  await expect(alert).toContainText('只选择一个文件')
+  await expect(publishInstaller).toHaveCount(0)
+  await expect(publishUpdate).toHaveCount(0)
+  await dropFiles(installers, bundle)
+  await expect(updates).toContainText('改进工作台')
+  await expect(publishUpdate).toBeEnabled()
+  await dropFiles(updates, { ...installer, directory: true })
+  await expect(alert).toContainText('文件夹')
+  await expect(publishInstaller).toHaveCount(0)
+  await expect(publishUpdate).toHaveCount(0)
+  await dropFiles(installers, installer)
+  await expect(publishInstaller).toBeEnabled()
+  await label('选择更新包').setInputFiles({ name: 'broken.spark', mimeType: 'application/octet-stream', buffer: Buffer.alloc(0) })
+  await expect(alert).toContainText('无法读取')
+  await expect(publishInstaller).toHaveCount(0)
+  await dropFiles(installers, installer)
+  await expect(publishInstaller).toBeEnabled()
+  await dropFiles(updates, { name: 'notes.txt', buffer: Buffer.from('text') })
+  await expect(alert).toContainText('.spark')
+  await expect(publishInstaller).toHaveCount(0)
+
+  // Hold the first header read until a different file has already been selected.
+  const finishRead = await page.evaluateHandle(() => {
+    const original = Blob.prototype.arrayBuffer
+    const gate = Promise.withResolvers<void>()
+    const read = Promise.withResolvers<void>()
+    Blob.prototype.arrayBuffer = async function () {
+      Blob.prototype.arrayBuffer = original
+      const bytes = await original.call(this)
+      await gate.promise
+      read.resolve()
+      return bytes
+    }
+    return async () => {
+      gate.resolve()
+      await read.promise
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    }
+  })
+  await dropFiles(updates, bundle)
+  await expect(page.getByRole('status')).toContainText('正在读取文件')
+  await dropFiles(updates, installer)
+  await expect(publishInstaller).toBeEnabled()
+  await finishRead.evaluate(resume => resume())
+  await finishRead.dispose()
+  await expect(publishInstaller).toBeEnabled()
+  await expect(publishUpdate).toHaveCount(0)
+  await button('刷新').click()
+  await expect(label('选择安装包')).toBeEnabled()
+  await expect(publishInstaller).toHaveCount(0)
+  await dropFiles(updates, bundle)
+  await expect(publishUpdate).toBeEnabled()
+  await button('账号管理').click()
+  await dropFiles(page.getByRole('region', { name: '成员账号' }), installer)
+  await button('版本管理').click()
+  await expect(label('选择安装包')).toBeEnabled()
+  await expect(publishInstaller).toHaveCount(0)
+  await expect(publishUpdate).toHaveCount(0)
+
+  await page.setViewportSize({ width: 320, height: 640 })
+  await dropFiles(label('选择更新包'), installer)
+  await expect(publishInstaller).toBeEnabled()
+  await capture('direct-drop-compact')
+  expect(writes).toEqual([])
+  await publishInstaller.press('Enter')
+  const link = installers.getByRole('link', { name: '下载 Windows x64 安装包' })
+  await expect(link).toHaveAttribute('download', installer.name)
+  await dropFiles(label('选择安装包'), bundle)
+  await expect(updates).toContainText('保留下载页上较新的版本')
+  await expect(publishInstaller).toHaveCount(0)
+  expect(writes).toEqual(['/v1/admin/installers/win32-x64/1.1.0'])
+  await publishUpdate.click()
+  await expect(updates).toContainText('当前版本 1.0.0')
+  await expect(link).toHaveAttribute('download', installer.name)
+  expect(writes).toEqual(['/v1/admin/installers/win32-x64/1.1.0', '/v1/admin/bundle'])
+})
+
 test('relay admin: one confirmed bundle publishes online updates and both installer downloads', async ({ page, relay }) => {
   const { signIn, button, label, upload, capture, dialog } = controls(page)
   const { origin, publisher } = relay
@@ -147,9 +274,11 @@ test('relay admin: one confirmed bundle publishes online updates and both instal
   })
   await signIn()
   await expect(page.getByRole('heading', { name: '版本管理', exact: true })).toBeFocused()
-  await expect(installers.getByText('暂无安装包')).toHaveCount(2)
+  await expect(installers.getByText('暂无安装包')).toHaveCount(3)
   await expect(page.getByRole('group', { name: '更新通道' })).toHaveCount(0)
-  await expect(page.locator('input')).toHaveCount(1)
+  await expect(page.locator('input')).toHaveCount(2)
+  await expect(label('选择安装包')).toHaveAttribute('accept', '.dmg,.exe,.apk')
+  await expect(page.getByRole('link', { name: '打开下载页' })).toHaveAttribute('href', '/download/')
   await expect(confirm).toHaveCount(0)
   await capture('bundle')
   await upload(publisher.pack())
@@ -161,7 +290,7 @@ test('relay admin: one confirmed bundle publishes online updates and both instal
   await upload(bundle)
   await expect(updates).toContainText(version)
   await expect(updates).toContainText(notes)
-  await expect(updates).toContainText('待验签')
+  await expect(updates).toContainText('待发布')
   await button('移除').click()
   await expect(label('选择更新包')).toBeFocused()
   await expect(confirm).toHaveCount(0)
@@ -176,6 +305,10 @@ test('relay admin: one confirmed bundle publishes online updates and both instal
     await expect(confirm).toBeDisabled()
     await expect(button('历史版本管理')).toBeDisabled()
     await expect(label('选择更新包')).toBeDisabled()
+    await expect(label('选择安装包')).toBeDisabled()
+    await dropFiles(installers, { name: 'Spark-Harness-1.4.0-android.apk', buffer: apkFixture() })
+    await expect(confirm).toBeDisabled()
+    await expect(button('确认发布安装包')).toHaveCount(0)
     await expect(dialog).toHaveCount(0)
     await expect(page.getByRole('alertdialog')).toHaveCount(0)
   } finally { resume.resolve() }
@@ -211,17 +344,58 @@ test('relay admin: one confirmed bundle publishes online updates and both instal
   await expect(confirm).toHaveCount(0)
 })
 
-test('relay admin: bad signature, stale revision, cancelled upload and expired token never silently retry', async ({ page, relay }) => {
+// Android WebView can support fetch cancellation without the newer static signal methods.
+async function olderWebView(page: Page) {
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(Date.now() + 1000))
+  await page.addInitScript(() => {
+    Object.defineProperties(AbortSignal, { any: { value: undefined }, timeout: { value: undefined } })
+  })
+}
+
+test('relay admin: WebView can sign in and times out a stalled upload without repeating it', async ({ page, relay }) => {
+  const { signIn, button, upload } = controls(page)
+  await olderWebView(page)
+  await page.reload()
+  await signIn()
+  await upload(relay.publisher.bundle())
+  const release = Promise.withResolvers<void>()
+  let writes = 0
+  await page.route(relay.origin + '/v1/admin/bundle', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    writes++
+    await release.promise
+    await route.abort()
+  })
+  try {
+    await button('确认发布').click()
+    await expect.poll(() => writes).toBe(1)
+    await page.clock.fastForward(30 * 60 * 1000 - 1)
+    await expect(button('取消上传')).toBeEnabled()
+    await page.clock.fastForward(1)
+    await expect(page.getByRole('alert')).toContainText('上传超时，请重新加载并核对发布结果')
+    await expect(button('确认发布')).toHaveCount(0)
+  } finally { release.resolve() }
+  await page.clock.resume()
+  await button('重新加载').click()
+  await expect(button('刷新')).toBeEnabled()
+  expect(writes).toBe(1)
+})
+
+test('relay admin: corrupt payload, stale revision, cancelled upload and expired token never silently retry', async ({ page, relay }) => {
   const { signIn, button, label, upload } = controls(page)
   const { origin, publisher } = relay
   const api = origin + '/v1/admin/bundle'
   const alert = page.getByRole('alert')
   const confirm = button('确认发布')
   await signIn()
-  await upload(releaseFixture().bundle())
+  const damaged = publisher.bundle()
+  damaged[damaged.length - 1] ^= 1
+  await upload(damaged)
   await confirm.click()
   await expect(alert).toContainText('校验失败')
-  await expect(page.getByRole('link')).toHaveCount(0)
+  await expect(confirm).toHaveCount(0)
+  await expect(page.getByRole('region', { name: '新版本安装包' }).getByRole('link')).toHaveCount(0)
   const next = publisher.bundle({ version: '1.0.1' })
   await upload(next)
   await expect(alert).toHaveCount(0)
@@ -232,6 +406,8 @@ test('relay admin: bad signature, stale revision, cancelled upload and expired t
   })
   expect(other.status).toBe(201)
   await confirm.click()
+  await expect(alert).toContainText('版本列表已变化')
+  await dropFiles(page.locator('main'), { name: 'retry.spark', buffer: next })
   await expect(alert).toContainText('版本列表已变化')
   await expect(confirm).toHaveCount(0)
   await button('重新加载').click()
@@ -251,6 +427,16 @@ test('relay admin: bad signature, stale revision, cancelled upload and expired t
     await expect(alert).toContainText('已停止上传')
     await expect(confirm).toHaveCount(0)
   } finally { pending.resolve() }
+  await button('重新加载').click()
+  await expect(page.getByText('当前版本 1.0.0')).toBeVisible()
+  await page.route(api, route => route.fulfill({
+    status: 503, json: { message: '发布结果未确认，请重新加载后核对' },
+  }), { times: 1 })
+  await upload(next)
+  await confirm.click()
+  await expect(alert).toContainText('发布结果未确认')
+  await expect(confirm).toHaveCount(0)
+  await expect(label('选择更新包')).toHaveCount(0)
   await button('重新加载').click()
   await expect(page.getByText('当前版本 1.0.0')).toBeVisible()
   await page.route(api, route => route.continue({ headers: { ...route.request().headers(), authorization: 'Bearer invalid' } }))
@@ -277,10 +463,16 @@ test('relay admin: desktop channels keep drafts, filters, current versions and w
   await expect(button('保存草稿')).toBeDisabled()
   await upload(mac)
   await expect(dialog).toContainText('升级 Mac 内核')
-  await expect(dialog).toContainText('待验签')
+  await expect(dialog).toContainText('待保存')
+  const macFile = { name: 'mac.spark', buffer: mac }
+  await dropFiles(label('选择更新包'), macFile, { name: 'win.spark', buffer: win })
+  await expect(dialog.getByRole('alert')).toContainText('只选择一个文件')
+  await expect(button('保存草稿')).toBeDisabled()
+  await dropFiles(label('选择更新包'), macFile)
+  await expect(dialog).toContainText('待保存')
   await capture('desktop-preview')
   await button('保存草稿').click()
-  await expect(dialog).toContainText('签名校验通过')
+  await expect(dialog).toContainText('草稿已保存')
   await expect(dialog).not.toContainText('运行时指纹')
   await button('关闭').click()
   await label('版本状态').selectOption('draft')
@@ -296,6 +488,7 @@ test('relay admin: desktop channels keep drafts, filters, current versions and w
   await button('确认发布').click()
   await expect(current).toContainText('更新 Windows 桌面')
   await button('macOS').click()
+  await expect(label('版本状态')).toHaveValue('draft')
   await expect(current).toContainText('暂无分发')
   await button('查看 0.2.0 详情').click()
   await button('发布版本').click()
@@ -351,7 +544,7 @@ test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, d
   await upload(Buffer.from('malformed'))
   await expect(dialog.getByRole('alert')).toContainText('无法读取')
   await expect(button('保存草稿')).toBeDisabled()
-  await upload(releaseFixture().pack({ version, notes }))
+  await upload(publisher.pack({ version, notes, sha256: 'f'.repeat(64) }))
   await button('保存草稿').click()
   await expect(dialog.getByRole('alert')).toContainText('校验失败')
   publisher.files.set('dist/web/spark.png', randomBytes(1550000))
@@ -359,7 +552,7 @@ test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, d
   await label('内部标题').fill('企业登录')
   await remark.fill('仅供内部验收，不对成员展示。')
   await button('保存草稿').click()
-  await expect(dialog).toContainText('签名校验通过')
+  await expect(dialog).toContainText('草稿已保存')
   expect((await (await latest()).json()).version).toBe('1.3.0')
   await button('编辑').click()
   await label('内部标题').fill(title)
@@ -395,7 +588,7 @@ test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, d
   }, { times: 1 })
   try {
     await button('确认替换').click()
-    await expect(dialog).toContainText('签名校验通过')
+    await expect(dialog).toContainText('草稿已保存')
     await expect(dialog).toContainText(revised)
     await page.keyboard.press('Escape')
     await expect(detail).toBeDisabled()
@@ -410,6 +603,8 @@ test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, d
   await page.setViewportSize(mobile)
   await capture('versions-mobile')
   await detail.click()
+  await dialog.getByText('版本标识与校验信息').click()
+  await expect(dialog.getByText('内容 SHA-256')).toBeVisible()
   await expect(dialog).toContainText('内容 SHA-256')
   await capture('detail-mobile')
   await button('关闭').click()
@@ -461,8 +656,247 @@ test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, d
   await expect(rows.first()).toContainText('删除草稿')
   await button('下一页').click()
   await expect(rows.last()).toContainText('1.0.0')
+  await button('账号管理').click()
+  await button('操作记录').click()
+  await expect(label('操作类别')).toHaveValue('release')
+  await expect(rows.last()).toContainText('1.0.0')
   await button('上一页').click()
   await expect(rows.first()).toContainText('删除草稿')
+})
+
+test('relay admin: a failed search keeps focus and retry never restores an earlier account result', async ({ page, relay }) => {
+  const { button, label, rows, signIn } = controls(page)
+  const search = label('搜索账号或昵称')
+  const accounts = page.getByRole('region', { name: '成员账号' })
+  const alert = accounts.getByRole('alert')
+  const writes: string[] = []
+  page.on('request', request => { if (request.method() !== 'GET') writes.push(request.method()) })
+  await page.setViewportSize({ width: 1152, height: 720 })
+  await signIn()
+  expect(await page.locator('.brand strong').evaluate(node =>
+    node.clientHeight <= Math.ceil(parseFloat(getComputedStyle(node).lineHeight)) &&
+    node.parentElement!.scrollWidth <= node.parentElement!.clientWidth)).toBe(true)
+  await button('账号管理').click()
+  await expect(rows.first()).toContainText('周予安')
+  const before = await search.boundingBox()
+  const query = (q: string) => (url: URL) => url.origin === relay.origin &&
+    url.pathname === '/v1/admin/accounts' && url.searchParams.get('q') === q
+  const started = Promise.withResolvers<void>()
+  const late = Promise.withResolvers<void>()
+  await page.route(query('予安'), async route => {
+    const response = await route.fetch()
+    started.resolve()
+    await late.promise
+    await route.fulfill({ response })
+  }, { times: 1 })
+  await page.route(query('周'), route =>
+    route.fulfill({ status: 503, json: { message: '暂时无法读取账号' } }), { times: 1 })
+  try {
+    await search.fill('予安')
+    await started.promise
+    await search.fill('周')
+    await expect(alert).toContainText('暂时无法读取账号')
+    await expect(search).toBeFocused()
+    await expect(search).toHaveValue('周')
+    await expect(button('新建账号')).toBeDisabled()
+    await expect(button('清除筛选')).toBeEnabled()
+    expect(await search.boundingBox()).toEqual(before)
+    const response = page.waitForResponse(res => query('予安')(new URL(res.url())))
+    late.resolve()
+    await (await response).finished()
+  } finally { late.resolve() }
+  await expect(alert).toBeVisible()
+  await expect(rows).toHaveCount(0)
+  await expect(accounts).not.toContainText(/共 .* 条/)
+  const retry = Promise.withResolvers<void>()
+  const reading = Promise.withResolvers<void>()
+  await page.route(query('周'), async route => {
+    reading.resolve()
+    await retry.promise
+    await route.fallback()
+  }, { times: 1 })
+  try {
+    await button('重新加载').click()
+    await reading.promise
+    await expect(search).toBeFocused()
+    await expect(rows).toHaveCount(0)
+    await expect(button('停用')).toHaveCount(0)
+    await expect(button('新建账号')).toBeDisabled()
+  } finally { retry.resolve() }
+  await expect(rows.first()).toContainText('周予安')
+  await expect(button('新建账号')).toBeEnabled()
+  await expect(search).toHaveValue('周')
+  expect(writes).toEqual([])
+})
+
+test('relay admin: history and audit filters survive failed reads and allow correction without a write', async ({ page, relay }) => {
+  const { button, label, rows, signIn, capture } = controls(page)
+  const fail = (path: string) => page.route(url => url.pathname === '/v1/admin/' + path,
+    route => route.abort(), { times: 1 })
+  const alert = page.getByRole('alert')
+  const category = label('操作类别')
+  const search = label('搜索版本、标题或说明')
+  const status = label('版本状态')
+  const writes: string[] = []
+  page.on('request', request => { if (request.method() !== 'GET') writes.push(request.method()) })
+  await seedVersions(relay)
+  await page.setViewportSize({ width: 885, height: 620 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await signIn()
+  await fail('audit')
+  await button('操作记录').click()
+  await expect(alert).toContainText('检查网络')
+  await expect(category).toBeEnabled()
+  await category.selectOption('release')
+  await expect(rows.first()).toContainText('发布版本')
+  await fail('audit')
+  await category.focus()
+  await category.selectOption('account')
+  await expect(alert).toContainText('检查网络')
+  await expect(category).toBeFocused()
+  await expect(category).toHaveValue('account')
+  await expect(rows).toHaveCount(0)
+  await button('清除筛选').click()
+  await expect(category).toHaveValue('all')
+  await expect(rows.first()).toContainText('发布版本')
+  await button('版本管理').click()
+  await button('历史版本管理').click()
+  await expect(rows).toHaveCount(5)
+  await page.setViewportSize({ width: 360, height: 740 })
+  const before = await search.boundingBox()
+  await fail('releases')
+  await search.fill('1.3')
+  await status.focus()
+  await expect(alert).toContainText('检查网络')
+  await expect(status).toBeFocused()
+  await expect(search).toHaveValue('1.3')
+  expect(await search.boundingBox()).toEqual(before)
+  await expect(rows).toHaveCount(0)
+  await expect(button('查看详情')).toHaveCount(0)
+  await expect(button('新建版本')).toBeDisabled()
+  await capture('history-read-error')
+  await search.fill('1.3.0')
+  await expect(rows).toHaveCount(1)
+  await expect(button('查看 1.3.0 详情')).toBeEnabled()
+  await expect(search).toBeFocused()
+  await expect(alert).toHaveCount(0)
+  expect(writes).toEqual([])
+})
+
+test('relay admin: optional nickname, account lookup and fresh filters belong to one admin session', async ({ page, relay }) => {
+  const { button, label, rows, dialog, capture, signIn } = controls(page)
+  const password = randomBytes(12).toString('hex')
+  const account = label('账号')
+  const initial = label('初始密码')
+  const search = label('搜索账号或昵称')
+  const category = label('操作类别')
+  const historySearch = label('搜索版本、标题或说明')
+  let creates = 0
+  page.on('request', request => {
+    if (request.url() === relay.origin + '/v1/admin/accounts' && request.method() === 'POST') creates++
+  })
+  await signIn()
+  await button('账号管理').click()
+  await button('新建账号').click()
+  await expect(label('昵称')).not.toHaveAttribute('required')
+  await expect(label('确认密码')).toHaveCount(0)
+  await account.fill('Bad handle')
+  await initial.fill(password)
+  await button('创建账号').click()
+  await expect(account).toBeFocused()
+  await account.fill('x'.repeat(33))
+  await button('创建账号').click()
+  await expect(account).toBeFocused()
+  await account.fill('  willow_7  ')
+  await label('昵称').fill('   ')
+  await initial.fill('short')
+  await button('创建账号').click()
+  await expect(initial).toBeFocused()
+  await initial.fill('        ')
+  await button('创建账号').click()
+  await expect(dialog).toBeVisible()
+  expect(creates).toBe(0)
+  await initial.fill(password)
+  await button('显示初始密码').click()
+  await expect(initial).toHaveAttribute('type', 'text')
+  await button('显示初始密码').click()
+  await expect(initial).toHaveAttribute('type', 'password')
+  await button('创建账号').click()
+  const member = rows.filter({ hasText: '@willow_7' })
+  await expect(member.getByText('@willow_7', { exact: true })).toBeVisible()
+  const created = await fetch(relay.origin + '/v1/admin/accounts?q=willow_7', { headers: admin })
+  expect((await created.json()).items).toMatchObject([{ handle: 'willow_7', displayName: 'willow_7' }])
+  expect(creates).toBe(1)
+  await search.fill('@willow_7')
+  await label('账号状态').selectOption('enabled')
+  await label('账号来源').selectOption('local')
+  await expect(rows).toHaveCount(1)
+  await expect(button('新建账号')).toBeEnabled()
+  await page.setViewportSize({ width: 320, height: 640 })
+  await capture('filtered-members-compact')
+  await button('操作记录').click()
+  await category.selectOption('account')
+  await expect(button('查找账号 @willow_7')).toBeEnabled()
+  await button('登录管理').click()
+  await label('应用 ID（Client ID）').fill('unsaved')
+  await label('应用密钥（Client Secret）').fill(randomBytes(16).toString('hex'))
+  await createAccount(relay.origin, { handle: 'willow_72', displayName: '李然', password: randomBytes(12).toString('hex') })
+  const requested = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  await page.route(url => url.pathname === '/v1/admin/accounts', async route => {
+    requested.resolve()
+    await resume.promise
+    await route.fallback()
+  }, { times: 1 })
+  try {
+    await button('账号管理').click()
+    await requested.promise
+    await expect(button('新建账号')).toBeDisabled()
+    await expect(rows).toHaveCount(0)
+  } finally { resume.resolve() }
+  await expect(search).toHaveValue('@willow_7')
+  await expect(label('账号状态')).toHaveValue('enabled')
+  await expect(label('账号来源')).toHaveValue('local')
+  await expect(rows).toHaveCount(2)
+  await button('清除筛选').click()
+  await expect(search).toHaveValue('')
+  await expect(label('账号状态')).toHaveValue('all')
+  await expect(label('账号来源')).toHaveValue('all')
+  await expect(rows).toHaveCount(3)
+  await button('登录管理').click()
+  await expect(label('应用 ID（Client ID）')).toHaveValue('')
+  await expect(label('应用密钥（Client Secret）')).toHaveValue('')
+  await button('操作记录').click()
+  await expect(category).toHaveValue('account')
+  await button('查找账号 @willow_7').click()
+  await expect(search).toHaveValue('willow_7')
+  await expect(rows).toHaveCount(2)
+
+  await button('版本管理').click()
+  await button('历史版本管理').click()
+  await button('Windows').click()
+  await label('版本状态').selectOption('draft')
+  await historySearch.fill('1.2')
+  await expect(page.getByText('没有匹配的版本')).toBeVisible()
+  await button('返回版本管理').click()
+  await button('历史版本管理').click()
+  await expect(button('Windows')).toHaveAttribute('aria-pressed', 'true')
+  await expect(historySearch).toHaveValue('1.2')
+  await expect(label('版本状态')).toHaveValue('draft')
+  await capture('history-filters-compact')
+  await button('退出登录').click()
+  await signIn()
+  await button('历史版本管理').click()
+  await expect(button('工作台')).toHaveAttribute('aria-pressed', 'true')
+  await expect(historySearch).toHaveValue('')
+  await button('Windows').click()
+  await expect(historySearch).toHaveValue('')
+  await expect(label('版本状态')).toHaveValue('all')
+  await button('操作记录').click()
+  await expect(category).toHaveValue('all')
+  await button('账号管理').click()
+  await expect(search).toHaveValue('')
+  await expect(rows).toHaveCount(3)
 })
 
 test('relay admin: account lifecycle, enterprise settings, protected secrets, category filters and logout', async ({ page, relay }) => {
@@ -476,7 +910,7 @@ test('relay admin: account lifecycle, enterprise settings, protected secrets, ca
   const app = page.getByRole('switch', { name: '钉钉企业登录' })
   const save = button('保存设置')
   const appSecret = label('应用密钥（Client Secret）')
-  const callback = page.getByRole('textbox', { name: '回调地址', exact: true })
+  const callback = 'https://relay.example/v1/auth/dingtalk/callback'
   const methods = () => fetch(origin + '/v1/auth/methods').then(result => result.json())
   const login = async (value: string) => (await fetch(origin + '/v1/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ handle: 'lin', password: value }),
@@ -499,12 +933,16 @@ test('relay admin: account lifecycle, enterprise settings, protected secrets, ca
   await label('账号').fill('lin')
   await label('昵称').fill('林清禾')
   await label('初始密码').fill(password)
-  await label('确认密码').fill(password)
+  await expect(label('确认密码')).toHaveCount(0)
   await button('创建账号').click()
   await expect(member).toContainText('已启用')
   expect(await login(password)).toBe(200)
   await member.getByRole('button', { name: '重置密码' }).click()
   await label('新密码').fill(replacement)
+  await label('确认密码').fill(password)
+  await dialog.getByRole('button', { name: '重置密码' }).click()
+  await expect(label('确认密码')).toBeFocused()
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
   await label('确认密码').fill(replacement)
   await dialog.getByRole('button', { name: '重置密码' }).click()
   await expect(page.getByRole('alertdialog')).toContainText('关联授权')
@@ -541,11 +979,21 @@ test('relay admin: account lifecycle, enterprise settings, protected secrets, ca
   await button('登录管理').click()
   await expect(page.getByText('始终开启')).toBeVisible()
   await expect(app).toBeDisabled()
-  await expect(callback).toHaveValue('https://relay.example/v1/auth/dingtalk/callback')
+  await expect(page.locator('.identity')).toContainText('管理员')
+  await expect(page.locator('#admin')).not.toContainText(/127\.0\.0\.1|relay\.example/)
+  await expect(page.locator('[title*="127.0.0.1"],[title*="relay.example"],[aria-label*="relay.example"]')).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: '回调地址' })).toHaveCount(0)
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
   await button('复制回调地址').click()
   await expect(page.getByRole('status')).toHaveText('已复制')
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await callback.inputValue())
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(callback)
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+  })
+  await button('复制回调地址').click()
+  await expect(page.getByRole('status')).toHaveText('请允许访问剪贴板后重试')
+  await expect(page.locator('#admin')).not.toContainText('relay.example')
+  await page.evaluate(() => Reflect.deleteProperty(navigator, 'clipboard'))
   await label('应用 ID（Client ID）').fill('ding-app')
   await label('企业 ID（CorpId）').fill('corp-demo')
   await expect(app).toBeDisabled()
@@ -609,22 +1057,507 @@ test.describe('without release or enterprise keys', () => {
   test('relay admin: account management remains available, a rejected credential ends the session', async ({ page, relay }) => {
     const { button, label, signIn } = controls(page)
     await signIn()
-    await expect(label('选择更新包')).toBeDisabled()
-    await expect(page.getByText(/尚未配置发行公钥/)).toBeVisible()
+    await expect(label('选择更新包')).toBeEnabled()
+    await expect(label('选择安装包')).toBeEnabled()
+    await expect(page.getByText(/发行公钥|验签/)).toHaveCount(0)
     await button('历史版本管理').click()
-    await expect(button('新建版本')).toBeDisabled()
-    await expect(page.getByText(/尚未配置发行公钥/)).toBeVisible()
+    await expect(button('新建版本')).toBeEnabled()
+    await expect(page.getByText(/发行公钥|验签/)).toHaveCount(0)
     await button('登录管理').click()
     await expect(page.getByRole('switch')).toBeDisabled()
+    await expect(label('应用密钥（Client Secret）')).toHaveCount(0)
+    await button('配置企业应用').click()
     await expect(label('应用密钥（Client Secret）')).toBeDisabled()
+    await expect(button('复制回调地址')).toHaveCount(0)
+    await expect(page.locator('.login-settings')).toContainText('配置钉钉登录的回调地址')
+    await expect(page.locator('.login-settings')).not.toContainText(/SPARK_|127\.0\.0\.1/)
     await button('账号管理').click()
     await expect(button('新建账号')).toBeEnabled()
-    await expect(page.getByText('还没有团队账号')).toBeVisible()
+    await expect(page.getByText('还没有成员账号')).toBeVisible()
+    await label('搜索账号或昵称').fill('filter-before-expiry')
+    await expect(button('刷新')).toBeEnabled()
     await page.route(relay.origin + '/v1/admin/accounts**', route =>
-      route.continue({ headers: { ...route.request().headers(), authorization: 'Bearer invalid' } }))
+      route.continue({ headers: { ...route.request().headers(), authorization: 'Bearer invalid' } }), { times: 1 })
     await button('刷新').click()
     await expect(label('管理令牌')).toHaveValue('')
     await expect(page.getByRole('alert')).toContainText('重新登录')
     await expect(button('新建账号')).toHaveCount(0)
+    await signIn()
+    await button('账号管理').click()
+    await expect(label('搜索账号或昵称')).toHaveValue('')
+  })
+})
+
+test.describe('public installer downloads', () => {
+  test.use({ configured: false })
+  const sha256 = 'a'.repeat(64)
+  const installers = ['android', 'darwin-arm64', 'win32-x64'].map(target => ({
+    name: 'Spark-' + target, target, version: '0.1.0', sha256, size: 2048, url: '/v1/downloads/' + target + '/' + sha256,
+  }))
+
+  test('OS priority keeps other platforms reachable without guessing compatibility or starting a download', async ({ page, relay }) => {
+    const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'
+    const mobileFiles = installers.map(file => ({
+      ...file,
+      version: file.target === 'win32-x64' ? '2099.999.999' : file.version,
+      size: file.target === 'darwin-arm64' ? Math.round(325.9 * 1024 * 1024) : file.size,
+    }))
+    const downloads: string[] = []
+    for (const [userAgent, maxTouchPoints, width, colorScheme, preferred] of [
+      ['Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 0, 1360, 'light', 'Windows'],
+      [mac, 0, 768, 'dark', 'macOS'],
+      [devices['Pixel 5'].userAgent, 5, 320, 'dark', 'Android'],
+      [devices['iPhone 13'].userAgent, 5, 375, 'light', null],
+      [mac, 5, 820, 'light', null], // iPadOS in desktop mode
+      ['Mozilla/5.0 (X11; Linux x86_64)', 0, 1024, 'dark', null],
+    ] as const) {
+      const visitor = await page.context().newPage()
+      try {
+        visitor.on('download', file => downloads.push(file.suggestedFilename()))
+        await visitor.addInitScript(({ userAgent, maxTouchPoints }) => {
+          Object.defineProperties(navigator, { userAgent: { value: userAgent }, maxTouchPoints: { value: maxTouchPoints } })
+        }, { userAgent, maxTouchPoints })
+        await visitor.emulateMedia({ colorScheme })
+        await visitor.setViewportSize({ width, height: 620 })
+        const files = preferred === 'Android' ? mobileFiles : installers
+        await visitor.route(relay.origin + '/v1/downloads', route => route.fulfill({ json: { installers: files } }))
+        await visitor.goto(relay.origin + '/download/')
+        const links = visitor.getByRole('link')
+        const current = visitor.getByText('当前系统', { exact: true })
+        await expect(links).toHaveCount(3)
+        await expect(visitor.getByRole('button', { name: /刷新|重试/ })).toHaveCount(0)
+        await expect(visitor.locator('main')).not.toContainText(/已检测|兼容|推荐|管理员|SHA-256|团队账号|https?:\/\//)
+        await expect(visitor.getByRole('article', { name: 'macOS' })).toContainText('Apple 芯片 · DMG')
+        await expect(visitor.getByRole('article', { name: 'Windows' })).toContainText('x64 · EXE')
+        await expect(visitor.getByRole('article', { name: 'Android' })).toContainText('8.0 及以上 · APK')
+        if (preferred === 'Android') {
+          const card = visitor.getByRole('article', { name: 'macOS' })
+          await visitor.locator('article .row, article p').evaluateAll(nodes => {
+            for (const node of nodes) (node as HTMLElement).style.fontSize = '17px'
+          })
+          await expect(card.getByRole('link')).toHaveAccessibleDescription('Apple 芯片 · DMG v0.1.0 · 325.90 MB')
+          expect(await card.getByText('325.90 MB').evaluate(label => {
+            const range = document.createRange()
+            range.selectNodeContents(label.lastChild!)
+            return range.getClientRects().length
+          })).toBe(1)
+          expect(await visitor.locator('article, article p, article .row > span').evaluateAll(nodes =>
+            nodes.every(node => node.scrollWidth <= node.clientWidth))).toBe(true)
+        }
+        if (preferred) {
+          const first = visitor.getByRole('article').first()
+          await expect(first).toHaveAccessibleName(preferred)
+          await expect(first.getByText('当前系统')).toBeVisible()
+          await expect(links.first()).toHaveAccessibleName('下载 ' + preferred + ' 版')
+          await expect(links.first()).toHaveAccessibleDescription(/(DMG|EXE|APK).*v0\.1\.0 · 2\.0 KB/)
+          await expect(links.first()).toBeInViewport({ ratio: 1 })
+          await visitor.keyboard.press('Tab')
+          await expect(links.first()).toBeFocused()
+        }
+        await expect(current).toHaveCount(preferred ? 1 : 0)
+        expect(await visitor.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      } finally { await visitor.close() }
+    }
+    expect(downloads).toEqual([])
+  })
+
+  test('WebView loads downloads and retains distinct deadlines for login guidance and files', async ({ page, relay }) => {
+    await olderWebView(page)
+    const release = Promise.withResolvers<void>()
+    let stalled = false
+    let pending = 0
+    for (const [path, json] of [['auth/methods', { dingtalk: true }], ['downloads', { installers }]] as const) {
+      await page.route(relay.origin + '/v1/' + path, async route => {
+        if (!stalled) return route.fulfill({ json })
+        pending++
+        await release.promise
+        await route.abort()
+      })
+    }
+    const status = page.getByRole('status')
+    const links = page.getByRole('link')
+    await page.goto(relay.origin + '/download/')
+    await expect(links).toHaveCount(3)
+    await expect(status).toContainText('使用钉钉登录 Spark')
+    stalled = true
+    try {
+      await page.clock.fastForward(60_000)
+      await expect.poll(() => pending).toBe(2)
+      await page.clock.fastForward(4_999)
+      await expect(status).toContainText('使用钉钉登录 Spark')
+      await page.clock.fastForward(1)
+      await expect(status).toContainText('安装后，请登录 Spark。')
+      await page.clock.fastForward(9_999)
+      await expect(links).toHaveCount(3)
+      await page.clock.fastForward(1)
+      await expect(page.getByRole('alert')).toContainText('检查网络')
+      await expect(links).toHaveCount(0)
+    } finally { release.resolve() }
+    stalled = false
+    await page.clock.resume()
+    await page.getByRole('button', { name: '重试' }).press('Enter')
+    await expect(links).toHaveCount(3)
+    await expect(status).toContainText('使用钉钉登录 Spark')
+  })
+
+  test('visible listings refresh quietly and coalesce return events after a hidden withdrawal', async ({ page, relay }) => {
+    let files = installers
+    let lists = 0
+    let methods = 0
+    await page.clock.install()
+    await page.clock.pauseAt(new Date(Date.now() + 1000))
+    await page.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Windows NT 10.0)' }))
+    await page.route(relay.origin + '/v1/downloads', route => {
+      lists++
+      return route.fulfill({ json: { installers: files } })
+    })
+    await page.route(relay.origin + '/v1/auth/methods', route => {
+      methods++
+      return route.fulfill({ json: { password: true, dingtalk: methods === 1 } })
+    })
+    const hide = (hidden: boolean) => page.evaluate(value => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }, hidden)
+    await page.goto(relay.origin + '/download/')
+    const windows = page.getByRole('article', { name: 'Windows' })
+    const guide = page.getByRole('dialog')
+    await windows.getByRole('button', { name: '安装说明' }).click()
+    await expect(guide).toContainText('使用钉钉登录 Spark')
+    await page.clock.fastForward(59_999)
+    expect([lists, methods]).toEqual([1, 1])
+    await page.clock.fastForward(1)
+    await expect(guide).not.toContainText('钉钉')
+    await expect(guide).toContainText('登录 Spark')
+    await expect.poll(() => [lists, methods]).toEqual([2, 2])
+    await hide(true)
+    files = installers.filter(item => item.target !== 'win32-x64')
+    await page.clock.fastForward(180_000)
+    expect([lists, methods]).toEqual([2, 2])
+    await hide(false)
+    await page.evaluate(() => {
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+      for (let i = 0; i < 10; i++) window.dispatchEvent(new Event('focus'))
+    })
+    await page.clock.fastForward(3_000)
+    await expect(guide).toHaveCount(0)
+    await expect(windows).toHaveCount(0)
+    await expect(page.getByText('暂无安装包：Windows', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Windows 安装说明' })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: '下载 Windows 版' })).toHaveCount(0)
+    await expect(page.getByText('当前系统')).toHaveCount(0)
+    await expect(page.getByRole('link')).toHaveCount(2)
+    expect([lists, methods]).toEqual([3, 3])
+  })
+
+  test('download guidance follows available methods without blocking files or trusting stale responses', async ({ page, relay }) => {
+    const { origin } = relay
+    const methods = origin + '/v1/auth/methods'
+    const waiting = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    let mode = 'enabled'
+    await page.route(origin + '/v1/downloads', route => route.fulfill({ json: { installers } }))
+    await page.route(methods, async route => {
+      const response = mode
+      if (response === 'slow') {
+        waiting.resolve()
+        await resume.promise
+      }
+      await route.fulfill({
+        status: response === 'failure' ? 503 : 200,
+        json: { password: true, dingtalk: response === 'invalid' ? 'true' : true },
+      })
+    })
+    const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    const guidance = page.getByRole('status')
+    const guide = page.getByRole('dialog')
+    const links = page.getByRole('link')
+    await page.goto(origin + '/download/')
+    await expect(guidance).toContainText('使用钉钉登录 Spark')
+    await expect(links).toHaveCount(3)
+    for (const name of ['macOS', 'Windows', 'Android']) {
+      await page.getByRole('article', { name }).getByRole('button', { name: '安装说明' }).click()
+      await expect(guide).toContainText('使用钉钉登录 Spark')
+      await expect(guide).not.toContainText('团队账号')
+      await guide.getByRole('button', { name: '关闭' }).click()
+    }
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+    await expect(links).toHaveCount(0)
+    mode = 'slow'
+    try {
+      await page.evaluate(() => window.dispatchEvent(new Event('online')))
+      await waiting.promise
+      await expect(links).toHaveCount(3)
+      await expect(guidance).toContainText('安装后，请登录 Spark。')
+      mode = 'invalid'
+      const next = page.waitForResponse(methods)
+      await refresh()
+      await next
+    } finally { resume.resolve() }
+    await expect(links).toHaveCount(3)
+    await expect(guidance).not.toContainText('钉钉')
+    mode = 'enabled'
+    await refresh()
+    await expect(guidance).toContainText('使用钉钉登录 Spark')
+    await page.getByRole('article', { name: 'Android' }).getByRole('button', { name: '安装说明' }).click()
+    await expect(guide).toContainText('使用钉钉登录 Spark')
+    mode = 'failure'
+    const failed = page.waitForResponse(methods)
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    expect((await failed).status()).toBe(503)
+    await expect(guide).toContainText('在电脑上登录 Spark')
+    await expect(guide).not.toContainText(/钉钉|团队账号/)
+    await guide.getByRole('button', { name: '关闭' }).click()
+    await expect(links).toHaveCount(3)
+    await expect(guidance).toContainText('安装后，请登录 Spark。')
+  })
+
+  test('installation guides return focus unless another platform was selected after closing', async ({ page, relay }) => {
+    await page.clock.install()
+    await page.clock.pauseAt(new Date(Date.now() + 1000))
+    await page.setViewportSize({ width: 320, height: 680 })
+    await page.route(relay.origin + '/v1/downloads', route => route.fulfill({ json: { installers } }))
+    await page.goto(relay.origin + '/download/')
+    const windows = page.getByRole('button', { name: 'Windows 安装说明' })
+    const mac = page.getByRole('button', { name: 'macOS 安装说明' })
+    const guide = page.getByRole('dialog')
+    const close = guide.getByRole('button', { name: '关闭' })
+
+    // Also cover both dialogs closing before either deferred focus callback runs.
+    for (const flushBeforeEnter of [true, false]) {
+      await windows.click()
+      await close.click()
+      await expect(guide).toHaveCount(0)
+      await mac.focus()
+      if (flushBeforeEnter) await page.clock.fastForward(1)
+      await expect(mac).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expect(guide).toHaveAccessibleName('macOS 安装说明')
+      await expect(guide).toContainText('应用程序')
+      await page.keyboard.press('Escape')
+      await expect(guide).toHaveCount(0)
+      await page.clock.fastForward(1)
+      await expect(mac).toBeFocused()
+    }
+
+    await windows.click()
+    await close.click()
+    await expect(guide).toHaveCount(0)
+    await page.clock.fastForward(1)
+    await expect(windows).toBeFocused()
+  })
+
+  test('admin uploads raw installers without a key; a visitor downloads each platform and sees withdrawal', async ({ page, relay }) => {
+    const { signIn, label, button, capture } = controls(page)
+    const { origin } = relay
+    await signIn()
+    const publicRequests: string[] = []
+    const problems: string[] = []
+    page.context().on('request', req => {
+      const url = new URL(req.url())
+      if (!url.pathname.startsWith('/download/') && !url.pathname.startsWith('/v1/downloads') &&
+        url.pathname !== '/v1/auth/methods') return
+      publicRequests.push(url.pathname)
+      if (url.origin !== origin || req.headers().authorization || req.url().includes(adminToken)) problems.push('credentials')
+    })
+    const opening = page.waitForEvent('popup')
+    await page.getByRole('link', { name: '打开下载页' }).click()
+    const visitor = await opening
+    visitor.on('pageerror', error => problems.push(error.name))
+    visitor.on('console', entry => {
+      if (/violates.*content security policy/i.test(entry.text())) problems.push('policy')
+    })
+    const refresh = () => visitor.evaluate(() => window.dispatchEvent(new Event('focus')))
+    const missing = visitor.getByText(/^暂无安装包：/)
+    const link = (os: string) => visitor.getByRole('link', { name: '下载 ' + os + ' 版' })
+    await expect(visitor).toHaveURL(origin + '/download/')
+    await expect(visitor.getByRole('heading', { name: '下载 Spark Harness' })).toBeVisible()
+    await expect(visitor.getByRole('status')).toHaveText('暂无可下载的安装包。')
+    await expect(visitor.getByRole('article')).toHaveCount(0)
+    await expect(visitor.getByRole('link')).toHaveCount(0)
+    await expect(visitor.getByRole('button')).toHaveCount(0)
+    await expect(missing).toHaveCount(0)
+    expect(await visitor.evaluate(() => !!window.opener)).toBe(false)
+    await expect(visitor.getByText(/管理令牌|历史版本|iOS/i)).toHaveCount(0)
+    const android = visitor.getByRole('article', { name: 'Android' })
+    const choose = (name: string, buffer: Buffer) =>
+      label('选择安装包').setInputFiles({ name, buffer, mimeType: 'application/octet-stream' })
+    const confirm = button('确认发布安装包')
+    await choose('update.exe', installerFixture('win32-x64'))
+    await expect(page.getByRole('alert')).toContainText('原名')
+    await expect(confirm).toHaveCount(0)
+    await choose('Spark-Harness-1.2.3-android-unsigned.apk', apkFixture())
+    await expect(page.getByRole('alert')).toContainText('原名')
+    await choose('Spark-Harness-1.1000.3-android.apk', apkFixture())
+    await expect(page.getByRole('alert')).toContainText('版本号')
+    await expect(confirm).toHaveCount(0)
+    await page.setViewportSize(mobile)
+    for (const [os, target, extension, remaining] of [
+      ['macOS', 'darwin-arm64', 'dmg', 'Windows、Android'], ['Windows', 'win32-x64', 'exe', 'Android'],
+      ['Android', 'android', 'apk', ''],
+    ] as const) {
+      const name = 'Spark-Harness-1.2.3-' + target + '.' + extension
+      const bytes = target === 'android' ? apkFixture() : installerFixture(target)
+      if (target === 'android') {
+        await choose(name, apkFixture({ debug: true }))
+        await confirm.click()
+        await expect(page.getByRole('alert')).toContainText('APK 校验失败')
+        await expect(link(os)).toHaveCount(0)
+      }
+      await choose(name, bytes)
+      await expect(confirm).toBeEnabled()
+      if (os === 'macOS') {
+        await button('移除安装包').click()
+        await expect(label('选择安装包')).toBeFocused()
+        await expect(confirm).toHaveCount(0)
+        await choose(name, bytes)
+        await capture('installer-selection')
+      }
+      if (target === 'android') {
+        await expect(page.getByText('Android · 1.2.3', { exact: true })).toBeVisible()
+        await capture('apk-preview-mobile')
+      }
+      await expect(link(os)).toHaveCount(0)
+      await confirm.click()
+      await expect(confirm).toHaveCount(0)
+      await expect(page.getByRole('alert')).toHaveCount(0)
+      const latest = await fetch(origin + '/v1/updates/desktop/' + target + '/latest')
+      expect(latest.status).toBe(target === 'android' ? 404 : 204)
+      await refresh()
+      await expect(link(os)).toHaveAttribute('download', name)
+      if (remaining) await expect(missing).toHaveText('暂无安装包：' + remaining)
+      else await expect(missing).toHaveCount(0)
+      await expect(visitor.getByRole('button', { disabled: true })).toHaveCount(0)
+      const pending = visitor.waitForEvent('download')
+      await link(os).click()
+      const file = await pending
+      expect(file.suggestedFilename()).toBe(name)
+      const stream = await file.createReadStream()
+      const chunks: Buffer[] = []
+      for await (const part of stream) chunks.push(part)
+      expect(Buffer.concat(chunks).equals(bytes)).toBe(true)
+    }
+    await capture('raw-installers')
+    await page.setViewportSize(desktop)
+    await capture('all-platforms')
+    await expect(android).toContainText('8.0 及以上 · APK')
+    await expect(android).toContainText('v1.2.3 · ')
+    const articles = visitor.getByRole('article')
+    expect(await articles.evaluateAll(nodes => new Set(nodes.map(n => n.getBoundingClientRect().top)).size)).toBe(1)
+    const shot = async (name: string) => {
+      // The decorative SVG intentionally extends beyond main. Test usable content and the actual viewport.
+      expect(await visitor.evaluate(() => Array.from(document.querySelectorAll('html, h1, .intro, .platforms, article, .guide'))
+        .filter(el => el.scrollWidth > el.clientWidth)
+        .map(el => [el.tagName, el.clientWidth, el.scrollWidth]))).toEqual([])
+      if (process.env.SPARK_SHOTS) await visitor.screenshot({
+        path: join(process.env.SPARK_SHOTS, 'download-' + name + '.png'), animations: 'disabled',
+      })
+    }
+    await visitor.bringToFront()
+    await shot('desktop')
+    await visitor.setViewportSize({ width: 320, height: 680 })
+    await visitor.addInitScript(ua => Object.defineProperty(navigator, 'userAgent', { value: ua }), devices['Pixel 5'].userAgent)
+    await visitor.reload()
+    await expect(articles.first()).toHaveAccessibleName('Android')
+    await expect(link('Android')).toBeInViewport({ ratio: 1 })
+    await expect(articles.last().getByRole('button')).toBeInViewport({ ratio: 1 })
+    await shot('small')
+    const hiddenDetails = /钉钉|团队账号|SHA-256|校验值|[a-f0-9]{64}/i
+    await expect(visitor.getByText('安装后，请登录 Spark。')).toBeVisible()
+    await expect(visitor.locator('main')).not.toContainText(hiddenDetails)
+    const guide = visitor.getByRole('dialog')
+    const close = guide.getByRole('button', { name: '关闭' })
+    const checkGuide = async (step: string) => {
+      await expect(guide).toContainText(step)
+      await expect(guide).toContainText('登录 Spark')
+      await expect(guide).not.toContainText(hiddenDetails)
+      await expect(guide.getByRole('button', { name: '复制校验值' })).toHaveCount(0)
+      await expect(guide.getByRole('status')).toHaveCount(0)
+    }
+    await android.getByRole('button', { name: '安装说明' }).click()
+    await checkGuide('电脑在线')
+    await expect(guide).toContainText('在手机上登录同一账号，即可连接电脑。')
+    await shot('android-help')
+    await close.click()
+    expect(await visitor.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await visitor.getByRole('article', { name: 'Windows' }).getByRole('button', { name: '安装说明' }).click()
+    await checkGuide('安装向导')
+    await close.click()
+    const help = visitor.getByRole('article', { name: 'macOS' }).getByRole('button', { name: '安装说明' })
+    await help.focus()
+    await visitor.keyboard.press('Enter')
+    await checkGuide('应用程序')
+    await visitor.keyboard.press('Escape')
+    await expect(help).toBeFocused()
+
+    await visitor.setViewportSize({ width: 740, height: 358 })
+    await expect(articles.last().getByRole('button')).toBeInViewport({ ratio: 1 })
+    await shot('compact-landscape')
+    await visitor.setViewportSize({ width: 844, height: 390 })
+    await expect(link('Android')).toBeInViewport({ ratio: 1 })
+    await shot('landscape')
+    await help.click()
+    await expect(close).toBeInViewport()
+    await choose('Spark-Harness-1.2.4-darwin-arm64.dmg', installerFixture('darwin-arm64', 4096))
+    await confirm.click()
+    await expect(confirm).toHaveCount(0)
+    await refresh()
+    await expect(guide).toHaveCount(0)
+    await help.click()
+    await checkGuide('1.2.4')
+    await close.click()
+    const prior = await link('macOS').getAttribute('href')
+    await button('撤回 macOS Apple Silicon 安装包').click()
+    await button('取消').click()
+    await expect(button('撤回 macOS Apple Silicon 安装包')).toBeFocused()
+    await button('撤回 macOS Apple Silicon 安装包').click()
+    await button('确认撤回').click()
+    await expect(button('撤回 macOS Apple Silicon 安装包')).toHaveCount(0)
+    await refresh()
+    await expect(link('macOS')).toHaveCount(0)
+    await expect(link('Windows')).toBeVisible()
+    expect((await fetch(origin + prior)).status).toBe(404)
+    const previous = await link('Android').getAttribute('href')
+    await button('撤回 Android 安装包').click()
+    await button('确认撤回').click()
+    await expect(button('撤回 Android 安装包')).toHaveCount(0)
+    await refresh()
+    await expect(link('Android')).toHaveCount(0)
+    await expect(link('Windows')).toBeVisible()
+    expect((await fetch(origin + previous)).status).toBe(404)
+    await button('操作记录').click()
+    await expect(page.locator('tbody tr').first()).toContainText('Android 1.2.3')
+    expect(publicRequests).toContain('/v1/downloads')
+    expect(publicRequests).toContain('/v1/auth/methods')
+    expect(problems).toEqual([])
+    await visitor.close()
+  })
+
+  test('unavailable listings never show a stale link, and retry recovers without a login', async ({ page, relay }) => {
+    const { origin, publisher } = relay
+    const url = origin + '/v1/admin/bundle'
+    const { revision } = await (await fetch(url, { headers: admin })).json()
+    const published = await fetch(url, {
+      method: 'POST', body: new Uint8Array(publisher.bundle()),
+      headers: { ...admin, 'If-Match': '"' + revision + '"', 'Content-Type': 'application/octet-stream' },
+    })
+    expect(published.status).toBe(201)
+    const response = await page.goto(origin + '/download')
+    expect(response?.status()).toBe(200)
+    expect(response?.headers()['content-security-policy']).toContain("connect-src 'self'; frame-ancestors 'none'")
+    expect((await fetch(origin + '/download/admin.js')).status).toBe(404)
+    const links = page.getByRole('link')
+    await expect(links).toHaveCount(2)
+    await page.route(origin + '/v1/downloads', route => route.abort(), { times: 1 })
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))
+    await expect(page.getByRole('alert')).toContainText('检查网络')
+    await expect(links).toHaveCount(0)
+    const retry = page.getByRole('button', { name: '重试' })
+    await retry.press('Enter')
+    await expect(links).toHaveCount(2)
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+    await expect(links).toHaveCount(0)
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect(links).toHaveCount(2)
   })
 })

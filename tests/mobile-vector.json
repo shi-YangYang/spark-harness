@@ -1,0 +1,27 @@
+{
+  "phoneSeed": "Spark mobile public test vector phone",
+  "computerSeed": "Spark mobile public test vector computer",
+  "phonePublic": "BGaCv14uN32CbD6uWYxtkGAjKACAaArMt68jlAH49uFQMAxTZS_k2jB8NybTVnsKOrTabC4noeAkdoua2rzCPrs",
+  "computerPublic": "BG2_aeU-OIO1_aRFsMPGoAXcw4ujLU0JVJDK7YUabgOBy9GvUcHIfhEy1BMHe4rhCOnrIsrPnOt5yR5qv3AFMNw",
+  "header": {
+    "computerId": "11111111-2222-4333-8444-555555555555",
+    "channelId": "66666666-7777-4888-8999-aaaaaaaaaaaa",
+    "requestId": "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff",
+    "expiresAt": 1800000000000
+  },
+  "request": {
+    "json": "{\"action\":\"send\",\"workspaceId\":\"desk1\",\"sessionId\":\"s1\",\"text\":\"你好，Spark 🌟\"}",
+    "iv": "AQEBAQEBAQEBAQEB",
+    "data": "svFESl6GsgRG13s3qH_VXHDXU_Lbu6VorDaKoQrklHwzTL1SF_j53dTzx50TkWhRd71soLCl5q78PXcP2Q4aNYspPYzY4lBzTjhAMsojKO86qPiGtz5nN3rmJW9XRcyQrUTRh-E"
+  },
+  "reply": {
+    "json": "{\"action\":\"send\",\"session\":{\"id\":\"s1\",\"title\":\"初次见面\",\"updatedAt\":1799999999000,\"running\":true}}",
+    "iv": "AgICAgICAgICAgIC",
+    "data": "RCxpbxml8JOslRHma0oX0nW_Ws76wlft2xIYtXjpfiw2pt8xmwDrQ8q4AVFA8KFq5t94qHJKvVb2KR8KUORb3PDLI3eWGAXsTVNxAKVpSM3kv6dsZFtJmMsezXvhL0K2kU0gqaTfWm-9gS37g8KIoHIwYlQtUXg"
+  },
+  "invalid": {
+    "json": "{\"action\":\"history\",\"workspaceId\":\"desk1\",\"sessionId\":\"s1\",\"url\":\"invalid\"}",
+    "iv": "AwMDAwMDAwMDAwMD",
+    "data": "k3nf_g6gvqGyQQQEWh0r1ti3jL_NVUX6gXJvy3uWWPprX4mROyfJS2VKp7T1flSnIp9vhbOKTPN0hGGcruse8Wsdq21vMrNsgKyOmVPdZ-65yXmEI76rNljJ0w"
+  }
+}

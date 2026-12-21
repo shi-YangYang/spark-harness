@@ -4,6 +4,7 @@ import { join, relative, sep } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { manifestBytes, releaseWebFiles, verifyRelease } from '../../src/shared/release.ts'
 import { runtimeFingerprint } from '../../src/updates/runtime.ts'
+import { releaseVersion } from '../release-version.mjs'
 import { readSource } from './publish.mjs'
 
 export function workbenchPayload(version, notes) {
@@ -28,7 +29,7 @@ export function signWorkbench({ metadata, payload }, { key, actual }) {
 
 // Only the ordinary build job runs the compiler and assembles the unsigned input.
 if (import.meta.main) {
-  const { version } = JSON.parse(readSource('package.json'))
+  const { version } = releaseVersion(JSON.parse(readSource('package.json')))
   const { metadata, payload } = workbenchPayload(version, 'Spark Harness ' + version)
   mkdirSync('dist/update-input', { recursive: true })
   writeFileSync('dist/update-input/workbench.bin', Buffer.concat([manifestBytes(metadata), Buffer.from('\n'), payload]), { flag: 'wx' })

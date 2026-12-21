@@ -20,6 +20,17 @@ export async function createAccount(relay: string, input: Credentials & User, to
   return data as Account
 }
 
+/** Match the Android app's password login without changing the desktop SDK. */
+export async function loginPhone(relay: string, { handle, password }: Credentials) {
+  const response = await fetchRelay(relayApiRoot(relay) + '/login', {
+    method: 'POST', signal: AbortSignal.timeout(15_000), body: JSON.stringify({ handle, password }),
+    headers: { 'Content-Type': 'application/json', 'X-Spark-Platform': 'Android' },
+  })
+  const data = await response.json()
+  if (!response.ok) throw new TeamError(response.status, data.code, data.message)
+  return data as Awaited<ReturnType<TeamClient['login']>>
+}
+
 export async function provision(relay: string, input: Credentials & User, token = adminToken) {
   await createAccount(relay, input, token)
   return new TeamClient(relay).login({ handle: input.handle, password: input.password })

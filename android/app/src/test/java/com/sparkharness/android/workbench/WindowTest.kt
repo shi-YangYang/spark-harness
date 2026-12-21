@@ -1,0 +1,162 @@
+package com.sparkharness.android.workbench
+
+import androidx.compose.ui.unit.dp
+import com.sparkharness.android.team.*
+import com.sparkharness.android.ui.EditorLayout
+import com.sparkharness.android.ui.SheetLayout
+import com.sparkharness.android.ui.markdownBlocks
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class WindowTest {
+    @Test fun shortSheetYieldsToTheImeAndRestoresControlsWithoutDependingOnFocus() {
+        for (footer in listOf(false, true)) {
+            val typing = SheetLayout(86.dp, 1.3f, keyboard = true, footer = footer)
+            assertTrue(typing.inputOnly)
+            assertEquals(86.dp, typing.fieldLimit)
+            val closed = SheetLayout(272.dp, 1.3f, keyboard = false, footer = footer)
+            assertTrue(closed.compact)
+            assertFalse(closed.inputOnly)
+            assertTrue(closed.fieldLimit >= 150.dp)
+            assertFalse(SheetLayout(86.dp, 1.3f, keyboard = false, footer = footer).inputOnly)
+        }
+        assertFalse(SheetLayout(152.dp, 1.3f, keyboard = true, footer = false).inputOnly)
+        assertTrue(SheetLayout(152.dp, 1.3f, keyboard = true, footer = true).inputOnly)
+        val portrait = SheetLayout(480.dp, 1.3f, keyboard = true, footer = true)
+        assertFalse(portrait.compact)
+        assertFalse(portrait.inputOnly)
+    }
+
+    @Test fun singleRowKeepsMultilineInputForAllEditorsAndRestoresNavigationOnDismissal() {
+        for (page in listOf(Page.DRAFT, Page.CHAT, Page.AGENT)) {
+            val typing = EditorLayout(86.dp, 1.3f, page, keyboard = true, attachment = false, pending = false)
+            assertTrue(typing.editingOnly)
+            assertTrue(typing.singleRow)
+            assertEquals(1, typing.lines.first)
+            assertTrue("Hardware Enter needs a multiline field on $page", typing.lines.last > 1)
+
+            val closed = EditorLayout(272.dp, 1.3f, page, keyboard = false, attachment = page != Page.AGENT, pending = page == Page.CHAT)
+            assertFalse(closed.editingOnly)
+            val portrait = EditorLayout(540.dp, 1.3f, page, keyboard = false, attachment = false, pending = false)
+            assertFalse(portrait.singleRow)
+            assertEquals(if (page == Page.DRAFT) 3..10 else 1..5, portrait.lines)
+        }
+    }
+
+    @Test fun attachmentsAndApprovalsMoveAlongsideWithoutHidingTheTitleWhenThereIsRoom() {
+        fun draft(ime: Boolean, file: Boolean) =
+            EditorLayout(200.dp, 1.3f, Page.DRAFT, ime, attachment = file, pending = false)
+        assertEquals(2..3, draft(ime = true, file = false).lines)
+        val attached = draft(ime = true, file = true)
+        assertTrue(attached.singleRow)
+        assertFalse(attached.editingOnly)
+        assertFalse(draft(ime = false, file = true).singleRow)
+
+        val approval = EditorLayout(200.dp, 1.3f, Page.CHAT, keyboard = true, attachment = false, pending = true)
+        assertTrue(approval.singleRow)
+        assertFalse(approval.editingOnly)
+    }
+
+    @Test fun transcriptKeepsDurableIndicesAndNeverUsesLivePreviewAsACursor() {
+        val log = Transcript()
+        val session = Session("s", "标题", 1L, running = true)
+        val preview = Message(800, Role.ASSISTANT, "暂态", partial = true)
+        fun page(vararg rows: Message, more: Boolean = false) = History(session, rows.toList(), more)
+        val ask = Message(29, Role.USER, "问题")
+        val first = Message(8, Role.USER, "先前")
+        val reply = Message(53, Role.ASSISTANT, "回答")
+        log.accept(page(ask, preview, more = true), false)
+        assertEquals(29L, log.newest)
+        assertTrue(log.hasEarlier)
+        log.accept(page(first, ask), true)
+        assertEquals(listOf(first, ask, preview), log.rows)
+        assertFalse(log.hasEarlier)
+        log.accept(page(reply, more = true), false)
+        assertEquals(listOf(first, ask, reply), log.rows)
+        assertTrue(log.catchingUp)
+        log.accept(page(preview.copy(index = 53)), false)
+        log.accept(page(), false)
+        assertEquals(53L, log.newest)
+        assertFalse(log.catchingUp)
+        assertFalse(log.rows.any { it.partial })
+        assertEquals(8L, log.oldest)
+    }
+
+    @Test fun friendHistoryDeduplicatesByIdAndDoesNotSpliceDisjointWindows() {
+        val log = FriendLog()
+        fun page(vararg ids: Long, more: Boolean = true) = FriendHistory(
+            "f", ids.map { FriendMessage(it, FriendKind.REPLY, false, 1, "答") }, more,
+        )
+        log.accept(page(30, 39), false)
+        log.accept(page(5, 20, more = false), true)
+        log.accept(page(39, 51), false)
+        assertEquals(listOf(5L, 20L, 30L, 39L, 51L), log.rows.map { it.id })
+        assertFalse(log.hasEarlier)
+        log.accept(page(301, 350), false)
+        assertEquals(listOf(301L, 350L), log.rows.map { it.id })
+        assertTrue(log.hasEarlier)
+    }
+
+    @Test fun workspaceNamesRemainDistinctAcrossReorderingWithoutShowingOrSearchingIds() {
+        val items = listOf(Item("abcdefghb", "资料"), Item("abcdefgha", "资料"), Item("other", "资料（2）"))
+        val choices = workspaceChoices(items)
+        assertEquals(listOf("资料（3）", "资料（1）", "资料（2）"), choices.map { it.label })
+        assertTrue(choices.matching("abcdefgh").isEmpty())
+        assertEquals(3, choices.matching(" 资料 ").size)
+        val selected = choices.first()
+        assertEquals(items.first().id, selected.id)
+        assertEquals(selected, workspaceChoices(items.reversed()).last())
+    }
+
+    @Test fun pageOffsetsFollowServedWindowsAndReorderedItemsAreNotDuplicated() {
+        val list = Pages<Item> { it.id }
+        list.accept(listOf(Item("a", "A"), Item("b", "B")), 5, false)
+        list.accept(listOf(Item("b", "B2"), Item("d", "D")), 5, true)
+        assertEquals(4, list.offset)
+        assertTrue(list.hasMore)
+        assertEquals(listOf("A", "B2", "D"), list.rows.map { it.name })
+        list.accept(listOf(Item("q", "Q")), 1, false)
+        assertEquals(1, list.offset)
+        assertFalse(list.hasMore)
+        assertEquals("q", list.rows.single().id)
+    }
+
+    @Test fun answeringRequiresExplicitChoicesAndCustomSingleSelectionReplacesThePreviousOne() {
+        val question = Question("选哪一个？", null, null, listOf(Option("甲"), Option("乙")), false)
+        val form = QuestionForm(PromptCard.Questions(listOf(question, question.copy(multi = true)), true, false))
+        assertFalse(form.complete)
+        form.select(0, 0)
+        form.custom(0, "自选")
+        assertEquals(emptyList<Int>(), form.choices[0].selected)
+        form.select(0, 1)
+        assertNull(form.choices[0].custom)
+        assertFalse(form.complete)
+        form.select(1, 1)
+        form.select(1, 0)
+        form.custom(1, "  附加  ")
+        form.select(1, 4)
+        assertTrue(form.complete)
+        assertEquals(listOf(Choice(listOf(1)), Choice(listOf(0, 1), "附加")), form.answer().answers)
+    }
+
+    @Test fun documentBoundAndEncodingRejectHugeOrBinaryContentBeforeComposition() = runBlocking {
+        val data = "\uFEFF小段文字\r\n".toByteArray()
+        assertNull(data.inputStream().bounded(data.size - 1))
+        val text = importText(data.inputStream().bounded(data.size)!!)
+        assertEquals("小段文字\r\n", (text as LocalInput.Text).text)
+        assertTrue(importText(byteArrayOf(0x80.toByte())) is LocalInput.Error)
+        assertTrue(importText("a\u0000b".toByteArray()) is LocalInput.Error)
+        assertTrue(importText("x".repeat(Workbench.MAX_TEXT + 1).toByteArray()) is LocalInput.Error)
+    }
+
+    @Test fun incompleteCodeFencesStayReadableAsTheReplyGrows() {
+        val source = "## 小结\n```kt\nval x = 2\n"
+        val live = markdownBlocks(source)
+        assertEquals("kt", live.last().language)
+        assertEquals("val x = 2\n", live.last().text)
+        val done = markdownBlocks(source + "```\n结果")
+        assertEquals(listOf(null, "kt", null), done.map { it.language })
+        assertEquals("结果", done.last().text)
+    }
+}

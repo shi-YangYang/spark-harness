@@ -1,8 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { DesktopTarget } from '../shared/desktop-release.ts'
+import type { InstallerTarget } from './desktop-files.ts'
 
 export type ReleaseAction = 'draft-create' | 'draft-edit' | 'draft-replace' | 'draft-delete' |
-  'publish' | 'withdraw' | 'edit' | 'delete'
+  'publish' | 'withdraw' | 'edit' | 'delete' | 'installer-publish' | 'installer-withdraw'
 type AccountAction = 'create' | 'disable' | 'enable' | 'reset-password' | 'dingtalk-create'
 type LoginAction = 'configure' | 'enable' | 'disable' | 'rotate' | 'clear'
 type Operation =
@@ -11,7 +11,7 @@ type Operation =
   | { category: 'login'; action: LoginAction }
 
 export type AuditEntry = Operation & {
-  seq: number; at: number; target: string; version: string | null; previousId: string | null; platform: DesktopTarget | null
+  seq: number; at: number; target: string; version: string | null; previousId: string | null; platform: InstallerTarget | null
 }
 export type AuditPage = { page: number; limit: number; total: number; items: AuditEntry[] }
 
@@ -34,13 +34,13 @@ export class AdminAudit {
   }
 
   #record(operation: Operation, target: string, version: string | null = null, previousId: string | null = null,
-    platform: DesktopTarget | null = null) {
+    platform: InstallerTarget | null = null) {
     this.#db.prepare(`
       INSERT INTO admin_audit (at, category, action, target, version, previousId, platform) VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(Date.now(), operation.category, operation.action, target, version, previousId, platform)
   }
 
-  release(action: ReleaseAction, id: string, version: string, previousId?: string, platform?: DesktopTarget) {
+  release(action: ReleaseAction, id: string, version: string, previousId?: string, platform?: InstallerTarget) {
     this.#record({ category: 'release', action }, id, version, previousId, platform)
   }
 

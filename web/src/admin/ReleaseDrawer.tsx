@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ReleaseDetail, ReleaseItem, ReleaseMetadata, ReleaseState } from '../../../src/relay/releases.ts'
 import { AdminError, channelDetails, channelNames, type Preview, preview, type ReleaseAPI, type ReleaseChannel } from './api.ts'
-import { Badge, Copy, FailureNotice, Notice, size, time, useAction } from './controls.tsx'
+import { Badge, Copy, FailureNotice, Notice, size, time, useAction, useDropFiles, useFilePreview } from './controls.tsx'
 import { Confirm, Drawer } from './dialogs.tsx'
 import { Icon } from './icons.tsx'
 
@@ -11,9 +11,9 @@ export const statuses = {
 const empty = { title: '', remark: '' }
 type Choice = 'replace' | 'remove' | 'publish' | 'withdraw'
 
-function SignedNotes({ notes, pending }: { notes: string; pending?: boolean }) {
+function UpdateNotes({ notes, pending }: { notes: string; pending?: boolean }) {
   return <section className="group">
-    <h3>{pending ? '更新说明预览' : '签名更新说明'} <small>用户可见</small></h3>
+    <h3>{pending ? '更新说明预览' : '更新说明'} <small>用户可见</small></h3>
     <p className="multiline">{notes}</p>
   </section>
 }
@@ -31,7 +31,7 @@ function Details({ item, target }: { item: ReleaseItem; target: ReleaseChannel }
       <Icon name="package" size={25} /><strong>{item.version}</strong>
       <Badge tone={item.status}>{statuses[item.status]}</Badge>
     </div>
-    <SignedNotes notes={item.notes} />
+    <UpdateNotes notes={item.notes} />
     <section className="group">
       <h3>管理信息 <small>仅管理员可见</small></h3>
       <dl className="facts">
@@ -46,39 +46,44 @@ function Details({ item, target }: { item: ReleaseItem; target: ReleaseChannel }
         <div><dt>{item.publishedAt ? '发布时间' : '创建时间'}</dt><dd>{time(item.createdAt)}</dd></div>
         {item.withdrawnAt && <div><dt>撤回时间</dt><dd>{time(item.withdrawnAt)}</dd></div>}
         <div><dt>更新时间</dt><dd>{time(item.updatedAt)}</dd></div>
-        <Digest label="内容 SHA-256" value={item.sha256} />
-        {target === 'workbench' && <Digest label="运行时指纹" value={item.runtime} />}
-        <Digest label="版本 ID" value={item.id} />
       </dl>
+      <details className="identifiers">
+        <summary>版本标识与校验信息</summary>
+        <dl className="facts">
+          <Digest label="内容 SHA-256" value={item.sha256} />
+          {target === 'workbench' && <Digest label="运行时指纹" value={item.runtime} />}
+          <Digest label="版本 ID" value={item.id} />
+        </dl>
+      </details>
     </section>
   </>
 }
 
-function Editor({ state, item, fields, selection, update, choose, disabled }: {
+function Editor({ state, item, fields, selection, update, choose, disabled, dragging, invalid }: {
   state: ReleaseState; item?: ReleaseItem; fields: ReleaseMetadata; selection?: Preview
-  update(fields: ReleaseMetadata): void; choose(file?: File): void; disabled: boolean
+  update(fields: ReleaseMetadata): void; choose(files?: FileList | null): void; disabled: boolean; dragging: boolean; invalid: boolean
 }) {
   const canReplace = !item || item.status === 'draft'
   return <>
-    {canReplace && state.configured && <section className="group upload">
-      <h3>{item ? '替换更新包' : '签名更新包'}<small>{item ? '可选 · 仅支持重新签名的整包' : '仅支持 .spark'}</small></h3>
+    {canReplace && <section data-drop="draft" className={'group upload' + (dragging ? ' dragging' : '')}>
+      <h3>{item ? '替换更新包' : '更新包'}<small>{item ? '选填 · ' : ''}单通道 .spark 文件</small></h3>
       <label className="picker">
         <input type="file" aria-label="选择更新包" accept=".spark" disabled={disabled} onChange={event => {
-          const file = event.target.files?.[0]
-          event.target.value = ''
-          if (file) choose(file)
+          choose(event.currentTarget.files)
+          event.currentTarget.value = ''
         }} />
         <Icon name={selection ? 'package' : 'upload'} size={25} />
         <strong>{selection ? selection.file.name : '选择或拖入更新包'}</strong>
         <small>{selection ? size(selection.size) + ' · 点击重新选择'
           : '最大 ' + size(state.maxBytes) + (state.floor ? ' · 版本须高于 ' + state.floor : '')}</small>
       </label>
+      {item && invalid && <button type="button" disabled={disabled} onClick={() => choose()}>取消替换</button>}
       {selection && <div className="line preview">
-        <strong>{selection.version}</strong><Badge tone="draft">待验签</Badge>
+        <strong>{selection.version}</strong><Badge tone="draft">待保存</Badge>
         <button type="button" className="plain" disabled={disabled} onClick={() => choose()}>移除</button>
       </div>}
     </section>}
-    {(selection || item) && <SignedNotes notes={(selection ?? item)!.notes} pending={!!selection} />}
+    {(selection || item) && <UpdateNotes notes={(selection ?? item)!.notes} pending={!!selection} />}
     <section className="group">
       <h3>管理信息 <small>仅管理员可见</small></h3>
       <label className="field">
@@ -92,7 +97,7 @@ function Editor({ state, item, fields, selection, update, choose, disabled }: {
           onChange={event => update({ ...fields, remark: event.target.value })} />
       </label>
     </section>
-    <p className="hint">{item ? '编辑管理信息不会改变签名内容。' : '保存时由中转校验签名，草稿不会分发给团队。'}</p>
+    {!item && <p className="hint">保存草稿不会发布更新。</p>}
   </>
 }
 
@@ -101,7 +106,8 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
 }) {
   const [detail, setDetail] = useState<ReleaseDetail>()
   const [editing, setEditing] = useState(!id)
-  const [selection, setSelection] = useState<Preview>()
+  const file = useFilePreview<Preview>()
+  const { selection } = file
   const [upload, setUpload] = useState<AbortController>()
   const [fields, setFields] = useState<ReleaseMetadata>(empty)
   const [question, setQuestion] = useState<Choice>()
@@ -126,19 +132,27 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
     clear()
     setMessage('')
     setEditing(value)
-    setSelection(undefined)
+    file.clear()
     setFields(item ? { title: item.title, remark: item.remark } : empty)
   }
 
-  function choose(file?: File) {
+  function choose(source?: FileList | DataTransfer | null) {
+    if (blocked || question) return
     clear()
-    setSelection(undefined)
-    if (file) void run('正在读取…', async () => setSelection(await preview(file, state, api.target)))
+    if (source === undefined) file.clear()
+    else void file.read(source, next => preview(next, state, api.target))
   }
+  const dragging = useDropFiles(!editing || (item && !draft) || blocked || question ? undefined : (transfer, zone) => {
+    if (zone === 'draft') choose(transfer)
+    else {
+      clear()
+      file.clear('请将文件拖到更新包区域')
+    }
+  })
 
   function save() {
-    if (!changed || (selection && old)) return
-    void run(selection ? '上传并验签中…' : '正在保存…', async () => {
+    if (!file.current() || !changed || (selection && old)) return
+    void run(selection ? '正在上传…' : '正在保存…', async () => {
       const transfer = selection && api.target !== 'workbench' ? new AbortController() : undefined
       setUpload(transfer)
       try {
@@ -147,8 +161,11 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
           : await api.edit(detail!, fields)
         setDetail(result)
         edit(false)
-        setMessage(selection ? '签名校验通过，草稿已保存' : '管理信息已更新')
+        setMessage(selection ? '草稿已保存' : '管理信息已更新')
         saved(!item)
+      } catch (reason) {
+        file.clear()
+        throw reason
       } finally { setUpload(undefined) }
     })
   }
@@ -166,9 +183,9 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
 
   const prompts = {
     replace: { title: '替换草稿更新包？', label: '确认替换',
-      description: '验签通过后，将用 ' + selection?.version + ' 的完整更新包替换原草稿，原文件无法恢复。' },
+      description: '将用 ' + selection?.version + ' 的完整更新包替换原草稿，原文件无法恢复。' },
     publish: { title: '发布 ' + item?.version + '？', label: '确认发布',
-      description: channelNames[api.target] + '通道将只分发此版本，用户仍需确认安装。已发布的版本号和签名内容不可修改。' },
+      description: channelNames[api.target] + '通道将只分发此版本，用户仍需确认安装。已发布的版本号和更新内容不可修改。' },
     withdraw: { title: '撤回 ' + item?.version + '？', label: '确认撤回',
       description: '停止分发此版本，不会卸载已安装版本，也不会自动恢复旧版。再次发布须使用更高版本号。' },
     remove: { title: '删除 ' + item?.version + (draft ? ' 草稿？' : ' 记录？'), label: '确认删除',
@@ -178,7 +195,8 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
   return <Drawer title={editing ? (item ? '编辑 ' + item.version : '新建版本') : '版本详情'}
     busy={busy} close={close} submit={editing ? () => selection && item ? setQuestion('replace') : save() : undefined}
     footer={<>
-      <FailureNotice error={error} reload={() => finish()} />
+      <FailureNotice error={error ?? file.error} reload={() => finish()} />
+      {file.reading && <small role="status">正在读取更新包…</small>}
       {!editing && item && busy && <small role="status">{busy}</small>}
       {upload && selection && <div className="transfer" role="status">
         正在上传并校验 {size(selection.size)}，请保持页面打开。
@@ -189,7 +207,7 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
           {upload ? <button type="button" onClick={() => upload.abort()}>停止上传</button> :
             <button type="button" disabled={!!busy}
               onClick={() => item && !error?.stale ? edit(false) : close()}>取消</button>}
-          <button className="primary" type="submit" disabled={blocked || !changed || !!(selection && old)}>
+          <button className="primary" type="submit" disabled={blocked || !!file.reading || !!file.error || !changed || !!(selection && old)}>
             {busy || (item ? '保存更改' : '保存草稿')}
           </button>
         </> : item && <>
@@ -198,7 +216,7 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
           </button>}
           <button type="button" disabled={blocked} onClick={() => edit(true)}><Icon name="edit" size={16} />编辑</button>
           {current && <button type="button" className="danger" disabled={blocked} onClick={() => setQuestion('withdraw')}>撤回版本</button>}
-          {draft && <button type="button" className="primary" disabled={blocked || !state.configured || !!old}
+          {draft && <button type="button" className="primary" disabled={blocked || !!old}
             onClick={() => setQuestion('publish')}>发布版本</button>}
         </>}
       </div>
@@ -206,10 +224,10 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
     <small>{channelDetails[api.target]}</small>
     {message && !error && <div className="notice success" role="status"><Icon name="check" />{message}</div>}
     {old && <Notice>版本号须高于 {state.floor}，请更换更新包。</Notice>}
-    {draft && !state.configured && <Notice>请先在中转配置发行公钥，再替换更新包或发布。</Notice>}
-    {current && item.status === 'paused' && <Notice>分发已暂停，请检查发行公钥和更新包。</Notice>}
+    {current && item.status === 'paused' && <Notice>分发已暂停，请检查更新包是否完整。</Notice>}
     {editing ? <Editor state={state} item={item} fields={fields} selection={selection}
-      disabled={blocked} update={setFields} choose={choose} /> : item ? <Details item={item} target={api.target} /> : <p role="status">{busy}</p>}
+      disabled={blocked} dragging={dragging} invalid={!!file.error} update={setFields} choose={choose} />
+      : item ? <Details item={item} target={api.target} /> : <p role="status">{busy}</p>}
     {question && <Confirm {...prompts[question]} danger={question !== 'publish'}
       cancel={() => setQuestion(undefined)} confirm={confirm} />}
   </Drawer>

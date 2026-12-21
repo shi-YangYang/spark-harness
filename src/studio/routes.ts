@@ -3,28 +3,41 @@ import {
   TeamError, channelSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
   loginSchema, messageText, taskAccessInput, taskUpgradeRequired, teamMemberQuery,
 } from '../shared/team.ts'
-import type { FriendRecipient, StudioApi, UsageQuery, UsageReport } from '../shared/studio.ts'
+import { finishMobileCard, presentMobileCard } from '../shared/mobile-prompts.ts'
+import { modelId } from '../shared/model-endpoint.ts'
+import { mobileOpen } from '../shared/mobile-wire.ts'
+import { usageQuery, type FriendRecipient, type StudioApi, type UsageQuery, type UsageReport } from '../shared/studio.ts'
 import type { createUpdates } from '../updates/client.ts'
 import type { createRuntimeInspector } from './inspection.ts'
+import type { MobilePrompts } from './mobile-prompts.ts'
 import type { ModelApi } from './model-api.ts'
 import type { Social } from './social.ts'
+import { createUsagePricing } from './usage-pricing.ts'
 
 export const empty = z.strictObject({})
 const updateId = z.string().regex(/^[0-9a-f]{64}$/)
 const updateTarget = z.strictObject({ id: updateId })
 const updateConfirmation = updateTarget.extend({ confirmed: z.literal(true) })
 const modelChange = z.strictObject({ ifMatch: z.string().regex(/^[a-f0-9]{64}$/) })
-const modelKey = modelChange.extend({
-  model: z.string().trim().min(1).max(256).refine(id => id.isWellFormed() && !/\p{Cc}/u.test(id)),
-  key: z.string().trim().max(8192).regex(/^[!-~]+$/).optional(),
-})
+const launch = z.strictObject({ kind: z.literal('launch') })
+const key = z.string().trim().max(8192).regex(/^[!-~]+$/).optional()
+const subscription = z.strictObject({ kind: z.enum(['go', 'deepseek']), key })
+const custom = z.strictObject({ kind: z.literal('custom'), baseUrl: z.string().trim().min(1).max(2048), key })
+const modelProbe = modelChange.extend({ target: z.discriminatedUnion('kind', [launch, subscription, custom]) })
+const checkModel = z.discriminatedUnion('action', [
+  modelProbe.extend({ action: z.literal('list') }),
+  modelProbe.extend({ action: z.literal('test'), model: modelId }),
+])
 const saveModelApi = z.discriminatedUnion('kind', [
-  modelChange.extend({ kind: z.literal('launch') }),
-  modelKey.extend({ kind: z.enum(['go', 'deepseek']) }),
-  modelKey.extend({ kind: z.literal('custom'), baseUrl: z.string().trim().min(1).max(2048) }),
+  launch.extend({ ...modelChange.shape, model: modelId.optional() }),
+  subscription.extend({ ...modelChange.shape, model: modelId }),
+  custom.extend({ ...modelChange.shape, model: modelId }),
 ])
 const clearModelKey = modelChange.extend({ provider: z.string().max(96) })
-const usageQuery = z.strictObject({ channel: z.enum(['personal', 'peer']), days: z.literal([0, 1, 7, 30]) })
+const setMobile = z.strictObject({
+  ifMatch: z.uuid(),
+  name: mobileOpen.shape.name.refine(name => name.isWellFormed()),
+})
 const friendSummaries = z.strictObject({ enabled: z.boolean(), ifMatch: z.uuid() })
 const recipientQuery = z.strictObject({ sessionId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) })
 export const credentials = loginSchema()
@@ -62,13 +75,21 @@ export function updateRoutes(updates: ReturnType<typeof createUpdates> | undefin
 export function studioRoutes(social: Social, friendRecipient: (sessionId: string) => FriendRecipient,
   model: () => string, api: ModelApi,
   inspect: ReturnType<typeof createRuntimeInspector>, updates: ReturnType<typeof createUpdates> | undefined,
-  usage: (query: UsageQuery) => UsageReport | Promise<UsageReport>, developmentHandle?: string) {
+  usage: (query: UsageQuery) => UsageReport | Promise<UsageReport>, prompts: MobilePrompts, developmentHandle?: string) {
   const login = loginSchema(developmentHandle)
+  const usagePricing = createUsagePricing()
   const methods: Methods = {
     state(input) {
       empty.parse(input)
       return { model: model(), ...(api.configuredModel() ? {} : { modelNeedsSetup: true }), team: social.state(),
-        updates: updates?.state() }
+        mobile: social.mobileState, mobileTickets: prompts.tickets(), updates: updates?.state() }
+    },
+    presentMobileCard: input => prompts.present(presentMobileCard.parse(input)),
+    finishMobileCard: input => prompts.finish(finishMobileCard.parse(input)),
+    setMobile: input => social.setMobile(setMobile.parse(input)),
+    signedDevices(input, signal) {
+      empty.parse(input)
+      return social.signedDevices(signal)
     },
     ...updateRoutes(updates),
     inspectRuntime(input) {
@@ -79,9 +100,14 @@ export function studioRoutes(social: Social, friendRecipient: (sessionId: string
       empty.parse(input)
       return api.state()
     },
+    checkModel: (input, signal) => api.checkModel(checkModel.parse(input), signal),
     saveModelApi: input => api.save(saveModelApi.parse(input)),
     clearModelKey: input => api.clear(clearModelKey.parse(input)),
     usage: input => usage(usageQuery.parse(input)),
+    usagePricing(input) {
+      empty.parse(input)
+      return usagePricing()
+    },
     setFriendSummaries: input => social.setFriendSummaries(friendSummaries.parse(input)),
     friendRecipient: input => friendRecipient(recipientQuery.parse(input).sessionId),
     async loginMethods(input) {

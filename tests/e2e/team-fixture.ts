@@ -115,6 +115,10 @@ export const test = base.extend<{ pair: Pair }>({
       const studio = await start(name, persona)
       const page = await browser.newPage({ viewport: { width, height: 860 }, locale: 'zh-CN' })
       pages.push(page)
+      // Keep the native workbench from contacting the public catalog during CI.
+      await page.route('**/spark/usagePricing', route => route.fulfill({
+        json: { rates: {}, expiresAt: Date.now() + 300_000 },
+      }))
       page.on('pageerror', err => errors.push(err.message))
       const [bundle] = await Promise.all([
         page.waitForResponse(r => new URL(r.url()).pathname === '/' + entry),
@@ -122,7 +126,7 @@ export const test = base.extend<{ pair: Pair }>({
       ])
       expect(digest(await bundle.body())).toBe(installed)
       expect(new URL(page.url()).search).toBe('')
-      await expect(page).toHaveTitle('spark-harness')
+      await expect(page).toHaveTitle('Spark Harness')
       await expect(page.locator('[data-composer-input="true"]')).toBeVisible()
       await expect(page.getByRole('button', { name: '选择模型，当前 spark-demo' })).toBeVisible()
       await expect(page.locator('body')).not.toContainText(/DeepSeek Harness|DSH 本地构建|DeepSeek API|插件市场/)

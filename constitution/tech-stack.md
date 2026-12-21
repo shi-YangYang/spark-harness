@@ -2,6 +2,7 @@
 
 Node.js 24.24.0（.nvmrc），npm 锁文件，TypeScript ESM。src/relay 使用 node:http、node:sqlite；
 src/studio 组装原生 Web 宿主、模型配置、用量与团队服务，src/sdk 接入独立 SDK 子进程，src/shared 放协议与客户端。
+桌面用量页通过本机 usagePricing 按需匿名读取 OpenRouter 公开价目表，工作台进程短期缓存；用量与模型只在本机匹配，离线回退到内置价格。仅用于基础费用估算，不查询个人账单。
 桌面由 src/desktop 启动 Electron 44.8.0，固定入口 scripts/workbench/desktop/main.cjs 管理窗口和登录。锁定的 Web Profile 只用于应用内渲染；6666 由桌面主进程提供限本次会话的回环连接，保持原生宿主认证。web/src/plugin.tsx 只向原生 Client 提供界面扩展，复用宿主 React、
 UI 原语与插槽，不渲染应用外壳。src/plugins 下的模板和计量代码作为库编译，不另装插件。
 本机 SQLite 保存自定义接口与模型元数据、好友任务用量、团队授权、认领位置和受托会话指针。旧个人提示覆盖不再读写；显式启动配置和原生预设独立保留。会话内容使用原生持久化。
@@ -17,7 +18,7 @@ scripts/workbench/desktop/ 共用窗口、菜单、隔离会话及退出逻辑�
 macOS 使用 hiddenInset 和原生窗口按钮。preload 只标记 data-spark-platform 和全屏状态；web/src/plugin.tsx 等 Web Profile 快捷键服务初始化后再设置 data-platform，避免误选 DSH 桌面键盘接口。其他平台保留系统标题栏。
 npm run dist 按本机构建；dist:mac 生成 Apple Silicon DMG，dist:win 在 Mac 或 Windows 使用 NSIS 生成 Windows x64 安装程序。scripts/workbench/distribution-*.mjs 通过隔离的 npm ci 组装一份生产内核，打包器和 Fuses 用于封装 ASAR 及设置完整性检查。Electron、Node、内核和宿主编译产物随应用交付；安装包与校验值在 dist/installers/。此命令不使用发行证书、不公证、不上传。
 compose.yaml 让 Caddy 终止 HTTPS、持久化 certs/，代理到单实例中转及其 relay-data 卷。入口从安装目录的 .env 或 SPARK_ENV_FILE 选择配置，进程值优先，Docker 只传服务所需变量。
-web/src/admin 是独立的 React 管理页，通过 Radix 确认操作；scripts/build-admin.mjs 用 esbuild 生成静态资源，不向中转引入 DSH。独立包 dist/relay 的运行依赖只有 zod。版本、账号、登录设置与审计只接受独立管理令牌，不接受团队会话。relay.sqlite 保存已验签的草稿、发行记录、版本下限、账号与审计；管理员可改管理信息，签名内容只能由发行机重新打包。
+web/src/admin 分开构建 React 管理页 /myadmin 和访客下载页 /download/。根路径重定向至 /download/，管理接口仍在 /v1/admin/（[Decision 069](../.ai/decisions/069-relay-entry.md)）。管理页通过 Radix 确认操作；scripts/build-admin.mjs 用 esbuild 生成静态资源，不向中转引入 DSH。独立包 dist/relay 的运行依赖只有 zod。版本、账号、登录设置与审计只接受独立管理令牌，不接受团队会话。relay.sqlite 保存草稿、发行记录、版本下限、安装包索引、账号与审计；管理员可改管理信息，签名内容只能由发行机重新打包。
 团队不提供自助注册。管理员创建本地密码账号；可开启限定 CorpId 的钉钉企业登录。中转以独立的 SPARK_DINGTALK_KEY 加密应用密钥，从固定公网 HTTPS 回调验证企业和用户身份。桌面通过系统浏览器授权，以回环端口、随机挑战和一次性票据完成登录。团队令牌不经过浏览器，后台令牌不进入工作台。
 企业名册复用 dingtalk_identities 和现有账号状态。GET /v1/team-members 只按当前会话查询本企业其他启用成员，按需搜索和分页。支持该功能的客户端在快照中协商 teamRevision，通过现有 SSE 刷新打开的名册。成员关系不产生好友关系或 Agent 授权。
 源码桌面自带的回环中转默认从 scripts/workbench/dev-member.env 读取公开测试身份。macOS 和 Windows 直接运行 npm run dev 即可使用。SPARK_HOME/development/.env 中的 SPARK_DEV_HANDLE 和初始 SPARK_DEV_PASSWORD 可指定其他测试身份。只为选定成员接受三位起的口令，不覆盖已有账号。默认数据不随独立中转或正式桌面交付，外部连接不创建成员。
@@ -29,10 +30,11 @@ src/updates 管理版本。开发模式仍用源码；格式 1 工作台包保�
 src/program-paths.ts 和 src/sdk/program-files.ts 负责本地运行时的工作区、原生文件工具目标检查。宿主从基础安装加载，SDK 经静态配置加载；编译和桌面打包共用 stageSdkPolicy。受托任务另保留原登录、授权和工作区约束，不对任意系统命令或外部插件作沙箱承诺。
 程序文件保护的行为要求通过原生 systemPrompt.section 注册。完整预设由内置补丁 #40 在 systemPrompt 组装中保留该 section，不改个人预设文件或外发的用户文本。终端行为要求不替代工具执行权限。
 检查入口：npm run lint（ESLint）、npm run typecheck、npm test、npm run test:e2e。GitHub Verify 的 CI 作业仅在 pull_request.opened 运行一次，按 github.sha 检出创建时的合并预览，在 PR Checks 展示状态，按分页文件清单校验代码和测试同步；测试用锁内 yaml 解析工作流。
-GitHub Draft Release 仅手动选择 main，绑定事件 SHA 和 package.json 版本。构建两个完整 DSH 安装包，结合工作台生成一个格式 3 的合并签名包。草稿只有 DMG、EXE、.spark 与三份 SHA-256；只有草稿作业有 contents: write，不自动公开、部署或向团队分发。
-受保护的 spark-release 环境仅向直接解析与签名的 Node 步骤提供 SPARK_UPDATE_PRIVATE_KEY。安装包和更新应用前复核都信任内置公钥，显式 SPARK_UPDATE_PUBLIC_KEY 优先。中转需独立设置同一公钥，不能从上传内容获取信任。旧本地打包命令仍可用。
-中转管理接口 GET /v1/admin/bundle 提供组合版本标识和现有安装包链接；POST 同一路径用 If-Match 提交一次合并包。由同一数据库事务切换工作台和两个桌面通道，提交后才替换内存状态和清理旧文件。客户端下载仍使用原格式 1/2 接口。
-两平台打包步骤从仓库变量 SPARK_INSTALLER_RELAY_URL 读取 HTTPS 源站，写入 runtime/package.json 的 sparkRelayUrl。客户端按 SPARK_RELAY_URL、SPARK_PUBLIC_HOST（含可选端口）、安装包默认地址的顺序选择中转。本地 npm run dist 未传打包变量时不内置地址。
+GitHub Deploy Relay（[Decision 071](../.ai/decisions/071-relay-cd.md)）仅手动选择 main，固定事件 SHA。沿用 Linux amd64 Dockerfile 构建；scripts/relay-cd 将中转、下载页和管理页的 /app 一起打包，部署作业只在独立 spark-relay 环境通过受限 SSH 交付。服务器预装 Python 3 标准库接收器，沿用已登记的 Docker Compose 运行时与 /data，只切换 relay 的只读应用目录。HTTPS 检查失败回退应用，不自动迁移或回退业务数据；不触发客户端发行。
+GitHub Draft Release 仅手动选择 main，绑定事件 SHA，version 和 android_version_code 均须手填，无默认编号。版本经 SPARK_RELEASE_VERSION 和 SPARK_ANDROID_VERSION_CODE 传入，scripts/release-version.mjs 解析发行参数，不改写项目或依赖版本。构建两个完整 DSH 安装包，结合工作台生成一个格式 3 的合并签名包。草稿提供 DMG、EXE、独立 APK、.spark 与四份 SHA-256；只有草稿作业有 contents: write，不自动公开、部署或向团队分发。
+受保护的 spark-release 环境仅向直接解析与签名的 Node 步骤提供 SPARK_UPDATE_PRIVATE_KEY。桌面安装包和更新应用前复核都信任内置公钥，显式 SPARK_UPDATE_PUBLIC_KEY 优先。中转不需要发行密钥，不验签；接收时校验格式、平台、版本、大小及文件完整性，原样分发用户端所需的清单及签名。旧本地打包命令仍可用。
+中转管理接口 GET /v1/admin/bundle 提供组合版本标识和现有安装包链接；POST 同一路径用 If-Match 提交一次合并包。由同一数据库事务切换工作台和两个桌面通道，提交后才替换内存状态和清理旧文件。客户端下载仍使用原格式 1/2 接口。管理员可独立上传 DMG、EXE 或 APK 到 /v1/admin/installers/:target/:version，不改变桌面在线更新。GET /v1/downloads 仅列出当前可用的安装包。
+本地桌面版与 Actions 共用打包清单，必须提供 SPARK_INSTALLER_RELAY_URL 和 SPARK_INSTALLER_UPDATE_PUBLIC_KEY，写入 runtime/package.json 的 sparkRelayUrl、sparkUpdatePublicKey。本地未设置这两个变量时通过 gh 获取同名仓库变量。CD 从私钥派生公钥，并核对已设置的仓库公钥。客户端按 SPARK_RELAY_URL、SPARK_PUBLIC_HOST（含可选端口）、安装包默认地址的顺序选择中转。
 
 DSH 系列精确锁定 0.3.0-rc.2。vendor/dsh-unregulated 保存内核所需的 1.4.1 补丁引擎、提示词、拒绝重试及配套模块、测试和来源哈希；SOURCE.json 记录范围、来源、派生改动和逐文件哈希，构建不依赖邻接源仓库。scripts/kernel-patch.mjs 在隔离 HOME、DSH_HOME 和 Node 权限模式的子进程中向临时内核应用完整补丁表与宿主修补，并报告真实结果。
 scripts/build-kernel.mjs 用 kernel-runtime.mjs 按锁文件、依赖嵌套及目标平台精简运行包，在无上级依赖的目录核验内核版本、入口契约及本机 SDK 握手，通过后发布 dist/kernel；kernel-cache.mjs 只在构建时校验产物缓存。构建把 spark-harness-unregulated 运行时包装入内核，在 dsh-base 的默认补丁行和 package.json 依赖中绑定它。运行时始终注册随包提示词（忽略旧 prompt-state），并在 llm/stream 上用注入的 llm 服务执行带标记的拒绝重试；DSH 0.3.0 的结构化消息内容在重试前规范成文本内容块。内核清单覆盖补丁目标、运行时文件、提示词和 base 绑定；旧诊断-only 缓存或清单不复用。无 Unregulated 页面、工具、路由、换包或自更新，默认权限与沙箱跟随内置补丁表，Spark 的本人/好友授权、工作区与程序文件边界仍由宿主强制执行。
@@ -40,3 +42,21 @@ scripts/build-kernel.mjs 用 kernel-runtime.mjs 按锁文件、依赖嵌套及�
 接收端用 sessionController / agents 维护按好友授权隔离的标准会话。只注入有明确来源的任务文本，不展开本机引用，不接受对方指定的工具或会话。沿用本机默认模型、显式启动配置和工具策略，已授权任务不增加逐条审批；只有当次已完成回合的最终文字可以回传。
 好友模式在原生主人输入时绑定身份及好友授权版本，调用 ask_friend_agent 直接交办。本人可在「好友 → 我的账号」选择让新好友模式会话带入本机摘要；开关只存于本次登录的内存中，默认关闭。启用后的首次摘要使用原生 agent/pre-step 与独立消息来源 spark-dsh-summaries。桌面日志由 src/studio/desktop-summaries.ts 和 desktop-summary-log.ts 流式只读解析，支持 JSONL 及 Node Zstd 多帧，不通过中转同步。
 原依赖及本机DSH不变；旧版每用户数据保留但不再决定内核。构建执行语法与真实SDK握手预检后发布，输入不变且产物校验通过时复用。
+
+
+## 登录与接续
+密码登录和钉钉换票统一由账号模块发放登录，同一账号最多同时保留一个桌面登录和一个 Android 登录；同类新登录成功后，撤销原登录及其连接。见 [Decision 070](../.ai/decisions/070-login-limits.md)。
+
+## Android 工作台
+android/ 为独立 Kotlin + Jetpack Compose/Material 工程。Android 使用同一个团队的 HTTPS 地址和账号，不存放模型配置或 API 密钥。中转在已有认证后处理 /v1/mobile/：电脑主动轮询，手机通过电脑注册 ID 选择同账号的在线桌面；两端按信道短时加密传送有类型的工作台请求，无回环端口透传。src/shared/mobile*.ts 负责协议，src/relay/mobile.ts 在内存中维护联系与撤销，src/studio/mobile*.ts 以当前账号、工作区和本人会话为界执行。中转负责登录及公钥发现，不能抵抗被恶意控制的中转。桌面退出登录或关闭工作台后不接受新操作；已交给 DSH 的任务由原生控制器管理，网络恢复不自动重放。
+设备管理（[Decision 051](../.ai/decisions/051-device-presence.md)）：GET /v1/devices 按本账号有效登录返回设备。新桌面协商每项在线状态，中转按现有事件流、电脑和手机活动在内存判断，不持久化活跃历史，不改变授权。
+手机接续（[Decision 047](../.ai/decisions/047-mobile-events.md)、[050](../.ai/decisions/050-auto-mobile.md)）：电脑登录后自动允许同账号手机连接，没有手机在用时只维持在线。桌面以当前账号和工作区为界，在内存中短暂保留有界的状态事件。Android 通过同一通道的只读 `watch` 获取变化，只在前台按需要拉取列表、当前会话增量和待办；旧电脑保留前台兼容路径。后台任务提醒由用户主动开启，使用带常驻通知的 Android 跨设备消息服务，不接第三方推送，不保存另一份会话正文。
+Android APK 不进入 .spark。正式环境单独使用 SPARK_ANDROID_SIGNING_BUNDLE_V2 和 SPARK_ANDROID_CERT_SHA256_V2，见 [Decision 045](../.ai/decisions/045-android-workbench.md)。本地正式签名使用同一证书，加密 PKCS#12 放在 Git 忽略目录，密码单独保存在 Mac 钥匙串。Android 构建作业无签名私钥；受保护的签发步骤校验版本、包名和证书。设备升级要求包名相同、沿用签名并递增版本。
+
+JDK 17、Gradle Wrapper 9.4.1，应用 ID 为 `com.sparkharness.android`（调试版加 `.debug`）。`versionName` 使用本次指定的 X.Y.Z，本地未指定时取根目录 package.json。各段无前导零；X 为 0–2099，Y、Z 为 0–999，正式 versionCode 由发行人填写 1 至 2100000000 的十进制整数，无前导零，不按版本自动计算。首版 0.1.0 填 1。Gradle 仅在正式构建要求编号，调试包编号独立为 1。
+
+入口在 `android/app/`（Kotlin、Compose Material 3、Android Gradle Plugin 9.2.1，最低 API 26，编译和目标 API 36）。本机准备 JDK 17、Android SDK 36，从仓库根目录运行 `./android/gradlew -p android :app:testDebugUnitTest :app:assembleDebug`。调试 APK 在 `android/app/build/outputs/apk/debug/`，默认只连测试回环 `http://127.0.0.1:18849`。对接测试中转可将模拟器的 18849 端口用 adb reverse 转到该中转。显式传入 `SPARK_INSTALLER_RELAY_URL` 时使用与桌面一致的 HTTPS 原点；正式构建必须设置该值，执行 `:app:assembleRelease` 只出经 R8 优化和资源精简的未签名 APK。不要把调试包或未签名包当作发行包上传。
+
+本地发行用 `npm run dist:mac -- --version 0.1.0`、`npm run dist:win -- --version 0.1.0` 或 `npm run dist:android -- --version 0.1.0 --android-version-code 1`。本地正式 Android 命令必须带 --android-version-code，不继承终端残留的编号。Android 需要 Mac 上的 JDK 17（JAVA_HOME）、Android SDK（ANDROID_HOME，Build Tools 36.0.0）、用户专属加密文件 `.spark-signing/android-release.p12`（权限 600，别名 spark-android）以及钥匙串专用项（服务 Spark Harness Android Release，账号 com.sparkharness.android）。签发前后校验清单，成品证书须与 V2 指纹一致。构建任务不接收密码。
+
+中转沿用 installer_uploads 管理单独的 APK，不增加桌面更新通道。管理入口为 `/v1/admin/installers/android/:version`，只接受原名 `Spark-Harness-X.Y.Z-android.apk` 对应的版本。版本号与 Android 编码由 `src/shared/android-version.ts` 定义，收到文件后检查二进制清单、包名、版本、格式与摘要，不验发行签名。Android 版本号与 APK 内实际 versionCode 必须同时递增。Android 专属 desktop_control.floor 随上架事务记录真实编号，撤回保留。旧记录为 NULL 时才按原公式恢复下限，桌面通道不变。浏览器从 `/v1/downloads` 取得可下载地址，支持 HEAD 和单段 Range。

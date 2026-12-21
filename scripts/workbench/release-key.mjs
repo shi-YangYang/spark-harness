@@ -19,10 +19,15 @@ export function takeSigningKey() {
 
 if (import.meta.main) {
   const { actual } = takeSigningKey()
-  const setting = 'SPARK_UPDATE_PUBLIC_KEY=' + actual
+  const expected = process.env.SPARK_INSTALLER_UPDATE_PUBLIC_KEY
+  if (expected && expected !== actual) {
+    throw new Error('仓库变量 SPARK_INSTALLER_UPDATE_PUBLIC_KEY 与发行签名公钥不一致，请核对后再打包')
+  }
+  const setting = 'SPARK_INSTALLER_UPDATE_PUBLIC_KEY=' + actual
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'public_key=' + actual + '\n')
   if (process.env.GITHUB_STEP_SUMMARY) {
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, '中转站发行公钥（首次配置或核对）：\n\n    ' + setting + '\n')
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+      '本地打包：请在 GitHub Actions 仓库变量中设置安装包公钥：\n\n    ' + setting + '\n')
   }
   console.log(setting)
 }

@@ -1,28 +1,44 @@
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import type { Page } from '@playwright/test'
 import { join } from 'node:path'
 import { test, expect } from './team-fixture.ts'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const tab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true })
-const key = (page: Page) => page.getByLabel('API 密钥', { exact: true })
+const edit = (page: Page) => page.locator('.spark-api-editor')
+const key = (page: Page) => edit(page).getByLabel('API 密钥', { exact: true })
+const goCard = (page: Page) => page.getByRole('region', { name: 'OpenCode Go', exact: true })
+const refresh = (page: Page) => page.locator('.spark-api-default').getByRole('button', { name: '刷新', exact: true })
 const save = (page: Page) => button(page, '保存并设为默认').click()
 
-async function openApi(page: Page) {
+async function openModels(page: Page) {
   page.setDefaultTimeout(12000)
   if (!await button(page, '设置').isVisible()) await button(page, '打开侧边栏').click()
   await button(page, '设置').click()
-  await button(page, 'API').click()
-  await expect(tab(page, '订阅')).toHaveAttribute('aria-selected', 'true')
+  await button(page, '模型').click()
+  await expect(goCard(page)).toBeVisible()
+}
+
+async function addCustom(page: Page) {
+  await expect(tab(page, '自定义 API')).toHaveCount(0)
+  await expect(button(page, '添加自定义 API')).toHaveCount(0)
+  await button(page, '添加模型提供商').click()
+  await tab(page, '自定义模型 API').click()
+  await expect(edit(page).getByLabel('API 地址', { exact: true })).toBeFocused()
+  await expect(page.getByRole('textbox', { name: 'Provider ID' })).toHaveCount(0)
 }
 
 async function capture(page: Page, label: string) {
-  expect(await page.locator('.spark-api').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  expect(await page.locator('.spark-api').evaluateAll(rows =>
+    rows.length > 0 && rows.every(el => el.scrollWidth <= el.clientWidth))).toBe(true)
   if (process.env.SPARK_SHOTS) {
     await page.screenshot({ path: join(process.env.SPARK_SHOTS, label + '.png'), animations: 'disabled' })
   }
 }
 
-test('API setup follows the active key across tabs and opens subscriptions on mobile', async ({ browser, pair }) => {
+test('API setup follows the active key across tabs and opens the unified model list on mobile', async ({ browser, pair }) => {
   const { alice, calls, errors } = pair
   const mobile = await browser.newPage({
     viewport: { width: 390, height: 844 }, locale: 'zh-CN', storageState: await alice.context().storageState(),
@@ -38,10 +54,10 @@ test('API setup follows the active key across tabs and opens subscriptions on mo
     await button(mobile, '打开侧边栏').click()
     await expect(button(mobile, '打开运行检查')).toBeVisible()
     // The fixture's explicit local endpoint works without a key.
-    await expect(button(mobile, '配置 API')).toHaveCount(0)
+    await expect(button(mobile, '配置模型')).toHaveCount(0)
     await mobile.keyboard.press('Escape')
     await expect(mobile.getByRole('dialog', { name: '导航' })).toBeHidden()
-    await openApi(alice)
+    await openModels(alice)
     const go = alice.getByRole('region', { name: 'OpenCode Go' })
     await go.getByRole('button', { name: '配置' }).click()
     await key(alice).fill('fixture-first')
@@ -49,38 +65,37 @@ test('API setup follows the active key across tabs and opens subscriptions on mo
     await go.getByRole('button', { name: '管理' }).click()
     await button(alice, '清除密钥').click()
     await button(alice, '确认清除').click()
-    await expect(go).toContainText('缺少密钥')
+    await expect(go).toContainText('未配置')
     await alice.keyboard.press('Escape')
-    await expect(button(alice, '配置 API')).toBeVisible()
+    await expect(button(alice, '配置模型')).toBeVisible()
 
-    // The inspection shortcut takes the same dialog to API, even in a short window.
+    // The inspection shortcut takes the same dialog to Models, even in a short window.
     const requests: string[] = []
     alice.on('request', request => {
       const path = new URL(request.url()).pathname
       if (['/spark/inspectRuntime', '/spark/modelApi', '/spark/saveModelApi'].includes(path)) requests.push(path)
     })
     await alice.setViewportSize({ width: 1120, height: 460 })
-    await button(alice, '打开运行检查').click()
     const inspection = alice.locator('.spark-inspection')
-    const setup = button(alice, '去配置 API')
+    const setup = button(alice, '去配置模型')
     await expect(setup).toHaveCount(0)
-    await button(alice, '一键检查').click()
+    await button(alice, '打开运行检查').click()
     await expect(inspection.getByText('未配置', { exact: true })).toBeVisible()
     await expect(inspection).toContainText('检查于')
     await setup.focus()
     await expect(setup).toBeInViewport({ ratio: 1 })
     await alice.keyboard.press('Enter')
-    await expect(button(alice, 'API')).toHaveAttribute('aria-current', 'true')
-    await expect(tab(alice, '订阅')).toHaveAttribute('aria-selected', 'true')
-    await expect(alice.getByRole('heading', { name: 'API', exact: true })).toBeFocused()
+    await expect(button(alice, '模型')).toHaveAttribute('aria-current', 'true')
+    await expect(goCard(alice)).toBeVisible()
+    await expect(alice.getByRole('heading', { name: '模型', exact: true })).toBeFocused()
     await expect(alice.locator('[data-shortcut-modal="settings"]')).toHaveCount(1)
     await button(alice, '运行检查').click()
     await expect(setup).toBeVisible()
-    const shortcut = button(mobile, '配置 API')
+    const shortcut = button(mobile, '配置模型')
     await expect(shortcut).toBeInViewport({ ratio: 1 })
     await expect(editor).toContainText(draft)
     await shortcut.press('Enter')
-    await expect(tab(mobile, '订阅')).toHaveAttribute('aria-selected', 'true')
+    await expect(goCard(mobile)).toBeVisible()
     await mobile.keyboard.press('Escape')
     await expect(editor).toContainText(draft)
     await mobile.locator('[data-sidebar-opener]').click()
@@ -89,23 +104,23 @@ test('API setup follows the active key across tabs and opens subscriptions on mo
     if (process.env.SPARK_SHOTS) {
       await mobile.screenshot({ path: join(process.env.SPARK_SHOTS, '22d-impl-shortcut.png') })
     }
-    await button(mobile, '配置 API').click()
-    await expect(tab(mobile, '订阅')).toHaveAttribute('aria-selected', 'true')
+    await button(mobile, '配置模型').click()
+    await expect(goCard(mobile)).toBeVisible()
     const restore = mobile.getByRole('region', { name: 'OpenCode Go' })
     await restore.getByRole('button', { name: '配置' }).click()
     await key(mobile).fill('fixture-restored')
     await save(mobile)
     await expect(restore).toContainText('当前默认')
     await mobile.keyboard.press('Escape')
-    await expect(tab(mobile, '订阅')).toBeHidden()
+    await expect(goCard(mobile)).toBeHidden()
     await mobile.keyboard.press('Escape')
     await expect(shortcut).toHaveCount(0)
     await expect(editor).toContainText(draft)
     await expect(inspection).toContainText('配置已变，请重新检查')
     await expect(setup).toHaveCount(0)
-    expect(requests).toEqual(['/spark/inspectRuntime', '/spark/modelApi'])
+    expect(requests).toEqual(['/spark/inspectRuntime', '/spark/modelApi', '/spark/inspectRuntime'])
     await alice.keyboard.press('Escape')
-    await expect(button(alice, '配置 API')).toHaveCount(0)
+    await expect(button(alice, '配置模型')).toHaveCount(0)
     await expect(button(alice, '打开运行检查')).toBeVisible()
     expect(calls).toHaveLength(0)
     expect(errors).toEqual([])
@@ -117,10 +132,11 @@ test('API setup follows the active key across tabs and opens subscriptions on mo
 test('a full custom chat endpoint needs an explicit correction and a new key', async ({ pair }) => {
   const { alice, modelBaseUrl, calls, errors } = pair
   await alice.setViewportSize({ width: 1120, height: 460 })
-  await openApi(alice)
-  await tab(alice, '自定义 API').click()
-  const address = alice.getByLabel('API 地址', { exact: true })
-  const model = alice.getByLabel('模型 ID', { exact: true })
+  await openModels(alice)
+  await addCustom(alice)
+  const address = edit(alice).getByLabel('API 地址', { exact: true })
+  const model = edit(alice).getByLabel('模型 ID', { exact: true })
+  await expect(address).toHaveAttribute('placeholder', '输入服务商提供的基础地址')
   const correct = button(alice, '使用基础地址')
   const submit = button(alice, '保存并设为默认')
   const editor = alice.locator('.spark-api-editor')
@@ -165,9 +181,153 @@ test('a full custom chat endpoint needs an explicit correction and a new key', a
   expect(errors).toEqual([])
 })
 
+test('switching protocols warns before discarding quick setup and keeps focus in the native form', async ({ pair }) => {
+  const { alice, modelBaseUrl, calls, errors } = pair
+  await alice.setViewportSize({ width: 900, height: 600 })
+  await openModels(alice)
+  await addCustom(alice)
+  const requests: string[] = []
+  alice.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (['/spark/checkModel', '/spark/saveModelApi', '/spark/clearModelKey'].includes(path)) requests.push(path)
+  })
+  const panel = alice.getByRole('tabpanel', { name: '自定义模型 API' })
+  const address = edit(alice).getByLabel('API 地址', { exact: true })
+  const model = edit(alice).getByLabel('模型 ID', { exact: true })
+  const more = button(alice, '更多协议与选项')
+  const discard = button(alice, '清空本次填写并切换协议')
+  await expect(more).toBeEnabled()
+  for (const [field, value] of [[address, modelBaseUrl], [model, 'monthly-summary'], [key(alice), 'fixture-only']] as const) {
+    await field.fill(value)
+    await expect(discard).toBeVisible()
+    await expect(more).toHaveCount(0)
+    await field.clear()
+    await expect(more).toBeEnabled()
+  }
+  await address.fill(modelBaseUrl)
+  await model.fill('monthly-summary')
+  await key(alice).fill('fixture-unsaved')
+  await expect(button(alice, '保存并设为默认')).toBeEnabled()
+  await discard.press('Enter')
+  const provider = panel.getByLabel('Provider ID', { exact: true })
+  await expect(provider).toBeFocused()
+  await expect(provider).toBeInViewport({ ratio: 1 })
+  await expect(provider).toHaveValue('')
+  await expect(edit(alice)).toHaveCount(0)
+  await expect(panel.getByLabel('API 地址', { exact: true })).toHaveValue('')
+  await alice.keyboard.press('Tab')
+  await expect(panel.getByLabel('显示名称', { exact: true })).toBeFocused()
+  await tab(alice, '第三方模型提供商').click()
+  await tab(alice, '自定义模型 API').click()
+  await expect(address).toBeFocused()
+  await expect(address).toHaveValue('')
+  await expect(model).toHaveValue('')
+  await expect(key(alice)).toHaveValue('')
+  await more.click()
+  await expect(provider).toBeFocused()
+  expect(requests).toEqual([])
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
+test('a late refresh and the native add panel cannot replace an active provider draft', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  await alice.setViewportSize({ width: 900, height: 600 })
+  await openModels(alice)
+  const official = alice.getByRole('region', { name: 'DeepSeek 官方 API', exact: true })
+  const configure = official.getByRole('button', { name: '配置' })
+  const release = Promise.withResolvers<void>()
+  await alice.route('**/spark/modelApi', async route => {
+    const response = await route.fetch()
+    await release.promise
+    await route.fulfill({ json: { ...await response.json(), revision: '0'.repeat(64) } })
+  }, { times: 1 })
+  const refreshed = alice.waitForResponse('**/spark/modelApi')
+  const manual = official.getByLabel('模型 ID', { exact: true })
+  try {
+    await refresh(alice).click()
+    await configure.click()
+    await official.getByRole('combobox', { name: '模型', exact: true }).selectOption('')
+    await key(alice).fill('fixture-unsaved')
+    await manual.fill('monthly-report-in-progress')
+    await expect(official.getByRole('button', { name: '取消' })).toBeInViewport({ ratio: 1 })
+    await expect(official.getByRole('button', { name: '保存并设为默认' })).toBeInViewport({ ratio: 1 })
+    await expect(refresh(alice)).toBeDisabled()
+    await expect(goCard(alice).getByRole('button', { name: '配置' })).toBeDisabled()
+    await expect(alice.getByRole('region', { name: '启动配置' }).getByRole('button', { name: '获取模型' })).toHaveCount(0)
+  } finally {
+    release.resolve()
+  }
+  await (await refreshed).finished()
+  await expect(manual).toBeFocused()
+  await button(alice, '添加模型提供商').click()
+  await tab(alice, '自定义模型 API').click()
+  await expect(button(alice, '快速配置')).toBeDisabled()
+  await expect(button(alice, '更多协议与选项')).toBeDisabled()
+  await expect(manual).toHaveValue('monthly-report-in-progress')
+  await expect(key(alice)).toHaveValue('fixture-unsaved')
+  await official.getByRole('button', { name: '取消' }).click()
+  await expect(configure).toBeFocused()
+  await refresh(alice).click()
+  await expect(refresh(alice)).toBeEnabled()
+  await expect(alice.getByText('已刷新', { exact: true })).toHaveCount(0)
+  await button(alice, '快速配置').click()
+  await expect(key(alice)).toHaveValue('')
+  await expect(edit(alice).getByLabel('模型 ID', { exact: true })).toHaveValue('')
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
+test('an earlier custom save cannot close a reopened draft or silently rebase its revision', async ({ pair }) => {
+  const { alice, modelBaseUrl, calls, errors } = pair
+  await openModels(alice)
+  await addCustom(alice)
+  const address = edit(alice).getByLabel('API 地址', { exact: true })
+  const model = edit(alice).getByLabel('模型 ID', { exact: true })
+  const release = Promise.withResolvers<void>()
+  const written = Promise.withResolvers<void>()
+  await alice.route('**/spark/saveModelApi', async route => {
+    const response = await route.fetch()
+    written.resolve()
+    await release.promise
+    await route.fulfill({ response })
+  }, { times: 1 })
+  const saved = alice.waitForResponse('**/spark/saveModelApi')
+  try {
+    await address.fill(modelBaseUrl)
+    await model.fill('first-choice')
+    await key(alice).fill('fixture-first')
+    await save(alice)
+    await written.promise
+    await tab(alice, '第三方模型提供商').click()
+    await expect(edit(alice)).toHaveCount(0)
+    await tab(alice, '自定义模型 API').click()
+    await expect(address).toHaveValue('')
+    await expect(key(alice)).toHaveValue('')
+    await address.fill(modelBaseUrl)
+    await model.fill('second-choice')
+    await key(alice).fill('fixture-second')
+  } finally {
+    release.resolve()
+  }
+  await (await saved).finished()
+  await edit(alice).getByRole('button', { name: '获取模型' }).click()
+  await expect(alice.locator('.spark-api-create').getByRole('alert')).toContainText('其他窗口')
+  await expect(model).toHaveValue('second-choice')
+  await expect(key(alice)).toHaveValue('fixture-second')
+  await button(alice, '重新加载').click()
+  await expect(edit(alice)).toHaveCount(0)
+  await expect(alice.getByText('默认模型：first-choice')).toBeVisible()
+  await button(alice, '更多协议与选项').click()
+  await expect(alice.getByLabel('Provider ID', { exact: true })).toBeVisible()
+  await expect(alice.getByLabel('Provider ID', { exact: true })).toBeFocused()
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
 test('subscriptions use independent write-only credentials, detect stale edits and confirm removal', async ({ pair }) => {
   const { alice, calls, errors } = pair
-  await openApi(alice)
+  await openModels(alice)
   const go = alice.getByRole('region', { name: 'OpenCode Go', exact: true })
   const official = alice.getByRole('region', { name: 'DeepSeek 官方 API', exact: true })
   await expect(go).toBeVisible()
@@ -175,6 +335,9 @@ test('subscriptions use independent write-only credentials, detect stale edits a
   await capture(alice, '22b2-impl-subscriptions')
   await go.getByRole('button', { name: '配置' }).click()
   await key(alice).fill('fixture-abandoned')
+  await expect(official.getByRole('button', { name: '配置' })).toBeDisabled()
+  await go.getByRole('button', { name: '取消' }).click()
+  await expect(go.getByRole('button', { name: '配置' })).toBeFocused()
   await official.getByRole('button', { name: '配置' }).click()
   await expect(key(alice)).toHaveValue('')
   await expect(official.getByRole('combobox', { name: '模型', exact: true })).toBeFocused()
@@ -191,7 +354,7 @@ test('subscriptions use independent write-only credentials, detect stale edits a
   await expect(official).toContainText('Spark 密钥')
   await button(alice, '清除密钥').click()
   await confirm.getByRole('button', { name: '确认清除' }).click()
-  await expect(official).toContainText('缺少密钥')
+  await expect(official).toContainText('未配置')
   await expect(official).not.toContainText('当前默认')
   await go.getByRole('button', { name: '配置' }).click()
   await key(alice).fill('fixture-go')
@@ -211,9 +374,12 @@ test('subscriptions use independent write-only credentials, detect stale edits a
   await key(alice).fill('fixture-stale')
   await save(alice)
   await expect(go.getByRole('alert')).toContainText('其他窗口')
+  await expect(go.getByRole('alert')).toContainText('重新加载将放弃本次编辑')
+  await expect(refresh(alice)).toBeDisabled()
   await expect(key(alice)).toHaveValue('')
   await button(alice, '重新加载').click()
   await expect(alice.getByText('默认模型：spark-demo')).toBeVisible()
+  await expect(edit(alice)).toHaveCount(0)
   await expect(alice.locator('.spark-api')).not.toContainText('fixture-')
   expect(calls).toHaveLength(0)
   expect(errors).toEqual([])
@@ -222,13 +388,12 @@ test('subscriptions use independent write-only credentials, detect stale edits a
 test('mobile custom API resets the key on address changes and routes a new personal conversation', async ({ pair }) => {
   const { modelBaseUrl, calls, errors } = pair
   const page = await pair.openBob()
-  await openApi(page)
-  await tab(page, '订阅').press('ArrowRight')
-  await expect(tab(page, '自定义 API')).toHaveAttribute('aria-selected', 'true')
+  await openModels(page)
+  await addCustom(page)
   await capture(page, '22b2-impl-custom')
-  const address = page.getByLabel('API 地址', { exact: true })
+  const address = edit(page).getByLabel('API 地址', { exact: true })
   await address.fill('http://example.invalid/v1')
-  await page.getByLabel('模型 ID', { exact: true }).fill('custom-mobile')
+  await edit(page).getByLabel('模型 ID', { exact: true }).fill('custom-mobile')
   await key(page).fill('fixture-not-forwarded')
   await save(page)
   await expect(page.getByRole('alert')).toContainText('HTTPS')
@@ -243,10 +408,10 @@ test('mobile custom API resets the key on address changes and routes a new perso
 
   // Review an additional endpoint in a short viewport without losing its identity or the return focus.
   const longUrl = modelBaseUrl + '/' + 'x'.repeat(240) + '/v1'
-  await button(page, '添加自定义 API').click()
+  await button(page, '快速配置').click()
   await expect(address).toBeFocused()
   await address.fill(longUrl)
-  await page.getByLabel('模型 ID', { exact: true }).fill('custom-extra')
+  await edit(page).getByLabel('模型 ID', { exact: true }).fill('custom-extra')
   await key(page).fill('fixture-extra')
   await save(page)
   const extra = page.getByRole('region', { name: longUrl, exact: true })
@@ -268,7 +433,7 @@ test('mobile custom API resets the key on address changes and routes a new perso
   await page.setViewportSize({ width: 390, height: 860 })
   await endpoint.getByRole('button', { name: '管理' }).click()
   await endpoint.getByRole('combobox', { name: '模型', exact: true }).selectOption('')
-  await page.getByLabel('模型 ID', { exact: true }).fill('custom-next')
+  await edit(page).getByLabel('模型 ID', { exact: true }).fill('custom-next')
   await save(page)
   await expect(page.getByText('默认模型：custom-next')).toBeVisible()
   await expect(endpoint).toContainText('2 个模型')
@@ -282,4 +447,137 @@ test('mobile custom API resets the key on address changes and routes a new perso
   await expect(page.getByText('请帮我确认会议日期。', { exact: true }).first()).toBeVisible()
   expect(calls.map(call => call.model)).toEqual(['custom-next'])
   expect(errors).toEqual([])
+})
+
+test('startup configuration exposes checks directly, including an inherited Go key, without automatic calls', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  // Project an inherited choice onto this isolated, keyless local launcher.
+  // The actual test uses its fixed loopback gateway, never the public Go service.
+  await alice.route('**/spark/modelApi', async route => {
+    const response = await route.fetch()
+    const state = await response.json()
+    await route.fulfill({ json: { ...state, launch: { ...state.launch, go: true, source: 'dsh' } } })
+  })
+  await openModels(alice)
+  const go = goCard(alice)
+  await expect(go).toContainText('本机 DSH')
+  await expect(go).toContainText('当前默认')
+  await expect(go).not.toContainText(/未配置|缺少密钥|另设密钥/)
+  await expect(go).toContainText('可能产生少量费用')
+  await expect(go.getByRole('button', { name: '测试连通性' })).toHaveAccessibleDescription('测试发一次短请求，可能产生少量费用')
+  await go.getByRole('button', { name: '获取模型' }).click()
+  await expect(go.getByRole('alert')).toContainText('不支持获取模型')
+  expect(calls).toHaveLength(0)
+  await go.getByRole('button', { name: '测试连通性' }).click()
+  await expect(go).toContainText('连接成功 · spark-demo')
+  expect(calls).toEqual([{ model: 'spark-demo', messages: [{ role: 'user', content: 'Reply OK' }],
+    stream: false, max_tokens: 8 }])
+  const picker = go.getByRole('combobox', { name: '模型', exact: true })
+  await picker.selectOption('')
+  await go.getByLabel('模型 ID', { exact: true }).fill('manual-not-yet-tested')
+  await expect(refresh(alice)).toBeDisabled()
+  await expect(go.getByRole('button', { name: '管理' })).toHaveCount(0)
+  await expect(go.getByRole('button', { name: '设为默认', exact: true })).toBeDisabled()
+  await go.getByRole('button', { name: '取消' }).click()
+  await expect(refresh(alice)).toBeEnabled()
+  await expect(picker).toHaveCount(0)
+  await expect(go).not.toContainText('连接成功')
+  await capture(alice, 'models-inherited')
+  await go.getByRole('button', { name: '管理' }).click()
+  await expect(go.getByLabel('配置来源')).toHaveValue('spark-model')
+  await go.getByLabel('配置来源').selectOption({ label: '手动输入密钥' })
+  await expect(go).not.toContainText('当前默认')
+  await expect(go).toContainText('未配置')
+  await expect(key(alice)).toHaveValue('')
+  await expect(go.getByRole('button', { name: '测试连通性' })).toBeDisabled()
+  await key(alice).fill('fixture-discarded')
+  await go.getByLabel('配置来源').selectOption({ label: '本机 DSH' })
+  await expect(key(alice)).toHaveCount(0)
+  await expect(go).not.toContainText('连接成功')
+  expect(calls).toHaveLength(1)
+  expect(errors).toEqual([])
+})
+
+test('custom setup fetches selectable models, tests only the selected ID and ignores stale results', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const wait = Promise.withResolvers<void>()
+  const seen: string[] = []
+  const service = createServer(async (req, res) => {
+    if (req.headers.authorization !== 'Bearer fixture-fresh') return res.writeHead(401).end('private fixture-fresh')
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    res.setHeader('content-type', 'application/json')
+    if (req.method === 'GET' && req.url === '/v1/models') {
+      seen.push('GET')
+      return res.end(JSON.stringify({ data: [{ id: 'alpha' }, { id: 'alpha' }, { id: 'beta' },
+        { id: 'fixture-fresh' }, { id: 'invalid\nmodel' }] }))
+    }
+    if (req.method !== 'POST' || req.url !== '/v1/chat/completions') return res.writeHead(404).end()
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    seen.push('POST ' + body.model)
+    if (body.model === 'beta') await wait.promise
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'fixture-not-shown' } }] }))
+  }).listen(0, '127.0.0.1')
+  await once(service, 'listening')
+  const baseUrl = 'http://127.0.0.1:' + (service.address() as AddressInfo).port + '/v1'
+  try {
+    await openModels(alice)
+    await addCustom(alice)
+    const editor = edit(alice)
+    await key(alice).fill('fixture-cancelled')
+    await editor.getByRole('button', { name: '取消' }).click()
+    await expect(editor).toHaveCount(0)
+    await button(alice, '快速配置').click()
+    await expect(key(alice)).toHaveValue('')
+    const list = editor.getByRole('button', { name: '获取模型' })
+    const probe = editor.getByRole('button', { name: '测试连通性' })
+    const select = editor.getByRole('combobox', { name: '模型', exact: true })
+    await editor.getByLabel('API 地址', { exact: true }).fill(baseUrl)
+    await key(alice).fill('fixture-wrong')
+    await list.click()
+    await expect(editor.getByRole('alert')).toContainText('认证失败')
+    await expect(editor).not.toContainText('private')
+    await key(alice).fill('fixture-fresh')
+    await expect(editor.getByRole('alert')).toHaveCount(0)
+    await list.click()
+    await expect(editor).toContainText('已获取 2 个模型')
+    await expect(select.locator('option')).toHaveText(['alpha', 'beta', '手动输入模型 ID'])
+    await expect(select).toHaveValue('alpha')
+    await expect(editor.getByLabel('模型 ID', { exact: true })).toHaveCount(0)
+    expect(seen).toEqual(['GET'])
+    await select.selectOption('beta')
+    await probe.click()
+    await expect(editor.getByRole('button', { name: '测试中…' })).toBeDisabled()
+    await expect.poll(() => seen).toEqual(['GET', 'POST beta'])
+    await select.selectOption('alpha')
+    wait.resolve()
+    await probe.click()
+    await expect(editor).toContainText('连接成功 · alpha')
+    await expect(editor).not.toContainText(/fixture-|成功 · beta/)
+    await expect(alice.getByText('默认模型：spark-demo')).toBeVisible()
+    expect(seen).toEqual(['GET', 'POST beta', 'POST alpha'])
+    await capture(alice, 'models-custom-checked')
+    await save(alice)
+    const endpoint = alice.getByRole('region', { name: baseUrl, exact: true })
+    await expect(endpoint).toContainText('当前默认')
+    await expect(editor).toHaveCount(0)
+    await expect(button(alice, '更多协议与选项')).toBeEnabled()
+    await expect(alice.getByText('默认模型：alpha')).toBeVisible()
+    await endpoint.getByRole('button', { name: '获取模型' }).click()
+    await endpoint.getByRole('combobox', { name: '模型', exact: true }).selectOption('beta')
+    await expect(refresh(alice)).toBeDisabled()
+    await expect(goCard(alice).getByRole('button', { name: '配置' })).toBeDisabled()
+    await endpoint.getByRole('button', { name: '测试连通性' }).click()
+    await expect(endpoint).toContainText('连接成功 · beta')
+    await expect(alice.getByText('默认模型：alpha')).toBeVisible()
+    expect(seen).toEqual(['GET', 'POST beta', 'POST alpha', 'GET', 'POST beta'])
+    await endpoint.getByRole('button', { name: '设为默认', exact: true }).click()
+    await expect(alice.getByText('默认模型：beta')).toBeVisible()
+    expect(calls).toHaveLength(0)
+    expect(errors).toEqual([])
+  } finally {
+    wait.resolve()
+    service.close()
+    service.closeAllConnections()
+  }
 })

@@ -1,0 +1,16 @@
+.gradle/
+.kotlin/
+.idea/
+*.iml
+build/
+captures/
+local.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pk8
+key.properties
+signing.properties
+*.apk
+*.aab

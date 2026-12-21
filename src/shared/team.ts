@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { mobileOpen, mobileTransport } from './mobile-wire.ts'
 import { notificationCursor } from './notifications.ts'
 import { fetchRelay, isLocalRelayHttp, type RelayAuthority } from './relay-http.ts'
 
@@ -52,6 +53,15 @@ const teamMemberPage = teamMemberQuery.omit({ q: true }).extend({
   total: z.int().nonnegative(), items: z.array(user).max(100),
 })
 const session = z.strictObject({ token: z.string().regex(/^[\w-]{43}$/), user })
+const devicePlatform = z.enum(['Mac', 'Windows', 'Linux', 'Desktop', 'Android'])
+export const desktopDevice = z.strictObject({
+  platform: devicePlatform.exclude(['Android']),
+  name: mobileOpen.shape.name.refine(value => value.isWellFormed()).nullable(),
+})
+const signedDevice = z.strictObject({
+  current: z.boolean(), platform: devicePlatform.nullable(), name: desktopDevice.shape.name, online: z.boolean().optional(),
+})
+const signedDevices = z.array(signedDevice).min(1).refine(rows => rows.every((row, i) => row.current === (i === 0)))
 const loginMethods = z.strictObject({ password: z.literal(true), dingtalk: z.boolean() })
 const dingTalkStart = z.strictObject({
   url: z.string().max(2048), state: z.string().regex(/^[\w-]{43}$/), expiresAt: z.int().positive(),
@@ -85,6 +95,8 @@ export type AgentAccessInput = z.infer<typeof agentAccessInput>
 export type TaskAccessInput = z.infer<typeof taskAccessInput>
 export type AgentReply = z.infer<typeof agentReply>
 export type Session = z.infer<typeof session>
+export type DesktopDevice = z.infer<typeof desktopDevice>
+export type SignedDevice = z.infer<typeof signedDevice>
 export type Message = z.infer<typeof message>
 export type PendingMessage = z.infer<typeof pendingMessage>
 export type SendMessage = z.infer<typeof messageInput>
@@ -142,8 +154,28 @@ function unreachable(): never {
   throw new TeamError(503, 'unreachable', '无法连接中转服务，请检查地址与网络')
 }
 
-async function decode<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
-  const data: unknown = await response.json().catch(unreachable)
+// Apply the same cap as relay POST bodies before parsing, including chunked
+// and compressed responses. Legacy history and snapshots have their own sizes.
+async function mobileJson(response: Response): Promise<unknown> {
+  const chunks: Uint8Array[] = []
+  let bytes = 0
+  try {
+    if (response.body) {
+      for await (const chunk of response.body) {
+        bytes += chunk.length
+        if (bytes > 128 * 1024) break
+        chunks.push(chunk)
+      }
+      if (bytes <= 128 * 1024) return JSON.parse(Buffer.concat(chunks).toString())
+    }
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) return unreachable()
+  }
+  throw new TeamError(502, 'protocol', '中转返回了无效的手机数据')
+}
+
+async function decode<T>(response: Response, schema: z.ZodType<T>, mobile = false): Promise<T> {
+  const data: unknown = mobile ? await mobileJson(response) : await response.json().catch(unreachable)
   if (!response.ok) {
     const result = failure.safeParse(data)
     if (result.success) throw new TeamError(response.status, result.data.code, result.data.message)
@@ -218,6 +250,9 @@ export class TeamClient {
     this.#authority = authority
   }
 
+  readonly mobile = mobileTransport((path, schema, body, signal) =>
+    this.#request('/mobile/' + path, schema, body, signal))
+
   loginMethods(signal?: AbortSignal) {
     return this.#request('/auth/methods', loginMethods, undefined, signal)
   }
@@ -241,6 +276,14 @@ export class TeamClient {
   async logout(signal?: AbortSignal) {
     await this.#request('/logout', ok, {}, signal)
     this.#pendingPages.clear()
+  }
+
+  describeDesktop(device: DesktopDevice, signal: AbortSignal) {
+    return this.#request('/session/device', ok, device, signal)
+  }
+
+  signedDevices(signal?: AbortSignal) {
+    return this.#request('/devices', signedDevices, undefined, signal)
   }
 
   /** Access checks do not need a full directory or conversation previews. */
@@ -378,6 +421,8 @@ export class TeamClient {
       const headers = new Headers({ Accept: path === '/events' ? 'text/event-stream' : 'application/json' })
       if (path.startsWith('/pending?')) headers.set('X-Spark-Task-Access', '1')
       if (path.startsWith('/snapshot?')) headers.set('X-Spark-Team-Directory', '1')
+      if (path === '/login' || path === '/auth/dingtalk/exchange') headers.set('X-Spark-Platform', 'Desktop')
+      if (path === '/devices') headers.set('X-Spark-Device-Presence', '1')
       if (this.#token) headers.set('Authorization', 'Bearer ' + this.#token)
       if (etag) headers.set('If-None-Match', etag)
       if (body !== undefined) headers.set('Content-Type', 'application/json')
@@ -394,7 +439,7 @@ export class TeamClient {
     const timeout = AbortSignal.timeout(15000)
     const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout
     try {
-      const data = await decode(await this.#fetch(path, deadline, body), schema)
+      const data = await decode(await this.#fetch(path, deadline, body), schema, path.startsWith('/mobile/'))
       signal?.throwIfAborted()
       return data
     } catch (error) {

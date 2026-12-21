@@ -350,8 +350,6 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 }
 .spark-task-start > svg { margin-bottom: 8px; color: var(--dsw-alias-label-tertiary); }
 .spark-task-start h2 { font-size: 18px; color: var(--dsw-alias-label-primary); }
-.spark-task-start > .spark-row { margin-top: 12px; flex-wrap: wrap; justify-content: center; }
-.spark-task-start button { min-width: 120px; white-space: nowrap; }
 @media (min-width: 768px) {
   .spark-task-start { gap: var(--spark-gap); text-wrap: balance; }
   .spark-task-start > svg {
@@ -361,13 +359,6 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
     color: var(--spark-accent);
   }
   .spark-task-start h2 { color: var(--spark-ink); font-size: 20px; line-height: 1.4; font-weight: 600; }
-  .spark-task-start button {
-    min-height: 38px;
-    gap: 6px;
-    color: var(--spark-ink);
-    --dsh-button-outline-color: color-mix(in srgb, var(--spark-secondary) 26%, transparent);
-  }
-  .spark-task-start button > svg { color: var(--spark-accent); }
 }
 .spark-unread { flex-wrap: wrap; justify-content: center; row-gap: 4px; }
 .spark-unread[aria-hidden="true"] { visibility: hidden; }
@@ -663,7 +654,7 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   .spark-editor:has(textarea:focus) { outline: 2px solid Highlight; }
   .spark-entry .spark-bubble { border: 1px solid CanvasText; }
   .spark-entry[data-own="true"] .spark-bubble { border-inline-end-width: 3px; }
-  .spark-chat :is(.spark-send, .spark-task-start button) {
+  .spark-chat .spark-send {
     border: 1px solid ButtonText;
   }
   .spark-chat :is(button, .spark-bubble):focus-visible { outline-color: Highlight; }

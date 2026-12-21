@@ -2,11 +2,12 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { z } from 'zod'
-import { MAX_RELEASE_BYTES, parseReleasePublicKey } from '../shared/release.ts'
+import { MAX_RELEASE_BYTES } from '../shared/release.ts'
 import { displayNameSchema, handleSchema, passwordSchema, TeamError } from '../shared/team.ts'
 import type { Accounts } from './accounts.ts'
 import type { AdminAudit } from './audit.ts'
 import { DesktopReleases } from './desktop-releases.ts'
+import { installerChannel, type Installers, installerVersion } from './installers.ts'
 import type { DingTalkLogin } from './dingtalk.ts'
 import { json, Limits, parse, readBody, readJson } from './http.ts'
 import { loginInput, type LoginOptions, type LoginSettings } from './login.ts'
@@ -14,17 +15,22 @@ import type { createReleaseBundle } from './release-bundle.ts'
 import { releaseStatuses } from './release-catalog.ts'
 import type { Releases } from './releases.ts'
 
+// Older callers may still supply a public key. Only guard against reusing it as an admin token.
 export type AdminOptions = LoginOptions & { adminToken?: string; updatePublicKey?: string }
 type AdminServices = {
   releases: Releases; audit: AdminAudit; accounts: Accounts; login: LoginSettings; dingtalk: DingTalkLogin
-  desktop: Map<string, DesktopReleases>; bundle: ReturnType<typeof createReleaseBundle>
+  desktop: Map<string, DesktopReleases>; installers: Installers; bundle: ReturnType<typeof createReleaseBundle>
 }
 const assets = new URL(import.meta.url.endsWith('.ts') ? '../../dist/admin/' : '../../admin/', import.meta.url)
 const files = new Map([
-  ['/admin/', ['index.html', 'text/html; charset=utf-8']],
-  ['/admin/admin.js', ['admin.js', 'text/javascript; charset=utf-8']],
-  ['/admin/admin.css', ['admin.css', 'text/css; charset=utf-8']],
-  ['/admin/spark.svg', ['spark.svg', 'image/svg+xml']],
+  ['/myadmin', ['index.html', 'text/html; charset=utf-8']],
+  ['/myadmin/admin.js', ['admin.js', 'text/javascript; charset=utf-8']],
+  ['/myadmin/admin.css', ['admin.css', 'text/css; charset=utf-8']],
+  ['/myadmin/spark.svg', ['spark.svg', 'image/svg+xml']],
+  ['/download/', ['download.html', 'text/html; charset=utf-8']],
+  ['/download/download.js', ['download.js', 'text/javascript; charset=utf-8']],
+  ['/download/download.css', ['download.css', 'text/css; charset=utf-8']],
+  ['/download/spark.svg', ['spark.svg', 'image/svg+xml']],
 ])
 const withdrawal = z.strictObject({ id: z.string().regex(/^[a-f0-9]{64}$/) })
 const pagination = z.strictObject({
@@ -44,7 +50,7 @@ const account = reset.extend({ handle: handleSchema, displayName: displayNameSch
 const activation = z.strictObject({ enabled: z.boolean() })
 const text = (max: number) => z.string().trim().max(max).refine(value => value.isWellFormed() && !value.includes('\0'))
 const metadata = z.strictObject({ title: text(80).refine(value => !/[\r\n]/.test(value)), remark: text(512) })
-const metadataHelp = '内部标题限单行 80 字，备注限 512 字；签名内容只能通过重新签名的整包替换'
+const metadataHelp = '内部标题限单行 80 字，备注限 512 字；更新内容只能通过上传整包替换'
 const digest = (value: string) => createHash('sha256').update(value).digest()
 
 // Optional URI-encoded JSON in a header keeps the signed body byte-for-byte unchanged.
@@ -62,8 +68,9 @@ function revisionResponse(res: ServerResponse, data: { revision: string }, statu
   json(res, data, status)
 }
 
-async function serveAdmin(res: ServerResponse, path: string) {
-  if (path === '/admin') return res.writeHead(308, { Location: '/admin/' }).end()
+async function servePage(res: ServerResponse, path: string) {
+  if (path === '/' || path === '/download') return res.writeHead(308, { Location: '/download/' }).end()
+  if (path === '/myadmin/') return res.writeHead(308, { Location: '/myadmin' }).end()
   const entry = files.get(path)
   if (!entry) throw new TeamError(404, 'not_found', '页面不存在')
   const data = await readFile(new URL(entry[0], assets))
@@ -81,7 +88,6 @@ export function createAdmin({ adminToken, dingtalkKey, updatePublicKey }: AdminO
   if (adminToken && (adminToken.toLowerCase() === dingtalkKey?.toLowerCase() || adminToken === updatePublicKey)) {
     throw new Error('请为 SPARK_ADMIN_TOKEN 设置独立的随机令牌，不要复用钉钉加密密钥或公钥')
   }
-  if (updatePublicKey) parseReleasePublicKey(updatePublicKey)
   const token = adminToken && digest(adminToken)
   const limits = new Limits()
 
@@ -91,8 +97,19 @@ export function createAdmin({ adminToken, dingtalkKey, updatePublicKey }: AdminO
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
     const route = req.method + ' ' + path
-    const { releases, desktop, audit, accounts, login, dingtalk } = services
-    if (req.method === 'GET' && !path.startsWith('/v1/')) return serveAdmin(res, path)
+    const { releases, desktop, installers, bundle, audit, accounts, login, dingtalk } = services
+    if ((req.method === 'GET' || req.method === 'HEAD') && !path.startsWith('/v1/')) return servePage(res, path)
+    if (route === 'GET /v1/downloads') {
+      limits.take('installer-list:' + req.socket.remoteAddress, 600)
+      return json(res, await bundle.downloads())
+    }
+    const download = /^\/v1\/downloads\/([^/]+)\/([a-f0-9]{64})$/.exec(path)
+    if ((req.method === 'GET' || req.method === 'HEAD') && download) {
+      const channel = installerChannel(desktop, download[1])
+      if (!channel) throw new TeamError(404, 'not_found', '不支持此平台')
+      limits.take('desktop-download:' + req.socket.remoteAddress, 60)
+      return installers.download(channel, download[2], res)
+    }
     const update = /^\/v1\/updates\/desktop\/([^/]+)\/(?:latest|packages\/([a-f0-9]{64}))$/.exec(path)
     if (req.method === 'GET' && update) {
       const channel = desktop.get(update[1])
@@ -133,10 +150,20 @@ export function createAdmin({ adminToken, dingtalkKey, updatePublicKey }: AdminO
     else limits.take('admin-write:' + peer, 60)
 
     const expected = req.headers['if-match']
-    if (route === 'GET /v1/admin/bundle') return revisionResponse(res, await services.bundle.status())
+    const installer = /^\/v1\/admin\/installers\/([^/]+)\/([^/]+)$/.exec(path)
+    if (installer && (req.method === 'POST' || req.method === 'DELETE')) {
+      const channel = installerChannel(desktop, installer[1])
+      if (!channel) throw new TeamError(404, 'not_found', '不支持此平台')
+      const version = parse(installerVersion(channel.target), installer[2], '请检查安装包版本号')
+      const match = () => bundle.match(expected)
+      if (req.method === 'POST') await installers.publish(req, channel, version, match)
+      else await installers.withdraw(channel.target, version, match)
+      return revisionResponse(res, await bundle.status(), req.method === 'POST' ? 201 : 200)
+    }
+    if (route === 'GET /v1/admin/bundle') return revisionResponse(res, await bundle.status())
     if (route === 'POST /v1/admin/bundle') {
-      await services.bundle.publish(req, expected)
-      return revisionResponse(res, await services.bundle.status(), 201)
+      await bundle.publish(req, expected)
+      return revisionResponse(res, await bundle.status(), 201)
     }
     if (route === 'GET /v1/admin/accounts') {
       return json(res, accounts.list(parse(accountQuery, Object.fromEntries(url.searchParams))))

@@ -1,0 +1,89 @@
+package com.sparkharness.android.ui
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+internal data class Block(val text: String, val language: String? = null)
+internal fun markdownBlocks(source: String): List<Block> {
+    val blocks = mutableListOf<Block>()
+    val lines = mutableListOf<String>()
+    var language: String? = null
+    fun flush() {
+        if (lines.isNotEmpty()) blocks += Block(lines.joinToString("\n"), language)
+        lines.clear()
+    }
+    source.lineSequence().forEach { line ->
+        if (line.trimStart().startsWith("```")) {
+            flush()
+            language = if (language == null) line.trimStart().drop(3).trim() else null
+        } else lines.add(line)
+    }
+    flush()
+    return blocks
+}
+
+// Plain spans only: no WebView, URL handler, HTML or remote image fetching.
+private val inline = Regex("""\*\*([^*\n]+)\*\*|`([^`\n]+)`""")
+private val heading = Regex("""^(#{1,6})\s+""")
+private fun render(source: String) = buildAnnotatedString {
+    source.lineSequence().forEachIndexed { index, raw ->
+        if (index > 0) append('\n')
+        val header = heading.find(raw)
+        val line = when {
+            header != null -> raw.drop(header.value.length)
+            raw.startsWith("- ") || raw.startsWith("* ") -> "• " + raw.drop(2)
+            raw.startsWith("> ") -> "┃ " + raw.drop(2)
+            else -> raw
+        }
+        if (header != null) pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = 18.sp))
+        var cursor = 0
+        for (segment in inline.findAll(line)) {
+            append(line.substring(cursor, segment.range.first))
+            val bold = segment.groupValues[1]
+            if (bold.isNotEmpty()) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(bold) }
+            else withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(segment.groupValues[2]) }
+            cursor = segment.range.last + 1
+        }
+        append(line.substring(cursor))
+        if (header != null) pop()
+    }
+}
+
+@Composable
+internal fun Markdown(source: String) {
+    val blocks = remember(source) { markdownBlocks(source) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (block in blocks) {
+            if (block.language == null) {
+                Text(remember(block.text) { render(block.text) }, style = type.bodyLarge)
+            } else {
+                Surface(Modifier.fillMaxWidth(), shape = shape.medium, color = ink.surfaceContainerLow) {
+                    Column(Modifier.padding(start = 14.dp, end = 6.dp, bottom = space)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Label(block.language.ifEmpty { "代码" }, Modifier.weight(1f))
+                            Copy(block.text, "复制代码")
+                        }
+                        Text(
+                            block.text, Modifier.horizontalScroll(rememberScrollState()).padding(end = 8.dp),
+                            style = type.bodyMedium, fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

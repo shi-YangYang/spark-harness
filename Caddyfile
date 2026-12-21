@@ -33,6 +33,10 @@ http://{$SPARK_PUBLIC_HOST} {
 
 https://{$SPARK_PUBLIC_HOST} {
 	import tls-{$SPARK_TLS_MODE:acme}
+	# Slow HTTP/2 clients can acknowledge installer data in widely spaced bursts.
+	timeouts /v1/downloads/* {
+		write_timeout 5m
+	}
 	# Caddy flushes text/event-stream immediately and cancels on disconnect.
 	reverse_proxy relay:6667
 }

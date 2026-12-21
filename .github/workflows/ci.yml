@@ -11,7 +11,7 @@ jobs:
   project:
     name: CI
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v5
         with:
@@ -39,3 +39,16 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - run: docker build -t spark-harness-relay:ci .
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare Android SDK and verify Gradle wrapper
+        run: |
+          echo '55243ef57851f12b070ad14f7f5bb8302daceeebc5bce5ece5fa6edb23e1145c  android/gradle/wrapper/gradle-wrapper.jar' | sha256sum -c -
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+      - name: Test, build and lint Android debug
+        env:
+          GRADLE_USER_HOME: ${{ runner.temp }}/pr-gradle
+          ANDROID_USER_HOME: ${{ runner.temp }}/pr-android
+        run: ./android/gradlew -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug

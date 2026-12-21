@@ -61,12 +61,17 @@ export function verifyReleaseSignature(message: Buffer, signature: string, publi
   }
 }
 
-export function verifyReleaseManifest(input: unknown, publicKey: string): ReleaseManifest {
+export function parseReleaseManifest(input: unknown): ReleaseManifest {
   const parsed = schema.safeParse(input)
   if (!parsed.success) throw new Error('更新清单格式无效')
-  const { signature, ...metadata } = parsed.data
-  verifyReleaseSignature(manifestBytes(metadata), signature, publicKey)
   return parsed.data
+}
+
+export function verifyReleaseManifest(input: unknown, publicKey: string): ReleaseManifest {
+  const manifest = parseReleaseManifest(input)
+  const { signature, ...metadata } = manifest
+  verifyReleaseSignature(manifestBytes(metadata), signature, publicKey)
+  return manifest
 }
 
 // Lowercase ASCII components only. Prevent case aliases, device names, dependency
@@ -101,7 +106,7 @@ function unpack(payload: Buffer) {
   return files
 }
 
-export function verifyRelease(bytes: Buffer, publicKey: string) {
+function readRelease(bytes: Buffer, readManifest: (input: unknown) => ReleaseManifest) {
   if (bytes.length > MAX_RELEASE_BYTES) throw new Error('更新包过大')
   const end = bytes.indexOf(10)
   if (end < 1 || end > MAX_MANIFEST_BYTES) throw new Error('更新清单缺失或过大')
@@ -109,9 +114,20 @@ export function verifyRelease(bytes: Buffer, publicKey: string) {
   let input: unknown
   try { input = JSON.parse(line.toString('utf8')) }
   catch { throw new Error('更新清单格式无效') }
-  const manifest = verifyReleaseManifest(input, publicKey)
+  const manifest = readManifest(input)
   if (!line.equals(manifestBytes(manifest))) throw new Error('更新清单编码无效')
   const payload = bytes.subarray(end + 1)
   if (payload.length !== manifest.size || digest(payload) !== manifest.sha256) throw new Error('更新包长度或摘要不符')
   return { manifest, id: releaseId(manifest), files: unpack(payload) }
+}
+
+// Relay only: validate the archive without establishing publisher identity.
+// Never expose unverified unpacked files to the client installation path.
+export function inspectRelease(bytes: Buffer) {
+  const { manifest, id } = readRelease(bytes, parseReleaseManifest)
+  return { manifest, id }
+}
+
+export function verifyRelease(bytes: Buffer, publicKey: string) {
+  return readRelease(bytes, input => verifyReleaseManifest(input, publicKey))
 }

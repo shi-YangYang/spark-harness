@@ -36,9 +36,10 @@ export function FriendChoices({ friends, excludeId, query, onQuery, choice, warn
   const matches = candidates.filter(matchesQuery)
   return <div className="spark-stack spark-picker">
     <Input ref={search} data-modal-autofocus icon={<IconSearchOutlineRegular size={16} />}
-      aria-label="搜索好友" placeholder="搜索昵称或 @账号" autoComplete="off" autoCapitalize="none" autoCorrect="off"
+      aria-label="搜索好友" placeholder="昵称或账号" autoComplete="off" autoCapitalize="none" autoCorrect="off"
       value={query} onChange={event => onQuery(event.target.value)} onKeyDown={event => {
-        if (!event.nativeEvent.isComposing && event.key === 'ArrowDown') {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+        if (event.key === 'ArrowDown') {
           event.preventDefault()
           list.current?.querySelector<HTMLButtonElement>('button:enabled')?.focus()
         }

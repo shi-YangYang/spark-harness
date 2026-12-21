@@ -11,7 +11,7 @@ import { desktopRuntime } from './desktop-runtime.ts'
 import { releaseFixture } from './release-fixture.ts'
 
 const scripts = new URL('../scripts/workbench/', import.meta.url)
-const { installerManifest } = await import(new URL('distribution-runtime.mjs', scripts).href)
+const { installerConfig, installerManifest } = await import(new URL('distribution-runtime.mjs', scripts).href)
 const { installerInventory } = await import(new URL('distribution-windows.mjs', scripts).href)
 
 function fixture(t: TestContext) {
@@ -20,21 +20,69 @@ function fixture(t: TestContext) {
   return root
 }
 
-test('only dedicated installer variables supply an HTTPS relay and public key; Actions requires both', () => {
+test('local repository settings, offline inputs and Actions produce the same team manifest', () => {
+  const { publicKey } = releaseFixture()
+  const project = JSON.parse(readFileSync('package.json', 'utf8'))
+  const team = { SPARK_INSTALLER_RELAY_URL: 'https://relay.example/', SPARK_INSTALLER_UPDATE_PUBLIC_KEY: publicKey }
+  const ignored = { SPARK_RELAY_URL: 'https://other.example', SPARK_UPDATE_PUBLIC_KEY: 'ignored' }
+  const calls: string[][] = []
+  const gh = (command: string, args: string[]) => {
+    calls.push([command, ...args])
+    return JSON.stringify({ value: team[args[2] as keyof typeof team] })
+  }
+  const manifest = (env: object) => installerManifest(project, installerConfig(env, gh))
+  const local = manifest(ignored)
+  assert.deepEqual(calls, [
+    ['gh', 'variable', 'get', 'SPARK_INSTALLER_RELAY_URL', '--json', 'value'],
+    ['gh', 'variable', 'get', 'SPARK_INSTALLER_UPDATE_PUBLIC_KEY', '--json', 'value'],
+  ])
+  assert.equal(local.sparkRelayUrl, 'https://relay.example')
+  assert.equal(local.sparkUpdatePublicKey, publicKey)
+  assert.equal(local.version, project.version)
+  assert.deepEqual(local.dsh, project.dsh)
+  for (const mode of [{}, { GITHUB_ACTIONS: 'true' }]) {
+    assert.deepEqual(manifest({ ...mode, ...team, ...ignored }), local)
+    assert.throws(() => manifest({ ...mode, SPARK_INSTALLER_RELAY_URL: team.SPARK_INSTALLER_RELAY_URL }),
+      /SPARK_INSTALLER_UPDATE_PUBLIC_KEY/)
+    assert.throws(() => manifest({ ...mode, SPARK_INSTALLER_UPDATE_PUBLIC_KEY: publicKey }), /SPARK_INSTALLER_RELAY_URL/)
+    assert.throws(() => manifest({ ...mode, SPARK_INSTALLER_RELAY_URL: '' }), /SPARK_INSTALLER_RELAY_URL/)
+  }
+  assert.throws(() => manifest({ GITHUB_ACTIONS: 'true' }), /SPARK_INSTALLER_RELAY_URL/)
+  assert.equal(calls.length, 2)
+})
+
+test('local configuration never leaks CLI failures or accepts missing repository variables', () => {
+  for (const output of ['private-fixture', '{}', '{"value":""}', '{"value":null}', undefined]) {
+    const gh = (_command: string, args: string[]) => {
+      if (args[2] === 'SPARK_INSTALLER_RELAY_URL') return '{"value":"https://relay.example"}'
+      if (output === undefined) throw new Error('private-fixture')
+      return output
+    }
+    assert.throws(() => installerConfig({}, gh), (error: Error) => {
+      assert.match(error.message, /SPARK_INSTALLER_UPDATE_PUBLIC_KEY/)
+      assert.doesNotMatch(error.message, /private-fixture|relay\.example/)
+      return true
+    })
+  }
+})
+
+test('only dedicated installer variables can supply the required HTTPS relay and Ed25519 public key', () => {
   const project = { name: 'spark-harness', sparkRelayUrl: 'https://ignored.example' }
   const local = { SPARK_PUBLIC_HOST: 'ignored.example', SPARK_RELAY_URL: 'https://ignored.example' }
-  assert.equal(installerManifest(project, local).sparkRelayUrl, undefined)
-  const team = { SPARK_INSTALLER_RELAY_URL: 'https://192.0.2.10:443/' }
+  assert.throws(() => installerManifest(project, local), /SPARK_INSTALLER_RELAY_URL/)
+  const { publicKey } = releaseFixture()
+  const team = { SPARK_INSTALLER_RELAY_URL: 'https://192.0.2.10:443/', SPARK_INSTALLER_UPDATE_PUBLIC_KEY: publicKey }
   assert.equal(installerManifest(project, team).sparkRelayUrl, 'https://192.0.2.10')
   for (const [value, expected] of [
     ['https://[2001:db8::5]:8443/', 'https://[2001:db8::5]:8443'],
     ['https://Relay.Example:443', 'https://relay.example'],
     ['https://例子.测试', 'https://xn--fsqu00a.xn--0zwm56d'],
   ]) {
-    assert.equal(installerManifest(project, { SPARK_INSTALLER_RELAY_URL: value }).sparkRelayUrl, expected)
+    assert.equal(installerManifest(project, { ...team, SPARK_INSTALLER_RELAY_URL: value }).sparkRelayUrl, expected)
   }
-  const { publicKey } = releaseFixture()
-  assert.equal(installerManifest({ ...project, sparkUpdatePublicKey: publicKey }, { SPARK_UPDATE_PUBLIC_KEY: publicKey }).sparkUpdatePublicKey, undefined)
+  assert.throws(() => installerManifest({ ...project, sparkUpdatePublicKey: publicKey }, {
+    SPARK_INSTALLER_RELAY_URL: team.SPARK_INSTALLER_RELAY_URL, SPARK_UPDATE_PUBLIC_KEY: publicKey,
+  }), /SPARK_INSTALLER_UPDATE_PUBLIC_KEY/)
   const actions = {
     GITHUB_ACTIONS: 'true', ...local, SPARK_ADMIN_TOKEN: 'not-for-the-client',
     SPARK_INSTALLER_UPDATE_PUBLIC_KEY: publicKey, SPARK_UPDATE_PRIVATE_KEY: 'never-ship-this',

@@ -1,9 +1,9 @@
 import { z } from 'zod'
 import {
-  desktopManifestBytes, type DesktopManifest, MAX_INSTALLER_BYTES, verifyDesktopManifest,
+  desktopManifestBytes, type DesktopManifest, type DesktopTarget, MAX_INSTALLER_BYTES, parseDesktopManifest, verifyDesktopManifest,
 } from './desktop-release.ts'
 import {
-  manifestBytes, MAX_MANIFEST_BYTES, MAX_RELEASE_BYTES, type ReleaseManifest,
+  manifestBytes, MAX_MANIFEST_BYTES, MAX_RELEASE_BYTES, parseReleaseManifest, type ReleaseManifest,
   verifyReleaseManifest, verifyReleaseSignature,
 } from './release.ts'
 
@@ -32,17 +32,28 @@ export function bundleManifestBytes(input: Omit<BundleManifest, 'signature'> & {
   }))
 }
 
-export function verifyBundleManifest(input: unknown, publicKey: string): BundleManifest {
+function readBundle(input: unknown, workbenchManifest: (item: unknown) => ReleaseManifest,
+  desktopManifest: (item: unknown, target: DesktopTarget) => DesktopManifest): BundleManifest {
   const parsed = schema.safeParse(input)
   if (!parsed.success) throw new Error('合并更新包清单格式无效')
   const { format, app, kind, signature } = parsed.data
-  const workbench = verifyReleaseManifest(parsed.data.workbench, publicKey)
-  const macos = verifyDesktopManifest(parsed.data.macos, publicKey, 'darwin-arm64')
-  const windows = verifyDesktopManifest(parsed.data.windows, publicKey, 'win32-x64')
+  const workbench = workbenchManifest(parsed.data.workbench)
+  const macos = desktopManifest(parsed.data.macos, 'darwin-arm64')
+  const windows = desktopManifest(parsed.data.windows, 'win32-x64')
   if ([macos, windows].some(item => item.version !== workbench.version || item.notes !== workbench.notes)) {
     throw new Error('合并更新包中的版本或说明不一致')
   }
-  const metadata = { format, app, kind, workbench, macos, windows }
+  return { format, app, kind, workbench, macos, windows, signature }
+}
+
+export function parseBundleManifest(input: unknown): BundleManifest {
+  return readBundle(input, parseReleaseManifest, parseDesktopManifest)
+}
+
+export function verifyBundleManifest(input: unknown, publicKey: string): BundleManifest {
+  const manifest = readBundle(input,
+    item => verifyReleaseManifest(item, publicKey), (item, target) => verifyDesktopManifest(item, publicKey, target))
+  const { signature, ...metadata } = manifest
   verifyReleaseSignature(bundleManifestBytes(metadata), signature, publicKey)
-  return { ...metadata, signature }
+  return manifest
 }

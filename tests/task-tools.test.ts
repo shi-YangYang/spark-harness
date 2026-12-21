@@ -96,6 +96,16 @@ test('native permissions are not broadened, answered or reused by a delegated ta
   for (const tool of ['ask_friend_agent', 'send_message', 'session_send_message', 'schedule_create', 'plugin_manager']) {
     assert.equal((await before(operation(child, tool), permit)).kind, 'deny')
   }
+  for (const tool of ['cua', 'cua_run_code']) {
+    for (const agent of [root, child]) {
+      const call = operation(agent, tool)
+      assert.equal((await before(call, permit)).kind, 'deny')
+      assert.ok(guard(call))
+    }
+    const local = operation(f.personal, tool)
+    assert.equal((await before(local, permit)).kind, 'allow')
+    assert.equal(guard(local), undefined)
+  }
   const interact = async () => 'personal-only'
   assert.equal(await f.approval({ agent: root }, interact), 'rejected')
   await assert.rejects(f.question({ agent: child }, interact), /不在当前任务/)

@@ -4,27 +4,41 @@
 
 [![MIT](https://img.shields.io/badge/license-MIT-bf4808)](LICENSE)
 
-Spark Harness 是一款桌面 AI 助手，能帮你读电脑上的文件、整理项目资料，也能让你在同事授权后直接向对方的 AI 提问。
+Spark Harness 是一款在电脑上工作的 AI 助手。用它读文件、整理项目资料，或向同事授权的 AI 提问。出门后，用 Android 手机就能接着聊。
 
 [English](README.md)
 
-比如，准备周会时，你可以让自己的 AI 从项目笔记里整理本周进展，再问同事的 AI：「上次会上定的交付日期是哪天？」
+## 目录
+
+- [安装](#安装)
+- [使用](#使用)
+- [参与贡献](#参与贡献)
+- [许可证](#许可证)
 
 ## 安装
 
-向团队管理员领取安装包和登录账号。**团队安装包已设好服务器地址**，不用填写配置文件或另装运行环境。
+打开管理员发来的中转站地址，即可进入**下载页**。选择适合你设备的安装包。下载无需登录，安装包已设好团队地址。
 
-| 你的电脑 | 安装方法 |
+| 设备 | 安装方法 |
 | --- | --- |
 | Mac（Apple 芯片） | 打开 `.dmg`，把 Spark Harness 拖到「应用程序」 |
 | Windows（x64） | 双击 `.exe`，按提示安装 |
+| Android 8.0 及以上 | 用手机打开下载页，下载并打开 `.apk`，按系统提示安装 |
 
-打开 Spark Harness，用团队账号登录。如果团队已启用钉钉，也可以点「钉钉一键登录」。
+先在电脑打开 Spark Harness，用管理员提供的团队账号登录。团队已启用钉钉时，也可以用钉钉登录。
+
+**在手机上继续**：保持电脑开机、联网并运行 Spark，用同一账号登录手机即可自动连接，无需扫码或填写电脑 IP。点顶部工作区名称可按名称搜索并切换项目。手机能接着原会话提问、切换模型、附上工作区文件或照片、确认单次读取、联系好友 Agent 和查看用量。离开应用不会中止电脑上的任务，需要中止时请点「停止生成」。系统操作和密钥管理请回电脑处理。
+
+**设备管理**：每个账号可以同时登录一台电脑和一部 Android 手机。换电脑登录时，旧电脑会自动退出，手机不受影响；换手机也只会让旧手机退出。在电脑版「设置 → 设备管理」查看当前账号登录的设备，或给本机改名。
+
+**任务提醒（默认关闭）**：在手机「我的 → 任务提醒」中开启并允许通知。任务完成、中断、等待回答或审批时，点通知就能回到对应会话。后台只接收任务状态，不读取聊天正文。点常驻通知上的「关闭提醒」即可停用。断网、强行停止应用或系统回收进程时，提醒可能无法送达。
+
+个人会话保存在电脑上，手机打开会话时才按需加载。只用电脑时，不会为手机向中转站同步一份聊天记录。
 
 <details>
 <summary>需要换服务器，或以前手动配过地址？</summary>
 
-手动设置的地址优先。要改用其他服务器，在 Mac 的 `~/.spark-harness/.env` 或 Windows 的 `%USERPROFILE%\.spark-harness\.env` 中设置以下一行，把示例网址换成管理员提供的地址：
+桌面版手动设置的地址优先。要改用其他服务器，在 Mac 的 `~/.spark-harness/.env` 或 Windows 的 `%USERPROFILE%\.spark-harness\.env` 中设置以下一行，把示例网址换成管理员提供的地址：
 
 ```dotenv
 SPARK_RELAY_URL=https://relay.example.com
@@ -52,8 +66,9 @@ npm run dev
 
 ### 整理一份周会提纲
 
-1. 打开「设置 → API」，选择 DeepSeek、OpenCode Go 或兼容 OpenAI 的服务。按提示填写模型和密钥，点「保存并设为默认」。
-2. 打开存放项目笔记的文件夹，新建会话，试试这样问：
+1. 打开「设置 → 模型」，选择 OpenCode Go 或 DeepSeek。要用兼容 OpenAI 的服务，点「添加模型提供商 → 自定义模型 API」。
+2. 按提示填写密钥，点「获取模型」，选好模型后保存为默认。想先试用，点「测试连通性」。每次测试只发送一条简短请求，服务商可能收费。
+3. 打开存放项目笔记的文件夹，新建会话，试试这样问：
 
 ```text
 请根据本周的项目笔记整理一份周会提纲：
@@ -62,6 +77,8 @@ npm run dev
 ```
 
 你选择的模型服务会收到问题和任务所需的资料。AI 可以读写文件、运行命令，请只打开你信任的项目。
+
+**查看成本**：在电脑版打开「Token 用量」，在活动图下查看所选时段的用量和美元估算。应用按需下载 OpenRouter 公开价目表，离线使用内置价格。估算在本机完成，不向 OpenRouter 发送你的模型名、用量或密钥。
 
 ### 向同事的 AI 提问
 
@@ -74,11 +91,20 @@ npm run dev
 <details>
 <summary>团队管理员：如何发布新版？</summary>
 
-1. 更新项目版本号并合入 `main`。打开 GitHub **Actions → Draft Release**，选择 `main`，运行一次。
-2. 从同一份 Release 草稿下载 **一个 `.spark` 更新包**。在中转站「版本管理 → 在线更新」选择它，核对版本后确认发布。
-3. 老用户可以在应用里检查更新。新用户用「新版本安装包」里的 Mac 或 Windows 下载链接，不必再上传安装包。GitHub 草稿不会自动公开。
+**只更新中转站**：在 GitHub 选择 **Actions → Deploy Relay → main → Run workflow**，一次更新中转服务、下载页和管理台。不需要填写版本，也不会发布客户端。[首次配置与回退](docs/relay-cd.md)。
 
-首次使用请先升级中转站。在 GitHub 为 `main` 配置受保护的 `spark-release` 环境，把发行私钥（Ed25519 PKCS#8 PEM）保存为环境 Secret `SPARK_UPDATE_PRIVATE_KEY`。仓库变量 `SPARK_INSTALLER_RELAY_URL` 填团队 HTTPS 地址。首次运行后，把 Actions 运行摘要里的 `SPARK_UPDATE_PUBLIC_KEY` 配到中转站。中转站只需要公钥。已有用户应沿用原签名密钥；未配置过公钥的旧客户端需先安装一次新版。
+**发布客户端**：合入 `main` 后，在 GitHub **Actions → Draft Release** 选择 `main`，手动填写 `version` 和 `android_version_code`，两项必填。首版填 `0.1.0` 和 `1`，以后每次升级都要提高两项，例如 `0.1.1` 和 `2`。运行一次，从草稿下载文件，打开中转站 `/myadmin` 的「版本管理」：
+
+- **桌面安装包和在线更新**：在「在线更新」选择一个 `.spark`，核对版本并确认。Mac 和 Windows 安装包会一起上架，不用再单独上传。已有用户可在应用内检查更新。
+- **单独发布安装包**：在「新版本安装包」上传原文件名的 `.dmg`、`.exe` 或 `.apk`，只更改对应平台的下载。Android 不在 `.spark` 内，升级时下载新版 APK 覆盖安装。
+
+将中转站 HTTPS 地址分享给团队，打开后会自动跳转到 `/download/`。如果反向代理按路径分流，请保留原有接口转发，另转发根路径 `/`（精确匹配）、`/download`、`/download/*`、`/myadmin` 和 `/myadmin/*`。同一版本的安装包要用同一份文件；如果重新打包，请先升版本号。GitHub 草稿不会自动公开。
+
+**首次设置**：升级中转站和电脑版后，手机才能连接。在 GitHub 创建仅允许 `main` 发布的 `spark-release` 环境，把发行私钥（Ed25519 PKCS#8 PEM）保存为环境 Secret `SPARK_UPDATE_PRIVATE_KEY`，把团队 HTTPS 地址保存为仓库变量 `SPARK_INSTALLER_RELAY_URL`。Android 另用环境 Secret `SPARK_ANDROID_SIGNING_BUNDLE_V2`（PKCS#8 私钥和对应的 X.509 证书按顺序拼接 PEM 后做一次 Base64 编码）与环境变量 `SPARK_ANDROID_CERT_SHA256_V2`（证书 SHA-256，大写、无冒号）。GitHub 签名，客户端验证更新。中转站不验签，不需要发行密钥，只上传自己确认过的正式安装包和更新包。升级请沿用各平台原签名；未配置过公钥的旧桌面客户端需先安装一次新版。
+
+**本地打包**：在同一提交下登录 GitHub CLI。桌面用 `npm run dist:mac -- --version 0.1.0`（Apple Silicon Mac）或 `npm run dist:win -- --version 0.1.0`（Mac 或 Windows）。在已配置 V2 签名、Mac 钥匙串、JDK 17 和 Android SDK 36 的 Mac 上，用 `npm run dist:android -- --version 0.1.0 --android-version-code 1`。Android 编号不能省略。本地省略版本号时默认用 `package.json`，成品在 `dist/installers/`。
+
+将首次 Actions 摘要中的桌面公钥保存为仓库变量 `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`。如不通过 GitHub 读取配置，请同时设置 `SPARK_INSTALLER_RELAY_URL` 和对应的校验信息：桌面用 `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`，Android 用 `SPARK_ANDROID_CERT_SHA256_V2`。
 
 </details>
 

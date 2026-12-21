@@ -5,21 +5,23 @@ import { join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { parseArgs } from 'node:util'
 import {
-  desktopManifestBytes, desktopTargets, desktopVersion, installerName, openInstaller, verifyDesktopInstaller,
+  desktopManifestBytes, desktopTargets, installerName, openInstaller, verifyDesktopInstaller,
   verifyDesktopManifest,
 } from '../../src/shared/desktop-release.ts'
 import { releaseNotes } from '../../src/shared/release.ts'
+import { releaseVersion } from '../release-version.mjs'
 import { directory, readSource } from './publish.mjs'
 
 function options(args) {
   let values
-  const usage = '用法：npm run update:desktop -- --target darwin-arm64|win32-x64 --notes "说明"'
+  const usage = '用法：npm run update:desktop -- --target darwin-arm64|win32-x64 --notes "说明" [--version X.Y.Z]'
   try {
-    values = parseArgs({ args, options: { target: { type: 'string' }, notes: { type: 'string' } } }).values
+    values = parseArgs({ args, options: { target: { type: 'string' }, notes: { type: 'string' }, version: { type: 'string' } } }).values
   } catch { throw new Error(usage) }
   if (!desktopTargets.includes(values.target) || !releaseNotes.safeParse(values.notes).success) throw new Error(usage)
-  const { name, version } = JSON.parse(readSource('package.json'))
-  if (name !== 'spark-harness' || !desktopVersion.safeParse(version).success) throw new Error('请检查项目名称与桌面发行版本')
+  const project = JSON.parse(readSource('package.json'))
+  if (project.name !== 'spark-harness') throw new Error('请检查项目名称')
+  const { version } = releaseVersion(project, process.env, values)
   return { ...values, version }
 }
 

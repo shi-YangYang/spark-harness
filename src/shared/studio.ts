@@ -1,6 +1,8 @@
+import { z } from 'zod'
+import type { finishMobileCard, MobileAnswer, MobileTicket, presentMobileCard } from './mobile-prompts.ts'
 import type {
   AgentAccessInput, ConnectionState, Credentials, FriendAction, HistoryPage, LoginMethods, Message, Snapshot,
-  TaskAccessInput, TeamChannel, TeamMemberPage, TeamMemberQuery, User,
+  SignedDevice, TaskAccessInput, TeamChannel, TeamMemberPage, TeamMemberQuery, User,
 } from './team.ts'
 
 export type Preferences = {
@@ -27,17 +29,30 @@ export type ModelEndpoint = {
 }
 
 export type ModelApiState = {
+  modelNeedsSetup?: true
   current: { provider: string; model: string }
-  launch: { provider: 'spark-model'; model: string; go: boolean; source: ModelKeySource }
+  launch: {
+    provider: 'spark-model'; model: string; go: boolean; source: ModelKeySource
+    additional?: { provider: string; models: string[] }
+  }
   subscriptions: ModelEndpoint[]
   custom: ModelEndpoint[]
   revision: string
 }
 
-export type ModelApiChange = { ifMatch: string } & (
+export type ModelTarget =
   | { kind: 'launch' }
-  | { kind: 'go' | 'deepseek'; model: string; key?: string }
-  | { kind: 'custom'; model: string; baseUrl: string; key?: string }
+  | { kind: 'go' | 'deepseek'; key?: string }
+  | { kind: 'custom'; baseUrl: string; key?: string }
+
+export type ModelApiChange = { ifMatch: string } & (
+  | { kind: 'launch'; model?: string }
+  | (Exclude<ModelTarget, { kind: 'launch' }> & { model: string })
+)
+
+export type ModelCheck = { ifMatch: string; target: ModelTarget } & (
+  | { action: 'list' }
+  | { action: 'test'; model: string }
 )
 
 export type AnswerStage =
@@ -82,7 +97,16 @@ export type UpdateState = {
   startup?: string
 }
 
+export type DesktopMobileState = {
+  name: string
+  revision: string
+  status: 'connecting' | 'online' | 'retrying' | 'offline' | 'unsupported' | 'blocked' | 'storage'
+  connections: number
+}
+
 export type StudioState = {
+  mobile?: DesktopMobileState
+  mobileTickets?: MobileTicket[]
   model: string
   modelNeedsSetup?: boolean
   updates?: UpdateState
@@ -118,10 +142,11 @@ export type Counts = {
   cacheWriteTokens: number
 }
 
-export type UsageQuery = {
-  channel: 'personal' | 'peer'
-  days: 0 | 1 | 7 | 30
-}
+export const usageQuery = z.strictObject({
+  channel: z.enum(['owner', 'personal', 'peer']),
+  days: z.literal([0, 1, 7, 30]),
+})
+export type UsageQuery = z.infer<typeof usageQuery>
 export type UsageRow = Counts & {
   label: string
   requests: number
@@ -137,7 +162,24 @@ export type UsageRequest = Counts & {
   costUsd: number | null
 }
 
+export type UsageActivity = {
+  /** Sparse, positive local calendar days in the selected reporting window. */
+  daily: Record<string, number>
+  today: string
+  total: number
+  peak: number
+  longestTaskMs: number | null
+  longestStreak: number
+  currentStreak: number
+}
+
+/** USD per token, except request which is USD per call. Null means no fixed price. */
+export type UsageRate = { input: number; output: number; cacheRead: number; cacheWrite: number; request: number }
+export type UsagePricing = { rates: Record<string, UsageRate | null>; expiresAt: number }
+
 export type UsageReport = {
+  /** Only returned by the owner view, never the legacy source reports. */
+  activity?: UsageActivity
   totals: UsageRow
   days: UsageRow[]
   hours: UsageRow[]
@@ -159,15 +201,21 @@ type Empty = Record<string, never>
 /** Local owner RPC. Manually entered model keys are write-only; responses never carry credentials. */
 export type StudioApi = {
   state: [Empty, StudioState]
+  presentMobileCard: [z.infer<typeof presentMobileCard>, { answer?: MobileAnswer; expiresAt?: number }]
+  finishMobileCard: [z.infer<typeof finishMobileCard>, Result]
+  setMobile: [{ ifMatch: string; name: string }, Result]
+  signedDevices: [Empty, SignedDevice[]]
   checkUpdate: [Empty, UpdateState]
   installUpdate: [{ id: string; confirmed: true }, UpdateState]
   restartUpdate: [{ id: string; confirmed: true }, UpdateState]
   cancelUpdate: [{ id: string }, UpdateState]
   inspectRuntime: [Empty, RuntimeReport]
   modelApi: [Empty, ModelApiState]
+  checkModel: [ModelCheck, { models: string[] } | { ok: true }]
   saveModelApi: [ModelApiChange, ModelApiState]
   clearModelKey: [{ provider: string; ifMatch: string }, ModelApiState]
   usage: [UsageQuery, UsageReport]
+  usagePricing: [Empty, UsagePricing]
   setFriendSummaries: [{ enabled: boolean; ifMatch: string }, Result]
   friendRecipient: [{ sessionId: string }, FriendRecipient]
   loginMethods: [Empty, LoginMethods & { developmentHandle?: string }]

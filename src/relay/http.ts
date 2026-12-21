@@ -2,6 +2,17 @@ import { createHmac } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { z } from 'zod'
 import { TeamError } from '../shared/team.ts'
+import type { LoginPlatform } from './accounts.ts'
+
+// Select a login slot, never an identity or an authorization grant. The original
+// Android release sent only OkHttp's default User-Agent; desktop used Node.
+export function loginPlatform(req: IncomingMessage): LoginPlatform {
+  const platform = req.headers['x-spark-platform']
+  if (platform === undefined) return req.headers['user-agent'] === 'okhttp/4.12.0' ? 'Android' : 'Desktop'
+  if (platform === 'Android') return 'Android'
+  if (platform === 'Desktop' || platform === 'Mac' || platform === 'Windows' || platform === 'Linux') return 'Desktop'
+  throw new TeamError(400, 'invalid_input', '不支持的登录平台')
+}
 
 export class Limits {
   readonly #counters = new Map<string, number>()
@@ -34,7 +45,7 @@ export function limitBodyTime(req: IncomingMessage, ms = 30000) {
 
 export function checkBody(req: IncomingMessage, type: string, maximum: number) {
   if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== type) {
-    throw new TeamError(415, 'content_type', type === 'application/json' ? '请发送 JSON 数据' : '请上传 .spark 更新包')
+    throw new TeamError(415, 'content_type', type === 'application/json' ? '请发送 JSON 数据' : '请以二进制文件上传安装包或更新包')
   }
   if (Number(req.headers['content-length']) > maximum) {
     req.resume()

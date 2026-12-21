@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import {
   Button, IconAgentPresetOutlineRegular, IconCheckOutlineRegular, IconChevronLeftOutlineRegular, IconCopyOutlineRegular,
-  IconEditOutlineRegular, IconRefreshOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular,
+  IconRefreshOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular,
   InlineEditor, isBehindModal, Modal, StateDot,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../../src/shared/studio.ts'
@@ -10,6 +10,7 @@ import { accessGuide, ChatSettings, reasons, useAccessConnection } from './Agent
 import { FriendAvatar, Identity } from './FriendIdentity.tsx'
 import { maxDraftLength, staleDraft, taskRevision } from './drafts.ts'
 import { History } from './History.tsx'
+import { isPanelFind } from './panelFind.ts'
 import { TaskQueue } from './PendingQuestions.tsx'
 import { useCopy } from './useCopy.ts'
 import type { Team } from '../team.ts'
@@ -18,28 +19,6 @@ type Props = { client: Team; friend: Friend; team: TeamState }
 type Restriction = keyof typeof reasons
 
 const retryHint = '原样重试不会多发一条，修改后再发是新消息。'
-const examples = [
-  { label: '给展览取名', text: '请给周末的插画展想三个名字，每个名字配一句简短的介绍。' },
-  { label: '准备会议', text: '请为 30 分钟的项目碰头会拟一份议程，列出双方需要提前准备的内容。' },
-]
-
-function Starters({ client, friend, onOpen }: Pick<Props, 'client' | 'friend'> & { onOpen: (friend: Friend) => void }) {
-  const draft = client.drafts.useDraft(friend.friendshipId)
-  function compose(text: string) {
-    client.drafts.prepare(friend, text)
-    onOpen(friend)
-  }
-  return <div className="spark-stack spark-task-start">
-    <IconAgentPresetOutlineRegular size={36} />
-    <h2>想聊点什么？</h2>
-    <div className="spark-row">
-      {examples.map(({ label, text }) => <Button key={label} variant="outline" disabled={!!draft.text}
-        title={draft.text ? '清空草稿后可以使用示例' : text} onClick={() => compose(text)}>
-        <IconEditOutlineRegular size={16} />{label}
-      </Button>)}
-    </div>
-  </div>
-}
 
 function ComposerCopy({ kind, text }: { kind: 'draft' | 'guide'; text: string }) {
   const { copy, copied, copying, failed, reset } = useCopy(text)
@@ -105,7 +84,15 @@ function MessageDraft({ client, friend, team, restriction }: Props & { restricti
       </div>}
     </div>
     <div className="spark-row spark-compose">
-      <fieldset className="spark-compose-field" disabled={sending || !!restriction} aria-describedby={note ? noteId : undefined}>
+      <fieldset className="spark-compose-field" disabled={sending || !!restriction} aria-describedby={note ? noteId : undefined}
+        onKeyDownCapture={event => {
+          // Holding Enter to open a chat must not submit its restored draft.
+          // Esc belongs to the IME first, not the editor's cancel action.
+          if (event.key !== 'Escape' && (event.key !== 'Enter' || event.shiftKey)) return
+          const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
+          if (composing || event.repeat) event.stopPropagation()
+          if (event.repeat && !composing) event.preventDefault()
+        }}>
         <InlineEditor label="消息" value={text} onChange={text => client.drafts.edit(friend, text)}
           onSave={send} onCancel={() => client.open()} />
         {!text && <span aria-hidden="true">{restriction ? '暂时无法发送' : '输入消息'}</span>}
@@ -124,7 +111,7 @@ function MessageDraft({ client, friend, team, restriction }: Props & { restricti
   </div>
 }
 
-export function FriendChat({ onOpen, ...props }: Props & { onOpen: (friend: Friend) => void }) {
+export function FriendChat(props: Props) {
   const { client, friend, team } = props
   const { online } = useAccessConnection(client, team)
   const restriction = !online ? 'waiting'
@@ -136,15 +123,35 @@ export function FriendChat({ onOpen, ...props }: Props & { onOpen: (friend: Frie
   const [showPending, setShowPending] = useState(false)
   const [searching, setSearching] = useState(false)
   const searchButton = useRef<HTMLButtonElement>(null)
+  const searchOrigin = useRef<HTMLElement | null>(null)
   function closeSearch() {
     setSearching(false)
-    searchButton.current?.focus({ preventScroll: true })
+    const origin = searchOrigin.current
+    searchOrigin.current = null
+    // A message may be virtualized out, or access revoked, during search.
+    const next = origin?.isConnected && !origin.matches(':disabled') ? origin : searchButton.current
+    next?.focus({ preventScroll: true })
   }
-  const empty = restriction ? <div className="spark-stack spark-task-start">
+  const empty = <div className="spark-stack spark-task-start">
     <IconAgentPresetOutlineRegular size={36} />
-    <h2>{restriction === 'locked' ? reasons.locked : '暂无消息'}</h2>
-  </div> : <Starters client={client} friend={friend} onOpen={onOpen} />
+    <h2>{restriction === 'locked' ? reasons.locked : restriction ? '暂无消息'
+      : <>发送给 <bdi>@{friend.handle}</bdi> 的 Agent</>}</h2>
+  </div>
   return <div className="spark-chat" onKeyDownCapture={event => {
+    if (friend.last && isPanelFind(event)) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.repeat) return
+      if (searching) {
+        const field = event.currentTarget.querySelector<HTMLInputElement>('.spark-history-search input')
+        field?.focus()
+        field?.select()
+      } else {
+        searchOrigin.current = event.target instanceof HTMLElement ? event.target : null
+        setSearching(true)
+      }
+      return
+    }
     // Escape closes the search before InlineEditor can leave the conversation.
     if (!searching || event.key !== 'Escape' || event.defaultPrevented || isBehindModal(event.currentTarget)
       || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
@@ -164,7 +171,8 @@ export function FriendChat({ onOpen, ...props }: Props & { onOpen: (friend: Frie
           onClick={() => setShowPending(true)}>任务队列 {pending.length}</Button>
       </span>}
       {friend.last && <Button size="sm" ref={searchButton} className="spark-find" aria-label="搜索聊天记录"
-        title="搜索聊天记录" aria-expanded={searching} onClick={() => setSearching(!searching)}>
+        title="搜索聊天记录" aria-keyshortcuts="Control+F Meta+F" aria-expanded={searching}
+        onClick={() => searching ? closeSearch() : setSearching(true)}>
         <IconSearchOutlineRegular size={17} />
       </Button>}
       <Button size="sm" className="spark-chat-options" aria-label="聊天设置" title="聊天设置" aria-haspopup="dialog" onClick={() => setShowSettings(true)}>

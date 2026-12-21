@@ -1,11 +1,15 @@
 import type { Account, Accounts } from '../../../src/relay/accounts.ts'
 import type { AdminAudit, AuditPage } from '../../../src/relay/audit.ts'
+import type { InstallerTarget } from '../../../src/relay/desktop-files.ts'
+import { androidVersionCode } from '../../../src/shared/android-version.ts'
 import type { LoginSettings } from '../../../src/relay/login.ts'
 import type { BundleState } from '../../../src/relay/release-bundle.ts'
 import type { DesktopTarget } from '../../../src/shared/desktop-release.ts'
 import type {
   ReleaseDetail, ReleaseItem, ReleaseMetadata, ReleaseQuery, ReleaseState,
 } from '../../../src/relay/releases.ts'
+import { serviceMessage } from '../service-message.ts'
+import { requestDeadline } from './requestDeadline.ts'
 
 export type AccountQuery = Parameters<Accounts['list']>[0]
 export type AuditQuery = Parameters<AdminAudit['list']>[0]
@@ -15,21 +19,22 @@ export type ReleaseAPI = ReturnType<AdminAPI['channel']>
 export type ReleaseChannel = 'workbench' | DesktopTarget
 export const channelNames = { workbench: '工作台', 'darwin-arm64': 'macOS', 'win32-x64': 'Windows' }
 export const channelDetails = {
-  workbench: '工作台更新', 'darwin-arm64': '整应用 · macOS Apple Silicon', 'win32-x64': '整应用 · Windows x64',
+  workbench: '工作台更新', 'darwin-arm64': '桌面应用 · macOS Apple Silicon', 'win32-x64': '桌面应用 · Windows x64',
 }
 export type Preview = { file: File; version: string; notes: string; size: number }
+export type InstallerPreview = { file: File; version: string; target: InstallerTarget }
 export const firstPage = { page: 1, limit: 20 }
 export const allReleases: ReleaseQuery = { ...firstPage, q: '', status: 'all' }
 export const secure = location.protocol === 'https:' ||
   (location.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname))
 
-// Both previews read only the bounded header. The relay verifies the signed content on upload.
+// Read only the bounded header. The relay checks the payload on upload; clients verify signatures.
 async function readHeader(file: File, state: ReleaseState | BundleState) {
   if (!file.name.toLowerCase().endsWith('.spark')) throw new Error('请选择 .spark 更新包')
   if (file.size > state.maxBytes) throw new Error('更新包过大，请重新打包')
   const bytes = new Uint8Array(await file.slice(0, state.maxManifestBytes + 1).arrayBuffer())
   const end = bytes.indexOf(10)
-  const invalid = new Error('无法读取版本信息，请选择完整的星火更新包')
+  const invalid = new Error('无法读取版本信息，请选择完整的 Spark 更新包')
   if (end <= 0) throw invalid
   let data
   try { data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, end))) }
@@ -38,9 +43,30 @@ async function readHeader(file: File, state: ReleaseState | BundleState) {
   return { data, payloadSize: file.size - end - 1, invalid }
 }
 
+function validVersion(version: unknown): version is string {
+  return typeof version === 'string' && /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(version)
+}
+
 function validDescription(version: unknown, notes: unknown) {
-  return typeof version === 'string' && /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(version) &&
-    typeof notes === 'string' && !!notes.trim() && notes.length <= 2048
+  return validVersion(version) && typeof notes === 'string' && !!notes.trim() && notes.length <= 2048
+}
+
+export function previewInstaller(file: File, state: BundleState): InstallerPreview {
+  const name = /^Spark-Harness-([\d.]+)-(darwin-arm64\.dmg|win32-x64\.exe|android\.apk)$/.exec(file.name)
+  if (!name || !validVersion(name[1])) {
+    throw new Error('请使用 GitHub 发布草稿中原名的 .dmg、.exe 或 .apk 安装包')
+  }
+  const version = name[1]
+  const target = name[2] === 'android.apk' ? 'android' : name[2] === 'darwin-arm64.dmg' ? 'darwin-arm64' : 'win32-x64'
+  if (target === 'android' ? !androidVersionCode(version) : version.split('.').some(n => Number(n) > 65535)) {
+    throw new Error('安装包版本号超出平台支持的范围')
+  }
+  if (!file.size || file.size > state.maxInstallerBytes) throw new Error('安装包大小不符，请检查文件')
+  const current = state.installers.find(item => item.target === target)
+  if (current && version.localeCompare(current.version, 'en', { numeric: true }) < 0) {
+    throw new Error('安装包版本不能低于 ' + current.version)
+  }
+  return { file, version, target }
 }
 
 export async function previewBundle(file: File, state: BundleState): Promise<Preview> {
@@ -115,28 +141,32 @@ export function openSession(token: string, expired: () => void) {
       if (write.upload.metadata) headers.set('X-Spark-Release-Metadata', encodeURIComponent(JSON.stringify(write.upload.metadata)))
     }
     const upload = write?.upload?.cancel
-    const deadline = AbortSignal.timeout(upload ? 30 * 60 * 1000 : 30000)
+    const deadline = requestDeadline(upload ? 30 * 60 * 1000 : 30_000, controller.signal, upload)
     try {
       const response = await fetch('/v1/admin/' + path, {
         method: write?.method ?? 'GET', body: write?.upload?.file ?? JSON.stringify(write?.json), headers,
         redirect: 'error', cache: 'no-store', mode: 'same-origin', credentials: 'omit',
-        signal: AbortSignal.any([controller.signal, deadline, ...(upload ? [upload] : [])]),
+        signal: deadline.signal,
       })
       if (response.status === 401) {
         if (token) expired()
         close()
-        throw new AdminError(401, '管理令牌无效或中转未开启管理访问')
+        throw new AdminError(401, '管理令牌无效或尚未开启管理访问')
       }
       const data = await response.json()
-      if (!response.ok) throw new AdminError(response.status, data.message || '操作失败，请重试')
+      if (!response.ok) {
+        const message = data.code === 'key_missing' || data.code === 'not_configured'
+          ? '钉钉登录配置不完整，请刷新页面并检查登录设置。' : data.message
+        throw new AdminError(response.status, serviceMessage(message, '操作未完成，请刷新后核对结果。'))
+      }
       return data
     } catch (error) {
       if (error instanceof AdminError) throw error
       const check = write?.upload?.metadata ? '草稿' : '发布结果'
       if (upload?.aborted) throw new AdminError(0, '已停止上传，请重新加载并核对' + check)
-      if (upload && deadline.aborted) throw new AdminError(0, '上传超时，请重新加载并核对' + check)
-      throw new AdminError(0, write ? '无法确认操作结果，请重新加载并核对后再操作' : '无法连接中转，请检查网络后重试')
-    }
+      if (upload && deadline.timedOut) throw new AdminError(0, '上传超时，请重新加载并核对' + check)
+      throw new AdminError(0, write ? '无法确认操作结果，请重新加载并核对后再操作' : '无法连接服务，请检查网络后重试')
+    } finally { deadline.dispose() }
   }
 
   function channel(target: ReleaseChannel) {
@@ -165,6 +195,10 @@ export function openSession(token: string, expired: () => void) {
     bundle: () => request<BundleState>('bundle'),
     publishBundle: (revision: string, file: File, cancel: AbortSignal) =>
       request<BundleState>('bundle', { method: 'POST', revision, upload: { file, cancel } }),
+    publishInstaller: (revision: string, { file, version, target }: InstallerPreview, cancel: AbortSignal) =>
+      request<BundleState>('installers/' + target + '/' + version, { method: 'POST', revision, upload: { file, cancel } }),
+    withdrawInstaller: (revision: string, target: InstallerTarget, version: string) =>
+      request<BundleState>('installers/' + target + '/' + version, { method: 'DELETE', revision }),
     accounts: (query: AccountQuery) => request<ReturnType<Accounts['list']>>('accounts' + params(query)),
     create: (json: Parameters<Accounts['create']>[0]) => request<Account>('accounts', { method: 'POST', json }),
     reset: ({ handle, revision }: Account, password: string) =>

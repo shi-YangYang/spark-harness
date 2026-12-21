@@ -1,6 +1,19 @@
 name: Draft Release
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: '发行版本 X.Y.Z，例如 0.1.0'
+        required: true
+        type: string
+      android_version_code:
+        description: 'Android versionCode（首版填 1，后续递增，最大 2100000000）'
+        required: true
+        type: string
+
+env:
+  SPARK_RELEASE_VERSION: ${{ inputs.version }}
+  SPARK_ANDROID_VERSION_CODE: ${{ inputs.android_version_code }}
 
 permissions:
   contents: read
@@ -33,6 +46,7 @@ jobs:
         id: key
         env:
           SPARK_UPDATE_PRIVATE_KEY: ${{ secrets.SPARK_UPDATE_PRIVATE_KEY }}
+          SPARK_INSTALLER_UPDATE_PUBLIC_KEY: ${{ vars.SPARK_INSTALLER_UPDATE_PUBLIC_KEY }}
         run: node scripts/workbench/release-key.mjs
 
   package:
@@ -77,6 +91,93 @@ jobs:
         with:
           name: spark-installer-${{ matrix.target }}
           path: dist/installers/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  android:
+    needs: prepare
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      unsigned_sha256: ${{ steps.build.outputs.unsigned_sha256 }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare Android SDK and verify Gradle wrapper
+        run: |
+          echo '55243ef57851f12b070ad14f7f5bb8302daceeebc5bce5ece5fa6edb23e1145c  android/gradle/wrapper/gradle-wrapper.jar' | sha256sum -c -
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+      - name: Build one unsigned Android release
+        id: build
+        shell: bash
+        env:
+          SPARK_INSTALLER_RELAY_URL: ${{ vars.SPARK_INSTALLER_RELAY_URL }}
+          GRADLE_USER_HOME: ${{ runner.temp }}/release-gradle
+          ANDROID_USER_HOME: ${{ runner.temp }}/release-android
+        run: |
+          set -euo pipefail
+          ./android/gradlew -p android --no-daemon :app:assembleRelease
+          release=android/app/build/outputs/apk/release
+          files=("$release"/*.apk)
+          apk="$release/app-release-unsigned.apk"
+          [[ "${#files[@]}" == 1 && "${files[0]}" == "$apk" && -s "$apk" && ! -L "$apk" ]]
+          digest=$(sha256sum "$apk")
+          echo "unsigned_sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spark-android-unsigned
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  android_sign:
+    needs: android
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    environment: spark-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      apk_sha256: ${{ steps.sign.outputs.apk_sha256 }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare Android build tools
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"'
+      - uses: actions/download-artifact@v5
+        with:
+          name: spark-android-unsigned
+          path: dist/android-input
+      - name: Sign Android and check the release certificate
+        id: sign
+        env:
+          SPARK_ANDROID_UNSIGNED_SHA256: ${{ needs.android.outputs.unsigned_sha256 }}
+          SPARK_ANDROID_SIGNING_BUNDLE: ${{ secrets.SPARK_ANDROID_SIGNING_BUNDLE_V2 }}
+          SPARK_ANDROID_CERT_SHA256: ${{ vars.SPARK_ANDROID_CERT_SHA256_V2 }}
+        run: node scripts/workbench/sign-android.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spark-android-signed
+          path: |
+            dist/installers/*-android.apk
+            dist/installers/*-android.apk.sha256
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
@@ -147,7 +248,7 @@ jobs:
           retention-days: 7
 
   draft:
-    needs: sign
+    needs: [sign, android_sign]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -170,8 +271,13 @@ jobs:
         with:
           name: spark-signed-update
           path: dist/installers
-      - name: Create unpublished draft with both installers and one update
+      - uses: actions/download-artifact@v5
+        with:
+          name: spark-android-signed
+          path: dist/installers
+      - name: Create unpublished draft with three installers and one desktop update
         env:
+          SPARK_ANDROID_APK_SHA256: ${{ needs.android_sign.outputs.apk_sha256 }}
           SPARK_RELEASE_ASSETS_SHA256: ${{ needs.sign.outputs.assets_sha256 }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release-draft.mjs create

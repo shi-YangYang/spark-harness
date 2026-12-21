@@ -10,13 +10,15 @@ import {
   Button, IconApiOutlineRegular, IconDataOutlineRegular, IconDownloadOutlineRegular, IconGaugeOutlineRegular,
   IconUsersOutlineRegular, modalSelector,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { connectMobilePrompts } from './mobile-prompts.ts'
 import { createTeam } from './team.ts'
 import { createFriendHandoff } from './friends/handoff/friend-handoff.ts'
 import { Friends, Unread } from './friends/Friends.tsx'
 import { FriendDock } from './friends/handoff/FriendDock.tsx'
 import { FriendTool } from './friends/handoff/FriendTool.tsx'
 import { Share } from './friends/Share.tsx'
-import { registerSettings, apiSection } from './settings/settings.tsx'
+import { registerSettings, modelsSection } from './settings/settings.tsx'
+import { MobileNotice, registerMobile } from './settings/MobileConnections.tsx'
 import { createInspection, RuntimeInspection } from './settings/RuntimeInspection.tsx'
 import { UpdateNotice, WorkbenchUpdates } from './settings/WorkbenchUpdates.tsx'
 import { Usage } from './usage/Usage.tsx'
@@ -28,11 +30,12 @@ import directoryStyles from './friends/friend-directory.css'
 import dockStyles from './friends/handoff/friend-dock.css'
 import toolStyles from './friends/handoff/friend-tool.css'
 import settingsStyles from './settings/unregulated.css'
+import mobileStyles from './settings/mobile.css'
 import apiStyles from './settings/model-api.css'
 import updateStyles from './settings/updates.css'
 import usageStyles from './usage/usage.css'
 
-const brand = 'spark-harness'
+const brand = 'Spark Harness'
 const panel = 'spark-friends' as MainPanelId
 const usagePanel = 'spark-token-usage' as MainPanelId
 const inspectionSection = 'spark-inspection'
@@ -44,11 +47,11 @@ function BrandMark({ size }: SidebarBrandMarkOwnerProps) {
   return <img className="spark-brand-mark" src={size >= 32 ? '/spark.png' : '/spark.svg'} width={size} height={size} alt="" />
 }
 
-function ApiShortcut({ open }: { open: () => void }) {
+function ModelShortcut({ open }: { open: () => void }) {
   const hint = '默认模型未配置'
-  return <Button className="spark-api-shortcut" aria-label="配置 API" aria-description={hint} aria-haspopup="dialog"
+  return <Button className="spark-api-shortcut" aria-label="配置模型" aria-description={hint} aria-haspopup="dialog"
     icon={<IconApiOutlineRegular size={16} />} onClick={open}>
-    配置 API <span className="spark-subtle">{hint}</span>
+    配置模型 <span className="spark-subtle">{hint}</span>
   </Button>
 }
 
@@ -68,7 +71,7 @@ function brandTitle() {
 }
 
 export const inject = ['slots', 'layout', 'locale', 'sessions', 'conversation', 'workspaces', 'uiWorkspace',
-  'remote', 'remote.settings', 'configForms']
+  'remote', 'remote.settings', 'configForms', 'uiSession']
 
 // The host and Web Profile augment Cordis with different sessions services.
 // This entry runs only on the client, even when TypeScript loads both declarations.
@@ -99,17 +102,18 @@ export function apply(ctx: ClientContext) {
   const handoff = createFriendHandoff(ctx, client)
   const inspection = createInspection()
   ctx.effect(client.connect, 'spark-harness: team events')
+  ctx.effect(() => connectMobilePrompts(ctx, client), 'spark-harness: mobile interactions')
   ctx.effect(() => {
     const style = document.createElement('style')
     style.textContent = [branding, styles, formStyles, directoryStyles, dockStyles, toolStyles,
-      settingsStyles, apiStyles, updateStyles, usageStyles].join('\n')
+      settingsStyles, apiStyles, mobileStyles, updateStyles, usageStyles].join('\n')
     document.head.append(style)
     return () => style.remove()
   }, 'spark-harness: client styles')
   // Only the notice receives the host's section navigator. Share it within this
   // client, including while the same settings dialog is already open.
   let navigate: SettingsNoticeOwnerProps['openSettings'] | undefined
-  const openApi = () => navigate?.(apiSection)
+  const openModels = () => navigate?.(modelsSection)
   const openUpdates = () => navigate?.(updatesSection)
   // The native menu owns its accelerators; leave the Web Profile's keyboard
   // bindings alone and don't navigate away from a modal or an unfinished form.
@@ -138,19 +142,21 @@ export function apply(ctx: ClientContext) {
         if (!needsSetup) return
         return ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
           name: 'conversation.input.dock', id: 'spark-api-setup', order: 10,
-        }, () => <ApiShortcut open={openApi} />))
+        }, () => <ModelShortcut open={openModels} />))
       }, [needsSetup])
       return <div className="spark-settings-shortcuts">
+        <MobileNotice client={client} open={openSettings} />
         <UpdateNotice ctx={ctx} updates={updates} open={openUpdates} />
-        {needsSetup && <ApiShortcut open={openApi} />}
+        {needsSetup && <ModelShortcut open={openModels} />}
         <Button aria-label="打开运行检查" aria-haspopup="dialog" icon={<IconGaugeOutlineRegular size={16} />}
           onClick={() => openSettings(inspectionSection)}>运行检查</Button>
       </div>
     }))
-  registerSettings(ctx, openApi)
+  registerSettings(ctx)
+  registerMobile(ctx, client, id => navigate?.(id))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: inspectionSection, order: 32, label: '运行检查',
-  }, () => <RuntimeInspection inspection={inspection} client={client} openApi={openApi} />))
+  }, () => <RuntimeInspection inspection={inspection} client={client} openModels={openModels} />))
   ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
     name: 'settings.section.icon', id: inspectionSection,
   }, ({ size }) => <IconGaugeOutlineRegular size={size} />))
@@ -162,7 +168,7 @@ export function apply(ctx: ClientContext) {
   }, ({ size }) => <IconDownloadOutlineRegular size={size} />))
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: panel,
-  }, () => <>{panelGrip}<Friends client={client} openApi={openApi} /></>))
+  }, () => <>{panelGrip}<Friends client={client} openModels={openModels} /></>))
   ctx.slots.inject('tool.call.toolview', function* () {
     for (const key of ['list_friends', 'ask_friend_agent', 'get_friend_reply']) {
       yield ctx.slots.register({ name: 'tool.call.toolview', key }, FriendTool)

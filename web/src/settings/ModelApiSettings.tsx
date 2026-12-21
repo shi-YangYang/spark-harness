@@ -1,238 +1,207 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import {
-  Button, IconPlusOutlineRegular, IconRefreshOutlineRegular, Input, Modal, SegmentedControl, Tag,
-} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { Button, IconRefreshOutlineRegular, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ModelApiChange, ModelApiState, ModelEndpoint } from '../../../src/shared/studio.ts'
 import { api, describe } from '../team.ts'
+import { ModelEditor, type EditorProps, type ModelSource } from './ModelEditor.tsx'
+import { modelConflict } from './useModelCheck.ts'
 
-const tabs = [
-  { value: 'subscriptions', label: '订阅' }, { value: 'custom', label: '自定义 API' },
-] as const
 const label = (route: ModelEndpoint) => route.kind === 'custom' ? route.baseUrl
   : route.kind === 'go' ? 'OpenCode Go' : 'DeepSeek 官方 API'
 
-// Suggest only a literal suffix removal. Do not serialize the parsed URL:
-// the user must be able to review the exact host and prefix before saving.
-function chatBaseAddress(input: string) {
-  const address = input.trim()
-  const suffix = /\/chat\/completions\/?$/.exec(address)
-  if (!suffix) return
-  const base = address.slice(0, suffix.index)
-  if (!/^https?:\/\/[^/@?#\\\s]+(?:\/[^?#\\\s]*)?$/i.test(base)) return
-  let url: URL
-  try { url = new URL(base) } catch { return }
-  if (url.protocol === 'https:' || ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return base
-}
+type Group = { title: string; id: string; sources: ModelSource[]; managed?: ModelEndpoint }
 
-// Switching from the inspection removes its button. Keep an existing nav focus.
-function focusApiTitle(title: HTMLHeadingElement | null) {
-  if (document.activeElement === document.body) title?.focus()
-}
-
-type EditorProps = {
-  route?: ModelEndpoint
-  selected?: string
-  busy: boolean
-  cancel?: () => void
-  save: (model: string, key?: string, baseUrl?: string) => void
-  clear?: () => void
-}
-
-/** Editing a saved endpoint never retargets it. A new address always starts with an empty password field. */
-function Editor({ route, selected, busy, cancel, save, clear }: EditorProps) {
-  const [address, setAddress] = useState('')
-  const [keyCleared, setKeyCleared] = useState(false)
-  const [choice, setChoice] = useState(selected ?? route?.models[0] ?? '')
-  const form = useRef<HTMLFormElement>(null)
-  const addressInput = useRef<HTMLInputElement>(null)
-  const hint = useId()
-  const password = useRef<HTMLInputElement>(null)
-  const base = !route && chatBaseAddress(address)
-  const configured = route?.configured
-  const enteringModel = !choice
-  function changeAddress(next: string) {
-    if (password.current?.value) setKeyCleared(true)
-    setAddress(next)
+function groups({ launch, current, subscriptions, custom, modelNeedsSetup }: ModelApiState) {
+  const rows: Group[] = []
+  const models = [...new Set([launch.model, ...launch.additional?.models ?? []])]
+  const active = current.provider === launch.provider && current.model === launch.model ||
+    current.provider === launch.additional?.provider && models.includes(current.model)
+  const startup: ModelSource = {
+    kind: 'launch', provider: launch.provider, configured: !launch.go || launch.source !== 'missing', models,
+    source: !launch.go ? undefined : launch.source === 'dsh' ? '本机 DSH' : '环境配置',
+    selected: active && !modelNeedsSetup ? current.model : undefined,
   }
-  useEffect(() => { form.current?.scrollIntoView({ block: 'nearest' }) }, [enteringModel])
-  return <form ref={form} className="spark-api-editor spark-stack" autoComplete="off" onSubmit={event => {
-    event.preventDefault()
-    if (busy || base) return
-    const key = password.current!
-    const entered = key.value.trim()
-    key.value = ''
-    const model = choice || String(new FormData(event.currentTarget).get('model')).trim()
-    save(model, entered || undefined, address.trim())
-  }}>
-    {!route && <>
-      <label>API 地址
-        <Input ref={addressInput} type="url" required autoFocus={!!cancel} value={address} disabled={busy} maxLength={2048}
-          aria-describedby={hint} aria-invalid={!!base}
-          autoCapitalize="none" spellCheck={false} placeholder="https://example.com/v1"
-          onChange={event => changeAddress(event.currentTarget.value)} />
-      </label>
-      <div className="spark-row spark-api-hint">
-        <small id={hint} role="status" className="spark-subtle">
-          {base ? '请移除 /chat/completions，发送时会自动补上。'
-            : '仅填可信的 OpenAI 兼容地址，不含 /chat/completions。远程须用 HTTPS。'}
-          {keyCleared && <strong>地址已更改，密钥已清空，请重新填写。</strong>}
-        </small>
-        {base && <Button size="sm" variant="outline" type="button" disabled={busy} onClick={() => {
-          changeAddress(base)
-          addressInput.current?.focus()
-        }}>使用基础地址</Button>}
+  if (!launch.go) rows.push({ title: '启动配置', id: launch.provider, sources: [startup] })
+  for (const managed of [...subscriptions, ...custom]) {
+    const { provider, kind } = managed
+    const inherited = kind === 'go' && launch.go && startup.configured
+    const sources: ModelSource[] = [{
+      ...managed,
+      source: managed.configured ? 'Spark 密钥' : '手动输入密钥',
+      selected: !modelNeedsSetup && current.provider === provider && managed.models.includes(current.model)
+        ? current.model : undefined,
+    }]
+    if (inherited) sources.unshift(startup)
+    rows.push({ title: label(managed), id: provider, sources, managed })
+  }
+  return rows
+}
+
+type CardProps = EditorProps & {
+  group: Group
+  open: () => void
+  locked: boolean
+  focus: boolean
+  status: ReactNode
+}
+
+function ModelCard({ group: { sources, title }, open, locked, focus, status, ...editor }: CardProps) {
+  const current = sources.find(source => source.selected && source.configured)
+  const [source, setSource] = useState(current ?? sources[0])
+  const { busy, mode } = editor
+  const editing = mode === 'edit'
+  const summary = [
+    (!editing || sources.length === 1) && source.source,
+    !mode && !source.selected && source.models[0],
+    !mode && source.models.length > 1 && source.models.length + ' 个模型',
+  ].filter(Boolean).join(' · ')
+  return <section aria-label={title} className="spark-stack" data-active={mode}>
+    <div className="spark-row">
+      <div className="spark-row spark-grow spark-api-title">
+        <h3>{title}</h3>
+        {source.selected && source.configured ? <Tag tone="info">当前默认</Tag>
+          : <Tag>{source.configured ? '已配置' : '未配置'}</Tag>}
       </div>
-    </>}
-    {route && <label>模型
-      <select autoFocus value={choice} disabled={busy} onChange={event => setChoice(event.currentTarget.value)}>
-        {route.models.map(model => <option key={model}>{model}</option>)}
-        {route.kind === 'custom' && <option value="">添加模型…</option>}
+      {!mode && <Button size="sm" variant="outline" disabled={busy || locked} autoFocus={focus} onClick={open}>
+        {source.configured ? '管理' : '配置'}
+      </Button>}
+    </div>
+    {status}
+    {source.configured && summary && <small className="spark-subtle">{summary}</small>}
+    {editing && sources.length > 1 && <label>配置来源
+      <select disabled={busy} value={source.provider}
+        onChange={event => {
+          open()
+          setSource(sources.find(row => row.provider === event.currentTarget.value)!)
+        }}>
+        {sources.map(row => <option key={row.provider} value={row.provider}>{row.source}</option>)}
       </select>
     </label>}
-    {enteringModel && <label>模型 ID
-      <Input name="model" required maxLength={256} disabled={busy} autoCapitalize="none" spellCheck={false}
-        placeholder="输入服务商提供的模型 ID" />
-    </label>}
-    <label>API 密钥
-      <Input key={address} ref={password} type="password" required={!configured} maxLength={8192} disabled={busy}
-        onChange={() => { if (keyCleared) setKeyCleared(false) }}
-        autoComplete="off" autoCapitalize="none" spellCheck={false}
-        placeholder={configured ? '留空保留此地址的密钥' : '输入此服务的独立密钥'} />
-    </label>
-    <div className="spark-row spark-api-actions">
-      {configured && <Button className="spark-api-clear" type="button" size="sm" disabled={busy} onClick={clear}>清除密钥</Button>}
-      {cancel && <Button type="button" disabled={busy} onClick={cancel}>取消</Button>}
-      <Button type="submit" variant="primary" disabled={busy || !!base}>保存并设为默认</Button>
-    </div>
-  </form>
+    {!locked && (source.configured || editing) &&
+      <ModelEditor key={source.provider} route={source} {...editor} />}
+  </section>
 }
 
-type Feedback = { kind: 'pending' | 'issue' | 'notice'; text: string; target?: string }
+type Feedback = { kind: 'pending' | 'issue' | 'notice'; text: string; target?: string; reload?: boolean }
+type Draft = { target: string; mode: 'edit' | 'pick' }
+const pendingText = { read: '正在读取模型设置…', save: '正在保存…', clear: '正在清除密钥…' }
 
-export function ModelApiSettings() {
-  const id = useId()
-  const [tab, setTab] = useState<typeof tabs[number]['value']>('subscriptions')
+export function ModelApiSettings({ customPanel }: { customPanel: HTMLElement | null }) {
   const [state, setState] = useState<ModelApiState>()
   const [feedback, setFeedback] = useState<Feedback>()
-  const busy = feedback?.kind === 'pending'
-  const [editing, setEditing] = useState<string>()
+  const pending = feedback?.kind === 'pending'
+  const busy = pending && !!feedback.target
+  const [draft, setDraft] = useState<Draft>()
+  const requestId = useRef(0)
   const [returnFocus, setReturnFocus] = useState<string>()
   const [confirm, setConfirm] = useState<ModelEndpoint>()
+  const [advancedPanel, setAdvancedPanel] = useState<HTMLElement | null>(null)
   const message = useRef<HTMLDivElement>(null)
 
-  function edit(next?: string, restore?: string) {
-    setEditing(next)
+  function edit(next?: Draft, restore?: string) {
+    // A late response belongs to the previous edit, even if a native panel
+    // closes and reopens with the same provider id.
+    requestId.current++
+    setDraft(next)
     setReturnFocus(restore)
     setFeedback(undefined)
   }
-
-  async function request(task: () => Promise<ModelApiState>, pending: string, notice: string, target?: string) {
-    setFeedback({ kind: 'pending', text: pending, target })
+  useLayoutEffect(() => {
+    setAdvancedPanel(null)
+    if (!state || draft && draft.target !== 'new') return
+    if (customPanel) edit({ target: 'new', mode: 'edit' })
+    else if (draft) edit()
+  }, [customPanel, !!state])
+  // Removing the quick editor reveals the native fields. Focus only on this
+  // explicit switch, never on a later render or on a revealed password.
+  useLayoutEffect(() => {
+    advancedPanel?.querySelector<HTMLInputElement>(
+      'input[type="text"]:enabled:not([readonly], [autocomplete$="password"])',
+    )?.focus()
+  }, [advancedPanel])
+  function conflict(target: string, text: string) {
+    setFeedback({ kind: 'issue', text, target, reload: true })
+  }
+  async function request(operation: keyof typeof pendingText, task: () => Promise<ModelApiState>, target?: string) {
+    const id = ++requestId.current
+    setReturnFocus(undefined)
+    setFeedback({ kind: 'pending', text: pendingText[operation], target })
     try {
-      setState(await task())
-      setEditing(undefined)
-      setFeedback(notice ? { kind: 'notice', text: notice } : undefined)
+      const next = await task()
+      if (id !== requestId.current) return
+      setState(next)
+      if (target) {
+        setDraft(undefined)
+        setReturnFocus(target === 'new' && operation === 'save' ? next.current.provider : target)
+      }
+      setFeedback(operation === 'clear' ? { kind: 'notice', text: '已清除密钥', target } : undefined)
     } catch (error) {
-      setFeedback({ kind: 'issue', text: describe(error), target })
+      if (id !== requestId.current) return
+      const changed = modelConflict(error)
+      if (target && changed) conflict(target, changed)
+      else setFeedback({ kind: 'issue', text: describe(error), target, reload: operation === 'read' })
     }
   }
-  const refresh = () => request(() => api('modelApi', {}, AbortSignal.timeout(10000)),
-    '正在读取 API 设置…', state ? '已刷新' : '')
-  useEffect(() => { void refresh() }, [])
+  const refresh = (target?: string) => request('read', () => api('modelApi', {}, AbortSignal.timeout(10000)), target)
   useEffect(() => {
-    if (!busy) message.current?.focus({ preventScroll: true })
+    void refresh()
+    return () => { requestId.current++ }
+  }, [])
+  useEffect(() => {
+    if (feedback?.kind !== 'issue') return
+    message.current?.focus({ preventScroll: true })
     message.current?.scrollIntoView({ block: 'nearest' })
   }, [feedback])
 
   const issue = feedback?.kind === 'issue'
-  const status = feedback && <div ref={message} tabIndex={-1} className="spark-api-feedback spark-row"
+  const status = feedback && !(state && pending && !busy) && <div ref={message} tabIndex={-1} className="spark-api-feedback spark-row"
     role={issue ? 'alert' : 'status'}>
-    <span className="spark-grow">{feedback.text}</span>
-    {issue && <Button size="sm" onClick={refresh}>{state ? '重新加载' : '重试'}</Button>}
+    <span className="spark-grow">{feedback.text}{issue && feedback.reload && draft && '重新加载将放弃本次编辑。'}</span>
+    {issue && feedback.reload && <Button size="sm" onClick={() => refresh(feedback.target)}>
+      {feedback.target ? '重新加载' : '重试'}
+    </Button>}
   </div>
-  if (!state) return <div className="spark-api spark-stack"><h2>API</h2>{status}</div>
+  if (!state) return <div className="spark-api spark-stack">{status}</div>
 
-  const { launch, current, revision: ifMatch } = state
-  const fromLaunch = current.provider === launch.provider && current.model === launch.model
-  const available = !launch.go || launch.source !== 'missing'
-  const source = launch.source === 'dsh' ? '本机 DSH' : '环境变量'
-  const active = [...state.subscriptions, ...state.custom].find(row => row.provider === current.provider)
-  const missing = fromLaunch ? !available : active && !active.configured
-  const fallback = current.provider === launch.provider && !fromLaunch
-  const name = fromLaunch ? (launch.go ? 'OpenCode Go · ' + source : '启动配置')
-    : active ? label(active) : '模型设置'
-  const save = (input: ModelApiChange, target?: string) => request(
-    () => api('saveModelApi', input, AbortSignal.timeout(15000)), '正在保存…', '已设为默认', target,
+  const rows = groups(state)
+  const save = (input: ModelApiChange, target: string) => void request(
+    'save', () => api('saveModelApi', input, AbortSignal.timeout(15000)), target,
   )
-  const chooseLaunch = <Button variant="outline" size="sm" disabled={busy}
-    onClick={() => void save({ kind: 'launch', ifMatch })}>使用{source}</Button>
-  const add = tab === 'custom' && (!state.custom.length || editing === 'new')
-  const cancel = () => edit(undefined, editing)
+  const cancel = () => edit(undefined, draft?.target)
+  const creating = draft?.target === 'new'
+  const otherDraft = !!draft && !creating
+  const customActions = (filled: boolean) => <div className="spark-row spark-api-actions">
+    {!creating && <Button autoFocus={returnFocus === 'new'} size="sm" variant="outline" disabled={busy || otherDraft}
+      onClick={() => edit({ target: 'new', mode: 'edit' })}>快速配置</Button>}
+    <Button size="sm" type="button" disabled={busy || otherDraft} onClick={() => { edit(); setAdvancedPanel(customPanel) }}>
+      {filled ? '清空本次填写并切换协议' : '更多协议与选项'}
+    </Button>
+  </div>
   return <div className="spark-api spark-stack">
-    <div>
-      <div className="spark-row">
-        <h2 ref={focusApiTitle} tabIndex={-1} className="spark-grow">API</h2>
-        <Button size="sm" icon={<IconRefreshOutlineRegular />} disabled={busy} onClick={refresh}>刷新</Button>
-      </div>
-      <div className="spark-api-default">默认模型：{missing || fallback ? '未配置' : current.model}</div>
-      <div className="spark-subtle">{fallback ? '启动模型已更改，请重新选择'
-        : missing ? '请配置订阅或自定义 API。' : `${name} · 用于新会话和之后的好友任务。`}</div>
+    <div className="spark-row spark-api-default">
+      <div className="spark-grow" aria-live="polite">默认模型：{state.modelNeedsSetup ? '未配置' : state.current.model}</div>
+      <Button size="sm" icon={<IconRefreshOutlineRegular />} disabled={pending || !!draft} onClick={() => refresh()}>
+        {pending && !busy ? '刷新中…' : '刷新'}
+      </Button>
     </div>
-    <SegmentedControl id={id} label="API 类型" options={tabs} value={tab} disabled={busy}
-      onChange={next => { setTab(next); edit() }} />
     {!feedback?.target && status}
-    <div className="spark-stack" role="tabpanel" id={id + '-' + tab + '-panel'} aria-labelledby={id + '-' + tab}>
-      {state[tab].map(route => {
-        const selected = current.provider === route.provider && route.models.includes(current.model)
-        const desktop = route.kind === 'go' && launch.go && available
-        const open = editing === route.provider
-        const configure = route.configured ? '管理' : desktop ? '另设密钥' : '配置'
-        const model = selected ? current.model : route.models[0]
-        const use = (model: string, key?: string) => void save(route.kind === 'custom'
-          ? { kind: 'custom', baseUrl: route.baseUrl, model, key, ifMatch }
-          : { kind: route.kind, model, key, ifMatch }, route.provider)
-        return <section key={route.provider} aria-label={label(route)} className="spark-stack">
-          <div className="spark-row">
-            <div className="spark-row spark-grow spark-api-title">
-              <h3>{label(route)}</h3>
-              {(selected && route.configured || desktop && fromLaunch) && <Tag tone="info">当前默认</Tag>}
-              {!route.configured && !desktop && <Tag tone="warning">缺少密钥</Tag>}
-            </div>
-            {!open && <Button size="sm" variant="outline" disabled={busy}
-              autoFocus={returnFocus === route.provider} onClick={() => edit(route.provider)}>
-              {configure}
-            </Button>}
-          </div>
-          {desktop && <div className="spark-row">
-            <span className="spark-grow spark-subtle">{source} · {launch.model}</span>
-            {!fromLaunch && chooseLaunch}
-          </div>}
-          {(!desktop || route.configured) && <div className="spark-row">
-            <span className="spark-grow spark-subtle">{route.configured && 'Spark 密钥 · '}{model}
-              {route.models.length > 1 && ' 等 ' + route.models.length + ' 个模型'}</span>
-            {!selected && route.configured && !open &&
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => use(model)}>设为默认</Button>}
-          </div>}
-          {feedback?.target === route.provider && status}
-          {open && <>
-            {route.kind !== 'custom' && <small className="spark-subtle">{route.baseUrl}</small>}
-            <Editor route={route} selected={model} busy={busy} save={use}
-              clear={() => setConfirm(route)} cancel={cancel} />
-          </>}
-        </section>
-      })}
-      {add ? <section className="spark-stack">
-        <h3>添加自定义 API</h3>
-        {feedback?.target === 'new' && status}
-        <Editor busy={busy} cancel={state.custom.length ? cancel : undefined}
-          save={(model, key, baseUrl) => void save({ kind: 'custom', baseUrl: baseUrl!, model, key, ifMatch }, 'new')} />
-      </section> : tab === 'custom' && <Button variant="outline" disabled={busy}
-        icon={<IconPlusOutlineRegular />} autoFocus={returnFocus === 'new'} onClick={() => edit('new')}>添加自定义 API</Button>}
-      {tab === 'custom' && !launch.go && <section className="spark-row">
-        <span className="spark-grow">启动配置 · {launch.model}</span>
-        {fromLaunch ? <Tag tone="info">当前默认</Tag> : chooseLaunch}
-      </section>}
-    </div>
+    {rows.map(group => {
+      const target = group.id
+      const mode = draft?.target === target ? draft.mode : undefined
+      return <ModelCard key={target + state.revision + (mode === 'edit' ? '-editing' : '')}
+        group={group} busy={busy} mode={mode} locked={!!draft && !mode} focus={returnFocus === target}
+        open={() => edit({ target, mode: 'edit' })} pick={() => edit({ target, mode: 'pick' })}
+        cancel={cancel} clear={() => setConfirm(group.managed)} conflict={text => conflict(target, text)}
+        status={feedback?.target === target && status} ifMatch={state.revision}
+        save={change => save(change, target)} />
+    })}
+    {customPanel && customPanel !== advancedPanel && createPortal(<div className="spark-api spark-api-create spark-stack">
+      {feedback?.target === 'new' && status}
+      {creating && <ModelEditor busy={busy} mode="edit" ifMatch={state.revision} renderActions={customActions}
+        cancel={cancel} save={change => save(change, 'new')} conflict={text => conflict('new', text)} />}
+      {otherDraft && <small className="spark-subtle">请先保存或取消上方的模型编辑</small>}
+      {!creating && customActions(false)}
+    </div>, customPanel)}
     {confirm && <Modal open title="清除密钥？" className="spark-modal spark-api-confirm" contentClassName="spark-scroll"
       tone="warning" closeLabel="关闭"
       onClose={() => setConfirm(undefined)}
@@ -240,8 +209,8 @@ export function ModelApiSettings() {
         <Button data-modal-autofocus="" onClick={() => setConfirm(undefined)}>取消</Button>
         <Button variant="primary" className="spark-danger" onClick={() => {
           setConfirm(undefined)
-          void request(() => api('clearModelKey', { provider: confirm.provider, ifMatch }, AbortSignal.timeout(15000)),
-            '正在清除密钥…', '已清除密钥', confirm.provider)
+          void request('clear', () => api('clearModelKey',
+            { provider: confirm.provider, ifMatch: state.revision }, AbortSignal.timeout(15000)), confirm.provider)
         }}>确认清除</Button>
       </>}>
       <div className="spark-api-removal" tabIndex={0}>

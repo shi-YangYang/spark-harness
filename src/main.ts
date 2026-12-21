@@ -62,7 +62,7 @@ async function start() {
     const options = {
       database: join(home, 'relay.sqlite'), publicHost: env.SPARK_PUBLIC_HOST, httpsPort: env.SPARK_HTTPS_PORT,
       dingtalkKey: env.SPARK_DINGTALK_KEY || undefined,
-      adminToken: env.SPARK_ADMIN_TOKEN || undefined, updatePublicKey: env.SPARK_UPDATE_PUBLIC_KEY || undefined,
+      adminToken: env.SPARK_ADMIN_TOKEN || undefined,
     }
     if (development) {
       const relay = await createDevelopmentRelay(options, host)

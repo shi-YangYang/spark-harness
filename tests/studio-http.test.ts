@@ -87,7 +87,11 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal(login.headers.get('location'), './')
     const cookie = login.headers.get('set-cookie')!.split(';')[0]
     const page = await (await fetch(origin, { headers: { cookie } })).text()
-    assert.ok(page.includes('<title>spark-harness</title>'))
+    assert.ok(page.includes('<title>Spark Harness</title>'))
+    assert.ok(page.includes('name="apple-mobile-web-app-title" content="Spark Harness"'))
+    const manifest = await (await fetch(origin + '/manifest.webmanifest')).json()
+    assert.equal(manifest.name, 'Spark Harness')
+    assert.equal(manifest.short_name, 'Spark Harness')
     assert.ok(page.includes('./spark.svg'))
     assert.ok(!page.includes('private-test-key'))
     const registry = JSON.parse(readFileSync(join(home, 'native', 'storages', 'workspace.json'), 'utf8'))
@@ -163,13 +167,19 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
       assert.equal((await post(method, {})).status, 404)
     }
 
+    // The native workbench is a child process. Valid catalog reads are mocked in usage-pricing.test.ts.
+    assert.equal((await post('usagePricing', {}, { cookie: '' })).status, 401)
+    assert.equal((await post('usagePricing', {}, { origin: 'https://external.invalid' })).status, 403)
+    assert.equal((await post('usagePricing', {}, { 'x-spark-client': '' })).status, 403)
+    assert.equal((await post('usagePricing', { model: 'private' })).status, 400)
+
     const usage = { channel: 'personal', days: 7 }
     assert.equal((await post('usage', usage, { cookie: '' })).status, 401)
     assert.equal((await post('usage', usage, { origin: 'https://external.invalid' })).status, 403)
     assert.equal((await post('usage', usage, { 'x-spark-client': '' })).status, 403)
     for (const invalid of [{}, { ...usage, channel: 'all' }, { ...usage, days: '1' }, { ...usage, days: 31 },
       { ...usage, sessionId: 'private' }]) assert.equal((await post('usage', invalid)).status, 400)
-    for (const channel of ['personal', 'peer']) {
+    for (const channel of ['personal', 'peer', 'owner']) {
       const response = await post('usage', { ...usage, channel })
       assert.equal(response.status, 200)
       assert.equal(response.headers.get('cache-control'), 'no-store')
@@ -177,6 +187,11 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
       assert.equal(report.totals.requests, 0)
       assert.deepEqual(report.recent, [])
       assert.equal(report.partial, 0)
+      if (channel === 'owner') {
+        assert.deepEqual(report.activity?.daily, {})
+        assert.equal(report.activity?.longestTaskMs, null)
+        assert.equal(report.activity?.total, 0)
+      } else assert.ok(!('activity' in report))
     }
 
     const preferences = { enabled: false, prompt: 'private-local-prompt' }

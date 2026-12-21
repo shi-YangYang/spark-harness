@@ -3,6 +3,7 @@ import { notificationCursor } from '../../src/shared/notifications.ts'
 import type { StudioApi, StudioState, TeamState } from '../../src/shared/studio.ts'
 import type { Friend, Message } from '../../src/shared/team.ts'
 import { createDrafts } from './friends/drafts.ts'
+import { serviceMessage } from './service-message.ts'
 
 const reopen = '请重新启动 Spark Harness 桌面'
 const disconnected = '实时更新中断，正在重连'
@@ -43,14 +44,15 @@ export async function api<K extends keyof StudioApi>(
   }
   if (!json) throw new Error(reopen)
   const data = await response.json()
-  if (!response.ok) throw new ApiError(data.message, data.code)
+  if (!response.ok) throw new ApiError(serviceMessage(data.message, '操作未完成，请稍后重试。'), data.code)
   if (method === 'state' && data.access) throw new LoginRequired(reopen)
   if (method === 'history' && !data.messages.every(agentMessage)) throw new Error(upgrade)
   return data
 }
 
 export function describe(error: unknown) {
-  return error instanceof Error && !(error instanceof TypeError) ? error.message : '无法连接本机工作台'
+  return error instanceof Error && !(error instanceof TypeError || error instanceof SyntaxError)
+    ? serviceMessage(error.message, '操作未完成，请稍后重试。') : '无法连接本机工作台'
 }
 
 type View = {
@@ -96,6 +98,10 @@ export function createTeam() {
 
   function update(state: StudioState, issue?: string, retry?: () => void) {
     const { team, ...local } = state
+    if (team.error) {
+      const error = serviceMessage(team.error, '连接中断，请检查网络。')
+      state = { ...local, team: { ...team, error } }
+    }
     if (team.snapshot?.friends.some(incompatible)) {
       drafts.prune()
       publish({ state: local, selected: undefined, alert: undefined, issue: upgrade, retry: undefined })
@@ -228,7 +234,7 @@ export function createTeam() {
   }
 
   return {
-    connect,
+    connect, subscribe,
     snapshot: () => view,
     useView() { return useSyncExternalStore(subscribe, () => view) },
     useValue<T>(select: (view: View) => T) { return useSyncExternalStore(subscribe, () => select(view)) },

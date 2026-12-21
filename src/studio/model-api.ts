@@ -1,73 +1,35 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { credentialKey, credentialKeyId, credentialKeyScope } from '@deepseek-ai/dsh-credentials'
-import type { PiAiProviderRegistration } from '@deepseek-ai/dsh-llm-pi-ai'
 import { serveModelRoutes } from '../sdk/gateway.ts'
-import { modelRoute } from '../sdk/model-route.ts'
-import { DEEPSEEK_BASE_URL, GO_BASE_URL, GO_DEFAULT_MODEL, normalizeModelEndpoint } from '../shared/model-endpoint.ts'
-import type { ModelApiChange, ModelApiState, ModelEndpoint, StudioApi } from '../shared/studio.ts'
+import { fetchModelIds, testCompletion } from '../sdk/model-probe.ts'
+import type { ModelApiChange, ModelApiState, ModelCheck, ModelTarget, StudioApi } from '../shared/studio.ts'
 import { TeamError } from '../shared/team.ts'
 import { restoreLaunchModel } from './launch-model.ts'
+import { digest, go, isLaunchChoice, modelCatalog, profile, type LaunchBinding, type Route } from './model-catalog.ts'
 
-type Route = Omit<ModelEndpoint, 'configured'> & { registration?: PiAiProviderRegistration }
 type Launch = ModelApiState['launch']
-const go = 'spark-api-go'
-const deepseek = 'spark-api-deepseek'
-const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const record = (provider: string) => credentialKey('spark-harness', provider)
 
-// Never repoint an old conversation or reference at a new endpoint. Models on the same endpoint share one key.
-function customRoute(baseUrl: string): Route {
-  return { kind: 'custom', provider: 'spark-api-' + hash(baseUrl), baseUrl, models: [] }
-}
-
-function profile(route: Route, url: string) {
-  const { baseUrl, kind, models } = route
-  const build = (model: string) => modelRoute({
-    model, baseUrl, maxTokens: kind === 'go' ? 384000 : 8192,
-    contextWindow: kind === 'custom' ? 131072 : 1_000_000,
-    vision: kind === 'go' || kind === 'deepseek' && model === 'deepseek-flash', effort: '',
-  }, url)
-  const displayName = kind === 'go' ? 'OpenCode Go · Spark' : kind === 'deepseek' ? 'DeepSeek 官方 API'
-    : '自定义 API · ' + new URL(baseUrl).host
-  const profiles = models.map(build)
-  return { ...profiles[0], displayName, models: profiles.map(p => p.models[0]) }
-}
-
-/** Only public endpoint metadata lives in SQLite. Credentials are native records with no ambient fallbacks. */
 export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Launch, token: string,
-  notify: () => void) {
-  db.exec(`CREATE TABLE IF NOT EXISTS local_model_api (
-    base_url TEXT NOT NULL, model TEXT NOT NULL, PRIMARY KEY(base_url, model)
-  ) STRICT`)
-  const routes = new Map<string, Route>([
-    [go, { kind: 'go', provider: go, baseUrl: GO_BASE_URL, models: [GO_DEFAULT_MODEL] }],
-    [deepseek, { kind: 'deepseek', provider: deepseek, baseUrl: DEEPSEEK_BASE_URL,
-      models: ['deepseek-flash', 'deepseek-v4-pro'] }],
-  ])
-  for (const row of db.prepare('SELECT base_url, model FROM local_model_api ORDER BY rowid').all()) {
-    const candidate = customRoute(normalizeModelEndpoint(row.base_url as string))
-    const route = routes.get(candidate.provider) ?? candidate
-    route.models.push(row.model as string)
-    routes.set(route.provider, route)
-  }
-
+  notify: () => void, binding?: LaunchBinding) {
+  const { routes, resolve, add } = modelCatalog(db, launch, binding)
   const readKey = async (id: string) => {
     const value = await ctx.credentials.readRecord(record(id))
     return value?.kind === 'api-key' ? value.key : undefined
   }
   const gateway = await serveModelRoutes(token, async id => {
     const route = routes.get(id)
-    if (!route?.registration) return
+    if (!route?.registration || route.kind === 'launch') return
     return { baseUrl: route.baseUrl, key: await readKey(id) }
   })
   ctx.effect(() => () => gateway.close(), 'spark-harness: API provider gateway')
   const url = (id: string) => gateway.origin + '/' + id + '/v1'
   const conflicts = (route: Route) => !route.registration && ctx.llm.listProviders().some(p => p.id === route.provider)
   const publish = (route: Route) => {
-    const next = profile(route, url(route.provider))
+    const next = profile(route, route.kind === 'launch' ? binding!.url : url(route.provider))
     if (route.registration) route.registration.replace(next)
     else route.registration = ctx.piAiProviders.register(route.provider, next)
   }
@@ -76,7 +38,8 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
     route.registration = undefined
   }
   for (const route of routes.values()) {
-    if (!conflicts(route) && await readKey(route.provider)) publish(route)
+    if (conflicts(route)) continue
+    if (route.kind === 'launch' ? route.models.length : await readKey(route.provider)) publish(route)
   }
 
   const current = () => {
@@ -84,13 +47,18 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
     return { provider, model }
   }
   let version = randomUUID()
-  const revision = () => hash(version + JSON.stringify(current()))
+  const revision = () => digest(version + JSON.stringify(current()))
   function check(expected: string) {
-    if (expected !== revision()) throw new TeamError(409, 'api_changed', 'API 设置已在其他窗口更改，请刷新后重试')
+    if (expected !== revision()) throw new TeamError(409, 'api_changed', '模型设置已在其他窗口更改，请刷新后重试')
   }
   function state(): ModelApiState {
     const result: ModelApiState = { current: current(), launch, subscriptions: [], custom: [], revision: revision() }
+    if (!configuredModel()) result.modelNeedsSetup = true
     for (const { provider, baseUrl, models, registration, kind } of routes.values()) {
+      if (kind === 'launch') {
+        if (registration) result.launch = { ...launch, additional: { provider, models } }
+        continue
+      }
       const rows = kind === 'custom' ? result.custom : result.subscriptions
       rows.push({ provider, baseUrl, models, kind, configured: Boolean(registration) })
     }
@@ -100,6 +68,7 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
     const { provider, model } = current()
     if (provider === launch.provider) return model !== launch.model || launch.go && launch.source === 'missing' ? '' : model
     const route = routes.get(provider)
+    if (!route && isLaunchChoice(provider)) return ''
     return !route || conflicts(route) || route.registration && route.models.includes(model) ? model : ''
   }
   async function select(provider: string, model: string) {
@@ -113,26 +82,65 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
       throw new TeamError(409, 'api_selection_failed', '默认模型未切换，请刷新后检查模型设置')
     }
   }
+  // Bind newly listed or successfully tested subscription IDs to the active
+  // configuration and draft key. No credential or service response is persisted.
+  const verified = new Map<string, { stamp: string; ids: Set<string> }>()
+  const stamp = (target: ModelTarget) => digest(revision() + (target.kind === 'launch' ? '' : target.key ?? ''))
+  async function checkModel(input: ModelCheck, signal?: AbortSignal): Promise<StudioApi['checkModel'][1]> {
+    const { target, ifMatch } = input
+    const { route, key } = await run(async () => {
+      check(ifMatch)
+      const route = resolve(target)
+      if (conflicts(route)) throw new TeamError(409, 'api_conflict', '请检查模型提供商是否重名')
+      const key = target.kind === 'launch' ? token : target.key || route.registration && await readKey(route.provider)
+      if (!key) throw missingKey()
+      return { route, key }
+    })
+    // Do not serialize network I/O with native configuration writes.
+    signal?.throwIfAborted()
+    check(ifMatch)
+    const endpoint = { baseUrl: route.kind === 'launch' ? binding!.url : route.baseUrl, key }
+    const models = input.action === 'list' ? await fetchModelIds(endpoint, signal) : undefined
+    if (input.action === 'test') await testCompletion(endpoint, input.model, signal)
+    await pending
+    signal?.throwIfAborted()
+    check(ifMatch)
+    if (route.kind !== 'custom') {
+      const proof = stamp(target)
+      const previous = verified.get(route.provider)
+      const ids = new Set(models ?? (previous?.stamp === proof ? previous.ids : []))
+      if (input.action === 'test') ids.add(input.model)
+      verified.set(route.provider, { stamp: proof, ids })
+    }
+    return models ? { models } : { ok: true }
+  }
+
   async function save(change: ModelApiChange) {
     check(change.ifMatch)
-    if (change.kind === 'launch') {
+    const model = change.model ?? launch.model
+    if (change.kind === 'launch' && model === launch.model) {
       if (launch.go && launch.source === 'missing') throw missingKey()
       await select(launch.provider, launch.model)
       return state()
     }
-    const custom = change.kind === 'custom' ? customRoute(normalizeModelEndpoint(change.baseUrl)) : undefined
-    const provider = custom?.provider ?? (change.kind === 'go' ? go : deepseek)
-    const route = routes.get(provider) ?? custom!
-    if (conflicts(route)) throw new TeamError(409, 'api_conflict', '提供商名称与已有模型设置冲突，请检查 API → 高级设置')
-    const added = !route.models.includes(change.model)
-    if (added && !custom) throw new TeamError(400, 'unknown_model', '请选择订阅提供的模型')
-    if (!change.key && !route.registration) throw missingKey()
+    const route = resolve(change)
+    const { provider } = route
+    const key = change.kind === 'launch' ? undefined : change.key
+    if (conflicts(route)) throw new TeamError(409, 'api_conflict', '提供商名称与已有模型设置冲突，请在「设置 → 模型」中检查提供商')
+    const added = !route.models.includes(model)
+    if (added && route.kind !== 'custom') {
+      const proof = verified.get(provider)
+      if (proof?.stamp !== stamp(change) || !proof.ids.has(model)) {
+        throw new TeamError(400, 'unknown_model', '请先获取模型或测试这个模型的连通性')
+      }
+    }
+    if (route.kind !== 'launch' && !key && !route.registration) throw missingKey()
 
     // Keep the old route authoritative until registration, address and key agree. No SQLite
     // transaction spans native storage I/O. A failed registration leaves the old one intact.
-    const next = added ? { ...route, models: [...route.models, change.model] } : { ...route }
+    const next = added ? { ...route, models: [...route.models, model] } : { ...route }
     const publishing = added || !route.registration
-    let inserted = false
+    let rollback: (() => void) | undefined
     let published = false
     try {
       if (publishing) {
@@ -143,11 +151,7 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
           throw new TeamError(409, 'api_registration_failed', '模型注册未生效，请检查模型 ID 和已有提供商')
         }
       }
-      if (added) {
-        db.prepare('INSERT INTO local_model_api (base_url, model) VALUES (?, ?)').run(route.baseUrl, change.model)
-        inserted = true
-      }
-      const key = change.key
+      if (added) rollback = add(route, model)
       if (key) {
         await ctx.credentials.modifyRecord(record(provider), async existing => {
           if (existing && existing.kind !== 'api-key') throw new TeamError(409, 'api_conflict', '已有凭据类型冲突')
@@ -155,7 +159,7 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
         })
       }
     } catch (error) {
-      if (inserted) db.prepare('DELETE FROM local_model_api WHERE base_url = ? AND model = ?').run(route.baseUrl, change.model)
+      rollback?.()
       if (published) {
         if (route.registration) publish(route)
         else withdraw(next)
@@ -167,7 +171,7 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
     routes.set(provider, next)
     version = randomUUID()
     try {
-      await select(provider, change.model)
+      await select(provider, model)
     } catch {
       throw new TeamError(409, 'api_selection_failed', 'API 已保存，但默认模型未切换。请刷新后重新选择')
     }
@@ -176,7 +180,7 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
   async function clear({ ifMatch, provider }: StudioApi['clearModelKey'][0]) {
     check(ifMatch)
     const route = routes.get(provider)
-    if (!route?.registration) throw new TeamError(400, 'api_key_missing', '只能移除在 Spark 中手动保存的密钥')
+    if (!route?.registration || route.kind === 'launch') throw new TeamError(400, 'api_key_missing', '只能移除在 Spark 中手动保存的密钥')
     await ctx.credentials.deleteRecord(record(provider))
     withdraw(route)
     version = randomUUID()
@@ -195,7 +199,7 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
     // The local credentials service also notices edits made outside this window.
     return run(async () => {
       const route = routes.get(credentialKeyId(key))
-      if (!route) return
+      if (!route || route.kind === 'launch') return
       if (!await readKey(route.provider)) withdraw(route)
       else if (!route.registration && !conflicts(route)) publish(route)
       // Clearing or restoring a key alone does not change the native default selection.
@@ -203,7 +207,7 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
     })
   })
   return {
-    manualGoGateway: url(go), configuredModel,
+    manualGoGateway: url(go), configuredModel, checkModel,
     state: () => pending.then(state),
     save: (change: ModelApiChange) => run(() => save(change)),
     clear: (input: StudioApi['clearModelKey'][0]) => run(() => clear(input)),

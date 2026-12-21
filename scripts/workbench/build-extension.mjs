@@ -7,7 +7,9 @@ import { publish, readSource } from './publish.mjs'
 // native Web Profile (and any signed Cordis extension) has even started.
 async function buildLogin(out) {
   const root = 'web/src/entry/'
-  const sources = [root + 'login.tsx', root + 'login.css', root + 'monitor.ts', 'web/src/friends/account-handle.ts']
+  const sources = [
+    root + 'login.tsx', root + 'login.css', root + 'monitor.ts', 'web/src/friends/account-handle.ts', 'web/src/service-message.ts',
+  ]
   for (const file of sources) readSource(file)
   const result = await build({
     entryPoints: [root + 'login.tsx', root + 'monitor.ts'], outdir: out,

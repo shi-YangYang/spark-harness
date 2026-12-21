@@ -28,6 +28,8 @@ const denied = '此操作不在当前任务的本机授权范围内。'
 const forbidden = new Set([
   'list_friends', 'ask_friend_agent', 'get_friend_reply', 'session_send_message', 'send_message',
   'plugin_manager', 'schedule_create', 'schedule_edit', 'ask_user_question', 'exit_plan_mode',
+  // Desktop computer use is a local preference, not part of a delegated grant.
+  'cua', 'cua_run_code',
 ])
 
 /** Check existing files or a new file's nearest existing directory without following a link outside the workspace. */

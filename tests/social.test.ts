@@ -12,7 +12,7 @@ import { installFriendContext } from '../src/studio/friend-context.ts'
 import { friendConversations, friendPresetId } from '../src/studio/friend-conversations.ts'
 import type { Responder } from '../src/studio/responder.ts'
 import { Social } from '../src/studio/social.ts'
-import { adminToken, createAccount, provision } from './team-account.ts'
+import { adminToken, createAccount, loginPhone, provision } from './team-account.ts'
 
 const password = 'fixture-password'
 const alice = { handle: 'alice', displayName: '阿莉', password }
@@ -594,7 +594,7 @@ for (const change of ['different login', 'different workspace']) {
     await p.access()
     await p.peer.close()
     if (change === 'different login') {
-      const other = new TeamClient(relay, (await new TeamClient(relay).login({ handle: bob.handle, password })).token)
+      const other = new TeamClient(relay, (await loginPhone(relay, bob)).token)
       await other.taskAccess(peer, friendshipId, false, 1)
       await other.taskAccess(peer, friendshipId, true, 2)
       await p.until(() => p.owner.state().snapshot?.friends[0].agentAccess?.canAskRevision === 3)
@@ -906,7 +906,7 @@ for (const change of ['logout', 'remote revoke', 'remove friend', 'sync error', 
         await p.peer.login({ handle: bob.handle, password })
         assert.deepEqual(p.peer.state().localTaskAccess, [])
       } else if (change === 'remote revoke') {
-        const other = await new TeamClient(p.peer.relay).login({ handle: bob.handle, password })
+        const other = await loginPhone(p.peer.relay, bob)
         await new TeamClient(p.peer.relay, other.token).taskAccess(peer, friendshipId, false, 1)
         await p.until(() => !p.peer.state().localTaskAccess.length)
       } else if (change === 'remove friend') {
@@ -967,7 +967,7 @@ test('studio social: reconnect discards a delayed pre-disconnect snapshot before
   await fetched.promise
   status('offline')
   assert.equal(preview.aborted, true)
-  const other = await new TeamClient(p.peer.relay).login({ handle: bob.handle, password })
+  const other = await loginPhone(p.peer.relay, bob)
   await new TeamClient(p.peer.relay, other.token).taskAccess('alice', p.toAlice.friendshipId, false, 1)
   await p.owner.taskAccess({ ...p.toBob, allowed: false, revision: 1 })
   const next = t.mock.method(client, 'snapshot', async (...args: Parameters<typeof snapshot>) => {

@@ -65,8 +65,12 @@ async function start(t: TestContext, updatePublicKey?: string, database = ':memo
 
 test('desktop channels: raw installers, independent version floors and strict upload and download boundaries', async t => {
   const { desktop, pack, publicKey } = releaseFixture()
-  const disabled = await start(t)
-  assert.equal((await disabled.apple.post(desktop(mac))).status, 409)
+  const withoutKey = await start(t)
+  assert.equal((await withoutKey.apple.post(desktop(mac))).status, 201)
+  const stale = await start(t, publicKey)
+  assert.equal((await stale.apple.post(releaseFixture().desktop(mac))).status, 201)
+  const served = await (await stale.apple.latest()).json()
+  assert.throws(() => verifyDesktopManifest(served, publicKey, mac), /签名/)
   const { get, apple, windows, origin } = await start(t, publicKey)
   assert.equal((await get('/v1/admin/desktop/' + mac + '/releases')).status, 401)
   assert.equal((await get('/v1/updates/desktop/linux-x64/latest')).status, 404)
@@ -75,7 +79,7 @@ test('desktop channels: raw installers, independent version floors and strict up
   assert.equal((await apple.api('drafts', 'POST', undefined, desktop(mac))).status, 412)
   const wrong = desktop(mac)
   wrong[wrong.length - 1] ^= 1
-  for (const bytes of [wrong, releaseFixture().desktop(mac), pack(), desktop(win), desktop(mac, {}, installerFixture(win)),
+  for (const bytes of [wrong, desktop(mac, { sha256: 'f'.repeat(64) }), pack(), desktop(win), desktop(mac, {}, installerFixture(win)),
     desktop(mac, { size: 1024 }), Buffer.alloc(MAX_MANIFEST_BYTES + 1), Buffer.concat([desktop(mac), Buffer.from('!')]),
     Buffer.concat([Buffer.from('{"format":2,'), desktop(mac).subarray(1)])]) {
     assert.equal((await apple.post(bytes)).status, 422)
@@ -171,7 +175,7 @@ test('desktop drafts: replacement, private edits, stale publish, withdrawal, aud
   assert.equal((await restored.windows.post(desktop(win))).status, 201)
 })
 
-test('desktop files: failed transaction, rotation, damaged draft and active file all fail closed', async t => {
+test('desktop files: ignore key changes, fail closed on failed transactions and damaged files', async t => {
   const db = directory(t)
   const { desktop, publicKey } = releaseFixture()
   const first = await start(t, publicKey, db)
@@ -197,11 +201,10 @@ test('desktop files: failed transaction, rotation, damaged draft and active file
   const draft = await (await first.apple.api('drafts', 'POST', id, desktop(mac, { version: '0.3.0' }))).json() as ReleaseDetail
   await first.stop()
   const rotated = await start(t, releaseFixture().publicKey, db)
-  assert.equal((await rotated.apple.latest()).status, 204)
-  assert.equal((await rotated.apple.download(id)).status, 404)
-  assert.equal((await rotated.apple.status()).items.find(item => item.id === id)?.status, 'paused')
+  assert.equal((await rotated.apple.latest()).status, 200)
+  assert.equal((await rotated.apple.download(id)).status, 200)
+  assert.equal((await rotated.apple.status()).items.find(item => item.id === id)?.status, 'active')
   const publish = 'drafts/' + draft.item.id + '/publish'
-  assert.equal((await rotated.apple.api(publish, 'POST', draft.revision)).status, 422)
   await rotated.stop()
   const restored = await start(t, publicKey, db)
   assert.equal((await restored.apple.latest()).status, 200)
@@ -212,6 +215,7 @@ test('desktop files: failed transaction, rotation, damaged draft and active file
   assert.equal((await restored.apple.status()).active?.id, id)
   writeFileSync(file, damaged)
   assert.equal((await restored.apple.latest()).status, 204)
+  assert.equal((await restored.apple.status()).items.find(item => item.id === id)?.status, 'paused')
   assert.equal((await restored.apple.download(id)).status, 404)
   const deleted = await restored.apple.api('drafts/' + draft.item.id, 'DELETE', draft.revision)
   assert.equal(deleted.status, 200)

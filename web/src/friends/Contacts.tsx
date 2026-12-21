@@ -7,12 +7,13 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../../src/shared/studio.ts'
 import type { Friend, User } from '../../../src/shared/team.ts'
-import { accountHandle, handleFormat, HandleInput, RelayAddress } from './AccountFields.tsx'
+import { accountHandle, handleFormat, HandleInput } from './AccountFields.tsx'
 import { AccountAccess, DraftLossWarning, FriendSummaries, reasons, useAccessConnection } from './AgentAccess.tsx'
 import { taskRevision, type DraftStatus } from './drafts.ts'
 import { CompanyDirectory } from './CompanyDirectory.tsx'
 import { DirectoryRows, DirectorySearch } from './DirectoryControls.tsx'
 import { friendQuery } from './FriendChoices.tsx'
+import { isPanelFind } from './panelFind.ts'
 import { FriendAvatar, Identity } from './FriendIdentity.tsx'
 import { useCopy } from './useCopy.ts'
 import { messageAuthor, MessageTime } from './MessageParts.tsx'
@@ -211,7 +212,7 @@ function Account({ client, user, team, close }: Props & { close: () => void }) {
     if (target && !isBehindModal(target)) target.focus()
   }, [confirm, error])
   const { online } = useAccessConnection(client, team)
-  return <Modal open title={confirm ? '退出团队账号？' : '我的账号'} closeLabel="关闭"
+  return <Modal open title={confirm ? '退出登录？' : '我的账号'} closeLabel="关闭"
     onClose={() => { if (!busy) close() }} className="spark-modal spark-people-dialog spark-account" contentClassName="spark-scroll">
     <div className="spark-stack spark-account-body">
       <div className="spark-stack spark-account-profile">
@@ -223,7 +224,7 @@ function Account({ client, user, team, close }: Props & { close: () => void }) {
         {confirm ? <small className="spark-subtle">@{user.handle}</small> : <MyHandle handle={user.handle} />}
       </div>
       {confirm ? <>
-        <span>将停止好友任务并撤销本次登录的授权。正式版还会关闭工作区并返回登录页。已执行的操作不会撤销。</span>
+        <span>将停止好友任务并撤销本次登录的授权。使用桌面应用时，工作区将关闭并返回登录页。已执行的操作不会撤销。</span>
         <DraftLossWarning client={client} />
         {error && <div ref={feedback} tabIndex={-1} role="alert" className="spark-error">{error}</div>}
         <div className="spark-row spark-logout">
@@ -232,7 +233,6 @@ function Account({ client, user, team, close }: Props & { close: () => void }) {
             onClick={() => void run(() => api('logout', {}))}>确认退出</Button>
         </div>
       </> : <>
-        <RelayAddress relay={team.relay} />
         <AccountAccess client={client} team={team} online={online} />
         <FriendSummaries client={client} team={team} online={online} />
         <Button ref={action} variant="outline" onClick={() => setConfirm(true)}>退出登录</Button>
@@ -360,7 +360,7 @@ function Directory({ client, team, selected, onOpen, friends, filter, onRequest 
 
   return <section aria-label="通讯录" className="spark-stack spark-directory">
     <div className="spark-row spark-contact-controls">
-      <DirectorySearch search={search} rows={rows} label="搜索好友" query={query} onQuery={setQuery} />
+      <DirectorySearch search={search} rows={rows} label="搜索好友" placeholder="昵称或账号" query={query} onQuery={setQuery} />
       {statuses.size > 0 && <Button {...toggle('drafts')} aria-description={statuses.size + ' 个会话，含发送中和发送未确认'}
         title={draftsOnly ? '显示全部好友' : '只看草稿、发送中和发送未确认的会话'}
         className="spark-contact-filter spark-draft-filter">
@@ -441,7 +441,17 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
         <MyHandle handle={user.handle} />
         {add}
       </div> : <Directory {...navigation} client={client} team={team} friends={snapshot.friends} filter={filter} onRequest={setView} />
-  return <div className="spark-contacts">
+  return <div className="spark-contacts" onKeyDownCapture={event => {
+    if (!isPanelFind(event)) return
+    const input = event.currentTarget.querySelector<HTMLInputElement>('.spark-contact-search input')
+    if (!input) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) {
+      input.focus()
+      input.select()
+    }
+  }}>
     <header className="spark-row spark-contacts-header">
       <h1 className="spark-grow" aria-label={!members && total > 99 && filter.showAvailable ? '好友 ' + total : undefined}>
         {revision ? '通讯录' : '好友'}{!members && total > 0 && <small className="spark-subtle" title={total + ' 位好友'}>

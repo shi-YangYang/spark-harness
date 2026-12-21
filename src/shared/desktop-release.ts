@@ -29,13 +29,18 @@ export function desktopReleaseId(manifest: DesktopManifest) {
   return createHash('sha256').update(desktopManifestBytes(manifest)).digest('hex')
 }
 
-export function verifyDesktopManifest(input: unknown, publicKey: string, target: DesktopTarget): DesktopManifest {
+export function parseDesktopManifest(input: unknown, target: DesktopTarget): DesktopManifest {
   const parsed = schema.safeParse(input)
   if (!parsed.success) throw new Error('整应用更新清单格式无效')
   if (parsed.data.target !== target) throw new Error('安装包与目标平台不符')
-  const { signature, ...metadata } = parsed.data
-  verifyReleaseSignature(desktopManifestBytes(metadata), signature, publicKey)
   return parsed.data
+}
+
+export function verifyDesktopManifest(input: unknown, publicKey: string, target: DesktopTarget): DesktopManifest {
+  const manifest = parseDesktopManifest(input, target)
+  const { signature, ...metadata } = manifest
+  verifyReleaseSignature(desktopManifestBytes(metadata), signature, publicKey)
+  return manifest
 }
 
 export function installerName(version: string, target: DesktopTarget) {
@@ -58,7 +63,7 @@ export async function openInstaller(path: string) {
 
 // Match the UDIF trailer or the PE bootstrapper and NSIS first header, without mounting or executing the file.
 // The NSIS bootstrapper itself may be 32-bit even though the bundled application is Windows x64.
-async function matchesContainer(file: FileHandle, { size, target }: SignedFields) {
+async function matchesContainer(file: FileHandle, { size, target }: Pick<DesktopManifest, 'size' | 'target'>) {
   if (size < 512) return false
   if (target === 'darwin-arm64') {
     const trailer = Buffer.alloc(12)
@@ -73,7 +78,7 @@ async function matchesContainer(file: FileHandle, { size, target }: SignedFields
 }
 
 /** Verify the raw installer, not the .spark envelope. Verify the signed manifest separately before trusting it. */
-export async function verifyDesktopInstaller(source: string | FileHandle, manifest: SignedFields) {
+export async function verifyDesktopInstaller(source: string | FileHandle, manifest: Pick<DesktopManifest, 'size' | 'target' | 'sha256'>) {
   const file = typeof source === 'string' ? await openInstaller(source) : source
   try {
     const before = await file.stat({ bigint: true })

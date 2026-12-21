@@ -1,6 +1,6 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import type { HarnessNotification } from '../sdk/index.ts'
-import type { UsageQuery, UsageReport } from '../shared/studio.ts'
+import type { UsageReport } from '../shared/studio.ts'
 import { transaction } from '../shared/database.ts'
 import { usageReport, usageStart, type Sample } from './usage-report.ts'
 import { createAggregate, foldInto, type SessionAggregate } from './vendor/token/host/fold.ts'
@@ -42,7 +42,7 @@ export class UsageLedger {
   }
 
   /** One fold per observed session, including children. A retry starts a new billing scope. */
-  observe(model: string, channel: UsageQuery['channel']) {
+  observe(model: string, channel: keyof typeof prefix) {
     const folds = new Map<string, SessionAggregate>()
     const observe = ({ method, params }: HarnessNotification) => {
       const id = params.sessionId
@@ -81,14 +81,21 @@ export class UsageLedger {
     return Boolean(this.#findPeer.get(id, id, prefix.peer + '*'))
   }
 
-  report(days: number, channel?: UsageQuery['channel']): UsageReport {
+  #samples(since: number, channel?: keyof typeof prefix) {
     // Legacy rows already carry this host-generated channel prefix. Only positively
     // identified peer rows belong on the responder dashboard, never old SDK personal rows.
     const pattern = channel ? prefix[channel] + '*' : '*'
-    const samples = this.#db.prepare(`SELECT time, model, sessionId AS session, speed, firstToken,
+    return this.#db.prepare(`SELECT time, model, sessionId AS session, sample AS key, speed, firstToken,
       uncachedInputTokens, cacheReadTokens, cacheWriteTokens, outputTokens FROM usage_samples
       WHERE time >= ? AND session GLOB ? ORDER BY time DESC, rowid DESC`)
-      .iterate(usageStart(days), pattern) as Iterable<Sample>
-    return usageReport(samples)
+      .iterate(since, pattern) as Iterable<Sample & { key: string }>
+  }
+
+  peerSamples() {
+    return this.#samples(0, 'peer')
+  }
+
+  report(days: number, channel?: keyof typeof prefix): UsageReport {
+    return usageReport(this.#samples(usageStart(days), channel))
   }
 }

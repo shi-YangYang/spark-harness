@@ -4,22 +4,36 @@
 
 [![MIT](https://img.shields.io/badge/license-MIT-bf4808)](LICENSE)
 
-Spark Harness is a desktop AI assistant that reads your project files and lets you ask a teammate’s AI for help.
+Spark Harness is an AI assistant that runs on your computer. Read project files, organize notes, or ask a teammate’s AI for help. Continue the same conversation from your Android phone.
 
 [简体中文](README.zh-CN.md)
 
-Preparing for a weekly meeting? Ask your AI to summarize the week’s progress from your notes. Then, with a teammate’s permission, ask their AI, “What delivery date did we agree on last time?”
+## Table of Contents
+
+- [Install](#install)
+- [Usage](#usage)
+- [Contributing](#contributing)
+- [License](#license)
 
 ## Install
 
-Ask your team administrator for the installer and an account. **The team installer already knows your server address.** You don’t need to edit a settings file or install any other software.
+Open your team’s relay address to go straight to the **download page**. Choose the installer for your device. No sign-in is needed to download. Your team’s server address is already set.
 
-| Your computer | How to install |
+| Device | How to install |
 | --- | --- |
 | Mac (Apple silicon) | Open the `.dmg` and drag Spark Harness into Applications. |
 | Windows (x64) | Double-click the `.exe` and follow the prompts. |
+| Android 8.0 or later | Open the download page on your phone, download the `.apk`, then tap it to install. |
 
-Open Spark Harness and sign in with your team account. If your team has enabled DingTalk, you can also choose **Sign in with DingTalk** (钉钉一键登录).
+Open Spark Harness on your computer and sign in with your team account. You can also use DingTalk if your team has enabled it.
+
+**Continue on Android:** Keep the desktop app running and online. Sign in with the same account on your phone to connect automatically. No pairing code or IP address is needed. Tap the workspace name to search for another project by name. Resume conversations, switch models, attach a workspace file or a photo, approve individual reads, ask a friend’s Agent or check usage. To stop an answer, tap Stop before leaving the app. Use your computer for system access or API keys.
+
+**Device management:** You can sign in on one computer and one Android phone at the same time. Signing in on another computer signs out only the previous computer. Switching phones signs out only the previous phone. On your computer, open **Settings → Device management** (设备管理) to see which devices are signed in to your account or rename this computer.
+
+**Task alerts (off by default):** On Android, turn on **Me → Task alerts** (我的 → 任务提醒) and allow notifications. Tap an alert to return to the conversation when a task finishes, stops, or needs an answer or approval. In the background Spark receives task status only, not message text. Tap **Turn off alerts** (关闭提醒) on the ongoing notification to stop. Alerts may be missed while offline or if you or Android stop the app.
+
+Your personal conversations stay on your computer. Your phone loads messages when you open a conversation. Using Spark on your computer alone does not sync a copy of your history to the relay for mobile access.
 
 <details>
 <summary>Changing servers or already set an address manually?</summary>
@@ -52,8 +66,9 @@ Your personal workspace opens automatically. You don’t need a team server addr
 
 ### Turn your notes into a meeting agenda
 
-1. Open **Settings → API** (设置 → API). Choose DeepSeek, OpenCode Go or an OpenAI-compatible service. Enter your model and API key as prompted, then select **Save and set as default** (保存并设为默认).
-2. Open the folder with your project notes, start a new chat and try this:
+1. Open **Settings → Models** (设置 → 模型) and choose OpenCode Go or DeepSeek. For an OpenAI-compatible service, select **Add model provider → Custom model API** (添加模型提供商 → 自定义模型 API).
+2. Enter your API key if prompted. Select **Get models** (获取模型), choose a model and save it as the default. To try it first, select **Test connection** (测试连通性). Each test sends one short request that your provider may charge for.
+3. Open the folder with your project notes, start a new chat and try this:
 
 ```text
 Use this week’s project notes to draft a meeting agenda.
@@ -62,6 +77,8 @@ Cite the source file for each item. Leave the files unchanged.
 ```
 
 Your chosen model service receives your question and the material it needs for the task. The AI can read and edit files and run commands, so only open projects you trust.
+
+**Check costs:** Open **Token usage** (Token 用量) on your computer. The summary below the activity chart shows usage and estimated costs in USD for the selected period. Spark downloads OpenRouter’s public price list on demand and uses built-in rates offline. It calculates estimates locally without sending model names, usage or API keys to OpenRouter.
 
 ### Ask a teammate’s AI
 
@@ -74,11 +91,20 @@ Your chosen model service receives your question and the material it needs for t
 <details>
 <summary>Team admins: how do I ship an update?</summary>
 
-1. Bump the project version and merge into `main`. In GitHub **Actions → Draft Release**, select `main` and run the workflow once.
-2. Download the **single `.spark` file** from the draft release. In the relay console, go to **Versions → Online update** (版本管理 → 在线更新), choose the file, review the version and confirm.
-3. Existing users can check for updates in the app. Share the Mac or Windows link under **Installers** (新版本安装包) with new users. No second upload is needed. The GitHub release stays in draft.
+**Relay only:** Choose **Actions → Deploy Relay → main → Run workflow** to update the service, download page and admin console together. No version input or client release is needed. [Setup and rollback](docs/relay-cd.md).
 
-For first-time setup, upgrade the relay. Restrict the GitHub environment `spark-release` to `main` and save the signing key (Ed25519 PKCS#8 PEM) as its `SPARK_UPDATE_PRIVATE_KEY` secret. Set the repository variable `SPARK_INSTALLER_RELAY_URL` to the team's HTTPS origin. After the first run, copy `SPARK_UPDATE_PUBLIC_KEY` from the Actions run summary to the relay. The relay only needs this public key. Keep using the existing signing key for established teams. Older clients without a trusted key need a one-time reinstall.
+**Client release:** After merging into `main`, choose `main` in GitHub **Actions → Draft Release** and fill in both fields: `version` and `android_version_code`. For the first release, enter `0.1.0` and `1`. Increase both for each upgrade, for example to `0.1.1` and `2`. Run the workflow once, download the files from the draft and open **Versions** (版本管理) at `/myadmin` on your relay.
+
+- **Desktop installers and in-app updates:** Under **Online update** (在线更新), choose the single `.spark` file, review the version and confirm. This also publishes both installers. Existing users can check for updates in the app.
+- **Individual installers:** Under **Installers** (新版本安装包), upload the original `.dmg`, `.exe` or `.apk`. Only that platform’s download changes. Android is separate from `.spark`. Users upgrade by installing the new APK over the existing app.
+
+Share the relay’s HTTPS address with your team. It redirects to `/download/`. If your proxy routes by path, forward the exact root `/`, `/download`, `/download/*`, `/myadmin` and `/myadmin/*` alongside the existing API routes. Use the same installer file for a given version. Bump the version before rebuilding it. The GitHub release stays in draft.
+
+**First-time setup:** Upgrade the relay and desktop app before connecting a phone. Restrict the GitHub environment `spark-release` to `main` and save the signing key (Ed25519 PKCS#8 PEM) as its `SPARK_UPDATE_PRIVATE_KEY` secret. Set the repository variable `SPARK_INSTALLER_RELAY_URL` to the team's HTTPS origin. Android uses a separate environment secret, `SPARK_ANDROID_SIGNING_BUNDLE_V2` (Base64 of the PKCS#8 private key PEM followed by the matching X.509 certificate PEM), and environment variable `SPARK_ANDROID_CERT_SHA256_V2` (uppercase certificate SHA-256 without colons). GitHub signs updates and the app verifies them. The relay doesn’t check signatures or need a release key, so upload only verified builds from your own release process. Keep each platform’s signing key for upgrades. Older desktop clients without a trusted key need a one-time reinstall.
+
+**Build locally:** Check out the same commit and sign in to GitHub CLI. Run `npm run dist:mac -- --version 0.1.0` (Apple Silicon Mac) or `npm run dist:win -- --version 0.1.0` (Mac or Windows). On a Mac with the V2 signing identity, Keychain, JDK 17 and Android SDK 36 configured, run `npm run dist:android -- --version 0.1.0 --android-version-code 1`. The Android code is required. Without a version override, local builds use `package.json`. Installers go to `dist/installers/`.
+
+Save the desktop public key from the first Actions summary as the repository variable `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`. To skip GitHub lookup, set `SPARK_INSTALLER_RELAY_URL` and the corresponding verification value: `SPARK_INSTALLER_UPDATE_PUBLIC_KEY` for desktop or `SPARK_ANDROID_CERT_SHA256_V2` for Android.
 
 </details>
 

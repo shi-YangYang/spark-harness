@@ -4,6 +4,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { UpdateState, UpdateVersion } from '../../../src/shared/studio.ts'
 import type { ClientContext } from '../plugin.tsx'
+import { serviceMessage } from '../service-message.ts'
 import { api, type Team, useAction } from '../team.ts'
 import { ConfirmSettingsChange, SettingsSection } from './SettingsSection.tsx'
 
@@ -35,7 +36,9 @@ export function WorkbenchUpdates({ client }: { client: Team }) {
   const [confirmation, setConfirmation] = useState<UpdateVersion>()
   const action = useAction(client, setIssue)
   if (!updates) return <div role="status">正在读取版本…</div>
-  const { status, version, desktopVersion, available, pending, startup, message, progress } = updates
+  const { status, version, desktopVersion, available, pending, progress } = updates
+  const startup = updates.startup && serviceMessage(updates.startup, '请检查当前版本，必要时联系管理员。')
+  const message = updates.message && serviceMessage(updates.message, '无法确认更新状态，请重新检查。')
   const development = updates.mode === 'development'
   const desktop = available?.kind === 'desktop'
   const busy = action.busy || status === 'checking' || status === 'installing' || status === 'restarting'
@@ -53,16 +56,16 @@ export function WorkbenchUpdates({ client }: { client: Team }) {
       {status === 'current' && !startup && <Tag tone="success">已是最新版本</Tag>}
     </div>
     {startup && <span role="status">{startup}</span>}
-    {status === 'disabled' && !startup && <span className="spark-subtle">尚未配置发行公钥，在线更新未启用。</span>}
+    {status === 'disabled' && !startup && <span className="spark-subtle">当前版本未启用在线更新，请联系管理员获取新版。</span>}
     {error ? <span role="alert">{error}</span> : message && <span role="status">{message}</span>}
     {(status === 'available' || status === 'installing') && available && <section className="spark-stack">
       <div className="spark-row"><h3 className="spark-grow">新版本 {available.version}</h3>
-        <Tag>{desktop ? '整应用' : '工作台'}</Tag>
+        <Tag>{desktop ? '桌面应用' : '工作台'}</Tag>
         <span className="spark-subtle">{size(available.size)}</span></div>
       <p dir="auto">{available.notes}</p>
       {development ? <span className="spark-subtle">开发模式仅支持检查版本，请在正式版中安装更新。</span>
         : desktop && status === 'installing' ? <>
-          <progress aria-label="整应用下载进度" value={progress} max={available.size} />
+          <progress aria-label="桌面应用下载进度" value={progress} max={available.size} />
           <div className="spark-row">
             <span className="spark-grow spark-subtle">{progress === undefined ? '等待确认…'
               : progress === available.size ? '正在校验安装包…' : size(progress) + ' / ' + size(available.size)}</span>
@@ -71,7 +74,7 @@ export function WorkbenchUpdates({ client }: { client: Team }) {
             </Button>
           </div>
         </> : desktop ? <div className="spark-row">
-          <span className="spark-grow spark-subtle">包含桌面应用、内置内核和工作台</span>
+          <span className="spark-grow spark-subtle">同时更新桌面应用和工作台</span>
           <Button variant="primary" disabled={busy} icon={<IconDownloadOutlineRegular />}
             onClick={() => void action.run(() => api('installUpdate', { id: available.id, confirmed: true }))}>下载整包</Button>
         </div>
@@ -85,7 +88,7 @@ export function WorkbenchUpdates({ client }: { client: Team }) {
         </div>}
     </section>}
     {pending?.kind === 'desktop' ? <section className="spark-stack" role="status">
-      <h3>整应用 {pending.version} 已下载</h3>
+      <h3>桌面应用 {pending.version} 已下载</h3>
       <p>请先保存工作。重启会中断当前任务，直接退出将取消本次更新。</p>
       <div className="spark-row">
         <Button variant="primary" disabled={busy}

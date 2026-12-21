@@ -12,7 +12,7 @@ type Props = { client: Team; friend: Friend; team: TeamState }
 export const LocalModelSetup = createContext<(() => void) | undefined>(undefined)
 export const accessLabel = '允许对方完全访问我的 Agent'
 export const reasons = {
-  upgrade: '请升级中转服务后再使用 Agent 聊天。',
+  upgrade: '请联系管理员升级服务后再使用 Agent 聊天。',
   waiting: '授权状态待同步，暂时无法发送消息。',
   locked: '对方暂未开放 Agent 聊天。',
 }
@@ -68,7 +68,7 @@ export function AccountAccess({ client, team, online }: AccountProps) {
     : undefined
   // A revocation removes the row, not the settings dialog. A new friendship must never inherit it.
   const selected = friends?.find(friend => friend.friendshipId === editing)
-  const count = !granted ? online && friends ? '需升级中转' : '待同步'
+  const count = !granted ? online && friends ? '需升级服务' : '待同步'
     : online ? '已授权 ' + granted.length + ' 人' : '上次 ' + granted.length + ' 人 · 待同步'
   useLayoutEffect(() => {
     if (editing && !selected) setEditing(undefined)
@@ -128,9 +128,9 @@ export function ChatSettings({ client, friend, team, onClose }: Props & { onClos
   const { busy, run } = useAction(client, setError)
   const { handle, friendshipId, agentAccess } = friend
   const { problem: connection, online } = useAccessConnection(client, team)
-  const openApi = useContext(LocalModelSetup)
+  const openModels = useContext(LocalModelSetup)
   const grant = agentAccess?.allowed ? device(team, friend) : undefined
-  const setup = online && (!grant || grant.local) ? openApi : undefined
+  const setup = online && (!grant || grant.local) ? openModels : undefined
   const direction = useId()
   const help = useId()
   const status = useId()
@@ -199,7 +199,7 @@ export function ChatSettings({ client, friend, team, onClose }: Props & { onClos
             {setup && <span className="spark-row">
               <span id={modelHint} className="spark-grow">本机默认模型未配置</span>
               <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" aria-describedby={modelHint}
-                disabled={busy} onClick={setup}>去配置 API</Button>
+                disabled={busy} onClick={setup}>去配置模型</Button>
             </span>}
             {problem && <span ref={feedback} tabIndex={-1} className="spark-error" role="alert">{problem}</span>}
           </div>

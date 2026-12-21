@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   Button, IconCloseOutlineRegular, IconGlobeOutlineRegular, IconUsersOutlineRegular, Input, Modal, StateDot,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { accountHandle, HandleInput, RelayAddress } from './AccountFields.tsx'
+import { accountHandle, HandleInput } from './AccountFields.tsx'
+import { advanceToPassword } from './account-handle.ts'
 import { api, ApiError, describe } from '../team.ts'
 
 type SignInProps = { relay: string; connection: ReactNode }
@@ -16,7 +17,7 @@ export function SignIn(props: SignInProps) {
     <h1>好友</h1>
     <span className="spark-subtle">登录后，与已向你开放的好友 Agent 聊天。</span>
     {props.connection}
-    <Button variant="primary" onClick={() => setOpen(true)}>登录团队</Button>
+    <Button variant="primary" onClick={() => setOpen(true)}>登录 Spark</Button>
   </div>
 }
 
@@ -31,7 +32,8 @@ export function SignInDialog({ relay, connection, onClose }: SignInProps & { onC
   const [developmentHandle, setDevelopmentHandle] = useState<string>()
   const [enteredHandle, setEnteredHandle] = useState('')
   const [busy, setBusy] = useState<'password' | 'dingtalk'>()
-  const [error, setError] = useState('')
+  const [error, setError] = useState<{ message: string; retryPassword?: boolean }>()
+  const errorId = useId()
   const account = useRef<HTMLInputElement>(null)
   const password = useRef<HTMLInputElement>(null)
   const feedback = useRef<HTMLDivElement>(null)
@@ -61,7 +63,10 @@ export function SignInDialog({ relay, connection, onClose }: SignInProps & { onC
 
   useEffect(() => {
     if (waiting) cancelButton.current?.focus()
-    else if (error) {
+    else if (error?.retryPassword) {
+      password.current?.focus()
+      feedback.current?.scrollIntoView({ block: 'nearest' })
+    } else if (error) {
       feedback.current?.focus({ preventScroll: true })
       feedback.current?.scrollIntoView({ block: 'start' })
     } else if (!busy && !password.current?.matches(':focus')) account.current?.focus()
@@ -76,11 +81,13 @@ export function SignInDialog({ relay, connection, onClose }: SignInProps & { onC
     if (busy) return
     const data = new FormData(event.currentTarget)
     const handle = accountHandle(String(data.get('handle')))
+    if (password.current) password.current.value = ''
     setBusy('password')
-    setError('')
+    setError(undefined)
     try { await api('login', { handle, password: String(data.get('password')) }) }
-    catch (error) { setError(describe(error)) }
-    finally { setBusy(undefined) }
+    catch (error) {
+      setError({ message: describe(error), retryPassword: error instanceof ApiError && error.code === 'credentials' })
+    } finally { setBusy(undefined) }
   }
 
   async function signInWithDingTalk() {
@@ -89,13 +96,13 @@ export function SignInDialog({ relay, connection, onClose }: SignInProps & { onC
     handoff.current = request
     if (password.current) password.current.value = ''
     setBusy('dingtalk')
-    setError('')
+    setError(undefined)
     try {
       await api('loginDingTalk', { attempt: request.attempt }, request.controller.signal)
     } catch (error) {
       if (handoff.current !== request) return
       if (error instanceof ApiError && error.code === 'dingtalk_disabled') setEnabled(false)
-      setError(describe(error))
+      setError({ message: describe(error) })
     } finally {
       if (handoff.current === request) {
         handoff.current = null
@@ -110,21 +117,22 @@ export function SignInDialog({ relay, connection, onClose }: SignInProps & { onC
     setBusy(undefined)
   }
 
-  return <Modal open headless title="登录团队" onClose={close} className="spark-modal spark-signin-dialog">
+  return <Modal open headless title="登录 Spark" onClose={close} className="spark-modal spark-signin-dialog">
     <header className="spark-row">
       <img src="/spark.svg" width={44} height={44} alt="" />
-      <h2>登录团队</h2>
+      <h2>登录 Spark</h2>
       <Button aria-label="关闭" disabled={busy === 'password'} onClick={close}><IconCloseOutlineRegular size={16} /></Button>
     </header>
-    <form className="spark-signin spark-stack spark-scroll" onSubmit={submit} onInput={() => setError('')}>
-      <RelayAddress relay={relay} />
+    <form className="spark-signin spark-stack spark-scroll" onSubmit={submit} onInput={() => setError(undefined)}>
       {connection}
       <label hidden={waiting}>账号<HandleInput name="handle" ref={account} disabled={!!busy} autoComplete="username"
-        onChange={event => setEnteredHandle(accountHandle(event.target.value))} placeholder="输入账号，如 @lin" /></label>
+        enterKeyHint="next" onKeyDown={event => advanceToPassword(event, password.current)}
+        onChange={event => setEnteredHandle(accountHandle(event.target.value))} placeholder="输入账号" /></label>
       <label hidden={waiting}>密码<Input name="password" ref={password} type="password"
+        aria-describedby={error?.retryPassword ? errorId : undefined}
         minLength={enteredHandle === developmentHandle ? 3 : 8} maxLength={256}
         required disabled={!!busy} autoComplete="current-password" placeholder="输入密码" /></label>
-      {error && <div ref={feedback} tabIndex={-1} role="alert" className="spark-error">{error}</div>}
+      {error && <div id={errorId} ref={feedback} tabIndex={-1} role="alert" className="spark-error">{error.message}</div>}
       <div className="spark-stack spark-signin-actions">
         {waiting ? <>
           <div className="spark-dingtalk-status" role="status">

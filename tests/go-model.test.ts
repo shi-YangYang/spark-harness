@@ -81,6 +81,9 @@ test('missing Go key stays offline; transport rejects upstream errors without ec
   const ask = async (base: string, key: string) => {
     const gateway = await modelGateway(base, key)
     try {
+      assert.equal((await local(gateway.url + '/models', {
+        headers: { authorization: 'Bearer ' + gateway.token },
+      })).status, 403)
       const response = await local(gateway.url + '/chat/completions', {
         method: 'POST', body: '{}',
         headers: { authorization: 'Bearer ' + gateway.token, 'x-opencode-session': 'fixture-session' },

@@ -15,7 +15,7 @@ if (files.length !== expected || files.some(file => !file.filename) ||
 }
 
 function code(path) {
-  return /^(?:src|web\/src|scripts)\/[\s\S]+\.(?:[cm]?[jt]sx?|css|html|nsi|sh|ps1)$/.test(path)
+  return /^(?:src|web\/src|scripts)\/[\s\S]+\.(?:[cm]?[jt]sx?|css|html|nsi|sh|ps1|py)$/.test(path)
     || /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path)
 }
 
@@ -26,4 +26,27 @@ const updated = files.some(file =>
 
 if (changed && !updated) {
   throw new Error('代码或工作流变更必须同步更新 tests/*.test.ts 或 tests/e2e/**/*.spec.ts 中的对应测试')
+}
+
+// Both gates apply to mixed changes. Only JVM test sources executed by
+// :app:testDebugUnitTest count, not fixtures or on-device instrumentation.
+function androidCode(path) {
+  if (!path?.startsWith('android/') || /\/src\/(?:test|androidTest)\w*\//.test(path) || /\.md$/i.test(path)) return false
+  return /^android\/(?:gradlew(?:\.bat)?|(?:.+\/)?src\/.+|.+\.(?:kt|kts|java|gradle|properties|jar|toml|pro))$/.test(path)
+}
+
+function addedStatement(line) {
+  if (!line.startsWith('+')) return false
+  const text = line.slice(1).trim()
+  return /[\w\p{L}]/u.test(text) && !/^(?:[\/*@]|package\b|import\b|(?:\w+\s+)*(?:class|interface|object)\b)/.test(text)
+}
+
+const androidChanged = files.some(file => androidCode(file.filename) || androidCode(file.previous_filename))
+const androidTest = files.some(file =>
+  /^android\/app\/src\/test(?:Debug)?\/(?:java|kotlin)\/(?:.+\/)?[^/]*Test\.(?:kt|java)$/.test(file.filename)
+  && file.status !== 'removed' && file.additions > 0
+  && file.patch?.split('\n').some(addedStatement))
+
+if (androidChanged && !androidTest) {
+  throw new Error('Android 代码、资源或构建变更必须同步更新对应的 JVM 单元测试')
 }
