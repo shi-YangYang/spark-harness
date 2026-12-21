@@ -1,3 +1,9 @@
+# 当前 · Spec 059 / PR 检查提速
+EXISTING，dev。见 Spec 059、Decision 073，承接 Decision 044。保留首次 PR 检查和 CI 名称，文档轻检、纯桌面省去 Android、浏览器四组并行，其他范围默认全检。保留先前 Easy-Search。本轮不提交、推送、合并、发版或部署。独立验收通过，见 acceptance.md。以下为历史记录。
+
+# 当前 · Spec 058 / 内置 Easy-Search
+EXISTING，dev。见 Spec 058、Decision 072。在隔离副本接入本机同版本的搜索插件，保持个人配置可编辑和好友工具边界。只交付 Spark 的源码，不改个人 DSH、安装版或线上服务。独立验收通过，见 acceptance.md。以下为历史记录。
+
 # 当前 · Spec 057 / 一键部署中转站
 EXISTING，dev。见 Spec 057、Decision 071。仅加手动 main 的 Deploy Relay，中转、下载页、管理台一起更新；直接 SSH，失败回退。实施仅在隔离副本，协调者验收后负责本地提交、与此前 25 个提交一起推送 dev 及一次性连接配置。用户自行合并和首次运行。独立验收通过，见 acceptance.md。以下为历史记录。
 

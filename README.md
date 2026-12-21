@@ -78,6 +78,8 @@ Cite the source file for each item. Leave the files unchanged.
 
 Your chosen model service receives your question and the material it needs for the task. The AI can read and edit files and run commands, so only open projects you trust.
 
+**Search the web:** Ask the assistant to search or read a page. No separate search key is needed. On your computer, open **Easy-Search** in the sidebar or type `/easy-search` for settings. Use `/easy-search-engine` to switch sources. Search providers receive your queries, and websites receive requests for the pages you open.
+
 **Check costs:** Open **Token usage** (Token 用量) on your computer. The summary below the activity chart shows usage and estimated costs in USD for the selected period. Spark downloads OpenRouter’s public price list on demand and uses built-in rates offline. It calculates estimates locally without sending model names, usage or API keys to OpenRouter.
 
 ### Ask a teammate’s AI

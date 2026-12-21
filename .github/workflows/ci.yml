@@ -5,13 +5,53 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
 
 jobs:
-  project:
-    name: CI
+  scope:
+    name: Check changed files
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      mode: ${{ steps.gate.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Read files for the opening PR revision
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_REVISION: ${{ github.event.pull_request.head.sha }}:${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          pr="repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"
+          gh api --paginate --slurp "$pr/files?per_page=100" > "$RUNNER_TEMP/pr-files.json"
+          revision=$(gh api "$pr" --jq '.head.sha + ":" + .base.sha')
+          if [[ "$revision" != "$PR_REVISION" ]]; then
+            echo "PR changed since opening; cannot verify the original file list." >&2
+            exit 1
+          fi
+      - name: Check tests changed with code and select jobs
+        id: gate
+        env:
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+        run: node scripts/ci-test-coverage.mjs < "$RUNNER_TEMP/pr-files.json" >> "$GITHUB_OUTPUT"
+
+  core:
+    name: Core and relay image
+    needs: scope
+    if: needs.scope.outputs.mode == 'desktop' || needs.scope.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
@@ -21,24 +61,48 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - name: Check tests changed with code
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
-        run: |
-          set -euo pipefail
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" |
-            node scripts/ci-test-coverage.mjs
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
       - run: docker build -t spark-harness-relay:ci .
+
+  browser:
+    name: Playwright ${{ matrix.shard }}/4
+    needs: scope
+    if: needs.scope.outputs.mode == 'desktop' || needs.scope.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e -- --fully-parallel --shard=${{ matrix.shard }}/4
+
+  android:
+    name: Android debug
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -52,3 +116,29 @@ jobs:
           GRADLE_USER_HOME: ${{ runner.temp }}/pr-gradle
           ANDROID_USER_HOME: ${{ runner.temp }}/pr-android
         run: ./android/gradlew -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+
+  project:
+    name: CI
+    needs: [scope, core, browser, android]
+    if: always()
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all selected checks
+        shell: bash
+        env:
+          MODE: ${{ needs.scope.outputs.mode }}
+          SCOPE: ${{ needs.scope.result }}
+          CORE: ${{ needs.core.result }}
+          BROWSER: ${{ needs.browser.result }}
+          ANDROID: ${{ needs.android.result }}
+        run: |
+          echo "mode=$MODE scope=$SCOPE core=$CORE browser=$BROWSER android=$ANDROID"
+          [[ "$SCOPE" == success ]] || exit 1
+          case "$MODE" in
+            docs)    [[ "$CORE" == skipped && "$BROWSER" == skipped && "$ANDROID" == skipped ]] ;;
+            desktop) [[ "$CORE" == success && "$BROWSER" == success && "$ANDROID" == skipped ]] ;;
+            full)    [[ "$CORE" == success && "$BROWSER" == success && "$ANDROID" == success ]] ;;
+            *) exit 1 ;;
+          esac

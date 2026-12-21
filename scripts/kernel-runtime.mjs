@@ -1,6 +1,7 @@
 import { chmodSync, constants, copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { easySearchPackage } from '../src/kernel-contract.ts'
 
 function readManifest(path) {
   if (realpathSync(path) !== path || !lstatSync(path).isFile()) throw new Error('Unexpected linked manifest: ' + path)
@@ -104,6 +105,7 @@ function runtimeFile(pkg, file, target) {
   if (name === 'koffi') return file === 'package.json' || /(?:^|\/)(?:index|indirect|static)\.c?js$/.test(file)
   if (name === 'node-addon-api') return file === 'package.json' || file === 'index.js'
   if (name === 'sharp' && file.startsWith('install/')) return false
+  if (name === easySearchPackage && (file.startsWith('assets/') || file === 'screenshots.json')) return false
   if (['@swc/helpers', 'protobufjs', 'undici', '@deepseek-ai/dsh-subprocess-local'].includes(name) && file.startsWith('scripts/')) return false
   if (name === 'node-pty' && /^(?:third_party|scripts)\//.test(file)) return false
   if (deepseek && file.startsWith('native/')) return false
