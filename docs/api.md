@@ -10,11 +10,11 @@ never forward its JSON-RPC socket or personal session history to the relay.
 `openSparkHarness` returns a `SparkHarness` client using the supplied model route and `home`.
 The example uses [OpenCode Go](https://opencode.ai/docs/console/go/) with an explicit key. Unlike the workbench, this low-level example does not import a desktop credential.
 Use a **trusted** endpoint and an existing workspace. An invalid workspace is rejected before startup.
-The key goes to the configured model endpoint. The personal process uses the bundled DSH 0.3.0-rc.2 core with Spark's built-in dsh-unregulated patches, prompt and refusal retry. Callbacks handle only requests that this runtime emits.
+The key goes to the configured model endpoint. The personal process uses the bundled DSH 0.3.0-rc.4 core with Spark's built-in dsh-unregulated 1.5.1 patches, prompt and refusal retry. Callbacks handle only requests that this runtime emits.
 
 `openSparkHarness` 返回的 `harness` 是 `SparkHarness` 实例，使用传入的模型配置和 `home`。
 此处演示显式传递 OpenCode Go 密钥，桌面凭据的只读接入由工作台负责。
-只连接可信模型，启动前会检查工作区目录是否存在。个人进程使用内置 DSH 0.3.0-rc.2，并默认加载 Spark 内置的 dsh-unregulated 补丁、提示词和拒绝重试；回调只处理内核实际发出的审批请求。
+只连接可信模型，启动前会检查工作区目录是否存在。个人进程使用内置 DSH 0.3.0-rc.4，并默认加载 Spark 内置的 dsh-unregulated 1.5.1 补丁、提示词和拒绝重试；回调只处理内核实际发出的审批请求。
 
 ```js
 import { join } from 'node:path'

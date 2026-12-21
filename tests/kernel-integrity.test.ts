@@ -2,14 +2,14 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import {
-  copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import {
-  assertKernelLock, builtinKernelPackage, easySearchAdapter, easySearchPackage,
+  assertKernelLock, builtinKernelPackage, easySearchPackage,
   kernelEntries, kernelFileHashes, kernelIdentity, kernelIntact,
   readKernelManifest, scopedKernelRequire, verifiedKernelRequire,
 } from '../src/kernel-contract.ts'
@@ -125,7 +125,7 @@ test('changing or removing any extra manifest file breaks runtime verification',
       mutate: path => rmSync(path) },
     { name: 'base package changed', file: 'node_modules/@deepseek-ai/dsh-base/package.json',
       mutate: path => writeFileSync(path, readFileSync(path, 'utf8') + '\n') },
-    { name: 'Easy-Search browser entry missing', file: `node_modules/${easySearchAdapter}/client.js`,
+    { name: 'Easy-Search browser entry missing', file: `node_modules/${easySearchPackage}/client/client.js`,
       mutate: path => rmSync(path) },
     { name: 'Easy-Search engine missing', file: `node_modules/${easySearchPackage}/lib/engines/searxng.js`,
       mutate: path => rmSync(path) },
@@ -140,7 +140,7 @@ test('changing or removing any extra manifest file breaks runtime verification',
   }
 })
 
-test('Easy-Search uses one Web-only adapter without changing upstream or the SDK profile', () => {
+test('Easy-Search binds the unmodified upstream package once, only to the Web bundle', () => {
   const { packages } = JSON.parse(readFileSync('package-lock.json', 'utf8'))
   assertKernelLock(packages)
   packages['node_modules/' + easySearchPackage].version = '0.0.0'
@@ -148,13 +148,21 @@ test('Easy-Search uses one Web-only adapter without changing upstream or the SDK
   const read = (name: string, file = 'package.json') =>
     readFileSync(join(kernelRoot, 'node_modules', name, file), 'utf8')
   const bundle = '@deepseek-ai/dsh-web-app'
-  const adapter = JSON.parse(read(easySearchAdapter))
-  assert.equal(adapter.engines.dsh, kernelIdentity.dsh)
-  assert.equal(adapter.dependencies[easySearchPackage], kernelIdentity.easySearch)
-  assert.equal(read(easySearchPackage), readFileSync(join('node_modules', easySearchPackage, 'package.json'), 'utf8'))
-  assert.equal(JSON.parse(read(bundle)).dependencies[easySearchAdapter], adapter.version)
-  assert.equal(read(bundle, 'cordis.patch.yml').split('id: easy-search\n').length, 2)
-  assert.doesNotMatch(read('@deepseek-ai/dsh-base', 'cordis.patch.yml'), /easy-search/)
+  const app = JSON.parse(readFileSync('package.json', 'utf8'))
+  assert.equal(app.overrides?.[easySearchPackage + '@' + kernelIdentity.easySearch], undefined)
+  const dependencies = JSON.parse(read(bundle)).dependencies
+  assert.deepEqual(Object.keys(dependencies).filter(name => name.endsWith('easy-search')), [easySearchPackage])
+  assert.equal(dependencies[easySearchPackage], kernelIdentity.easySearch)
+  assert.equal(existsSync(join(kernelRoot, 'node_modules/@spark-harness/easy-search')), false)
+  for (const file of ['package.json', 'client/client.js', 'cordis.patch.yml']) {
+    assert.equal(read(easySearchPackage, file), readFileSync(join('node_modules', easySearchPackage, file), 'utf8'))
+  }
+  const patch = read(bundle, 'cordis.patch.yml')
+  assert.equal(patch.split('id: easy-search\n').length, 2)
+  assert.ok(patch.endsWith(read(easySearchPackage, 'cordis.patch.yml')))
+  for (const id of ['base', 'sdk-preset', 'sdk-minimal']) {
+    assert.doesNotMatch(read('@deepseek-ai/dsh-' + id, 'cordis.patch.yml'), /easy-search/)
+  }
   const { files } = readKernelManifest(kernelRoot)
   for (const file of ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'src/client/beui/LICENSE', 'client/client.js',
     'cordis.patch.yml', 'lib/core/fetch.js', 'lib/core/search.js', 'locale/en.json', 'locale/zh.json']) {
@@ -220,6 +228,7 @@ test('a stale manifest, mixed packages or invalid patch report cannot be reused'
     }
     writeFileSync(report, JSON.stringify(realReport))
     for (const stale of [
+      { dsh: '0.3.0-rc.2' }, { unregulated: '1.4.1' },
       { dsh: '0.3.0-rc.1' }, { easySearch: '0.0.0' }, { unregulated: '1.2.0' }, { unregulatedScope: 'diagnostics-only' },
       { patches: 0 }, { patches: 1 }, { promptSha256: 'stale' }, { sourceSha256: '0'.repeat(64) },
     ]) {

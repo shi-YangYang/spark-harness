@@ -4,7 +4,8 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseEntryYaml, stringifyEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
-import { isMap, isSeq, parseDocument } from 'yaml'
+import { isMap, isScalar, isSeq, parseDocument } from 'yaml'
+import { easySearchPackage } from '../kernel-contract.ts'
 import { modelRoute } from '../sdk/model-route.ts'
 import { vendorRows } from '../sdk/runtime.ts'
 import { GO_BASE_URL } from '../shared/model-endpoint.ts'
@@ -98,8 +99,25 @@ function seedComputerUse(source: string, patches: PatchOptions[]) {
   return source.slice(0, at) + prefix + source.slice(at)
 }
 
-/** Only replace complete, byte-identical factory rows. Never reserialize user YAML or override it at launch. */
-function upgradePresets(path: string, presets: Preset[], migrateLocalDefault: boolean) {
+/** Cordis matches saved overrides by both id and name. Rename only the old
+ * Web adapter's name tokens, working backwards to preserve YAML offsets. */
+function migrateEasySearch(source: string, patches: PatchOptions[]) {
+  const legacy = '@spark-harness/easy-search'
+  const indices = patches.flatMap((row, i) => row.id === 'easy-search' && row.name === legacy ? [i] : [])
+  if (!indices.length) return source
+  const list = parseDocument(source).contents
+  if (!isSeq(list)) return source
+  for (const i of indices.reverse()) {
+    const name = list.getIn([i, 'name'], true)
+    if (!isScalar(name) || !name.range || name.anchor) continue
+    const [start, end] = name.range
+    source = source.slice(0, start) + source.slice(start, end).replace(legacy, easySearchPackage) + source.slice(end)
+  }
+  return source
+}
+
+/** Only replace complete, byte-identical factory presets. Never reserialize user YAML or override it at launch. */
+function upgradeProfile(path: string, presets: Preset[], migrateLocalDefault: boolean) {
   const source = readFileSync(path, 'utf8')
   const replacements = new Map<string, string>()
   if (migrateLocalDefault) {
@@ -127,7 +145,8 @@ function upgradePresets(path: string, presets: Preset[], migrateLocalDefault: bo
   }
   const patches = parseEntryYaml(source) as PatchOptions[]
   if (!Array.isArray(patches)) return
-  let next = seedComputerUse(source, patches).split(/^(?=- )/m).map(row => replacements.get(row) ?? row).join('')
+  let next = migrateEasySearch(source, patches)
+  next = seedComputerUse(next, patches).split(/^(?=- )/m).map(row => replacements.get(row) ?? row).join('')
   // Old workbenches inherited minimal. Check parsed IDs (including quoted/inline overrides)
   // before adding its editable row to an existing block list, without rewriting user YAML.
   const has = (id: string) => patches.some(p => p.id === id || p.insert?.some(row => row.id === id))
@@ -170,7 +189,7 @@ export function seedProfile(native: string, resolve = require.resolve, migrateLo
   const path = join(dir, 'cordis.patch.yml')
   const presets = ['standard', 'chat', 'ptc', 'minimal', 'cordis'].map(id => preset(id, resolve))
   if (existsSync(path)) {
-    upgradePresets(path, presets, migrateLocalDefault)
+    upgradeProfile(path, presets, migrateLocalDefault)
     return syncFactoryPresets(path, presets)
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 })

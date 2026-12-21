@@ -1,5 +1,5 @@
 /**
- * Built-in Spark kernel runtime for dsh-unregulated 1.4.1.
+ * Built-in Spark kernel runtime for dsh-unregulated 1.5.1.
  *
  * The bundle is copied to `node_modules/spark-harness-unregulated/index.js`
  * inside the kernel, so every `./lib/...` import resolves to the vendored

@@ -1,3 +1,6 @@
+# 当前 · Spec 060 / 按本机版本升级 DSH
+EXISTING，dev。见 Spec 060、Decision 074。按已核对的 DSH 0.3.0-rc.4、dsh-unregulated 1.5.1 与 Easy-Search 0.1.0 更新 Spark 工程，保留既有授权、数据和 Easy-Search。仅在隔离副本实施；不修改个人安装版、插件仓库或服务，不提交、推送、发版或部署。独立验收通过，见 acceptance.md。以下为历史记录。
+
 # 当前 · Spec 059 / PR 检查提速
 EXISTING，dev。见 Spec 059、Decision 073，承接 Decision 044。保留首次 PR 检查和 CI 名称，文档轻检、纯桌面省去 Android、浏览器四组并行，其他范围默认全检。保留先前 Easy-Search。本轮不提交、推送、合并、发版或部署。独立验收通过，见 acceptance.md。以下为历史记录。
 
