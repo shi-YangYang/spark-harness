@@ -1,7 +1,7 @@
 {
   "name": "spark-vendored-dsh-unregulated",
-  "version": "1.4.1",
-  "description": "Vendored dsh-unregulated 1.4.1 kernel runtime, host patch core and prompts for Spark Harness.",
+  "version": "1.5.1",
+  "description": "Vendored dsh-unregulated 1.5.1 kernel runtime, host patch core and prompts for Spark Harness.",
   "private": true,
   "type": "module",
   "license": "MIT"

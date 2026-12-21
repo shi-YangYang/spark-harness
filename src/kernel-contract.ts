@@ -6,16 +6,15 @@ import { isAbsolute, join, relative, sep } from 'node:path'
 /** Built-in runtime package staged beside DSH inside every kernel build. */
 export const builtinKernelPackage = 'spark-harness-unregulated'
 export const easySearchPackage = '@shi-yangyang/dsh-easy-search'
-export const easySearchAdapter = '@spark-harness/easy-search'
 
 // The source digest pins the vendored kernel runtime, its bundled prompt and
 // host patch core. The launcher rejects any manifest from another build.
 export const kernelIdentity = {
-  dsh: '0.3.0-rc.2', unregulated: '1.4.1', unregulatedScope: 'kernel-runtime',
+  dsh: '0.3.0-rc.4', unregulated: '1.5.1', unregulatedScope: 'kernel-runtime',
   easySearch: '0.1.0',
   easySearchSha256: '99bfcac0796f691463a345cd2b7dd86daa8c84f68228f01982e0b2c37f04fa8a',
-  unregulatedCommit: '98b2414e1dcd252ff2e2d3f66487feaa6b204708',
-  sourceSha256: '92af9c834f0a6b480810e623807e314c9c6c5492c05a9efa5beffdbd386bf1e4',
+  unregulatedCommit: 'e881106afda1a74cd620f0279da2ca19d47be636',
+  sourceSha256: '442f56175622b1ae0f3c980b9bcdcbe78084939891b638f0438afdb831cf0183',
   promptSha256: 'ea97d8d2bf1fbfe9b019267157b3f7d07567523b02a069945789fdac3042ddb9',
   patches: 82,
 } as const
@@ -55,7 +54,6 @@ export const kernelEntries = [
   '@deepseek-ai/dsh-web', '@deepseek-ai/dsh-web-fetch-http', '@deepseek-ai/dsh-settings',
   '@deepseek-ai/dsh-client-locale', '@deepseek-ai/dsh-client-ui-commands',
   easySearchPackage, ...['client', 'icon', 'locale/en.json', 'locale/zh.json'].map(id => easySearchPackage + '/' + id),
-  easySearchAdapter, easySearchAdapter + '/client',
   ...['standard', 'chat', 'ptc', 'minimal', 'cordis'].map(id => '@deepseek-ai/dsh-web-app/presets/' + id + '.patch.yml'),
   '@deepseek-ai/dsh-headless/cordis.patch.yml', '@deepseek-ai/dsh-sdk-preset/cordis.patch.yml',
   '@deepseek-ai/dsh-sdk-minimal/cordis.patch.yml', '@deepseek-ai/dsh-sdk-app',
@@ -91,7 +89,7 @@ export function kernelFileHashes(root: string, extraFiles: readonly string[] = [
     const file = inside(root, join(root, 'node_modules', name, 'package.json'))
     const pkg = JSON.parse(readFileSync(file, 'utf8'))
     const builtin = name === builtinKernelPackage
-    const search = name === easySearchPackage || name === easySearchAdapter
+    const search = name === easySearchPackage
     const version = builtin ? kernelIdentity.unregulated : search ? kernelIdentity.easySearch : kernelIdentity.dsh
     if (pkg.name !== name || pkg.version !== version) {
       throw new Error((builtin ? '内核内置运行时版本不匹配：' : '内核依赖版本不匹配：') + name)

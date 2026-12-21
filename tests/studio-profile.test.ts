@@ -47,6 +47,35 @@ test('switching to Go migrates only the exact saved local factory selection', t 
   assert.equal(readFileSync(file, 'utf8'), custom)
 })
 
+test('studio migrates only the previous Easy-Search binding, preserving opt-out and custom YAML', t => {
+  const native = directory(t)
+  const path = join(native, 'profiles/web/cordis.patch.yml')
+  seedProfile(native)
+  const seed = readFileSync(path, 'utf8')
+  assert.doesNotMatch(seed, /easy-search/)
+  const saved = (name: string) => seed + `- id: web
+  name: "@deepseek-ai/dsh-web"
+  config: { searchProvider: easy-search, fetchProvider: http }
+- id: easy-search
+  name: "${name}" # preserve comments
+  config:
+    provider: searxng
+    searxngInstances: ['http://127.0.0.1:19587']
+    webIntegration: false
+- {id: easy-search, name: '${name}', disabled: true}
+- {id: other, name: '@spark-harness/easy-search'}
+- {id: easy-search, name: '@custom/easy-search'}
+- id: custom
+  config: { note: "@spark-harness/easy-search" }
+`
+  writeFileSync(path, saved('@spark-harness/easy-search'))
+  seedProfile(native)
+  const expected = saved('@shi-yangyang/dsh-easy-search')
+  assert.equal(readFileSync(path, 'utf8'), expected)
+  seedProfile(native)
+  assert.equal(readFileSync(path, 'utf8'), expected)
+})
+
 test('computer use is an editable platform default and preserves explicit preferences across upgrades', t => {
   const supported = process.platform === 'darwin' || process.platform === 'win32'
   const native = directory(t)

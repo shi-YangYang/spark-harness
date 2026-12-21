@@ -13,10 +13,11 @@ test('the vendored kernel runtime matches SOURCE.json and the built kernel pins 
   const directory = 'vendor/dsh-unregulated'
   const sourcePath = join(directory, 'SOURCE.json')
   const source = JSON.parse(readFileSync(sourcePath, 'utf8'))
-  assert.equal(source.version, '1.4.1')
+  assert.equal(source.version, '1.5.1')
   assert.equal(source.scope, 'kernel-runtime')
-  assert.equal(source.commit, '98b2414e1dcd252ff2e2d3f66487feaa6b204708')
-  assert.ok(source.derived['package.json'].upstreamSha256)
+  assert.equal(source.commit, 'e881106afda1a74cd620f0279da2ca19d47be636')
+  assert.equal(source.derived['package.json'].upstreamSha256,
+    '9f44512cf49dbd2d1d60fed0522dc3af4b3abc921a8c57b79feb6362e025a03d')
   assert.match(source.derived['lib/refusal-retry.js'].change, /textOf/)
   for (const file of [
     'LICENSE', 'package.json', 'lib/diagnostics.js', 'lib/prompt.js', 'lib/preset-gate.js',
@@ -30,7 +31,7 @@ test('the vendored kernel runtime matches SOURCE.json and the built kernel pins 
     assert.equal(digest(readFileSync(join('dist', directory, file))), hash, file)
   }
   const runtime = readKernelManifest(kernelRoot)
-  assert.equal(runtime.dsh, '0.3.0-rc.2')
+  assert.equal(runtime.dsh, '0.3.0-rc.4')
   assert.equal(runtime.unregulated, source.version)
   assert.equal(runtime.unregulatedScope, source.scope)
   assert.equal(runtime.unregulatedCommit, source.commit)
