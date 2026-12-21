@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
-  assertKernelLock, builtinKernelPackage, kernelFileHashes, kernelIdentity, verifiedKernelRequire,
+  assertKernelLock, builtinKernelPackage, easySearchAdapter, easySearchPackage, kernelFileHashes, kernelIdentity, verifiedKernelRequire,
 } from '../src/kernel-contract.ts'
 import { kernelBuildKey, reusableKernel, runtimeDigest, validPatchReport } from './kernel-cache.mjs'
 import { preflightKernel } from './kernel-preflight.mjs'
@@ -41,14 +41,14 @@ function vendored() {
   return { manifest, files, sourceSha256, promptSha256 }
 }
 
-function runtimeFiles(stage) {
-  const top = join(stage, 'node_modules', builtinKernelPackage)
+function runtimeFiles(stage, name) {
+  const top = join(stage, 'node_modules', name)
   const out = []
   const visit = (rel) => {
     for (const entry of readdirSync(join(top, rel), { withFileTypes: true })) {
       const child = rel ? `${rel}/${entry.name}` : entry.name
       if (entry.isDirectory()) visit(child)
-      else if (entry.isFile()) out.push(`node_modules/${builtinKernelPackage}/${child}`)
+      else if (entry.isFile()) out.push(`node_modules/${name}/${child}`)
       else throw new Error('Unexpected runtime package entry: ' + child)
     }
   }
@@ -81,27 +81,51 @@ async function stageRuntime(stage, source) {
   const prompt = source.files.get('prompts/unregulated.md')
   await mkdir(join(dir, 'prompts'), { recursive: true })
   await writeFile(join(dir, 'prompts', 'unregulated.md'), prompt, { flag: 'wx' })
-  return runtimeFiles(stage)
+  return runtimeFiles(stage, builtinKernelPackage)
 }
 
 // A bundle plugin row is bound only when the bundle declares the package as
 // its own dependency; both live in the staged kernel copy.
-async function bindBase(stage) {
-  const dir = join(stage, 'node_modules', '@deepseek-ai', 'dsh-base')
+async function bindPlugin(stage, bundle, name, version, addition) {
+  const dir = join(stage, 'node_modules', '@deepseek-ai', bundle)
   const patchPath = join(dir, 'cordis.patch.yml')
   const pkgPath = join(dir, 'package.json')
   const patch = await readFile(patchPath, 'utf8')
-  if (patch.includes(builtinKernelPackage)) throw new Error('dsh-base already declares the built-in kernel plugin')
-  const addition = `${patch.endsWith('\n') ? '\n' : '\n\n'}`
-    + `- insert:\n    - id: ${builtinKernelPackage}\n      name: ${builtinKernelPackage}\n`
-  await writeFile(patchPath, patch + addition)
   const pkg = JSON.parse(await readFile(pkgPath, 'utf8'))
   if (!pkg.dependencies || typeof pkg.dependencies !== 'object' || Array.isArray(pkg.dependencies) ||
-      Object.hasOwn(pkg.dependencies, builtinKernelPackage)) {
-    throw new Error('dsh-base cannot declare the built-in kernel plugin dependency')
+      Object.hasOwn(pkg.dependencies, name) || patch.includes(name)) {
+    throw new Error(`${bundle} cannot declare the built-in kernel plugin: ${name}`)
   }
-  pkg.dependencies = { ...pkg.dependencies, [builtinKernelPackage]: kernelIdentity.unregulated }
+  await writeFile(patchPath, patch + (patch.endsWith('\n') ? '\n' : '\n\n') + addition)
+  pkg.dependencies[name] = version
   await writeFile(pkgPath, JSON.stringify(pkg, null, 2) + '\n')
+}
+
+// Upstream targets rc.4+. Spark owns this exact rc.2 adapter, not a profile
+// exemption or a change to the original package's engines or source files.
+async function stageEasySearch(stage) {
+  const source = join(stage, 'node_modules', easySearchPackage)
+  const dir = join(stage, 'node_modules', easySearchAdapter)
+  const pkg = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'))
+  const client = await readFile(join(source, 'client/client.js'), 'utf8')
+  const patch = await readFile(join(source, 'cordis.patch.yml'), 'utf8')
+  const manifest = {
+    name: easySearchAdapter, version: kernelIdentity.easySearch, private: true, type: 'module', license: pkg.license,
+    exports: { '.': './index.js', './client': './client.js', './package.json': './package.json' },
+    dependencies: { [easySearchPackage]: kernelIdentity.easySearch },
+    engines: { dsh: kernelIdentity.dsh },
+    dsh: { client: pkg.dsh.client, engines: { dsh: kernelIdentity.dsh } },
+  }
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'package.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' })
+  await writeFile(join(dir, 'index.js'), `export { default } from '${easySearchPackage}'\nexport * from '${easySearchPackage}'\n`, { flag: 'wx' })
+  // The browser loader expects the registered module ID to match the Host package.
+  await writeFile(join(dir, 'client.js'), client.replace(`id: "${easySearchPackage}"`, `id: "${easySearchAdapter}"`), { flag: 'wx' })
+  // Web bundle defaults stay editable below the user's profile. A command-line
+  // --patch would lock the settings and override an explicit opt-out.
+  await bindPlugin(stage, 'dsh-web-app', easySearchAdapter, kernelIdentity.easySearch,
+    patch.replace(`name: '${easySearchPackage}'`, `name: '${easySearchAdapter}'`))
+  return runtimeFiles(stage, easySearchPackage)
 }
 
 function runKernelPatch(stage) {
@@ -171,6 +195,14 @@ function manifestFiles(stage, targets, stagedRuntimeFiles) {
     }
   }
   const files = kernelFileHashes(stage, extra)
+  // The npm lock verifies the tarball. Also pin the filtered runtime, including
+  // lazy engines and client assets that the native SDK handshake never loads.
+  const prefix = `node_modules/${easySearchPackage}/`
+  const hash = createHash('sha256')
+  for (const path of Object.keys(files).filter(file => file.startsWith(prefix)).sort()) {
+    hash.update(JSON.stringify([path.slice(prefix.length), files[path]]))
+  }
+  if (hash.digest('hex') !== kernelIdentity.easySearchSha256) throw new Error('Easy-Search runtime is incomplete or changed')
   if (Object.keys(files).some(file => !file.startsWith('node_modules/'))) {
     throw new Error('Kernel manifest contains files outside node_modules')
   }
@@ -192,7 +224,9 @@ export async function prepareKernel({ root: dependencies = root, stage, platform
   assertKernelLock(packages)
   copyKernelRuntime({ root: dependencies, stage, platform, arch })
   const stagedRuntimeFiles = await stageRuntime(stage, source)
-  await bindBase(stage)
+  await bindPlugin(stage, 'dsh-base', builtinKernelPackage, kernelIdentity.unregulated,
+    `- insert:\n    - id: ${builtinKernelPackage}\n      name: ${builtinKernelPackage}\n`)
+  stagedRuntimeFiles.push(...await stageEasySearch(stage))
   const patched = runKernelPatch(stage)
   const files = manifestFiles(stage, patched.targets, stagedRuntimeFiles)
   const info = { ...kernelIdentity, files }

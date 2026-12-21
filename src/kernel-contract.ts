@@ -5,11 +5,15 @@ import { isAbsolute, join, relative, sep } from 'node:path'
 
 /** Built-in runtime package staged beside DSH inside every kernel build. */
 export const builtinKernelPackage = 'spark-harness-unregulated'
+export const easySearchPackage = '@shi-yangyang/dsh-easy-search'
+export const easySearchAdapter = '@spark-harness/easy-search'
 
 // The source digest pins the vendored kernel runtime, its bundled prompt and
 // host patch core. The launcher rejects any manifest from another build.
 export const kernelIdentity = {
   dsh: '0.3.0-rc.2', unregulated: '1.4.1', unregulatedScope: 'kernel-runtime',
+  easySearch: '0.1.0',
+  easySearchSha256: '99bfcac0796f691463a345cd2b7dd86daa8c84f68228f01982e0b2c37f04fa8a',
   unregulatedCommit: '98b2414e1dcd252ff2e2d3f66487feaa6b204708',
   sourceSha256: '92af9c834f0a6b480810e623807e314c9c6c5492c05a9efa5beffdbd386bf1e4',
   promptSha256: 'ea97d8d2bf1fbfe9b019267157b3f7d07567523b02a069945789fdac3042ddb9',
@@ -21,6 +25,10 @@ type LockedPackages = Record<string, { version?: string; dependencies?: Record<s
 export function assertKernelLock(packages: LockedPackages) {
   const root = packages?.['']?.dependencies
   if (root?.['@deepseek-ai/dsh'] !== kernelIdentity.dsh) throw new Error('依赖锁缺少指定版本的 DSH')
+  if (root[easySearchPackage] !== kernelIdentity.easySearch ||
+      packages['node_modules/' + easySearchPackage]?.version !== kernelIdentity.easySearch) {
+    throw new Error('依赖锁缺少指定版本的 Easy-Search')
+  }
   for (const [name, version] of Object.entries(root)) {
     if (/^@deepseek-ai\/dsh(?:-|$)/.test(name) &&
         (version !== kernelIdentity.dsh || packages['node_modules/' + name]?.version !== version)) {
@@ -44,6 +52,10 @@ export const kernelEntries = [
   '@deepseek-ai/dsh-llm-pi-ai', '@deepseek-ai/dsh-llm-pi-ai/provider',
   '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-app-boot',
   '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-web-app/startup', '@deepseek-ai/dsh-web-app/cordis.patch.yml',
+  '@deepseek-ai/dsh-web', '@deepseek-ai/dsh-web-fetch-http', '@deepseek-ai/dsh-settings',
+  '@deepseek-ai/dsh-client-locale', '@deepseek-ai/dsh-client-ui-commands',
+  easySearchPackage, ...['client', 'icon', 'locale/en.json', 'locale/zh.json'].map(id => easySearchPackage + '/' + id),
+  easySearchAdapter, easySearchAdapter + '/client',
   ...['standard', 'chat', 'ptc', 'minimal', 'cordis'].map(id => '@deepseek-ai/dsh-web-app/presets/' + id + '.patch.yml'),
   '@deepseek-ai/dsh-headless/cordis.patch.yml', '@deepseek-ai/dsh-sdk-preset/cordis.patch.yml',
   '@deepseek-ai/dsh-sdk-minimal/cordis.patch.yml', '@deepseek-ai/dsh-sdk-app',
@@ -79,7 +91,8 @@ export function kernelFileHashes(root: string, extraFiles: readonly string[] = [
     const file = inside(root, join(root, 'node_modules', name, 'package.json'))
     const pkg = JSON.parse(readFileSync(file, 'utf8'))
     const builtin = name === builtinKernelPackage
-    const version = builtin ? kernelIdentity.unregulated : kernelIdentity.dsh
+    const search = name === easySearchPackage || name === easySearchAdapter
+    const version = builtin ? kernelIdentity.unregulated : search ? kernelIdentity.easySearch : kernelIdentity.dsh
     if (pkg.name !== name || pkg.version !== version) {
       throw new Error((builtin ? '内核内置运行时版本不匹配：' : '内核依赖版本不匹配：') + name)
     }

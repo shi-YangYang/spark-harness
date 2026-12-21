@@ -38,6 +38,7 @@ GitHub Draft Release 仅手动选择 main，绑定事件 SHA，version 和 andro
 
 DSH 系列精确锁定 0.3.0-rc.2。vendor/dsh-unregulated 保存内核所需的 1.4.1 补丁引擎、提示词、拒绝重试及配套模块、测试和来源哈希；SOURCE.json 记录范围、来源、派生改动和逐文件哈希，构建不依赖邻接源仓库。scripts/kernel-patch.mjs 在隔离 HOME、DSH_HOME 和 Node 权限模式的子进程中向临时内核应用完整补丁表与宿主修补，并报告真实结果。
 scripts/build-kernel.mjs 用 kernel-runtime.mjs 按锁文件、依赖嵌套及目标平台精简运行包，在无上级依赖的目录核验内核版本、入口契约及本机 SDK 握手，通过后发布 dist/kernel；kernel-cache.mjs 只在构建时校验产物缓存。构建把 spark-harness-unregulated 运行时包装入内核，在 dsh-base 的默认补丁行和 package.json 依赖中绑定它。运行时始终注册随包提示词（忽略旧 prompt-state），并在 llm/stream 上用注入的 llm 服务执行带标记的拒绝重试；DSH 0.3.0 的结构化消息内容在重试前规范成文本内容块。内核清单覆盖补丁目标、运行时文件、提示词和 base 绑定；旧诊断-only 缓存或清单不复用。无 Unregulated 页面、工具、路由、换包或自更新，默认权限与沙箱跟随内置补丁表，Spark 的本人/好友授权、工作区与程序文件边界仍由宿主强制执行。
+Easy-Search（[Decision 072](../.ai/decisions/072-easy-search.md)）随桌面工作台内置，精确锁定 @shi-yangyang/dsh-easy-search 0.1.0，在构建副本接入原生搜索和网页读取。只对该版本使用 Spark 现有四项 DSH peer，测试兼容性。个人偏好保存到工作台的原生 profile，Android 复用电脑会话，独立中转不加载搜索插件。
 个人桌面、openSparkHarness 及 SparkHarness 默认加载同一内核。工作台通过原生 spark-friends 预设注册发件工具，不另建好友 SDK/profile。运行时无内核启停页或每用户内核副本。
 接收端用 sessionController / agents 维护按好友授权隔离的标准会话。只注入有明确来源的任务文本，不展开本机引用，不接受对方指定的工具或会话。沿用本机默认模型、显式启动配置和工具策略，已授权任务不增加逐条审批；只有当次已完成回合的最终文字可以回传。
 好友模式在原生主人输入时绑定身份及好友授权版本，调用 ask_friend_agent 直接交办。本人可在「好友 → 我的账号」选择让新好友模式会话带入本机摘要；开关只存于本次登录的内存中，默认关闭。启用后的首次摘要使用原生 agent/pre-step 与独立消息来源 spark-dsh-summaries。桌面日志由 src/studio/desktop-summaries.ts 和 desktop-summary-log.ts 流式只读解析，支持 JSONL 及 Node Zstd 多帧，不通过中转同步。

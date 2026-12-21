@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import {
-  builtinKernelPackage, kernelEntries, kernelFileHashes, kernelIdentity, kernelIntact,
+  assertKernelLock, builtinKernelPackage, easySearchAdapter, easySearchPackage,
+  kernelEntries, kernelFileHashes, kernelIdentity, kernelIntact,
   readKernelManifest, scopedKernelRequire, verifiedKernelRequire,
 } from '../src/kernel-contract.ts'
 import { kernelRoot } from '../src/kernel.ts'
@@ -124,6 +125,10 @@ test('changing or removing any extra manifest file breaks runtime verification',
       mutate: path => rmSync(path) },
     { name: 'base package changed', file: 'node_modules/@deepseek-ai/dsh-base/package.json',
       mutate: path => writeFileSync(path, readFileSync(path, 'utf8') + '\n') },
+    { name: 'Easy-Search browser entry missing', file: `node_modules/${easySearchAdapter}/client.js`,
+      mutate: path => rmSync(path) },
+    { name: 'Easy-Search engine missing', file: `node_modules/${easySearchPackage}/lib/engines/searxng.js`,
+      mutate: path => rmSync(path) },
   ]
   for (const scenario of scenarios) {
     const f = fixture()
@@ -133,6 +138,43 @@ test('changing or removing any extra manifest file breaks runtime verification',
       assert.throws(() => verifiedKernelRequire(f.root), /内核不完整/, scenario.name)
     } finally { f.close() }
   }
+})
+
+test('Easy-Search uses one Web-only adapter without changing upstream or the SDK profile', () => {
+  const { packages } = JSON.parse(readFileSync('package-lock.json', 'utf8'))
+  assertKernelLock(packages)
+  packages['node_modules/' + easySearchPackage].version = '0.0.0'
+  assert.throws(() => assertKernelLock(packages), /Easy-Search/)
+  const read = (name: string, file = 'package.json') =>
+    readFileSync(join(kernelRoot, 'node_modules', name, file), 'utf8')
+  const bundle = '@deepseek-ai/dsh-web-app'
+  const adapter = JSON.parse(read(easySearchAdapter))
+  assert.equal(adapter.engines.dsh, kernelIdentity.dsh)
+  assert.equal(adapter.dependencies[easySearchPackage], kernelIdentity.easySearch)
+  assert.equal(read(easySearchPackage), readFileSync(join('node_modules', easySearchPackage, 'package.json'), 'utf8'))
+  assert.equal(JSON.parse(read(bundle)).dependencies[easySearchAdapter], adapter.version)
+  assert.equal(read(bundle, 'cordis.patch.yml').split('id: easy-search\n').length, 2)
+  assert.doesNotMatch(read('@deepseek-ai/dsh-base', 'cordis.patch.yml'), /easy-search/)
+  const { files } = readKernelManifest(kernelRoot)
+  for (const file of ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'src/client/beui/LICENSE', 'client/client.js',
+    'cordis.patch.yml', 'lib/core/fetch.js', 'lib/core/search.js', 'locale/en.json', 'locale/zh.json']) {
+    assert.ok(files[`node_modules/${easySearchPackage}/${file}`], file)
+  }
+})
+
+test('staged Easy-Search preserves chosen providers and reads content with an offline transport', async () => {
+  const core = join(kernelRoot, 'node_modules', easySearchPackage, 'lib/core')
+  const { planAutoIntegration } = await import(pathToFileURL(join(core, 'web_integration.js')).href)
+  const config = { searchProvider: { get: () => 'custom-search' }, fetchProvider: { get: () => 'custom-fetch' } }
+  assert.deepEqual(planAutoIntegration({ config }), [])
+  const { createFetchProvider } = await import(pathToFileURL(join(core, 'fetch.js')).href)
+  const url = 'https://fixture.invalid/read'
+  const body = { kind: 'text', content: 'Spark offline page. '.repeat(20) }
+  const provider = createFetchProvider({
+    httpProvider: { fetch: async (request: { url: string }) => ({ url: request.url, statusCode: 200, body }) },
+  })
+  assert.equal(provider.id, 'easy-search')
+  assert.deepEqual(await provider.fetch({ url }), { url, statusCode: 200, body })
 })
 
 test('kernelFileHashes accepts extra files only inside this kernel node_modules', () => {
@@ -178,7 +220,7 @@ test('a stale manifest, mixed packages or invalid patch report cannot be reused'
     }
     writeFileSync(report, JSON.stringify(realReport))
     for (const stale of [
-      { dsh: '0.3.0-rc.1' }, { unregulated: '1.2.0' }, { unregulatedScope: 'diagnostics-only' },
+      { dsh: '0.3.0-rc.1' }, { easySearch: '0.0.0' }, { unregulated: '1.2.0' }, { unregulatedScope: 'diagnostics-only' },
       { patches: 0 }, { patches: 1 }, { promptSha256: 'stale' }, { sourceSha256: '0'.repeat(64) },
     ]) {
       writeFileSync(manifest, JSON.stringify({ ...original, ...stale }))
