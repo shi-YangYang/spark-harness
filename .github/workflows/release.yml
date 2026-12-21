@@ -51,6 +51,9 @@ jobs:
 
   package:
     needs: prepare
+    outputs:
+      macos_sha256: ${{ steps.verify.outputs.macos_sha256 }}
+      windows_sha256: ${{ steps.verify.outputs.windows_sha256 }}
     strategy:
       fail-fast: false
       matrix:
@@ -81,16 +84,20 @@ jobs:
           "${env:ProgramFiles(x86)}\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - run: npm ci --no-audit --no-fund
       - name: Build complete Spark Harness installer
+        id: installer
         env:
           SPARK_INSTALLER_RELAY_URL: ${{ vars.SPARK_INSTALLER_RELAY_URL }}
           SPARK_INSTALLER_UPDATE_PUBLIC_KEY: ${{ needs.prepare.outputs.public_key }}
         run: npm run dist -- ${{ matrix.platform }}
-      - name: Verify installer and checksum
+      - name: Verify installer and pass its digest to signing
+        id: verify
+        env:
+          SPARK_INSTALLER_SHA256: ${{ steps.installer.outputs.installer_sha256 }}
         run: node scripts/release-draft.mjs verify ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         with:
           name: spark-installer-${{ matrix.target }}
-          path: dist/installers/*
+          path: dist/installers/${{ steps.verify.outputs.installer }}
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
@@ -175,9 +182,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: spark-android-signed
-          path: |
-            dist/installers/*-android.apk
-            dist/installers/*-android.apk.sha256
+          path: dist/installers/Spark-Harness-${{ env.SPARK_RELEASE_VERSION }}-android.apk
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
@@ -234,15 +239,15 @@ jobs:
       - name: Verify and sign the combined update
         id: bundle
         env:
+          SPARK_MACOS_SHA256: ${{ needs.package.outputs.macos_sha256 }}
+          SPARK_WINDOWS_SHA256: ${{ needs.package.outputs.windows_sha256 }}
           SPARK_INSTALLER_UPDATE_PUBLIC_KEY: ${{ needs.prepare.outputs.public_key }}
           SPARK_UPDATE_PRIVATE_KEY: ${{ secrets.SPARK_UPDATE_PRIVATE_KEY }}
         run: node scripts/workbench/sign-bundle.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: spark-signed-update
-          path: |
-            dist/installers/*.spark
-            dist/installers/*.spark.sha256
+          path: dist/installers/Spark-Harness-${{ env.SPARK_RELEASE_VERSION }}.spark
           compression-level: 0
           if-no-files-found: error
           retention-days: 7

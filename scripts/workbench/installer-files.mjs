@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createReadStream, lstatSync } from 'node:fs'
-import { copyFile, link, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFileSync, createReadStream, lstatSync } from 'node:fs'
+import { copyFile, link, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { directory } from './publish.mjs'
 
@@ -36,31 +36,28 @@ export async function sha256(path) {
 
 export function checkDestination(file) {
   if (!directory('dist') || !directory(destination)) return
-  for (const name of [file, file + '.sha256']) {
-    if (lstatSync(join(destination, name), { throwIfNoEntry: false })) {
-      throw new Error('发行文件已存在，请更改版本或先移走旧文件：' + join(destination, name))
-    }
+  if (lstatSync(join(destination, file), { throwIfNoEntry: false })) {
+    throw new Error('发行文件已存在，请更改版本或先移走旧文件：' + join(destination, file))
   }
 }
 
-// Put both files on the destination volume first. Exclusive links cannot
+// Stage on the destination volume first. An exclusive link cannot
 // overwrite an earlier release, even when two builds finish concurrently.
 export async function publishInstaller(source, expectedHash) {
   const file = basename(source)
   checkDestination(file)
+  const stat = lstatSync(source)
+  if (!stat.isFile() || stat.nlink !== 1 || !stat.size) throw new Error('安装包必须是非空普通文件：' + file)
   await mkdir(destination, { recursive: true })
   const staging = await mkdtemp(join(destination, '.install-'))
   const artifact = join(destination, file)
-  const checksum = artifact + '.sha256'
   try {
     const payload = join(staging, file)
     await copyFile(source, payload)
     const hash = await sha256(payload)
-    if (expectedHash && hash !== expectedHash) throw new Error('安装包与已校验的签名成品不符')
-    await writeFile(payload + '.sha256', hash + '  ' + file + '\n')
-    await link(payload + '.sha256', checksum)
-    try { await link(payload, artifact) }
-    catch (error) { await rm(checksum); throw error }
-    console.log(resolve(artifact) + '\n' + resolve(checksum) + '\nSHA256 ' + hash)
+    if (expectedHash !== undefined && hash !== expectedHash) throw new Error('安装包与已校验的签名成品不符')
+    await link(payload, artifact)
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'installer_sha256=' + hash + '\n')
+    console.log(resolve(artifact) + '\nSHA256 ' + hash)
   } finally { await rm(staging, { recursive: true, force: true }) }
 }

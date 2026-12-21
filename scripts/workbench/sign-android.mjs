@@ -140,7 +140,6 @@ async function signAndroid() {
     const path = join(stage, name)
     const hash = await signApk(unsigned, path, release, identity, process.env.SPARK_ANDROID_UNSIGNED_SHA256)
     if (readdirSync(stage).length !== 1) throw new Error('签名输出必须仅包含一个 APK')
-    writeFileSync(path + '.sha256', hash + '  ' + name + '\n', { flag: 'wx' })
     renameSync(stage, destination)
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'apk_sha256=' + hash + '\n')
     console.log('已签名并校验：' + name + '，SHA-256 ' + hash)

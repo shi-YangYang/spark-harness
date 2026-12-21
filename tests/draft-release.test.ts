@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { linkSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -8,7 +8,7 @@ import { parse } from 'yaml'
 import { androidVersionCode } from '../src/shared/android-version.ts'
 import { desktopVersion, installerName } from '../src/shared/desktop-release.ts'
 
-const { releasePlan, assertUnusedRelease, verifyAssets, createDraft, assetFingerprint } = await import(
+const { releasePlan, assertUnusedRelease, verifyInstaller, verifyAssets, createDraft, assetFingerprint } = await import(
   new URL('../scripts/release-draft.mjs', import.meta.url).href
 )
 const { androidRelease, releaseVersion, releaseArguments } = await import(new URL('../scripts/release-version.mjs', import.meta.url).href)
@@ -26,15 +26,12 @@ const names: string[] = [...desktop, plan.apk]
 const digest = (name: string) => createHash('sha256').update('test installer ' + name).digest('hex')
 const fingerprint = assetFingerprint(plan.version, desktop.map(digest))
 const apkDigest = digest(plan.apk)
+const verify = (directory: string) => verifyAssets(plan, directory, fingerprint, apkDigest)
 
 function artifacts(t: TestContext, files: string[] = names) {
   const directory = mkdtempSync(join(tmpdir(), 'spark-draft-test-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
-  for (const name of files) {
-    const bytes = Buffer.from('test installer ' + name)
-    writeFileSync(join(directory, name), bytes)
-    writeFileSync(join(directory, name + '.sha256'), createHash('sha256').update(bytes).digest('hex') + '  ' + name + '\n')
-  }
+  for (const name of files) writeFileSync(join(directory, name), 'test installer ' + name)
   return directory
 }
 
@@ -90,6 +87,16 @@ test('draft workflow is manual main only and grants write access only after prot
     assert.equal(checkout.with['persist-credentials'], false)
   }
   const installer = build.steps.find((step: { run?: string }) => step.run === 'npm run dist -- ${{ matrix.platform }}')
+  assert.equal(installer.id, 'installer')
+  const check = build.steps.at(-2)
+  assert.equal(check.id, 'verify')
+  assert.equal(check.run, 'node scripts/release-draft.mjs verify ${{ matrix.target }}')
+  assert.equal(check.env.SPARK_INSTALLER_SHA256, '${{ steps.installer.outputs.installer_sha256 }}')
+  assert.deepEqual(build.outputs, {
+    macos_sha256: '${{ steps.verify.outputs.macos_sha256 }}',
+    windows_sha256: '${{ steps.verify.outputs.windows_sha256 }}',
+  })
+  assert.equal(build.steps.at(-1).with.path, 'dist/installers/${{ steps.verify.outputs.installer }}')
   const publicKey = '${{ needs.prepare.outputs.public_key }}'
   assert.deepEqual(installer?.env, {
     SPARK_INSTALLER_RELAY_URL: '${{ vars.SPARK_INSTALLER_RELAY_URL }}', SPARK_INSTALLER_UPDATE_PUBLIC_KEY: publicKey,
@@ -100,9 +107,14 @@ test('draft workflow is manual main only and grants write access only after prot
   })
   assert.equal(prepare.steps.at(-1).run, 'node scripts/workbench/release-key.mjs')
   assert.equal(prepare.outputs.public_key, '${{ steps.key.outputs.public_key }}')
-  assert.deepEqual(sign.steps.at(-2).env, { SPARK_UPDATE_PRIVATE_KEY: secret, SPARK_INSTALLER_UPDATE_PUBLIC_KEY: publicKey })
+  assert.deepEqual(sign.steps.at(-2).env, {
+    SPARK_UPDATE_PRIVATE_KEY: secret, SPARK_INSTALLER_UPDATE_PUBLIC_KEY: publicKey,
+    SPARK_MACOS_SHA256: '${{ needs.package.outputs.macos_sha256 }}',
+    SPARK_WINDOWS_SHA256: '${{ needs.package.outputs.windows_sha256 }}',
+  })
   assert.equal(sign.steps.at(-2).run, 'node scripts/workbench/sign-bundle.mjs')
   assert.equal(sign.outputs.assets_sha256, '${{ steps.bundle.outputs.assets_sha256 }}')
+  assert.equal(sign.steps.at(-1).with.path, 'dist/installers/Spark-Harness-${{ env.SPARK_RELEASE_VERSION }}.spark')
   assert.equal(JSON.stringify(workflow).split('secrets.').length - 1, 3)
   assert.doesNotMatch(JSON.stringify(workflow), /(?:secrets\.SPARK_ANDROID_SIGNING_BUNDLE|vars\.SPARK_ANDROID_CERT_SHA256)\b/)
   assert.doesNotMatch(JSON.stringify(android), /secrets\.|SPARK_ANDROID_|SPARK_UPDATE_|spark-installer-/)
@@ -124,14 +136,14 @@ test('draft workflow is manual main only and grants write access only after prot
   assert.equal(signAndroid.steps.at(-2).run, 'node scripts/workbench/sign-android.mjs')
   assert.equal(signAndroid.outputs.apk_sha256, '${{ steps.sign.outputs.apk_sha256 }}')
   assert.equal(signAndroid.steps.at(-1).with.name, 'spark-android-signed')
-  assert.equal(signAndroid.steps.at(-1).with.path.trim(), 'dist/installers/*-android.apk\ndist/installers/*-android.apk.sha256')
+  assert.equal(signAndroid.steps.at(-1).with.path, 'dist/installers/Spark-Harness-${{ env.SPARK_RELEASE_VERSION }}-android.apk')
   assert.doesNotMatch(JSON.stringify(sign), /android/i)
   assert.deepEqual(draft.steps.at(-2).with, { name: 'spark-android-signed', path: 'dist/installers' })
   assert.equal(draft.steps.at(-1).env.SPARK_ANDROID_APK_SHA256, '${{ needs.android_sign.outputs.apk_sha256 }}')
   assert.doesNotMatch(JSON.stringify(workflow), /self-hosted/)
   assert.ok(workbench.steps.some((step: { run?: string }) => step.run === 'node scripts/workbench/workbench-payload.mjs'))
   assert.equal(draft.steps.at(-1).env.SPARK_RELEASE_ASSETS_SHA256, '${{ needs.sign.outputs.assets_sha256 }}')
-  assert.ok(build.steps.some((step: { run?: string }) => step.run === 'node scripts/release-draft.mjs verify ${{ matrix.target }}'))
+  assert.doesNotMatch(JSON.stringify(workflow), /\.sha256/)
   assert.ok(!draft.steps.some((step: { run?: string }) => step.run?.includes('npm ')))
   assert.equal(draft.steps.at(-1).run, 'node scripts/release-draft.mjs create')
 })
@@ -239,39 +251,52 @@ test('gh reduces large release histories and tag prefixes to exact match counts 
   assert.throws(() => assertUnusedRelease(plan, () => { throw new Error('HTTP 403') }), /403/)
 })
 
-test('all eight exact assets and each platform pair must be nonempty files with matching checksums', async t => {
-  const directory = artifacts(t)
-  assert.equal((await verifyAssets(plan, directory)).length, 8)
-  await assert.rejects(verifyAssets(plan, artifacts(t, desktop)), /必须只包含/)
-  for (const name of ['app-debug.apk', 'app-release-unsigned.apk', 'Spark-Harness-0.1.0-android.apk']) {
-    await assert.rejects(verifyAssets(plan, artifacts(t, [...desktop, name])), /必须只包含/)
+test('each matrix leg forwards only its verified installer name and platform digest', async t => {
+  for (const [index, target] of ['darwin-arm64', 'win32-x64'].entries()) {
+    const name = plan.installers[index]
+    const directory = artifacts(t, [name])
+    const output = join(artifacts(t, []), 'output')
+    const env = { GITHUB_OUTPUT: output, SPARK_INSTALLER_SHA256: digest(name) }
+    await assert.rejects(verifyInstaller(plan, directory, target, {}), /SHA-256/)
+    await assert.rejects(verifyInstaller(plan, directory, target, { ...env, SPARK_INSTALLER_SHA256: digest(plan.apk) }), /SHA-256/)
+    await assert.rejects(verifyInstaller(plan, artifacts(t, plan.installers), target, env), /必须只包含/)
+    assert.equal(await verifyInstaller(plan, directory, target, env), join(directory, name))
+    const key = index === 0 ? 'macos_sha256' : 'windows_sha256'
+    assert.equal(readFileSync(output, 'utf8'), `installer=${name}\n${key}=${digest(name)}\n`)
   }
-  await assert.rejects(verifyAssets(plan, artifacts(t, plan.installers)), /必须只包含/)
-  assert.equal((await verifyAssets(plan, artifacts(t, [plan.installers[0]]), 'darwin-arm64')).length, 2)
-  assert.equal((await verifyAssets(plan, artifacts(t, [plan.installers[1]]), 'win32-x64')).length, 2)
-  await assert.rejects(verifyAssets(plan, artifacts(t, [plan.installers[0]])), /必须只包含/)
-  writeFileSync(join(directory, 'unexpected.txt'), 'extra')
-  await assert.rejects(verifyAssets(plan, directory), /必须只包含/)
-  rmSync(join(directory, 'unexpected.txt'))
-  writeFileSync(join(directory, plan.installers[0]), '')
-  await assert.rejects(verifyAssets(plan, directory), /非空普通文件/)
-  writeFileSync(join(directory, plan.installers[0]), 'tampered')
-  await assert.rejects(verifyAssets(plan, directory), /SHA-256/)
-  await assert.rejects(verifyAssets(plan, directory, 'linux-x64'), /未知/)
+  await assert.rejects(verifyInstaller(plan, artifacts(t), 'linux-x64'), /未知/)
 })
 
-test('checksums cannot redirect uploads to linked files', { skip: process.platform === 'win32' }, async t => {
+test('the draft allows exactly four nonempty assets and no extra files', async t => {
   const directory = artifacts(t)
-  const name = plan.installers[0] + '.sha256'
-  rmSync(join(directory, name))
-  symlinkSync(join(directory, plan.installers[1] + '.sha256'), join(directory, name))
-  await assert.rejects(verifyAssets(plan, directory), /非空普通文件/)
+  assert.deepEqual(await verify(directory), names.toSorted().map(name => join(directory, name)))
+  for (const missing of names) await assert.rejects(verify(artifacts(t, names.filter(name => name !== missing))), /必须只包含/)
+  for (const name of ['app-debug.apk', 'app-release-unsigned.apk', 'Spark-Harness-0.1.0-android.apk']) {
+    await assert.rejects(verify(artifacts(t, [...desktop, name])), /必须只包含/)
+  }
+  await assert.rejects(verify(artifacts(t, [...names, plan.bundle + '.sha256'])), /必须只包含/)
+  writeFileSync(join(directory, 'unexpected.txt'), 'extra')
+  await assert.rejects(verify(directory), /必须只包含/)
+  rmSync(join(directory, 'unexpected.txt'))
+  writeFileSync(join(directory, plan.installers[0]), '')
+  await assert.rejects(verify(directory), /非空普通文件/)
+})
+
+test('assets cannot redirect uploads to linked files', { skip: process.platform === 'win32' }, async t => {
+  const directory = artifacts(t)
+  const path = join(directory, plan.installers[0])
+  const original = join(artifacts(t), plan.installers[0])
+  for (const link of [symlinkSync, linkSync]) {
+    rmSync(path)
+    link(original, path)
+    await assert.rejects(verify(directory), /非空普通文件/)
+  }
 })
 
 test('creation sends only verified assets, fixed SHA and draft flag, then observes the same draft', async t => {
   const directory = artifacts(t)
   const calls: string[][] = []
-  const expected = (await verifyAssets(plan, directory)).map((file: string) => ({ name: basename(file), size: lstatSync(file).size }))
+  const expected = names.toSorted().map(name => ({ name, size: lstatSync(join(directory, name)).size }))
   const execute = (command: string, args: string[]) => {
     assert.equal(command, 'gh')
     calls.push(args)
@@ -289,27 +314,23 @@ test('creation sends only verified assets, fixed SHA and draft flag, then observ
   assert.equal(create[create.indexOf('--title') + 1], `Spark Harness ${plan.tag}`)
   assert.match(create[create.indexOf('--notes') + 1], /Complete Spark Harness desktop build/)
   assert.match(create[create.indexOf('--notes') + 1], /one signed \.spark/)
-  assert.doesNotMatch(create.join(' '), /Native DSH/)
-  assert.deepEqual(create.slice(3, 11).map(file => basename(file)).sort(), expected.map((asset: { name: string }) => asset.name).sort())
+  assert.doesNotMatch(create.join(' '), /Native DSH|\.sha256|checksums/)
+  assert.deepEqual(create.slice(3, create.indexOf('--repo')).map(file => basename(file)).sort(), names.toSorted())
   assert.ok(!create.includes('--clobber'))
   assert.ok(!calls.some(args => ['edit', 'upload', 'delete'].includes(args[1])))
 })
 
-test('the writer requires the independent signing job digest even for matching sidecars', async t => {
+test('the writer requires both signing job digests and rejects changes to any asset before invoking gh', async t => {
   const directory = artifacts(t)
   const execute = () => assert.fail('must fail before invoking gh')
   await assert.rejects(createDraft(plan, directory, execute, ''), /缺少签名作业/)
   await assert.rejects(createDraft(plan, directory, execute, fingerprint, ''), /缺少 Android/)
-  const apk = join(directory, plan.apk)
-  writeFileSync(apk, 'another APK')
-  await assert.rejects(createDraft(plan, directory, execute, fingerprint, apkDigest), /SHA-256/)
-  writeFileSync(apk + '.sha256', createHash('sha256').update('another APK').digest('hex') + '  ' + plan.apk + '\n')
-  await assert.rejects(createDraft(plan, directory, execute, fingerprint, apkDigest), /Android 签名作业的摘要不一致/)
-  const fresh = artifacts(t)
-  const path = join(fresh, plan.bundle)
-  writeFileSync(path, 'changed')
-  writeFileSync(path + '.sha256', createHash('sha256').update('changed').digest('hex') + '  ' + plan.bundle + '\n')
-  await assert.rejects(createDraft(plan, fresh, execute, fingerprint, apkDigest), /摘要不一致/)
+  for (const name of names) {
+    const fresh = artifacts(t)
+    writeFileSync(join(fresh, name), 'changed')
+    await assert.rejects(createDraft(plan, fresh, execute, fingerprint, apkDigest),
+      name === plan.apk ? /Android 签名作业的摘要不一致/ : /制品与签名作业的摘要不一致/)
+  }
 })
 
 test('bad artifacts, duplicate versions or failed readback never trigger an overwrite or publication', async t => {

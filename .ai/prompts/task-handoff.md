@@ -1,3 +1,6 @@
+# 当前 · Spec 061 / 精简发行附件
+EXISTING，dev。见 Spec 061、Decision 075。草稿与本地发行不写出单独的校验文件，保留签发与摘要核对。本轮不提交、推送、打包上线或部署。独立验收通过，见 acceptance.md。以下为历史记录。
+
 # 当前 · Spec 060 / 按本机版本升级 DSH
 EXISTING，dev。见 Spec 060、Decision 074。按已核对的 DSH 0.3.0-rc.4、dsh-unregulated 1.5.1 与 Easy-Search 0.1.0 更新 Spark 工程，保留既有授权、数据和 Easy-Search。仅在隔离副本实施；不修改个人安装版、插件仓库或服务，不提交、推送、发版或部署。独立验收通过，见 acceptance.md。以下为历史记录。
 

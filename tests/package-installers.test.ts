@@ -153,20 +153,27 @@ test('Windows cleanup visits only enumerated paths, children before parents, and
   assert.throws(() => installerInventory(payload), /不允许链接/)
 })
 
-test('installer publication pairs checksums, preserves old releases and refuses linked output', t => {
+test('installer publication emits only the installer, forwards its digest and preserves old releases', t => {
   const root = fixture(t)
   const installers = join(root, 'dist/installers')
   mkdirSync(installers, { recursive: true })
   writeFileSync(join(installers, 'old.dmg'), 'old')
-  const publish = (file: string) => spawnSync(process.execPath, ['--input-type=module', '-e',
+  writeFileSync(join(installers, 'old.dmg.sha256'), 'legacy')
+  const output = join(root, 'output')
+  const publish = (file: string, ...args: string[]) => spawnSync(process.execPath, ['--input-type=module', '-e',
     'import { publishInstaller } from ' + JSON.stringify(new URL('dist.mjs', scripts).href)
-      + '; await publishInstaller(process.argv[1])', file,
-  ], { cwd: root, encoding: 'utf8' })
+      + '; await publishInstaller(process.argv[1], process.argv[2])', file, ...args,
+  ], { cwd: root, encoding: 'utf8', env: { GITHUB_OUTPUT: output } })
+  writeFileSync(join(root, 'current.exe'), '')
+  assert.match(publish('current.exe').stderr, /非空普通文件/)
   writeFileSync(join(root, 'current.exe'), 'current')
+  assert.match(publish('current.exe', '0'.repeat(64)).stderr, /签名成品不符/)
   const result = publish('current.exe')
   assert.equal(result.status, 0, result.stderr)
   const expected = createHash('sha256').update('current').digest('hex')
-  assert.equal(readFileSync(join(installers, 'current.exe.sha256'), 'utf8'), expected + '  current.exe\n')
+  assert.equal(readFileSync(output, 'utf8'), 'installer_sha256=' + expected + '\n')
+  assert.deepEqual(readdirSync(installers).sort(), ['current.exe', 'old.dmg', 'old.dmg.sha256'])
+  assert.equal(readFileSync(join(installers, 'old.dmg.sha256'), 'utf8'), 'legacy')
   writeFileSync(join(root, 'current.exe'), 'changed')
   assert.match(publish('current.exe').stderr, /发行文件已存在/)
   assert.equal(readFileSync(join(installers, 'current.exe'), 'utf8'), 'current')

@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createReadStream, lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { androidRelease } from './release-version.mjs'
+import { sha256 } from './workbench/installer-files.mjs'
 
 const targets = ['darwin-arm64', 'win32-x64']
 const run = (command, args) => execFileSync(command, args, { encoding: 'utf8' }).trim()
@@ -53,47 +54,51 @@ export function assertUnusedRelease(plan, execute = run) {
   }
 }
 
-export async function verifyAssets(plan, directory, target, fingerprint, apkDigest) {
-  if (target !== undefined && !targets.includes(target)) throw new Error('未知的安装包目标')
-  const payloads = target === undefined ? [...plan.installers, plan.bundle, plan.apk] : [plan.installers[targets.indexOf(target)]]
-  const expected = payloads.flatMap(file => [file, file + '.sha256']).sort()
+function assetFiles(directory, names) {
+  const expected = names.toSorted()
   const entries = lstatSync(directory).isDirectory() ? readdirSync(directory).sort() : []
   if (entries.length !== expected.length || entries.some((file, i) => file !== expected[i])) {
-    throw new Error('发行目录必须只包含所需制品及对应 SHA-256 文件')
+    throw new Error('发行目录必须只包含所需制品')
   }
   for (const name of expected) {
     const stat = lstatSync(join(directory, name))
-    if (!stat.isFile() || stat.nlink !== 1 || !stat.size || (name.endsWith('.sha256') && stat.size > 256)) throw new Error('发行文件必须是非空普通文件：' + name)
-  }
-  const hashes = []
-  for (const name of payloads) {
-    const hash = createHash('sha256')
-    for await (const chunk of createReadStream(join(directory, name))) hash.update(chunk)
-    const digest = hash.digest('hex')
-    if (readFileSync(join(directory, name + '.sha256'), 'utf8') !== digest + '  ' + name + '\n') {
-      throw new Error('制品 SHA-256 校验失败：' + name)
-    }
-    // Android is signed separately. Never change the desktop .spark fingerprint.
-    if (name === plan.apk) {
-      if (apkDigest !== undefined && digest !== apkDigest) throw new Error('APK 与 Android 签名作业的摘要不一致')
-    } else hashes.push(digest)
-  }
-  if (fingerprint !== undefined && assetFingerprint(plan.version, hashes) !== fingerprint) {
-    throw new Error('制品与签名作业的摘要不一致')
+    if (!stat.isFile() || stat.nlink !== 1 || !stat.size) throw new Error('发行文件必须是非空普通文件：' + name)
   }
   return expected.map(file => resolve(directory, file))
 }
 
-export async function createDraft(plan, directory, execute = run,
-  fingerprint = process.env.SPARK_RELEASE_ASSETS_SHA256, apkDigest = process.env.SPARK_ANDROID_APK_SHA256) {
+export async function verifyInstaller(plan, directory, target, env = process.env) {
+  if (!targets.includes(target)) throw new Error('未知的安装包目标')
+  const name = plan.installers[targets.indexOf(target)]
+  const [file] = assetFiles(directory, [name])
+  const digest = await sha256(file)
+  if (digest !== env.SPARK_INSTALLER_SHA256) throw new Error('安装包 SHA-256 校验失败：' + name)
+  // The two matrix legs must not overwrite one another's job outputs.
+  const key = target === 'darwin-arm64' ? 'macos_sha256' : 'windows_sha256'
+  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `installer=${name}\n${key}=${digest}\n`)
+  return file
+}
+
+export async function verifyAssets(plan, directory, fingerprint, apkDigest) {
   if (!/^[a-f0-9]{64}$/.test(fingerprint ?? '')) throw new Error('缺少签名作业的制品摘要')
   if (!/^[a-f0-9]{64}$/.test(apkDigest ?? '')) throw new Error('缺少 Android 签名作业的 APK 摘要')
-  const assets = await verifyAssets(plan, directory, undefined, fingerprint, apkDigest)
+  const desktop = [...plan.installers, plan.bundle]
+  const files = assetFiles(directory, [...desktop, plan.apk])
+  const hashes = []
+  for (const name of desktop) hashes.push(await sha256(join(directory, name)))
+  if (assetFingerprint(plan.version, hashes) !== fingerprint) throw new Error('制品与签名作业的摘要不一致')
+  if (await sha256(join(directory, plan.apk)) !== apkDigest) throw new Error('APK 与 Android 签名作业的摘要不一致')
+  return files
+}
+
+export async function createDraft(plan, directory, execute = run,
+  fingerprint = process.env.SPARK_RELEASE_ASSETS_SHA256, apkDigest = process.env.SPARK_ANDROID_APK_SHA256) {
+  const assets = await verifyAssets(plan, directory, fingerprint, apkDigest)
   assertUnusedRelease(plan, execute)
   const url = execute('gh', [
     'release', 'create', plan.tag, ...assets, '--repo', plan.repository,
     '--draft', '--target', plan.sha, '--title', `Spark Harness ${plan.tag}`,
-    '--notes', `Complete Spark Harness desktop build and Android app from ${plan.sha}.\n\nmacOS arm64 DMG, Windows x64 EXE, signed Android APK and one signed .spark update with SHA-256 checksums.\nmacOS is ad-hoc signed, not notarized. Windows is unsigned.\nUpload the .spark file once in the relay console to publish all three desktop updates and both desktop installers. Upload the APK separately for Android.`,
+    '--notes', `Complete Spark Harness desktop build and Android app from ${plan.sha}.\n\nmacOS arm64 DMG, Windows x64 EXE, signed Android APK and one signed .spark update.\nmacOS is ad-hoc signed, not notarized. Windows is unsigned.\nUpload the .spark file once in the relay console to publish all three desktop updates and both desktop installers. Upload the APK separately for Android.`,
   ])
   const release = JSON.parse(execute('gh', [
     'release', 'view', plan.tag, '--repo', plan.repository, '--json', 'isDraft,targetCommitish,tagName,assets',
@@ -115,6 +120,6 @@ if (import.meta.main) {
     assertUnusedRelease(plan)
     console.log(`准备 ${plan.tag}，Android versionCode ${plan.androidVersionCode}，提交 ${plan.sha}，仅创建发行草稿。`)
   } else if (mode === 'verify') {
-    console.log((await verifyAssets(plan, 'dist/installers', process.argv[3])).join('\n'))
+    console.log(await verifyInstaller(plan, 'dist/installers', process.argv[3]))
   } else console.log(await createDraft(plan, 'dist/installers'))
 }

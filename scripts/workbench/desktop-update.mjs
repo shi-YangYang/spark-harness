@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { parseArgs } from 'node:util'
 import {
-  desktopManifestBytes, desktopTargets, installerName, openInstaller, verifyDesktopInstaller,
+  desktopInstallerDigest, desktopManifestBytes, desktopTargets, installerName, openInstaller,
   verifyDesktopManifest,
 } from '../../src/shared/desktop-release.ts'
 import { releaseNotes } from '../../src/shared/release.ts'
@@ -25,27 +25,19 @@ function options(args) {
   return { ...values, version }
 }
 
-function checksum(path, name) {
-  const stat = lstatSync(path)
-  if (!stat.isFile() || stat.nlink !== 1 || stat.size > 256) throw new Error('安装包校验文件无效')
-  const line = readSource(path).toString('utf8')
-  const hash = line.slice(0, 64)
-  if (!/^[0-9a-f]{64}$/.test(hash) || line !== hash + '  ' + name + '\n') throw new Error('安装包校验文件与版本或平台不符')
-  return hash
-}
-
 // The single-target publisher and the combined release use the same verified
 // descriptor. Recheck the bytes while copying, without reopening a path.
-export async function signedInstaller({ target, version, notes }, signingKey) {
+export async function signedInstaller({ target, version, notes, expectedDigest }, signingKey) {
   const name = installerName(version, target)
   const source = join('dist/installers', name)
   if (!directory('dist') || !directory('dist/installers')) throw new Error('请先构建 ' + source)
-  const sha256 = checksum(source + '.sha256', name)
   const installer = await openInstaller(source)
   try {
-    const { size } = await installer.stat()
+    const before = await installer.stat({ bigint: true })
+    const size = Number(before.size)
+    const sha256 = await desktopInstallerDigest(installer, { size, target })
+    if (expectedDigest !== undefined && sha256 !== expectedDigest) throw new Error('安装包与构建作业的摘要不一致：' + target)
     const metadata = { format: 2, app: 'spark-harness', kind: 'desktop', target, version, notes, size, sha256 }
-    await verifyDesktopInstaller(installer, metadata)
     const { key, actual } = signingKey()
     const signature = sign(null, desktopManifestBytes(metadata), key).toString('base64')
     const manifest = verifyDesktopManifest({ ...metadata, signature }, actual, target)
@@ -56,7 +48,10 @@ export async function signedInstaller({ target, version, notes }, signingKey) {
         hash.update(chunk)
         yield chunk
       }
-      if (hash.digest('hex') !== sha256) throw new Error('签名期间安装包已更改')
+      const after = await installer.stat({ bigint: true })
+      if (hash.digest('hex') !== sha256 || after.size !== before.size || after.ctimeNs !== before.ctimeNs) {
+        throw new Error('签名期间安装包已更改')
+      }
     }
     return { manifest, contents, close: () => installer.close() }
   } catch (error) {

@@ -38,22 +38,21 @@ test('the hosted signer binds all three payloads to one key, one version and the
   function installer(target: typeof desktopTargets[number], bytes: Buffer) {
     const name = installerName(version, target)
     writeFileSync(join(installs, name), bytes)
-    const sha = createHash('sha256').update(bytes).digest('hex')
-    writeFileSync(join(installs, name + '.sha256'), sha + '  ' + name + '\n')
+    return createHash('sha256').update(bytes).digest('hex')
   }
   const [mac, win] = desktopTargets
-  installer(mac, installerFixture(mac))
-  installer(win, installerFixture(win))
+  const macDigest = installer(mac, installerFixture(mac))
+  const winDigest = installer(win, installerFixture(win))
 
   const pair = generateKeyPairSync('ed25519')
   const key = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
   const publicKey = pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
   const output = join(cwd, 'output')
   const summary = join(cwd, 'summary')
-  const run = (script: string, secret: string, expected = publicKey) => {
+  const run = (script: string, secret: string, expected = publicKey, digests: Record<string, string> = {}) => {
     const env = {
       GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, SPARK_RELEASE_VERSION: version,
-      SPARK_UPDATE_PRIVATE_KEY: secret, SPARK_INSTALLER_UPDATE_PUBLIC_KEY: expected,
+      SPARK_UPDATE_PRIVATE_KEY: secret, SPARK_INSTALLER_UPDATE_PUBLIC_KEY: expected, ...digests,
     }
     const result = spawnSync(process.execPath, [resolve('scripts/workbench', script + '.mjs')],
       { env, cwd, encoding: 'utf8', timeout: 10000 })
@@ -83,28 +82,39 @@ test('the hosted signer binds all three payloads to one key, one version and the
     writeFileSync(output, '')
     writeFileSync(summary, '')
   }
-  const sign = () => run('sign-bundle', key)
+  const sign = (macos = macDigest, windows = winDigest) => run('sign-bundle', key, publicKey, {
+    SPARK_MACOS_SHA256: macos, SPARK_WINDOWS_SHA256: windows,
+  })
   assert.match(run('sign-bundle', '').stderr, /PKCS#8/)
   assert.match(run('sign-bundle', key, fixture.publicKey).stderr, /公钥不一致/)
+  assert.match(run('sign-bundle', key).stderr, /缺少构建作业的安装包摘要.*darwin-arm64/)
+  assert.match(sign(macDigest, '').stderr, /缺少构建作业的安装包摘要.*win32-x64/)
+  assert.match(sign(winDigest, macDigest).stderr, /构建作业的摘要不一致.*darwin-arm64/)
+  const changed = installerFixture(win)
+  changed[changed.length - 1] ^= 1
+  installer(win, changed)
+  assert.match(sign().stderr, /构建作业的摘要不一致.*win32-x64/)
+  installer(win, installerFixture(win))
+  assert.deepEqual(readdirSync(installs).sort(), plan.installers)
+  assert.equal(readFileSync(output, 'utf8'), '')
   writeFileSync(path, Buffer.concat([manifestBytes({ ...metadata, version: '1.2.4' }), packed.subarray(end)]))
   assert.match(sign().stderr, /版本不符/)
   writeFileSync(path, unsigned.subarray(0, -1))
   assert.match(sign().stderr, /摘要不符/)
   writeFileSync(path, unsigned)
   installer(win, installerFixture(mac))
-  assert.notEqual(sign().status, 0)
+  assert.match(sign(macDigest, macDigest).stderr, /格式与目标平台不符/)
   assert.equal(readFileSync(output, 'utf8'), '')
   installer(win, installerFixture(win))
   const signed = sign()
   assert.equal(signed.status, 0, signed.stderr)
   const digest = readFileSync(output, 'utf8').trim()
   assert.match(digest, /^assets_sha256=[a-f0-9]{64}$/)
-  assert.equal(readdirSync(installs).length, 6)
+  assert.deepEqual(readdirSync(installs).sort(), [...plan.installers, plan.bundle])
   const apk = Buffer.from('separately signed Android fixture')
   const apkDigest = createHash('sha256').update(apk).digest('hex')
   writeFileSync(join(installs, plan.apk), apk)
-  writeFileSync(join(installs, plan.apk + '.sha256'), apkDigest + '  ' + plan.apk + '\n')
-  assert.equal((await verifyAssets(plan, installs, undefined, digest.split('=')[1], apkDigest)).length, 8)
+  assert.equal((await verifyAssets(plan, installs, digest.split('=')[1], apkDigest)).length, 4)
   const bytes = readFileSync(join(installs, plan.bundle))
   const line = bytes.indexOf(10)
   const manifest = verifyBundleManifest(JSON.parse(bytes.subarray(0, line).toString()), publicKey)
@@ -112,6 +122,8 @@ test('the hosted signer binds all three payloads to one key, one version and the
   assert.equal(manifest.workbench.version, version)
   assert.equal(manifest.macos.version, version)
   assert.equal(manifest.windows.version, version)
+  assert.equal(manifest.macos.sha256, macDigest)
+  assert.equal(manifest.windows.sha256, winDigest)
   assert.deepEqual(JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')), project)
   assert.deepEqual(bytes.subarray(line + 1), Buffer.concat([packed.subarray(end + 1), installerFixture(mac), installerFixture(win)]))
   assert.match(sign().stderr, /不能覆盖/)
