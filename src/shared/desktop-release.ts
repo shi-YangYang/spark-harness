@@ -77,21 +77,25 @@ async function matchesContainer(file: FileHandle, { size, target }: Pick<Desktop
     head.readUInt32LE(pe) === 0x4550 && head.indexOf(Buffer.from('\xef\xbe\xad\xdeNullsoftInst', 'latin1'), pe) > pe
 }
 
+/** Hash the same checked file descriptor both when issuing and when verifying a manifest. */
+export async function desktopInstallerDigest(file: FileHandle, manifest: Pick<DesktopManifest, 'size' | 'target'>) {
+  const before = await file.stat({ bigint: true })
+  if (!before.isFile() || before.nlink !== 1n || before.size !== BigInt(manifest.size) ||
+    manifest.size > MAX_INSTALLER_BYTES) throw new Error('安装包类型或长度不符')
+  if (!await matchesContainer(file, manifest)) throw new Error('安装文件格式与目标平台不符')
+  const hash = createHash('sha256')
+  const contents = file.createReadStream({ autoClose: false, start: 0, end: manifest.size - 1 })
+  for await (const chunk of contents) hash.update(chunk)
+  const after = await file.stat({ bigint: true })
+  if (after.ctimeNs !== before.ctimeNs || after.size !== before.size) throw new Error('安装包已更改或 SHA-256 校验失败')
+  return hash.digest('hex')
+}
+
 /** Verify the raw installer, not the .spark envelope. Verify the signed manifest separately before trusting it. */
 export async function verifyDesktopInstaller(source: string | FileHandle, manifest: Pick<DesktopManifest, 'size' | 'target' | 'sha256'>) {
   const file = typeof source === 'string' ? await openInstaller(source) : source
   try {
-    const before = await file.stat({ bigint: true })
-    if (!before.isFile() || before.nlink !== 1n || before.size !== BigInt(manifest.size) ||
-      manifest.size > MAX_INSTALLER_BYTES) throw new Error('安装包类型或长度不符')
-    if (!await matchesContainer(file, manifest)) throw new Error('安装文件格式与目标平台不符')
-    const hash = createHash('sha256')
-    const contents = file.createReadStream({ autoClose: false, start: 0, end: manifest.size - 1 })
-    for await (const chunk of contents) hash.update(chunk)
-    const after = await file.stat({ bigint: true })
-    if (hash.digest('hex') !== manifest.sha256 || after.ctimeNs !== before.ctimeNs || after.size !== before.size) {
-      throw new Error('安装包已更改或 SHA-256 校验失败')
-    }
+    if (await desktopInstallerDigest(file, manifest) !== manifest.sha256) throw new Error('安装包已更改或 SHA-256 校验失败')
   } finally {
     if (typeof source === 'string') await file.close()
   }

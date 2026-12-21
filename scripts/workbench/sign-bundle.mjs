@@ -1,6 +1,6 @@
 import { createHash, sign } from 'node:crypto'
 import { appendFileSync, createWriteStream, lstatSync, readdirSync } from 'node:fs'
-import { link, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { link, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { assetFingerprint, bundleName } from '../release-draft.mjs'
@@ -25,11 +25,17 @@ async function signBundle() {
 
   const { version } = releaseVersion(JSON.parse(readSource('package.json')))
   const notes = 'Spark Harness ' + version
-  const names = desktopTargets.map(target => installerName(version, target))
-  const expected = names.flatMap(name => [name, name + '.sha256']).sort()
+  const expected = desktopTargets.map(target => installerName(version, target)).sort()
   const inputs = readdirSync(directory).sort()
   if (inputs.length !== expected.length || inputs.some((name, i) => name !== expected[i])) {
-    throw new Error('签名时必须只有两平台安装包和校验文件，不能覆盖已有更新包')
+    throw new Error('签名时必须只有两平台安装包，不能覆盖已有更新包')
+  }
+  const digests = {
+    'darwin-arm64': process.env.SPARK_MACOS_SHA256,
+    'win32-x64': process.env.SPARK_WINDOWS_SHA256,
+  }
+  for (const target of desktopTargets) {
+    if (!/^[a-f0-9]{64}$/.test(digests[target] ?? '')) throw new Error('缺少构建作业的安装包摘要：' + target)
   }
 
   const path = 'dist/update-input/workbench.bin'
@@ -47,7 +53,7 @@ async function signBundle() {
   const installers = []
   try {
     for (const target of desktopTargets) {
-      installers.push(await signedInstaller({ target, version, notes }, () => signer))
+      installers.push(await signedInstaller({ target, version, notes, expectedDigest: digests[target] }, () => signer))
     }
     const [macos, windows] = installers.map(entry => entry.manifest)
     const fields = { format: 3, app: 'spark-harness', kind: 'bundle', workbench, macos, windows }
@@ -84,12 +90,8 @@ async function writeBundle(name, contents) {
       }
     }
     await pipeline(checked(), createWriteStream(staged, { flags: 'wx', flush: true }))
-    const digest = hash.digest('hex')
-    await writeFile(staged + '.sha256', digest + '  ' + name + '\n', { flag: 'wx' })
-    await link(staged + '.sha256', final + '.sha256')
-    try { await link(staged, final) }
-    catch (error) { await rm(final + '.sha256'); throw error }
-    return digest
+    await link(staged, final)
+    return hash.digest('hex')
   } finally { await rm(stage, { recursive: true, force: true }) }
 }
 

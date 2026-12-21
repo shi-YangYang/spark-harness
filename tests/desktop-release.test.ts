@@ -37,7 +37,7 @@ test('format 2: signed desktop type, target and strict versions are independent 
   }
 })
 
-test('desktop publisher: only selected installers and matching sidecars, exclusive verified envelopes', t => {
+test('desktop publisher: sign the selected installer directly, recheck its bytes and never overwrite an envelope', t => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'spark-desktop-publisher-')))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const cwd = join(home, 'project')
@@ -61,7 +61,6 @@ test('desktop publisher: only selected installers and matching sidecars, exclusi
   const payload = installerFixture(mac)
   const source = join(cwd, 'dist/installers', name)
   writeFileSync(source, payload)
-  writeFileSync(source + '.sha256', createHash('sha256').update(payload).digest('hex') + '  ' + name + '\n')
   assert.equal(pack(mac, '--version', custom).status, 0)
   const bytes = readFileSync(join(cwd, 'dist/releases/spark-harness-' + custom + '-' + mac + '.spark'))
   assert.equal(verifyDesktopManifest(JSON.parse(bytes.subarray(0, bytes.indexOf(10)).toString()), publicKey, mac).version, custom)
@@ -69,24 +68,34 @@ test('desktop publisher: only selected installers and matching sidecars, exclusi
     const name = installerName(version, target)
     const source = join(cwd, 'dist/installers', name)
     const result = join(cwd, 'dist/releases/spark-harness-' + version + '-' + target + '.spark')
-    const checksum = (body: Buffer) => createHash('sha256').update(body).digest('hex') + '  ' + name + '\n'
     const valid = installerFixture(target)
     const wrong = installerFixture(target === mac ? win : mac)
     writeFileSync(source, wrong)
-    writeFileSync(source + '.sha256', checksum(wrong))
     assert.match(pack(target).stderr, /格式/)
     writeFileSync(source, valid)
-    assert.match(pack(target).stderr, /SHA-256/)
-    writeFileSync(source + '.sha256', checksum(valid).replace(name, 'other'))
-    assert.match(pack(target).stderr, /校验文件/)
+    // Change the installer after the preflight scan, before streaming it into the envelope.
+    const changed = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import { generateKeyPairSync } from 'node:crypto'
+      import { appendFileSync, writeFileSync } from 'node:fs'
+      import { packDesktop } from ${JSON.stringify(new URL('../scripts/workbench/desktop-update.mjs', import.meta.url).href)}
+      const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+      const [target, source] = process.argv.slice(1)
+      await packDesktop(['--target', target, '--notes', '升级'], () => {
+        if (target === 'darwin-arm64') writeFileSync(source, Buffer.alloc(${valid.length}))
+        else appendFileSync(source, 'extra')
+        return { key: privateKey, actual: publicKey.export({ format: 'der', type: 'spki' }).toString('base64') }
+      })
+    `, target, source], { env, cwd, encoding: 'utf8', timeout: 10000 })
+    assert.match(changed.stderr, /签名期间安装包已更改/)
     assert.equal(existsSync(result), false)
-    writeFileSync(source + '.sha256', checksum(valid))
+    writeFileSync(source, valid)
     const published = pack(target)
     assert.equal(published.status, 0, published.stderr)
     const bytes = readFileSync(result)
     const offset = bytes.indexOf(10)
     const manifest = verifyDesktopManifest(JSON.parse(bytes.subarray(0, offset).toString()), publicKey, target)
     assert.equal(manifest.version, version)
+    assert.equal(manifest.sha256, createHash('sha256').update(valid).digest('hex'))
     assert.deepEqual(bytes.subarray(offset + 1), valid)
     assert.match(pack(target).stderr, /已存在/)
     assert.deepEqual(readFileSync(result), bytes)

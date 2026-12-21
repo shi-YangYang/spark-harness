@@ -762,7 +762,7 @@ Git 项目须说明当前分支、提交 / 推送实际结果、相关 PR / 同�
 
 生产发布默认仅手动触发，从 `main` 或指定发布分支固定提交 SHA。push、PR 合并或 CI 通过不自动部署；发布须有明确授权。
 
-本项目 GitHub Release 仅通过 Actions 手动选择 `main` 打包，固定触发时的 SHA，只创建 Draft，不自动公开或部署。手动填写本次版本 `version` 和 Android 编号 `android_version_code`，均为必填，不自动计算编号。本地打包使用相同版本规则，未指定时取 `package.json`。不回写版本；同版本已有标签或 Release 时停止，不覆盖附件。GitHub 草稿复用项目默认完整桌面打包入口，包括项目内置 DSH，不另做原生精简变体。同一份草稿还包含独立签名的 Android APK 及 SHA-256，不并入桌面 `.spark`。编译和正式签发分开，缺少正式身份不得以调试签名代替。
+本项目 GitHub Release 仅通过 Actions 手动选择 `main` 打包，固定触发时的 SHA，只创建 Draft，不自动公开或部署。手动填写本次版本 `version` 和 Android 编号 `android_version_code`，均为必填，不自动计算编号。本地打包使用相同版本规则，未指定时取 `package.json`。不回写版本；同版本已有标签或 Release 时停止，不覆盖附件。GitHub 草稿复用项目默认完整桌面打包入口，包括项目内置 DSH，不另做原生精简变体。同一份草稿只附 DMG、EXE、独立签名的 Android APK 和桌面 `.spark`。APK 不并入桌面更新包，保留摘要核对但不单独生成 `.sha256` 文件。编译和正式签发分开，缺少正式身份不得以调试签名代替。
 
 执行顺序：质量及部署检查 → 准备部署脚本 → 检查环境 → 获取对应源码或产物并按需构建 → 检查配置 → 必要迁移 → 更新应用 → 健康检查。
 
