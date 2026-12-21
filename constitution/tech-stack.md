@@ -29,7 +29,7 @@ src/updates 管理版本。开发模式仍用源码；格式 1 工作台包保�
 安装版的 app.asar 单独携带构建摘要。服务启动前验证 kernel.json 及其所列文件、内置 Node、应用清单和 dist；不把未列入内核清单的第三方文件算作已校验。完整性保护与发行签名、源码保密是不同问题。
 src/program-paths.ts 和 src/sdk/program-files.ts 负责本地运行时的工作区、原生文件工具目标检查。宿主从基础安装加载，SDK 经静态配置加载；编译和桌面打包共用 stageSdkPolicy。受托任务另保留原登录、授权和工作区约束，不对任意系统命令或外部插件作沙箱承诺。
 程序文件保护的行为要求通过原生 systemPrompt.section 注册。完整预设由内置补丁 #40 在 systemPrompt 组装中保留该 section，不改个人预设文件或外发的用户文本。终端行为要求不替代工具执行权限。
-检查入口：npm run lint（ESLint）、npm run typecheck、npm test、npm run test:e2e。GitHub Verify 的 CI 作业仅在 pull_request.opened 运行一次，按 github.sha 检出创建时的合并预览，在 PR Checks 展示状态，按分页文件清单校验代码和测试同步；测试用锁内 yaml 解析工作流。
+检查入口：npm run lint（ESLint）、npm run typecheck、npm test、npm run test:e2e。GitHub Verify（[Decision 073](../.ai/decisions/073-ci-parallel.md)）仅在 pull_request.opened 检查一次创建时的合并预览 github.sha。根据分页文件清单核对测试同步：纯文档免重检查，明确的纯桌面改动免 Android，其余全检。核心（含中转镜像）、Playwright 四组用例分片和 Android 可并行，PR Checks 由 CI 汇总。测试用锁内 yaml 解析工作流。
 GitHub Deploy Relay（[Decision 071](../.ai/decisions/071-relay-cd.md)）仅手动选择 main，固定事件 SHA。沿用 Linux amd64 Dockerfile 构建；scripts/relay-cd 将中转、下载页和管理页的 /app 一起打包，部署作业只在独立 spark-relay 环境通过受限 SSH 交付。服务器预装 Python 3 标准库接收器，沿用已登记的 Docker Compose 运行时与 /data，只切换 relay 的只读应用目录。HTTPS 检查失败回退应用，不自动迁移或回退业务数据；不触发客户端发行。
 GitHub Draft Release 仅手动选择 main，绑定事件 SHA，version 和 android_version_code 均须手填，无默认编号。版本经 SPARK_RELEASE_VERSION 和 SPARK_ANDROID_VERSION_CODE 传入，scripts/release-version.mjs 解析发行参数，不改写项目或依赖版本。构建两个完整 DSH 安装包，结合工作台生成一个格式 3 的合并签名包。草稿提供 DMG、EXE、独立 APK、.spark 与四份 SHA-256；只有草稿作业有 contents: write，不自动公开、部署或向团队分发。
 受保护的 spark-release 环境仅向直接解析与签名的 Node 步骤提供 SPARK_UPDATE_PRIVATE_KEY。桌面安装包和更新应用前复核都信任内置公钥，显式 SPARK_UPDATE_PUBLIC_KEY 优先。中转不需要发行密钥，不验签；接收时校验格式、平台、版本、大小及文件完整性，原样分发用户端所需的清单及签名。旧本地打包命令仍可用。
