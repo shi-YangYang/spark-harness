@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -17,7 +18,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal data class Block(val text: String, val language: String? = null)
+internal data class Block(val text: String, val language: String? = null, val table: PipeTable? = null)
 
 private val fence = Regex("""(`{3,})[ \t]*([A-Za-z0-9_.+#-]*)""")
 
@@ -32,18 +33,34 @@ internal fun markdownBlocks(source: String): List<Block> {
     var index = 0
     while (index < lines.size) {
         val opening = index++
-        val (ticks, language) = fence.matchEntire(lines[opening].trim())?.destructured ?: continue
+        val line = lines[opening]
+        val sample = fence.matchEntire(line.trim())
+        val ticks = sample?.groupValues?.get(1) ?: sampleStart.find(line)?.groupValues?.get(1)
+        if (ticks == null) {
+            val table = pipeTable(lines, opening) ?: continue
+            var end = opening
+            while (end > plainStart && lines[end - 1].isBlank()) end--
+            plain(end)
+            index = opening + 2 + table.rows.size
+            blocks += Block(lines.subList(opening, index).joinToString("\n"), table = table)
+            while (index < lines.size && lines[index].isBlank()) index++
+            plainStart = index
+            continue
+        }
         while (index < lines.size) {
-            val line = lines[index].trim()
-            if (line.length >= ticks.length && line.all { it == '`' }) break
+            val closing = lines[index].trim()
+            if (closing.length >= ticks.length && closing.all { it == ticks.first() }) break
             index++
         }
-        val code = lines.subList(opening + 1, index).joinToString("\n")
+        val end = index
         if (index < lines.size) index++
+        // Unsupported fences still protect examples from table recognition.
+        if (sample == null) continue
+        val code = lines.subList(opening + 1, end).joinToString("\n")
         // Keep empty samples and lone fences literal until there is actual code to show.
         if (code.isBlank()) continue
         plain(opening)
-        blocks += Block(code, language)
+        blocks += Block(code, sample.groupValues[2])
         plainStart = index
     }
     plain(lines.size)
@@ -56,10 +73,18 @@ private val heading = Regex("""^(#{1,6})\s+""")
 
 // A snapshot can stop mid-span. Only remove unambiguous pairs on the first readable line.
 internal fun markdownPreview(source: String): String {
-    val lines = source.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.iterator()
-    if (!lines.hasNext()) return ""
-    val first = lines.next()
-    if (fence.matches(first) && lines.hasNext()) return lines.next()
+    val lines = source.lines()
+    val start = lines.indexOfFirst { it.isNotBlank() }
+    if (start < 0) return ""
+    val first = lines[start].trim()
+    if (fence.matches(first)) {
+        lines.asSequence().drop(start + 1).firstOrNull { it.isNotBlank() }?.let { return it.trim() }
+    }
+    pipeTable(lines, start)?.let { table ->
+        return table.header.joinToString(" · ") { cell ->
+            cellSpans.replace(cell) { it.groupValues[1].ifEmpty { it.groupValues[3] } }
+        }
+    }
     val line = if (first.length > 1 && first[0] in "-*>" && first[1].isWhitespace()) {
         first.drop(2).trimStart()
     } else first.replaceFirst(heading, "")
@@ -76,6 +101,22 @@ internal fun markdownPreview(source: String): String {
     }
 }
 
+private fun AnnotatedString.Builder.appendInline(line: String, cell: Boolean = false) {
+    val spans = if (cell) cellSpans else inline
+    var cursor = 0
+    for (segment in spans.findAll(line)) {
+        append(line.substring(cursor, segment.range.first))
+        val bold = segment.groupValues[1]
+        if (bold.isNotEmpty()) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+            if (cell && '`' in bold) appendInline(bold, cell = true) else append(bold)
+        } else withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(segment.groupValues[3]) }
+        cursor = segment.range.last + 1
+    }
+    append(line.substring(cursor))
+}
+
+internal fun renderCell(text: String) = buildAnnotatedString { appendInline(text, cell = true) }
+
 private fun render(source: String) = buildAnnotatedString {
     source.lineSequence().forEachIndexed { index, raw ->
         if (index > 0) append('\n')
@@ -87,15 +128,7 @@ private fun render(source: String) = buildAnnotatedString {
             else -> raw
         }
         if (header != null) pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = 18.sp))
-        var cursor = 0
-        for (segment in inline.findAll(line)) {
-            append(line.substring(cursor, segment.range.first))
-            val bold = segment.groupValues[1]
-            if (bold.isNotEmpty()) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(bold) }
-            else withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(segment.groupValues[3]) }
-            cursor = segment.range.last + 1
-        }
-        append(line.substring(cursor))
+        appendInline(line)
         if (header != null) pop()
     }
 }
@@ -105,7 +138,9 @@ internal fun Markdown(source: String) {
     val blocks = remember(source) { markdownBlocks(source) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (block in blocks) {
-            if (block.language == null) {
+            if (block.table != null) {
+                MarkdownTable(block.table)
+            } else if (block.language == null) {
                 Text(remember(block.text) { render(block.text) }, style = type.bodyLarge)
             } else {
                 Surface(Modifier.fillMaxWidth(), shape = shape.medium, color = ink.surfaceContainerLow) {

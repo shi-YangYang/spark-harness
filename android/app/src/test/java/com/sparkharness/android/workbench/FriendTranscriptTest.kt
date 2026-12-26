@@ -62,6 +62,24 @@ class FriendTranscriptTest {
         assertEquals("对方 Agent：**只收到一半…", friendPreview(excerpt, null)?.text)
     }
 
+    @Test fun onlyConfirmedAnswerTablesSimplifyThePreviewAndNeverReplaceTheMessage() {
+        val header = "| **项目** | `负责人` | 日期 |"
+        val start = "$header\r\n| :--- | :---: | ---: |"
+        val text = "$start\r\n| 上线 | 小雨 | 周五 |"
+        val answer = day.copy(text = text)
+        val own = answer.copy(mine = true, truncated = true)
+        assertEquals("对方 Agent：项目 · 负责人 · 日期", friendPreview(answer, null)?.text)
+        assertEquals("我的 Agent：项目 · 负责人 · 日期…", friendPreview(own, null)?.text)
+        assertEquals("对方 Agent：| 项目 | 负责人 | 日期 |…",
+            friendPreview(day.copy(text = start, truncated = true), null)?.text)
+        val literal = text.replace("\r\n", " ")
+        assertEquals("我：$literal", friendPreview(first.copy(text = text), null)?.text)
+        assertEquals(FriendPreview("草稿 · $literal", true), friendPreview(answer, text))
+        val rows = page(first.copy(text = text), answer, own.copy(id = 6))
+        assertEquals(listOf(true, false, false), rows.map { it.human })
+        assertTrue(rows.all { it.text == text })
+    }
+
     @Test fun eachIncomingReplyClearsOnlyItsQuestion() {
         assertEquals(listOf(1L, 2L), page(first, second).unanswered())
         val rows = page(second, day)
