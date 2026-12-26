@@ -295,7 +295,9 @@ test('share sign-in: cancel, retry and choose a friend without leaving the answe
   await expect(alice.locator('.spark-chat')).toHaveCount(0)
   expect((await state()).snapshot?.friends[0].unread).toBe(1)
   await button(alice, '选择 @beta').click()
-  await expect(alice.getByLabel('消息', { exact: true })).toHaveValue(text)
+  const editor = alice.getByLabel('消息', { exact: true })
+  await expect(editor).toBeFocused()
+  await expect(editor).toHaveValue(text)
   expect((await beta.history('alpha')).messages).toHaveLength(2)
   expect(calls).toHaveLength(1)
   expect(errors).toEqual([])
@@ -1691,6 +1693,57 @@ test('access return: resume only the approved namesake from Sent, once and by ex
   expect(writes).toEqual(['/spark/accessRequest', '/spark/accessRequest'])
   expect((await state()).localTaskAccess).toEqual([])
   expect((await peer.history('alpha')).messages).toEqual([])
+  expect(calls).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test('access focus: unlocking an open chat never interrupts directory, dialog or history input', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { beta } = await inbox(alice)
+  const editor = alice.getByLabel('消息', { exact: true })
+  async function unlockWhileTyping(field: Locator, prefix: string, suffix: string) {
+    await expect(editor).toHaveCount(0)
+    await field.fill(prefix + 'x')
+    await field.press('End')
+    await field.press('Shift+ArrowLeft')
+    // A later focus() cannot undo an IME cancellation caused by a momentary blur.
+    const events = await field.evaluateHandle(node => {
+      const seen: string[] = []
+      node.addEventListener('blur', event => seen.push(event.type), { once: true })
+      return seen
+    })
+    await beta.allow(true)
+    await expect(editor).toBeEnabled()
+    await expect(field).toBeFocused()
+    await alice.keyboard.insertText(suffix)
+    await expect(field).toHaveValue(prefix + suffix)
+    expect(await events.jsonValue()).toEqual([])
+    await expect(editor).toHaveValue('')
+  }
+
+  await agentEntry(alice, 'beta').click()
+  await button(alice, '申请访问').click()
+  await expect(alice.getByText('已申请，等待对方同意')).toBeVisible()
+  const search = alice.getByLabel('搜索好友', { exact: true })
+  await unlockWhileTyping(search, '另一个', '名字')
+  await search.fill('@beta')
+  await search.press('Enter')
+  await expect(editor).toBeFocused()
+
+  await beta.allow(false)
+  await button(alice, '添加好友').click()
+  await unlockWhileTyping(alice.getByLabel('好友账号', { exact: true }), '@co', 'co')
+  await alice.keyboard.press('Escape')
+  expect((await beta.history()).messages).toEqual([])
+
+  await beta.allow(false)
+  await beta.grantElsewhere()
+  await beta.receive('另一个名字')
+  await expect(alice.getByRole('log')).toContainText('另一个名字')
+  await button(alice, '聊天设置').press('Control+f')
+  await unlockWhileTyping(alice.getByRole('search', { name: '聊天记录' }).getByRole('textbox'), '另一个', '名字')
+  await expect(alice.getByRole('log').locator('mark')).toHaveText('另一个名字')
+  expect((await beta.history()).messages).toHaveLength(1)
   expect(calls).toEqual([])
   expect(errors).toEqual([])
 })

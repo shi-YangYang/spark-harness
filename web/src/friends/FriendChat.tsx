@@ -70,7 +70,12 @@ function MessageDraft({ client, friend, restriction }: Props & { restriction?: R
     const input = editor.current?.querySelector<HTMLTextAreaElement>('textarea:enabled')
     if (input && document.activeElement === document.body && !isBehindModal(input)) input.focus()
   }, [sending])
-  if (restriction && !hasContent && !sending) return null
+  // InlineEditor always autofocuses on mount. Keep that for opening a chat,
+  // but mount a newly unlocked field disabled and enable it before paint.
+  const showEditor = !restriction || hasContent || !!sending
+  const [editorReady, setEditorReady] = useState(showEditor)
+  useLayoutEffect(() => { setEditorReady(showEditor) }, [showEditor])
+  if (!showEditor) return null
   return <div className="spark-editor" ref={editor}>
     <div className="spark-stack spark-draft-notes">
       {tooLong && <small role="alert" className="spark-error">消息不能超过 16,384 个字符。</small>}
@@ -78,7 +83,8 @@ function MessageDraft({ client, friend, restriction }: Props & { restriction?: R
       {note && <small id={noteId} role="status" className="spark-subtle">{note}</small>}
     </div>
     <div className="spark-row spark-compose">
-      <fieldset className="spark-compose-field" disabled={sending || !!restriction} aria-describedby={note ? noteId : undefined}
+      <fieldset className="spark-compose-field" disabled={!editorReady || sending || !!restriction}
+        aria-describedby={note ? noteId : undefined}
         onKeyDownCapture={event => {
           // Holding Enter to open a chat must not submit its restored draft.
           // Esc belongs to the IME first, not the editor's cancel action.
