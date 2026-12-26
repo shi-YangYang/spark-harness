@@ -2,7 +2,7 @@ import { useState, useSyncExternalStore } from 'react'
 import { notificationCursor } from '../../src/shared/notifications.ts'
 import type { StudioApi, StudioState, TeamState } from '../../src/shared/studio.ts'
 import type { Friend, Message } from '../../src/shared/team.ts'
-import { requestRevision } from './friends/access.ts'
+import { requestRevision, trackRequestedGrants, type RequestedGrants } from './friends/access.ts'
 import { createDrafts } from './friends/drafts.ts'
 import { serviceMessage } from './service-message.ts'
 
@@ -62,6 +62,7 @@ type View = {
   issue?: string
   retry?: () => void
   applying?: ReadonlyMap<string, Application>
+  requestedGrants?: RequestedGrants
   selected?: string
   alert?: string
 }
@@ -133,14 +134,16 @@ export function createTeam() {
     }
     if (team.snapshot?.friends.some(incompatible)) {
       drafts.prune()
-      publish({ state: local, applying: undefined, selected: undefined, alert: undefined, issue: upgrade, retry: undefined })
+      publish({ state: local, applying: undefined, requestedGrants: undefined, selected: undefined,
+        alert: undefined, issue: upgrade, retry: undefined })
       return
     }
-    let { selected, applying } = view
+    let { selected, applying, requestedGrants } = view
     if (view.state?.team?.user?.handle !== team.user?.handle || view.state?.team?.relay !== team.relay) {
       drafts.prune()
       selected = undefined
       applying = undefined
+      requestedGrants = undefined
     } else if (team.snapshot) {
       if (applying?.size && team.status === 'online' && !team.error && !issue) {
         const pending = new Map<string, Application>()
@@ -156,7 +159,13 @@ export function createTeam() {
       drafts.prune(valid)
       if (selected && !valid.has(selected)) selected = undefined
     }
-    publish({ state: reuse(view.state, state), selected, applying, issue, retry })
+    const current = reuse(view.state, state)
+    if (!team.user || !team.snapshot || !team.taskAccessSupported) requestedGrants = undefined
+    // Offline snapshots mask canAsk. Hide returns until a live read confirms them.
+    else if (!issue && !team.error && team.status === 'online' && (view.issue || current.team !== view.state?.team)) {
+      requestedGrants = trackRequestedGrants(team.snapshot.friends, requestedGrants, selected)
+    }
+    publish({ state: current, selected, applying, requestedGrants, issue, retry })
   }
 
   function connect() {
@@ -180,7 +189,7 @@ export function createTeam() {
 
     function expired() {
       disconnect()
-      publish({ issue: reopen, retry: undefined })
+      publish({ issue: reopen, retry: undefined, requestedGrants: undefined })
     }
 
     function cancelRetry() {
@@ -280,7 +289,15 @@ export function createTeam() {
     useView() { return useSyncExternalStore(subscribe, () => view) },
     useValue<T>(select: (view: View) => T) { return useSyncExternalStore(subscribe, () => select(view)) },
     alert(message?: string) { publish({ alert: message }) },
-    open(friend?: Friend) { publish({ selected: friend?.friendshipId }) },
+    open(friend?: Friend) {
+      let { requestedGrants } = view
+      if (friend && !friend.accessRequest?.outgoing && requestedGrants?.has(friend.friendshipId)) {
+        const remaining = new Map(requestedGrants)
+        remaining.delete(friend.friendshipId)
+        requestedGrants = remaining.size ? remaining : undefined
+      }
+      publish({ selected: friend?.friendshipId, requestedGrants })
+    },
     drafts,
   }
 }

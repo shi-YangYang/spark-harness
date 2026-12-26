@@ -44,11 +44,12 @@ type TrackedRequest = { handle: string; stage: 'unobserved' | Direction | 'resol
 const actions = { add: '添加为好友', incoming: '查看收到的申请', outgoing: '查看已发送的申请' }
 const receipts = { request: '已发送好友申请', accept: '已添加好友', reject: '已拒绝申请', cancel: '已撤回申请' }
 
-function requestHint({ snapshot, status, user }: TeamState, handle: string): { text: string; page?: Direction } | undefined {
+function requestHint({ snapshot, status, user }: TeamState, handle: string): { text: string; page?: Direction; friend?: Friend } | undefined {
   if (user?.handle === handle) return { text: '这是你的账号' }
   if (!snapshot) return { text: '正在同步通讯录' }
   const matches = (peer: User) => peer.handle === handle
-  if (snapshot.friends.some(matches)) return { text: '你们已经是好友' }
+  const friend = snapshot.friends.find(matches)
+  if (friend) return { text: '你们已经是好友', friend }
   if (snapshot.incoming.some(matches)) return { page: 'incoming', text: '对方已发来好友申请' }
   if (snapshot.outgoing.some(matches)) return { page: 'outgoing', text: '已发送好友申请，等待对方同意' }
   if (status !== 'online') return { text: '重新连接后可添加好友' }
@@ -72,14 +73,18 @@ function Requests({ client, initial, team, close, onOpen }: {
   const handle = accountHandle(input)
   const hint = handle ? requestHint(team, handle) : undefined
   const hintText = handle ? hint?.text : input.trim() && handleFormat
+  const existing = !busy && hint?.friend
   const direction = hint?.page
   const canSend = !!handle && !hint && !busy
   const adding = page === 'add'
   const incoming = page === 'incoming'
   const { snapshot } = team
   const users = adding ? undefined : snapshot?.[page]
+  const { online } = useAccessConnection(client, team)
+  const requestedGrants = client.useValue(view => view.requestedGrants)
   const requests = !adding && team.taskAccessSupported && snapshot
-    ? snapshot.friends.filter(friend => incoming ? incomingId(friend) : friend.accessRequest?.outgoing) : []
+    ? snapshot.friends.filter(friend => incoming ? incomingId(friend)
+      : friend.accessRequest?.outgoing || (online && requestedGrants?.has(friend.friendshipId))) : []
   const anchor = notice ? notice.anchor : view.handle
   const added = tracked?.friendshipId
     ? snapshot?.friends.find(f => f.friendshipId === tracked.friendshipId && f.handle === tracked.handle) : undefined
@@ -133,6 +138,12 @@ function Requests({ client, initial, team, close, onOpen }: {
     if (canSend) void change('request', handle)
   }
 
+  function openChat(friend: Friend) {
+    return <Button type="button" variant={adding ? 'primary' : 'outline'} disabled={busy}
+      aria-description={'打开 @' + friend.handle + ' 的 Agent 聊天'}
+      onClick={() => { close(); onOpen(friend) }}>打开 Agent 聊天</Button>
+  }
+
   const changed = tracked?.stage === 'resolved' && !added
   const result = changed ? (tracked.friendshipId ? '好友关系已变化' : '申请状态已变化')
     : added ? receipts.accept + ' · @' + added.handle : notice?.text
@@ -142,8 +153,7 @@ function Requests({ client, initial, team, close, onOpen }: {
       {!changed && !notice.error && <IconCheckCircleOutlineRegular size={18} aria-hidden="true" />}
       {result}
     </div>
-    {added && <Button variant="outline" aria-description={'打开 @' + added.handle + ' 的 Agent 聊天'}
-      onClick={() => { close(); onOpen(added) }}>打开 Agent 聊天</Button>}
+    {added && openChat(added)}
   </div>
   if (review) return <AccessDecision client={client} team={team} review={review} onClose={handled => {
     if (handled && !users?.length && !requests.some(friend => friend.friendshipId !== review.friendshipId)) close()
@@ -172,10 +182,14 @@ function Requests({ client, initial, team, close, onOpen }: {
           setView({ page: direction, handle })
         }}>{actions[direction]}</Button>}
       </div>}
-      <Button type={prefilled ? 'button' : 'submit'} onClick={prefilled ? send : undefined}
+      {existing ? <div className="spark-row spark-request" role="group" aria-label={'@' + existing.handle}>
+        <FriendAvatar user={existing} />
+        <Identity user={existing} />
+        {openChat(existing)}
+      </div> : <Button type={prefilled ? 'button' : 'submit'} onClick={prefilled ? send : undefined}
         variant="primary" disabled={!canSend} aria-busy={busy}>
         {busy && <StateDot state="ongoing" />}发送申请
-      </Button>
+      </Button>}
     </form> : <>
       <SegmentedControl id={id} options={directions} label="申请方向" value={page} disabled={busy}
         onChange={next => { setNotice(undefined); setTracked(undefined); setView({ page: next }) }} />
@@ -194,9 +208,9 @@ function Requests({ client, initial, team, close, onOpen }: {
               setNotice(undefined)
               setTracked(undefined)
               setReview(decision)
-            }}>查看申请</Button> : <span className="spark-subtle">
-              {friend.accessRequest?.outgoing === 'declined' ? '对方已拒绝' : '等待对方同意'}
-            </span>}
+            }}>查看申请</Button> : friend.accessRequest?.outgoing ? <span className="spark-subtle">
+              {friend.accessRequest.outgoing === 'declined' ? '对方已拒绝' : '等待对方同意'}
+            </span> : openChat(friend)}
           </div>
         })}
         {requests.length > 0 && users && users.length > 0 && <h3>添加好友</h3>}
