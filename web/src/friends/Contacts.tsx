@@ -239,7 +239,7 @@ function Requests({ client, initial, team, close, onOpen }: {
         })}
         {requests.length > 0 && users && users.length > 0 && <h3>添加好友</h3>}
         {!users ? <StateDot state="ongoing" /> : !users.length
-          ? !requests.length && <span className="spark-subtle spark-requests-empty">{incoming ? '暂无收到的申请' : '暂无已发送的申请'}</span>
+          ? !requests.length && !(notice && added) && <span className="spark-subtle spark-requests-empty">{incoming ? '暂无收到的申请' : '暂无已发送的申请'}</span>
           : users.map((user, index) => {
             const next = (users[index + 1] ?? users[index - 1])?.handle
             return <div key={user.handle} className="spark-row spark-request" role="group" aria-label={'@' + user.handle}
@@ -483,9 +483,34 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
   const Mail = count ? IconMailUnreadOutlineRegular : IconMailReadOutlineRegular
   const close = () => setView(undefined)
   const empty = !members && snapshot?.friends.length === 0
-  const add = <Button aria-label="添加好友" title="添加好友" aria-haspopup="dialog" className="spark-add"
-    variant={empty ? 'primary' : 'ghost'} onClick={() => setView({ page: 'add' })}>
-    <IconPlusOutlineRegular size={20} />{empty && '添加好友'}
+  const inviteFirst = empty && count > 0
+  const addFirst = empty && !inviteFirst
+  const EmptyIcon = inviteFirst ? IconMailUnreadOutlineRegular : IconUsersOutlineRegular
+  const addButton = useRef<HTMLButtonElement>(null)
+  const requestsButton = useRef<HTMLButtonElement>(null)
+  const previousView = useRef(view)
+
+  useLayoutEffect(() => {
+    // Modal restores its trigger unless it moved between the header and the empty state.
+    const from = previousView.current
+    previousView.current = view
+    if (view || !from || from === 'account' || from.handle) return
+    const trigger = from.page === 'add' ? addButton.current : requestsButton.current
+    if (trigger && trigger.ownerDocument.activeElement === trigger.ownerDocument.body && !isBehindModal(trigger)) trigger.focus()
+  }, [view])
+
+  // Never reuse a focused button for the other action when an invitation arrives or disappears.
+  const add = <Button key="add" ref={addButton} aria-label="添加好友" title="添加好友" aria-haspopup="dialog"
+    className="spark-add" variant={addFirst ? 'primary' : 'ghost'} onClick={() => setView({ page: 'add' })}>
+    <IconPlusOutlineRegular size={20} />{addFirst && '添加好友'}
+  </Button>
+  const requests = <Button key="requests" ref={requestsButton} aria-label="好友申请" title="好友申请"
+    aria-description={count ? count + ' 条收到的申请' : undefined} aria-haspopup="dialog"
+    variant={inviteFirst ? 'primary' : 'ghost'} onClick={openRequests}>
+    {inviteFirst ? '查看申请' : <>
+      <Mail size={20} />
+      {count > 0 && <span className="spark-count">{shortCount(count)}</span>}
+    </>}
   </Button>
 
   function open(friend: Friend) {
@@ -512,9 +537,9 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
   const content = !snapshot ? <div className="spark-row spark-contacts-empty"><StateDot state="ongoing" />正在同步通讯录</div>
     : members ? <CompanyDirectory revision={revision} online={filter.online} action={memberAction} />
       : empty ? <div className="spark-stack spark-scroll spark-contacts-empty">
-        <IconUsersOutlineRegular size={36} />
-        <h2>暂无好友</h2>
-        {add}
+        <EmptyIcon size={36} />
+        <h2>{inviteFirst ? '收到 ' + count + ' 条好友申请' : '暂无好友'}</h2>
+        {inviteFirst ? requests : add}
         <MyHandle handle={user.handle} />
       </div> : <Directory {...navigation} client={client} team={team} friends={snapshot.friends} filter={filter} onRequest={setView} />
   return <div className="spark-contacts" onKeyDownCapture={event => {
@@ -541,12 +566,8 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
       <Button aria-label="我的账号" title="我的账号" aria-haspopup="dialog" onClick={() => setView('account')}>
         <IconUserOutlineRegular size={20} />
       </Button>
-      <Button aria-label="好友申请" title="好友申请" aria-description={count ? count + ' 条收到的申请' : undefined}
-        aria-haspopup="dialog" className={empty && count ? 'spark-incoming' : undefined} onClick={openRequests}>
-        <Mail size={20} />{empty && count > 0 && '好友申请'}
-        {count > 0 && <span className="spark-count">{shortCount(count)}</span>}
-      </Button>
-      {!empty && add}
+      {!inviteFirst && requests}
+      {!addFirst && add}
     </header>
     {revision ? <>
       <SegmentedControl id={id} options={sections} label="通讯录" value={section} onChange={setSection} />
