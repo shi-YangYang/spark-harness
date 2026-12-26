@@ -40,7 +40,7 @@ function MyHandle({ handle }: { handle: string }) {
 const directions = [{ value: 'incoming', label: '收到的' }, { value: 'outgoing', label: '已发送' }] as const
 type Direction = typeof directions[number]['value']
 type RequestPage = 'add' | Direction
-type RequestView = { page: RequestPage; handle?: string }
+type RequestView = { page: RequestPage; handle?: string; requestId?: string }
 type TrackedRequest = { handle: string; stage: 'unobserved' | Direction | 'resolved'; friendshipId?: string }
 const actions = { add: '添加为好友', incoming: '查看收到的申请', outgoing: '查看已发送的申请' }
 const receipts = { request: '已发送好友申请', accept: '已添加好友', reject: '已拒绝申请', cancel: '已撤回申请' }
@@ -56,10 +56,17 @@ function requestHint({ snapshot, status, user }: TeamState, handle: string): { t
   if (status !== 'online') return { text: '重新连接后可添加好友' }
 }
 
-function accessRequests({ snapshot, taskAccessSupported }: TeamState, page: RequestPage, online: boolean, grants?: RequestedGrants) {
-  if (!snapshot || !taskAccessSupported || page === 'add') return []
-  return snapshot.friends.filter(friend => page === 'incoming' ? incomingId(friend)
-    : friend.accessRequest?.outgoing || (online && grants?.has(friend.friendshipId)))
+function incomingAccessRequests({ snapshot, taskAccessSupported }: TeamState, handled: ReadonlySet<string>) {
+  if (!snapshot || !taskAccessSupported) return []
+  return snapshot.friends.filter(friend => {
+    const id = incomingId(friend)
+    return id && !handled.has(id)
+  })
+}
+
+function outgoingAccessRequests({ snapshot, taskAccessSupported }: TeamState, online: boolean, grants?: RequestedGrants) {
+  if (!snapshot || !taskAccessSupported) return []
+  return snapshot.friends.filter(friend => friend.accessRequest?.outgoing || (online && grants?.has(friend.friendshipId)))
 }
 
 function Requests({ client, initial, team, close, onOpen }: {
@@ -71,7 +78,8 @@ function Requests({ client, initial, team, close, onOpen }: {
   const [input, setInput] = useState(prefilled ? '@' + initial.handle : '')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<{ text: string; error?: boolean; anchor?: string }>()
-  const [review, setReview] = useState<Review>()
+  const [review, setReview] = useState<{ item: Review; returnOrder: string[] }>()
+  const [handledIds, setHandledIds] = useState(() => new Set<string>())
   const [tracked, setTracked] = useState<TrackedRequest>()
   const account = useRef<HTMLInputElement>(null)
   const receipt = useRef<HTMLDivElement>(null)
@@ -89,7 +97,8 @@ function Requests({ client, initial, team, close, onOpen }: {
   const users = adding ? undefined : snapshot?.[page]
   const { online } = useAccessConnection(client, team)
   const requestedGrants = client.useValue(view => view.requestedGrants)
-  const requests = accessRequests(team, page, online, requestedGrants)
+  const requests = adding ? [] : incoming ? incomingAccessRequests(team, handledIds)
+    : outgoingAccessRequests(team, online, requestedGrants)
   const anchor = notice ? notice.anchor : view.handle
   const added = tracked?.friendshipId
     ? snapshot?.friends.find(f => f.friendshipId === tracked.friendshipId && f.handle === tracked.handle) : undefined
@@ -160,9 +169,17 @@ function Requests({ client, initial, team, close, onOpen }: {
     </div>
     {added && openChat(added)}
   </div>
-  if (review) return <AccessDecision client={client} team={team} review={review} onClose={handled => {
-    if (handled && !users?.length && !requests.some(friend => friend.friendshipId !== review.friendshipId)) close()
-    else setReview(undefined)
+  if (review) return <AccessDecision client={client} team={team} review={review.item} onClose={handled => {
+    // Several decisions can finish before the next snapshot. Exclude only those IDs in this dialog.
+    const latest = client.snapshot().state?.team ?? team
+    const resolved = handled ? new Set(handledIds).add(review.item.requestId) : handledIds
+    const pending = new Set(incomingAccessRequests(latest, resolved).map(incomingId))
+    const requestId = review.returnOrder.find(id => pending.has(id)) ?? pending.values().next().value
+    const handle = requestId ? undefined : latest.snapshot?.incoming[0]?.handle
+    if (handled && !requestId && !handle) return close()
+    if (handled) setHandledIds(resolved)
+    setView({ page, requestId, handle })
+    setReview(undefined)
   }} />
   const title = adding ? '添加好友' : '好友申请'
   return <Modal open headless title={title} onClose={() => { if (!busy) close() }}
@@ -202,17 +219,19 @@ function Requests({ client, initial, team, close, onOpen }: {
       <div key={page} className="spark-stack spark-scroll" role="tabpanel" id={id + '-' + page + '-panel'}
         aria-labelledby={id + '-' + page} aria-busy={busy}>
         {requests.length > 0 && <h3>{incoming ? '申请访问我的 Agent' : '访问好友的 Agent'}</h3>}
-        {requests.map(friend => {
+        {requests.map((friend, index) => {
           const decision = incoming && reviewOf(friend)
+          const target = view.requestId ? decision && decision.requestId === view.requestId : friend.handle === view.handle
           return <div key={friend.friendshipId} className="spark-row spark-request" role="group" aria-label={'@' + friend.handle}
-            data-modal-autofocus={friend.handle === view.handle || undefined} tabIndex={-1}>
+            data-modal-autofocus={target || undefined} tabIndex={-1}>
             <FriendAvatar user={friend} />
             <Identity user={friend} />
             {decision ? <Button variant="outline" disabled={busy} onClick={() => {
-              setView({ page, handle: friend.handle })
+              // Return to the same request on cancel, otherwise look forward, then back.
+              const ids = requests.map(item => incomingId(item)!)
               setNotice(undefined)
               setTracked(undefined)
-              setReview(decision)
+              setReview({ item: decision, returnOrder: [...ids.slice(index), ...ids.slice(0, index).reverse()] })
             }}>查看申请</Button> : friend.accessRequest?.outgoing ? <span className="spark-subtle">
               {friend.accessRequest.outgoing === 'declined' ? '对方已拒绝' : '等待对方同意'}
             </span> : openChat(friend)}
@@ -476,7 +495,7 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
 
   function openRequests() {
     const showSent = count === 0 && (snapshot?.outgoing.length ||
-      accessRequests(team, 'outgoing', filter.online, client.snapshot().requestedGrants).length)
+      outgoingAccessRequests(team, filter.online, client.snapshot().requestedGrants).length)
     setView({ page: showSent ? 'outgoing' : 'incoming' })
   }
 

@@ -4028,6 +4028,136 @@ test('a reply to an older task needs no lookup and matches it after normal pagin
   expect(pair.errors).toEqual([])
 })
 
+test('access review: return to the next pending identity without arming a decision', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { beta, add, state } = await inbox(alice)
+  const { member } = await contacts(alice)
+  const peers = new Map([['beta', beta]])
+  for (const handle of ['beta2', 'beta3', 'beta4']) peers.set(handle, await add(handle, '何知夏'))
+  for (const peer of peers.values()) await peer.requestAccess()
+  await (await member('beta5', '何知夏')).friend('request', 'alpha')
+  const entry = button(alice, '好友申请')
+  await expect(entry).toHaveAccessibleDescription('5 条收到的申请')
+  const [first, second, third, last] = (await state()).snapshot!.friends.filter(friend => friend.accessRequest?.incoming)
+  const list = alice.getByRole('dialog', { name: '好友申请' })
+  const row = (handle: string) => list.getByRole('group', { name: '@' + handle, exact: true })
+  const review = alice.getByRole('dialog', { name: '访问申请' })
+  const writes: string[] = []
+  alice.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (/^\/spark\/(accessRequest|send|taskAccess|friend|read)$/.test(path)) writes.push(path)
+  })
+  await entry.click()
+  await row(second.handle).getByRole('button').press('Enter')
+  await expect(review).toContainText('@' + second.handle)
+  await alice.keyboard.press('Escape')
+  await expect(row(second.handle)).toBeFocused()
+  await alice.keyboard.press('Tab')
+  await expect(row(second.handle).getByRole('button')).toBeFocused()
+  await alice.keyboard.press('Enter')
+  expect(writes).toEqual([])
+
+  // The receipt removes the row immediately. The later snapshot must not steal focus.
+  const release = Promise.withResolvers<void>()
+  await alice.route('**/spark/state', async route => {
+    await release.promise
+    await route.continue()
+  }, { times: 1 })
+  try {
+    await review.getByRole('button', { name: '拒绝' }).press('Enter')
+    await expect(row(third.handle)).toBeFocused()
+    await expect(entry).toHaveAccessibleDescription('5 条收到的申请')
+    await expect(row(second.handle)).toHaveCount(0)
+    await alice.keyboard.press('Enter')
+    await expect(review).toHaveCount(0)
+    await alice.keyboard.press('Tab')
+    await expect(row(third.handle).getByRole('button')).toBeFocused()
+  } finally { release.resolve() }
+  await expect(entry).toHaveAccessibleDescription('4 条收到的申请')
+  await expect(row(second.handle)).toHaveCount(0)
+  await expect(row(third.handle).getByRole('button')).toBeFocused()
+  await alice.keyboard.press('Enter')
+  await expect(review).toContainText('@' + third.handle)
+
+  // The following request disappears while the decision is in flight.
+  const approval = Promise.withResolvers<void>()
+  await alice.route('**/spark/taskAccess', async route => {
+    const response = await route.fetch()
+    await approval.promise
+    await route.fulfill({ response })
+  }, { times: 1 })
+  try {
+    await review.getByRole('button', { name: '允许访问' }).press('Enter')
+    await expect(entry).toHaveAccessibleDescription('3 条收到的申请')
+    await peers.get(last.handle)!.remove()
+    await expect(entry).toHaveAccessibleDescription('2 条收到的申请')
+  } finally { approval.resolve() }
+  await expect(row(first.handle)).toBeFocused()
+  await alice.keyboard.press('Tab')
+  await alice.keyboard.press('Enter')
+  await expect(review).toContainText('@' + first.handle)
+  await review.getByRole('button', { name: '拒绝' }).press('Enter')
+  await expect(row('beta5')).toBeFocused()
+  await alice.keyboard.press('Enter')
+  await expect(row('beta5').getByRole('button', { name: '同意' })).toBeEnabled()
+  await expect(entry).toHaveAccessibleDescription('1 条收到的申请')
+  expect(writes).toEqual(['/spark/accessRequest', '/spark/taskAccess', '/spark/accessRequest'])
+  expect((await state()).localTaskAccess).toEqual([third.friendshipId])
+  expect(calls).toEqual([])
+  expect(errors).toEqual([])
+})
+
+for (const mixed of [false, true]) {
+  test('access review: two receipts before sync ' + (mixed ? 'leave the ordinary request' : 'close the list'), async ({ pair }) => {
+    const { alice, calls, errors } = pair
+    const { beta, coco, state } = await inbox(alice)
+    const { post, member } = await contacts(alice)
+    await beta.requestAccess()
+    await coco.requestAccess()
+    if (mixed) await (await member('beta2', '何知夏')).friend('request', 'alpha')
+    const entry = button(alice, '好友申请')
+    const count = (mixed ? 3 : 2) + ' 条收到的申请'
+    await expect(entry).toHaveAccessibleDescription(count)
+    await entry.click()
+    const list = alice.getByRole('dialog', { name: '好友申请' })
+    const row = (handle: string) => list.getByRole('group', { name: '@' + handle, exact: true })
+    const review = alice.getByRole('dialog', { name: '访问申请' })
+    await row('beta').getByRole('button').press('Enter')
+    const release = Promise.withResolvers<void>()
+    await alice.route('**/spark/state', async route => {
+      await release.promise
+      await route.continue()
+    }, { times: 1 })
+    try {
+      await review.getByRole('button', { name: '允许访问' }).press('Enter')
+      await expect(row('coco')).toBeFocused()
+      await expect(row('beta')).toHaveCount(0)
+      await alice.keyboard.press('Tab')
+      await alice.keyboard.press('Enter')
+      await expect(review).toContainText('@coco')
+      await review.getByRole('button', { name: '拒绝' }).press('Enter')
+      await expect(review).toHaveCount(0)
+      if (mixed) {
+        await expect(row('beta2')).toBeFocused()
+        await expect(list.getByRole('group')).toHaveCount(1)
+      } else await expect(list).toHaveCount(0)
+      await expect(entry).toHaveAccessibleDescription(count)
+    } finally { release.resolve() }
+    const latest = await state()
+    const { friendshipId, agentAccess } = latest.snapshot!.friends.find(f => f.handle === 'beta')!
+    expect(latest.localTaskAccess).toEqual([friendshipId])
+    if (mixed) {
+      await expect(entry).toHaveAccessibleDescription('1 条收到的申请')
+      await post('taskAccess', { peer: 'beta', friendshipId, allowed: false, revision: agentAccess!.revision })
+      await beta.requestAccess()
+      await expect(row('beta').getByRole('button', { name: '查看申请' })).toBeEnabled()
+      await expect(row('beta2')).toBeFocused()
+    } else await expect(entry).not.toHaveAttribute('aria-description')
+    expect(calls).toEqual([])
+    expect(errors).toEqual([])
+  })
+}
+
 test('access review: distinguish crossed requests and never approve a replacement from a stale dialog', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const { beta, state } = await inbox(alice)
