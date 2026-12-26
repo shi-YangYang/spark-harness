@@ -1,6 +1,7 @@
-import { ownerUsageReport, usageReport, usageStart, type Sample } from '../plugins/usage-report.ts'
+import { ownerUsageReport, ownerUsageSummary, usageReport, usageStart, type Sample } from '../plugins/usage-report.ts'
 import { createAggregate, foldInto, type SessionAggregate } from '../plugins/vendor/token/host/fold.ts'
 import type { RawSessionEvent } from '../plugins/vendor/token/host/types.ts'
+import type { UsageReport, UsageSummary } from '../shared/studio.ts'
 
 // Narrow, read-only views of the native services. The dashboard never observes
 // projections with rolled-up child usage or needs access to workspace names.
@@ -143,15 +144,21 @@ export function createSessionUsage<Offset extends number>(store: UsageStore, ses
     }
   }
 
-  return async (days: number, peers?: PeerSamples) => {
+  function report(days: number, peers?: PeerSamples): Promise<UsageReport>
+  function report(days: number, peers: PeerSamples, projection: 'summary'): Promise<UsageSummary>
+  async function report(days: number, peers?: PeerSamples, projection?: 'summary') {
     const owner = !!peers
     // A legacy personal scan skips peer logs. Finish it before requesting the
     // additional timing data; never mutate one session's fold concurrently.
     while (owner && pending && !pending.owner) await pending.read
     pending ??= { owner, read: scan(owner).finally(() => { pending = undefined }) }
     const { entries, failed } = await pending.read
-    if (peers) return ownerUsageReport(samples(entries, 0, peers), days, failed.size)
+    if (peers) {
+      const project = projection === 'summary' ? ownerUsageSummary : ownerUsageReport
+      return project(samples(entries, 0, peers), days, failed.size)
+    }
     const partial = [...failed].filter(id => !isPeer(id)).length
     return usageReport(samples(entries, usageStart(days)), partial)
   }
+  return report
 }

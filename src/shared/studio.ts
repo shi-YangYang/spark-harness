@@ -147,6 +147,7 @@ export const usageQuery = z.strictObject({
   days: z.literal([0, 1, 7, 30]),
 })
 export type UsageQuery = z.infer<typeof usageQuery>
+export const usageSummaryQuery = usageQuery.pick({ days: true })
 export type UsageRow = Counts & {
   label: string
   requests: number
@@ -190,6 +191,7 @@ export type UsageReport = {
   partial: number
   pricingDate: string
 }
+export type UsageSummary = Required<Pick<UsageReport, 'activity' | 'totals' | 'models' | 'partial'>>
 type Result = { ok: true }
 type Peer = { peer: string; friendshipId: string }
 type FriendChange =
@@ -215,6 +217,7 @@ export type StudioApi = {
   saveModelApi: [ModelApiChange, ModelApiState]
   clearModelKey: [{ provider: string; ifMatch: string }, ModelApiState]
   usage: [UsageQuery, UsageReport]
+  usageSummary: [z.infer<typeof usageSummaryQuery>, UsageSummary]
   usagePricing: [Empty, UsagePricing]
   setFriendSummaries: [{ enabled: boolean; ifMatch: string }, Result]
   friendRecipient: [{ sessionId: string }, FriendRecipient]

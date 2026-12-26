@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { UsageLedger } from '../src/plugins/usage.ts'
-import { ownerUsageReport } from '../src/plugins/usage-report.ts'
+import { ownerUsageReport, ownerUsageSummary } from '../src/plugins/usage-report.ts'
 import { dayKey } from '../src/plugins/vendor/token/shared/dates.ts'
 import { totalTokens } from '../src/plugins/vendor/token/shared/model.ts'
 import type { RawSessionEvent } from '../src/plugins/vendor/token/host/types.ts'
@@ -168,10 +168,33 @@ test('owner usage counts native 30 plus ledger 10 once, with measured local turn
   assert.deepEqual(reads, [undefined, 3])
   incoming.push(turn('turn/start', 4, now + 10_000, 2))
   fail = true
-  const [partial, unaffected] = await Promise.all([report(7, peers), report(7)])
+  const [partial, unaffected, summary] = await Promise.all([report(7, peers), report(7), report(7, peers, 'summary')])
   assert.equal(partial.partial, 1)
   assert.equal(partial.activity?.total, 40)
   assert.equal(unaffected.partial, 0)
+  assert.deepEqual(summary, { activity: partial.activity, models: partial.models, totals: partial.totals, partial: 1 })
+})
+
+test('owner summary matches all reporting windows without reading session or request details', () => {
+  const now = new Date('2025-01-02T12:00:00').getTime()
+  const sample = (daysAgo: number, model: string, tokens: number) => ({
+    time: new Date(2025, 0, 2 - daysAgo, 12).getTime(), model, session: 'private-' + daysAgo,
+    uncachedInputTokens: tokens, outputTokens: tokens, cacheReadTokens: tokens * 3, cacheWriteTokens: tokens,
+    speed: 7, firstToken: 15, durationMs: tokens * 500,
+  })
+  const logs = [
+    sample(40, 'deepseek-chat', 5), sample(8, 'unlisted', 1), sample(3, 'deepseek-chat', 4),
+    sample(0, 'unlisted', 0), sample(0, '/private/path', 2), sample(-1, 'future', 99),
+  ]
+  const summaryOnly = logs.map(item => ({
+    ...item,
+    get session(): string { throw new Error('unexpected session alias') },
+    get speed(): number { throw new Error('unexpected request detail') },
+  }))
+  for (const days of [0, 1, 7, 30]) {
+    const { activity, totals, models, partial } = ownerUsageReport(logs, days, 2, now)
+    assert.deepEqual(ownerUsageSummary(summaryOnly, days, 2, now), { activity, totals, models, partial })
+  }
 })
 
 test('owner activity shares the local date window, clips streaks and ignores zero and future usage', () => {

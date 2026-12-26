@@ -174,11 +174,19 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal((await post('usagePricing', { model: 'private' })).status, 400)
 
     const usage = { channel: 'personal', days: 7 }
+    const summary = { days: 7 }
+    assert.equal((await post('usageSummary', summary, { cookie: '' })).status, 401)
+    assert.equal((await post('usageSummary', summary, { origin: 'https://external.invalid' })).status, 403)
+    assert.equal((await post('usageSummary', summary, { 'x-spark-client': '' })).status, 403)
+    for (const invalid of [{}, usage, { days: '1' }, { days: 31 }, { ...summary, sessionId: 'private' },
+      { ...summary, channel: 'owner' }, { ...summary, limit: 1 }]) {
+      assert.equal((await post('usageSummary', invalid)).status, 400)
+    }
     assert.equal((await post('usage', usage, { cookie: '' })).status, 401)
     assert.equal((await post('usage', usage, { origin: 'https://external.invalid' })).status, 403)
     assert.equal((await post('usage', usage, { 'x-spark-client': '' })).status, 403)
     for (const invalid of [{}, { ...usage, channel: 'all' }, { ...usage, days: '1' }, { ...usage, days: 31 },
-      { ...usage, sessionId: 'private' }]) assert.equal((await post('usage', invalid)).status, 400)
+      { ...usage, sessionId: 'private' }, { ...usage, summary: true }]) assert.equal((await post('usage', invalid)).status, 400)
     for (const channel of ['personal', 'peer', 'owner']) {
       const response = await post('usage', { ...usage, channel })
       assert.equal(response.status, 200)
@@ -186,11 +194,22 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
       const report = await response.json() as UsageReport
       assert.equal(report.totals.requests, 0)
       assert.deepEqual(report.recent, [])
+      assert.deepEqual(report.sessions, [])
+      assert.deepEqual(report.days, [])
+      assert.deepEqual(report.hours, [])
+      assert.ok(report.pricingDate)
       assert.equal(report.partial, 0)
       if (channel === 'owner') {
         assert.deepEqual(report.activity?.daily, {})
         assert.equal(report.activity?.longestTaskMs, null)
         assert.equal(report.activity?.total, 0)
+        const { activity, totals, models, partial } = report
+        for (const days of [0, 1, 7, 30]) {
+          const result = await post('usageSummary', { days })
+          assert.equal(result.status, 200)
+          assert.equal(result.headers.get('cache-control'), 'no-store')
+          assert.deepEqual(await result.json(), { activity, totals, models, partial })
+        }
       } else assert.ok(!('activity' in report))
     }
 

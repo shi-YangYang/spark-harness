@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { UsageActivity, UsageReport, UsageRequest, UsageRow } from '../shared/studio.ts'
+import type { UsageActivity, UsageReport, UsageRequest, UsageRow, UsageSummary } from '../shared/studio.ts'
 import { snapshotRate } from './usage-rates.ts'
 import { BUILTIN_PRICE_UPDATED } from './vendor/token/shared/builtin-prices.ts'
 import { addDays, dayKey, hourKey, hourLabel, todayKey } from './vendor/token/shared/dates.ts'
@@ -7,6 +7,7 @@ import { addBuckets, cloneBuckets, emptyBuckets, totalTokens } from './vendor/to
 import { costOf } from './vendor/token/shared/pricing.ts'
 
 export type Sample = Omit<UsageRequest, 'costUsd'>
+type OwnerSamples = Iterable<Sample & { durationMs?: number }>
 
 export function usageStart(days: number, now = Date.now()) {
   if (!days) return 0
@@ -35,51 +36,63 @@ function modelLabel(model: string) {
     && !/^sk-/i.test(model) ? model : '未知模型'
 }
 
+function record(current: UsageRow, sample: Sample, costUsd: number | null) {
+  addBuckets(current, sample)
+  current.requests++
+  if (costUsd === null) current.unpriced++
+  else current.costUsd = (current.costUsd ?? 0) + costUsd
+}
+
+const byUsage = (a: UsageRow, b: UsageRow) => totalTokens(b) - totalTokens(a) || a.label.localeCompare(b.label)
+
+/** Only full reports collect details. Both projections price each request identically, including zero-token calls. */
+function summarize(samples: Iterable<Sample>, detail?: (sample: Sample, model: string, costUsd: number | null) => void) {
+  const totals = row('全部')
+  const models = new Map<string, UsageRow>()
+  const rates = new Map<string, ReturnType<typeof snapshotRate>>()
+  for (const sample of samples) {
+    const model = modelLabel(sample.model)
+    if (!rates.has(model)) rates.set(model, snapshotRate(model))
+    const costUsd = costOf(sample, rates.get(model))
+    record(totals, sample, costUsd)
+    record(group(models, model), sample, costUsd)
+    detail?.(sample, model, costUsd)
+  }
+  return { totals, models: [...models.values()].sort(byUsage) }
+}
+
 /** Both sources cross the same allowlist. Never serialize a session header, event or SDK notification. */
 export function usageReport(samples: Iterable<Sample>, partial = 0, today = todayKey()): UsageReport {
-  const totals = row('全部')
   const days = new Map<string, UsageRow>()
   const hours = new Map<string, UsageRow>()
-  const models = new Map<string, UsageRow>()
   const sessions = new Map<string, UsageRow>()
   const recent: UsageRequest[] = []
   const aliases = new Map<string, string>()
-  const rates = new Map<string, ReturnType<typeof snapshotRate>>()
-  for (const sample of samples) {
+  const { totals, models } = summarize(samples, (sample, model, costUsd) => {
     const { time, speed, firstToken } = sample
     if (!aliases.has(sample.session)) {
       aliases.set(sample.session, '会话 · ' + createHash('sha256').update(sample.session).digest('hex').slice(0, 12))
     }
     const session = aliases.get(sample.session)!
-    const model = modelLabel(sample.model)
-    if (!rates.has(model)) rates.set(model, snapshotRate(model))
-    const costUsd = costOf(sample, rates.get(model))
     recent.push({ time, speed, firstToken, session, model, costUsd, ...cloneBuckets(sample) })
     const day = dayKey(time)
-    const rows = [totals, group(days, day), group(models, model), group(sessions, session)]
-    if (day === today) rows.push(group(hours, hourLabel(hourKey(time))))
-    for (const current of rows) {
-      addBuckets(current, sample)
-      current.requests++
-      if (costUsd === null) current.unpriced++
-      else current.costUsd = (current.costUsd ?? 0) + costUsd
-    }
-  }
+    record(group(days, day), sample, costUsd)
+    record(group(sessions, session), sample, costUsd)
+    if (day === today) record(group(hours, hourLabel(hourKey(time))), sample, costUsd)
+  })
   const byTime = (a: UsageRow, b: UsageRow) => b.label.localeCompare(a.label)
-  const byUsage = (a: UsageRow, b: UsageRow) => totalTokens(b) - totalTokens(a) || a.label.localeCompare(b.label)
   return {
     totals, partial, pricingDate: BUILTIN_PRICE_UPDATED,
     days: [...days.values()].sort(byTime), hours: [...hours.values()].sort(byTime),
-    models: [...models.values()].sort(byUsage), sessions: [...sessions.values()].sort(byUsage),
+    models, sessions: [...sessions.values()].sort(byUsage),
     recent: recent.sort((a, b) => b.time - a.time),
   }
 }
 
 /** Both sources and all metrics share the same host-local reporting window.
  * Activity retains neither an identifier nor an individual timestamp. */
-export function ownerUsageReport(
-  samples: Iterable<Sample & { durationMs?: number }>, days: number, partial = 0, now = Date.now(),
-): UsageReport {
+function withActivity<T>(samples: OwnerSamples, days: number, now: number,
+  project: (selected: Iterable<Sample>, today: string) => T) {
   const today = todayKey(now)
   const since = usageStart(days, now)
   const activity: UsageActivity = {
@@ -102,7 +115,7 @@ export function ownerUsageReport(
       yield sample
     }
   }
-  const report = usageReport(selected(), partial, today)
+  const report = project(selected(), today)
   let next = ''
   let streak = 0
   for (const day of Object.keys(activity.daily).sort()) {
@@ -112,4 +125,12 @@ export function ownerUsageReport(
     next = addDays(day, 1)
   }
   return { ...report, activity }
+}
+
+export function ownerUsageReport(samples: OwnerSamples, days: number, partial = 0, now = Date.now()): UsageReport {
+  return withActivity(samples, days, now, (selected, today) => usageReport(selected, partial, today))
+}
+
+export function ownerUsageSummary(samples: OwnerSamples, days: number, partial = 0, now = Date.now()): UsageSummary {
+  return withActivity(samples, days, now, selected => ({ ...summarize(selected), partial }))
 }

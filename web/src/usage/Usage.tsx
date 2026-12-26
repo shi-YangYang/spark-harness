@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Button, IconDataOutlineRegular, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { UsagePricing, UsageQuery, UsageReport } from '../../../src/shared/studio.ts'
+import type { StudioApi, UsagePricing, UsageSummary } from '../../../src/shared/studio.ts'
 import { api, describe } from '../team.ts'
 import { Activity } from './Activity.tsx'
 import { Summary } from './Summary.tsx'
 
 const windows = [[1, '今天'], [7, '近 7 天'], [30, '近 30 天'], [0, '全部']] as const
-type Report = Required<Pick<UsageReport, 'activity' | 'totals' | 'models'>>
-type Result = { query: UsageQuery; partial?: number; report?: Report; error?: string }
+type Query = StudioApi['usageSummary'][0]
+type Result = { query: Query; report?: UsageSummary; error?: string }
 
 // The public catalog is independent of the range. Keep one pending request
 // through filter changes and always apply its result to the visible report.
@@ -28,17 +28,16 @@ function usePricing(hasRequests: boolean) {
 }
 
 export function Usage() {
-  const [query, setQuery] = useState<UsageQuery>({ channel: 'owner', days: 0 })
+  const [query, setQuery] = useState<Query>({ days: 0 })
   const [result, setResult] = useState<Result>()
   // Include refreshes of the same range in the request identity.
   const current = result?.query === query ? result : undefined
   useEffect(() => {
     const controller = new AbortController()
-    api('usage', query, controller.signal).then(({ activity, partial, models, totals }) => {
+    api('usageSummary', query, controller.signal).then(report => {
       if (controller.signal.aborted) return
-      if (!activity) return setResult({ query, error: '无法读取用量' })
-      // A request can have a per-call price even when the activity total is zero.
-      setResult({ query, partial, report: totals.requests ? { activity, models, totals } : undefined })
+      if (!report.activity) return setResult({ query, error: '无法读取用量' })
+      setResult({ query, report })
     }).catch(error => {
       if (!controller.signal.aborted) setResult({ query, error: describe(error) })
     })
@@ -47,16 +46,17 @@ export function Usage() {
 
   const { days } = query
   const range = windows.find(([value]) => value === days)![1]
-  const report = current?.report
-  const partial = current?.partial
-  const prices = usePricing(!!result?.report)
+  // A request can have a per-call price even when the activity total is zero.
+  const report = current?.report?.totals.requests ? current.report : undefined
+  const partial = current?.report?.partial
+  const prices = usePricing(!!result?.report?.totals.requests)
   return <section className="spark-usage" aria-label="Token 用量">
     <div className="spark-usage-body">
       <header className="spark-usage-filters">
         <h1 className="spark-grow">Token 用量</h1>
         <div className="spark-row" role="group" aria-label="统计范围">
           {windows.map(([value, label]) => <Button key={value} size="sm" aria-pressed={days === value}
-            onClick={() => { if (days !== value) setQuery({ ...query, days: value }) }}>{label}</Button>)}
+            onClick={() => { if (days !== value) setQuery({ days: value }) }}>{label}</Button>)}
         </div>
         <Button disabled={!current} icon={<IconRefreshOutlineRegular size={16} />}
           onClick={() => setQuery({ ...query })}>刷新</Button>

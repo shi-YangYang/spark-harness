@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { Page } from '@playwright/test'
+import type { Page, Request } from '@playwright/test'
 import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { StudioApi } from '../../src/shared/studio.ts'
-import { ownerUsageReport } from '../../src/plugins/usage-report.ts'
+import { ownerUsageSummary } from '../../src/plugins/usage-report.ts'
 import { programRule } from '../../src/sdk/program-files.ts'
 import { assertProgramRule } from '../provider.ts'
 import { createAccount } from '../team-account.ts'
@@ -101,26 +101,26 @@ async function openModels(page: Page) {
 const privateContent = /SPARK_TEST_PERSONAL|请帮我确认地点|书店|确认地点与安排|周五下午见|写会议摘要|帮我整理|spark-ui-/
 
 async function openUsage(page: Page, requests = 2, sessions = 1) {
-  const report = page.waitForResponse(r => new URL(r.url()).pathname === '/spark/usage'
-    && r.request().postDataJSON().channel === 'owner')
+  let fullReads = 0
+  const onRequest = (r: Request) => { if (new URL(r.url()).pathname === '/spark/usage') fullReads++ }
+  page.on('request', onRequest)
+  const report = page.waitForResponse(r => new URL(r.url()).pathname === '/spark/usageSummary')
   await navigate(page, 'Token 用量')
   const region = page.getByRole('region', { name: 'Token 用量' })
   await expect(region.getByRole('tab', { name: /个人会话|好友任务/ })).toHaveCount(0)
   const response = await report
   expect(response.status()).toBe(200)
+  expect(response.request().postDataJSON()).toEqual({ days: 0 })
   const stats = await response.json()
   expect(stats.totals).toMatchObject({
     requests, uncachedInputTokens: 20 * requests, outputTokens: 7 * requests, cacheReadTokens: 3 * requests, cacheWriteTokens: 0,
   })
-  expect(stats.sessions).toHaveLength(sessions)
   expect(stats.activity.total).toBe(30 * requests)
   expect(stats.activity.longestTaskMs).toEqual(expect.any(Number))
   expect(stats.models).toHaveLength(1)
   expect(stats.models[0].requests).toBe(requests)
-  expect(stats.recent).toHaveLength(requests)
   expect(JSON.stringify(stats)).not.toMatch(privateContent)
   await expect(region.getByText(String(30 * requests), { exact: true }).first()).toBeVisible()
-  expect(response.request().postDataJSON()).toEqual({ channel: 'owner', days: 0 })
   await expect(region.getByRole('button', { name: '全部', exact: true })).toHaveAttribute('aria-pressed', 'true')
   const summary = region.getByRole('region', { name: '用量汇总' })
   await expect(summary.locator('dd')).toHaveText([String(requests), String(30 * requests), '13.0%'])
@@ -129,6 +129,21 @@ async function openUsage(page: Page, requests = 2, sessions = 1) {
   await expect(region).not.toContainText(/spark-demo|用量明细|按模型|请求明细|未缓存输入|缓存读取|缓存写入|预估费用|导出|CSV/)
   await expect(region.getByRole('textbox')).toHaveCount(0)
   await expect(region.getByRole('listitem')).toHaveCount(0)
+  page.off('request', onRequest)
+  expect(fullReads).toBe(0)
+
+  // Explicit legacy reads still return the full owner report for the same native logs.
+  const origin = new URL(page.url()).origin
+  const legacy = await page.request.post(origin + '/spark/usage', {
+    data: { channel: 'owner', days: 0 }, headers: { origin, 'x-spark-client': '1' },
+  })
+  expect(legacy.status()).toBe(200)
+  const full = await legacy.json()
+  expect(full.sessions).toHaveLength(sessions)
+  expect(full.recent).toHaveLength(requests)
+  expect(JSON.stringify(full)).not.toMatch(privateContent)
+  const { activity, totals, models, partial } = full
+  expect(stats).toEqual({ activity, totals, models, partial })
   return region
 }
 
@@ -583,8 +598,8 @@ test('Token usage summary: skip empty data, weight cache hits and distinguish pa
   ]
   let ready = false
   let costs = 0
-  await alice.route('**/spark/usage', route => route.fulfill({
-    json: ownerUsageReport(ready ? data : [], 0, 0, now),
+  await alice.route('**/spark/usageSummary', route => route.fulfill({
+    json: ownerUsageSummary(ready ? data : [], 0, 0, now),
   }))
   await alice.route('**/spark/usagePricing', route => {
     costs++
@@ -630,8 +645,8 @@ test('Token usage: zero-token requests retain their prices, partial results and 
   const history = { ...zero, time: new Date('2024-12-31T12:00:00').getTime(), model: 'free', outputTokens: 120 }
   let partial = 0
   let catalogs = 0
-  await alice.route('**/spark/usage', route => route.fulfill({
-    json: ownerUsageReport([history, zero], route.request().postDataJSON().days, partial, now),
+  await alice.route('**/spark/usageSummary', route => route.fulfill({
+    json: ownerUsageSummary([history, zero], route.request().postDataJSON().days, partial, now),
   }))
   await alice.route('**/spark/usagePricing', route => {
     catalogs++
@@ -696,7 +711,7 @@ test('Token usage: ranges update all five metrics and the visible dates, even ac
     sample('2024-12-30', 100, 2), sample('2024-12-31', 110, 1), sample('2025-01-01', 10, 1),
     sample('2025-01-02', 20, 1),
   ]
-  const queries: StudioApi['usage'][0][] = []
+  const queries: StudioApi['usageSummary'][0][] = []
   const prices = Promise.withResolvers<void>()
   let catalogs = 0
   await alice.route('**/spark/usagePricing', async route => {
@@ -708,7 +723,7 @@ test('Token usage: ranges update all five metrics and the visible dates, even ac
   const delayed = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   const settled = Promise.withResolvers<void>()
-  await alice.route('**/spark/usage', async route => {
+  await alice.route('**/spark/usageSummary', async route => {
     const query = route.request().postDataJSON()
     queries.push(query)
     const pause = query.days === 30 && queries.length === 2
@@ -716,7 +731,7 @@ test('Token usage: ranges update all five metrics and the visible dates, even ac
       delayed.resolve()
       await release.promise
     }
-    await route.fulfill({ json: ownerUsageReport(data, query.days, 0, now) })
+    await route.fulfill({ json: ownerUsageSummary(data, query.days, 0, now) })
     if (pause) settled.resolve()
   })
   await navigate(alice, 'Token 用量')
@@ -787,8 +802,7 @@ test('Token usage: ranges update all five metrics and the visible dates, even ac
   await expect(years).toBeVisible()
   await expect(summary.locator('strong')).toHaveText('$1.85')
   expect(catalogs).toBe(1)
-  expect(queries.map(query => query.days)).toEqual([0, 30, 7, 1, 30, 0])
-  expect(queries.every(query => query.channel === 'owner')).toBe(true)
+  expect(queries).toEqual([0, 30, 7, 1, 30, 0].map(days => ({ days })))
   expect(calls).toHaveLength(0)
   expect(errors).toEqual([])
 })
@@ -881,12 +895,12 @@ test('Token usage activity: calendar, weekly and cumulative views, narrow layout
   const total = data.reduce((sum, row) => sum + row.outputTokens, 0).toLocaleString('zh-CN')
   let state = 'ready'
   let reads = 0
-  await alice.route('**/spark/usage', route => {
+  await alice.route('**/spark/usageSummary', route => {
     reads++
     const query = route.request().postDataJSON()
-    expect(query.channel).toBe('owner')
+    expect(query).toEqual({ days: 0 })
     if (state === 'error') return route.fulfill({ status: 503, json: { message: '无法读取用量' } })
-    return route.fulfill({ json: ownerUsageReport(state === 'ready' ? data : [], query.days, Number(state === 'partial'), now) })
+    return route.fulfill({ json: ownerUsageSummary(state === 'ready' ? data : [], query.days, Number(state === 'partial'), now) })
   })
   await navigate(alice, 'Token 用量')
   const usage = alice.getByRole('region', { name: 'Token 用量' })
