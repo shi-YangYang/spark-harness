@@ -84,6 +84,8 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
         private set
     val log = FriendLog()
     private var polls = 0
+    // Idle work re-emits visible rows. Only confirmed progress survives this visit.
+    private var attemptedReadThrough = desk.seat.readThrough[id] ?: 0L
     private var clientId: String? = null
     private var current by mutableStateOf(false)
     var draft by mutableStateOf(desk.seat.friendDrafts[id].orEmpty())
@@ -166,11 +168,12 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
 
     /** Never mark merely fetched or off-screen history as read. */
     fun viewed(through: Long) {
-        if (desk.agent !== this || !log.loaded || friend == null || through <= (desk.seat.readThrough[id] ?: 0)) return
+        if (!active || !log.loaded || friend == null || through <= attemptedReadThrough) return
         if (log.rows.none { it.id == through }) return
         desk.request(Work.READ_RECEIPT) {
-            desk.seat.readThrough[id] = through
+            attemptedReadThrough = through
             desk.api.friendRead(id, through)
+            if (active) desk.seat.readThrough[id] = through
         }
     }
 }
