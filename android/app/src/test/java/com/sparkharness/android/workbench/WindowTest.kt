@@ -8,6 +8,7 @@ import com.sparkharness.android.ui.EditorLayout
 import com.sparkharness.android.ui.FriendCaret
 import com.sparkharness.android.ui.SheetLayout
 import com.sparkharness.android.ui.markdownBlocks
+import com.sparkharness.android.ui.shouldFollowFirst
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -194,6 +195,24 @@ class WindowTest {
         val selected = choices.first()
         assertEquals(items.first().id, selected.id)
         assertEquals(selected, workspaceChoices(items.reversed()).last())
+    }
+
+    @Test fun changedFirstContactFollowsOnlyAtTheRestingTopOfAnExistingList() {
+        val list = Pages<Item> { it.id }
+        val first = Item("peer24", "林夏")
+        val latest = Item("peer01", "林夏")
+        list.accept(listOf(first, latest), 2, false)
+        val visible = list.rows.first().id
+        val position = list.position
+        list.accept(listOf(latest, first), 2, false)
+        assertSame(position, list.position)
+        val incoming = list.rows.first().id
+        assertTrue(shouldFollowFirst(visible, incoming, 0, 0, scrolling = false))
+        assertFalse(shouldFollowFirst(visible, incoming, 0, 1, scrolling = false))
+        assertFalse(shouldFollowFirst(visible, incoming, 1, 0, scrolling = false))
+        assertFalse(shouldFollowFirst(visible, incoming, 0, 0, scrolling = true))
+        assertFalse(shouldFollowFirst(incoming, incoming, 0, 0, scrolling = false))
+        assertFalse(shouldFollowFirst(null, incoming, 0, 0, scrolling = false))
     }
 
     @Test fun pageOffsetsFollowServedWindowsAndReorderedItemsAreNotDuplicated() {

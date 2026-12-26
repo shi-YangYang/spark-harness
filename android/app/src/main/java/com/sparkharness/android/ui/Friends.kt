@@ -36,6 +36,7 @@ import com.sparkharness.android.workbench.Work
 internal fun FriendsScreen(desk: Desktop) {
     val people = desk.people
     val list = people.list
+    val rows = list.rows
     val position = list.position
     val query = people.query
     var focusSearch by remember(people) { mutableStateOf(false) }
@@ -43,7 +44,7 @@ internal fun FriendsScreen(desk: Desktop) {
         if (query != null) {
             SearchHeader(query, "昵称或账号", null, focusSearch, people::search, desk::back)
         } else Header("好友") {
-            if (people.canSearch && list.rows.isNotEmpty()) {
+            if (people.canSearch && rows.isNotEmpty()) {
                 Tool(Icons.Outlined.Search, "搜索好友", !desk.locked) {
                     focusSearch = true
                     people.search("")
@@ -55,14 +56,17 @@ internal fun FriendsScreen(desk: Desktop) {
         }
         HorizontalDivider(thickness = .5.dp, color = ink.outlineVariant)
         if (desk.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        PagedColumn(desk, position, list.hasMore, Modifier.fillMaxSize(), PaddingValues(vertical = 8.dp)) {
-            if (list.loaded && list.rows.isEmpty()) {
+        PagedColumn(
+            desk, position, list.hasMore, Modifier.fillMaxSize(), PaddingValues(vertical = 8.dp),
+            followFirstKey = if (query == null && !list.paged) rows.firstOrNull()?.id else null,
+        ) {
+            if (list.loaded && rows.isEmpty()) {
                 item {
                     if (query.isNullOrBlank()) Empty("暂无好友", "在电脑的「好友」中添加好友。", Icons.Outlined.PeopleAlt)
                     else Empty("没有匹配的好友", icon = Icons.Outlined.Search)
                 }
             }
-            items(list.rows, key = { it.id }) { friend ->
+            items(rows, key = { it.id }) { friend ->
                 FriendRow(friend, desk.seat.friendDrafts[friend.id]?.text) { desk.openAgent(friend, position) }
             }
         }
