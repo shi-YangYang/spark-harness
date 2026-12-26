@@ -104,6 +104,8 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
     val authorized get() = revision != null
     val staleDraft get() = authorized && input.taskRevision != null && input.taskRevision != revision
     val restricted get() = friend?.takeIf { active && current && log.loaded && !it.canAsk }
+    // Seat only indexes non-blank drafts. A previous visit must not recover a replacement edit.
+    val recoverableDraft get() = if (restricted != null && desk.seat.friendDrafts[id] === input) draft else null
     val canSend get() = active && desk.canWrite && log.loaded && authorized && !staleDraft && draft.isNotBlank()
 
     suspend fun load(work: Work) {

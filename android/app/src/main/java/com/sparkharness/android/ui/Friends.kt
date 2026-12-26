@@ -3,7 +3,10 @@ package com.sparkharness.android.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -104,7 +107,10 @@ private fun FriendRow(friend: Friend, draft: String?, click: () -> Unit) {
 
 @Composable
 private fun AccessStep(desk: Desktop, agent: Agent, friend: Friend) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = space), contentAlignment = Alignment.Center) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = space),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(space),
+    ) {
         val revision = friend.requestRevision
         if (revision != null) {
             Primary("申请访问", desk.canWrite, modifier = Modifier.widthIn(min = 146.dp)) {
@@ -120,6 +126,24 @@ private fun AccessStep(desk: Desktop, agent: Agent, friend: Friend) {
                 status, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 color = ink.onSurfaceVariant, style = type.bodyMedium, textAlign = TextAlign.Center,
             )
+        }
+        val draft = agent.recoverableDraft
+        if (draft != null) key(agent, draft) {
+            Surface(color = ink.surfaceContainer, shape = shape.medium) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = space),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Label("草稿", Modifier.padding(end = space), color = ink.primary)
+                    SelectionContainer(
+                        Modifier.weight(1f).padding(vertical = 8.dp).heightIn(max = 80.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(draft, style = type.bodyMedium)
+                    }
+                    Copy(draft, "复制草稿", canCopy = { agent.recoverableDraft == draft })
+                }
+            }
         }
     }
 }

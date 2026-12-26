@@ -176,12 +176,13 @@ private fun Message(row: Line, body: Modifier) {
 }
 
 @Composable
-internal fun Copy(value: String, label: String = "复制消息") {
+internal fun Copy(value: String, label: String = "复制消息", canCopy: () -> Boolean = { true }) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     Tool(Icons.Outlined.ContentCopy, label, tint = ink.onSurfaceVariant, size = 17.dp) {
         scope.launch {
+            if (!canCopy()) return@launch
             val clip = ClipData.newPlainText("Spark Harness", value)
             clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
             try {
