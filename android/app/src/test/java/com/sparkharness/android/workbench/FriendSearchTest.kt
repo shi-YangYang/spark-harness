@@ -95,7 +95,7 @@ class FriendSearchTest {
         active()
         assertEquals(" @LIN ", people.query)
         assertEquals("new", list.rows.single().id)
-        assertEquals("保留的草稿", desk.seat.friendDrafts["friend"])
+        assertEquals("保留的草稿", desk.seat.friendDrafts["friend"]?.text)
         assertEquals(0, count("friendRead") + count("friendSend") + count("friendAccessRequest"))
 
         people.search("😀".repeat(80) + "x")

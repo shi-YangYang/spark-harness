@@ -9,7 +9,6 @@ import com.sparkharness.android.team.Problem
 import com.sparkharness.android.team.SparkException
 import com.sparkharness.android.team.Workbench
 import com.sparkharness.android.team.rejectedFriendOption
-import java.util.UUID
 
 internal class People(private val desk: Desktop) {
     val list = Pages<Friend> { it.id }
@@ -86,15 +85,16 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
     private var polls = 0
     // Idle work re-emits visible rows. Only confirmed progress survives this visit.
     private var attemptedReadThrough = desk.seat.readThrough[id] ?: 0L
-    private var clientId: String? = null
     private var current by mutableStateOf(false)
-    var draft by mutableStateOf(desk.seat.friendDrafts[id].orEmpty())
-        private set
+    private var input by mutableStateOf(desk.seat.friendDrafts[id] ?: FriendDraft(""))
+    val draft get() = input.text
     private val active get() = desk.agent === this
-    val authorized get() = current && friend?.canAsk == true && friend?.taskRevision != null
+    private val revision get() = friend?.takeIf { current && it.canAsk }?.taskRevision
+    val authorized get() = revision != null
+    val staleDraft get() = authorized && input.taskRevision != null && input.taskRevision != revision
     val restricted get() = friend?.takeIf { active && current && log.loaded && !it.canAsk }
     val waiting get() = log.rows.lastOrNull()?.let { it.mine && it.kind == FriendKind.ASK } == true
-    val canSend get() = active && desk.canWrite && log.loaded && authorized && draft.isNotBlank()
+    val canSend get() = active && desk.canWrite && log.loaded && authorized && !staleDraft && draft.isNotBlank()
 
     suspend fun load(work: Work) {
         try {
@@ -103,7 +103,6 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
             if (error.problem == Problem.NOT_FOUND || error.problem == Problem.DENIED) {
                 current = false
                 friend = null
-                clientId = null
                 log.clear()
             }
             throw error
@@ -112,9 +111,7 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
 
     private suspend fun refresh(work: Work) {
         if (work == Work.OPEN || !current || work == Work.POLL && ++polls % 3 == 0) {
-            val latest = desk.people.find(id)
-            if (latest?.taskRevision != friend?.taskRevision) clientId = null
-            friend = latest
+            friend = desk.people.find(id)
             current = true
         }
         if (friend == null) throw SparkException(Problem.NOT_FOUND)
@@ -129,9 +126,7 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
             desk.error = "问题最多 16,384 字。"
             return
         }
-        clientId = null
-        draft = value
-        desk.seat.saveFriend(id, value)
+        input = desk.seat.saveFriend(id, value, revision)
     }
 
     fun requestAccess(revision: Long) {
@@ -150,17 +145,15 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
     fun send() {
         val recipient = friend ?: return
         if (!canSend) return
-        val text = draft
-        val intent = clientId ?: UUID.randomUUID().toString().also { clientId = it }
+        // Never bind an unversioned draft just because the directory refreshed.
+        if (input.taskRevision == null) input = desk.seat.saveFriend(id, draft, recipient.taskRevision)
+        val intent = input
         desk.write {
             try {
-                friendSend(recipient, text, intent)
-                if (draft == text) edit("")
+                friendSend(recipient, intent.text, intent.clientId)
+                if (desk.seat.friendDrafts[id] === intent) edit("")
             } catch (error: SparkException) {
-                if (error.problem == Problem.DENIED || error.problem == Problem.NOT_FOUND) {
-                    current = false
-                    clientId = null
-                }
+                if (error.problem == Problem.DENIED || error.problem == Problem.NOT_FOUND) current = false
                 throw error
             }
         }

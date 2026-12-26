@@ -9,9 +9,15 @@ import com.sparkharness.android.team.FriendMessage
 import com.sparkharness.android.team.History
 import com.sparkharness.android.team.Message
 import com.sparkharness.android.team.Target
+import java.util.UUID
 
 internal enum class Page { SESSIONS, DRAFT, CHAT, FILES, PREVIEW, FRIENDS, AGENT, PROFILE, USAGE }
 internal const val UNKNOWN_RESULT = "请先核对上次操作的结果，避免重复提交。"
+
+/** The revision identifies an edit, never a permission. Unbound text can join its first send. */
+internal class FriendDraft(val text: String, val taskRevision: Long? = null) {
+    val clientId by lazy { UUID.randomUUID().toString() }
+}
 
 /** Only in memory, shared across brief interruptions of this particular computer registration.
  * File references, pictures, prompts, grants and chat history never belong here. */
@@ -35,7 +41,7 @@ internal class Seat {
 
     val drafts = mutableStateMapOf<Target, String>()
     val newDrafts = mutableStateMapOf<String, Recipient.New>()
-    val friendDrafts = mutableStateMapOf<String, String>()
+    val friendDrafts = mutableStateMapOf<String, FriendDraft>()
     val readThrough = mutableMapOf<String, Long>()
     var picking by mutableStateOf<ImportTicket?>(null)
     val hasDrafts get() = newDrafts.isNotEmpty() || drafts.isNotEmpty() || friendDrafts.isNotEmpty()
@@ -51,7 +57,13 @@ internal class Seat {
         }
     }
 
-    fun saveFriend(id: String, text: String) = friendDrafts.saveText(id, text)
+    fun saveFriend(id: String, text: String, taskRevision: Long? = null): FriendDraft {
+        if (text.isBlank()) {
+            friendDrafts.remove(id)
+            return FriendDraft(text)
+        }
+        return FriendDraft(text, taskRevision).also { friendDrafts[id] = it }
+    }
 
     private fun <K> MutableMap<K, String>.saveText(key: K, text: String) {
         if (text.isBlank()) remove(key) else this[key] = text

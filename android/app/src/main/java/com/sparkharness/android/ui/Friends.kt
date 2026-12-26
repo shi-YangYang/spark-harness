@@ -55,7 +55,7 @@ internal fun FriendsScreen(desk: Desktop) {
                 }
             }
             items(list.rows, key = { it.id }) { friend ->
-                FriendRow(friend, desk.seat.friendDrafts[friend.id]) { desk.openAgent(friend, position) }
+                FriendRow(friend, desk.seat.friendDrafts[friend.id]?.text) { desk.openAgent(friend, position) }
             }
         }
     }
@@ -173,6 +173,10 @@ internal fun AgentScreen(desk: Desktop, agent: Agent, layout: EditorLayout) {
                     details = {
                         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                             if (editingOnly) Label(agentName, color = ink.onSurface)
+                            if (agent.staleDraft) Label(
+                                "对方的授权已变化，请修改草稿后再发送。",
+                                Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = ink.error, lines = 2,
+                            )
                             Label("消息由团队服务保存", lines = 2)
                         }
                     },
