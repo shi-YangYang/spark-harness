@@ -65,6 +65,7 @@ internal class People(private val desk: Desktop) {
             // The account narrows the read. Only the original friendship may supply a grant.
             try {
                 val result = desk.api.friends(limit = 1, query = "@$account")
+                if (result.friends.isEmpty() && result.total > 0) throw SparkException(Problem.NOT_FOUND)
                 return result.friends.singleOrNull { it.id == id }
             } catch (error: SparkException) {
                 if (!error.rejectedFriendOption) throw error
@@ -82,7 +83,8 @@ internal class People(private val desk: Desktop) {
             val result = if (offset == hint && probe != null) probe else desk.api.friends(offset, pageSize)
             result.friends.find { it.id == id }?.let { return it }
             offset += result.friends.size
-            if (result.friends.isEmpty() || offset >= result.total) return null
+            if (offset >= result.total) return null
+            if (result.friends.isEmpty()) throw SparkException(Problem.NOT_FOUND)
         }
     }
 }
@@ -97,6 +99,10 @@ internal class Agent(private val desk: Desktop, target: FriendTarget, initial: F
     // Idle work re-emits visible rows. Only confirmed progress survives this visit.
     private var attemptedReadThrough = desk.seat.readThrough[id] ?: 0L
     private var current by mutableStateOf(false)
+    // Only a completed directory lookup can confirm absence. An error (even
+    // not_found on a message) leaves the relationship unverified instead.
+    val unavailable get() = current && friend == null
+    val canReturnToFriends get() = active && unavailable && desk.canWrite
     val unread by derivedStateOf { log.unread(friend?.takeIf { current }) }
     var unreadTarget by mutableStateOf<Long?>(null)
         private set
@@ -113,15 +119,24 @@ internal class Agent(private val desk: Desktop, target: FriendTarget, initial: F
     val recoverableDraft get() = if (restricted != null && desk.seat.friendDrafts[id] === input) draft else null
     val canSend get() = active && desk.canWrite && log.loaded && authorized && !staleDraft && draft.isNotBlank()
 
+    fun returnToFriends() {
+        if (canReturnToFriends) desk.back()
+    }
+
+    private fun clearConversation() {
+        friend = null
+        unreadTarget = null
+        log.clear()
+    }
+
     suspend fun load(work: Work) {
+        if (unavailable) return
         try {
             refresh(work)
         } catch (error: SparkException) {
             if (error.problem == Problem.NOT_FOUND || error.problem == Problem.DENIED) {
                 current = false
-                friend = null
-                unreadTarget = null
-                log.clear()
+                clearConversation()
             }
             throw error
         }
@@ -130,10 +145,18 @@ internal class Agent(private val desk: Desktop, target: FriendTarget, initial: F
     private suspend fun refresh(work: Work) {
         val polling = work == Work.POLL
         if (work == Work.OPEN || polling || !current) {
-            friend = desk.people.find(id, friend?.handle ?: originalHandle)
+            val fresh = desk.people.find(id, friend?.handle ?: originalHandle)
+            currentCoroutineContext().ensureActive()
+            if (!active) return
+            friend = fresh
             current = true
+            if (fresh == null) {
+                // Don't briefly show the expired row or its draft while reloading the same query.
+                desk.people.list.clear()
+                return clearConversation()
+            }
         }
-        val latest = friend ?: throw SparkException(Problem.NOT_FOUND)
+        val latest = friend ?: return
         // Compare with the loaded window, not a preview whose history read may have failed.
         if (polling && log.loaded && latest.last?.id == log.loadedTail) return
         val before = if (work == Work.MORE) log.rows.firstOrNull()?.id else null
@@ -152,7 +175,7 @@ internal class Agent(private val desk: Desktop, target: FriendTarget, initial: F
     }
 
     fun edit(value: String) {
-        if (!active || value == draft) return
+        if (!active || unavailable || value == draft) return
         if (value.length > Workbench.MAX_TEXT) {
             desk.error = "问题最多 16,384 字。"
             return

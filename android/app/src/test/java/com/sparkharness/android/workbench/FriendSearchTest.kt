@@ -8,7 +8,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class FriendSearchTest {
-    private fun WorkbenchFlow.namesakes(revoked: AtomicBoolean, replaced: AtomicBoolean) {
+    private fun WorkbenchFlow.namesakes(
+        revoked: AtomicBoolean, replaced: AtomicBoolean, absent: AtomicBoolean = AtomicBoolean(false),
+    ) {
         val example = pc.answer
         pc.answer = { request ->
             if (request["action"].asString != "friends") example(request)
@@ -18,7 +20,7 @@ class FriendSearchTest {
                     "林夏" -> (2..32).toList()
                     "@LIN", "@lin" -> listOf(32)
                     else -> emptyList()
-                }
+                }.filterNot { it == 32 && absent.get() }
                 val rows = matches.drop(request["offset"].asInt).take(request["limit"].asInt).joinToString(",") { i ->
                     val id = if (i != 32) "member$i" else if (replaced.get()) "new" else "friend"
                     val account = if (i == 32) "lin" else "lin$i"
@@ -86,6 +88,7 @@ class FriendSearchTest {
         assertEquals("保留的草稿", agent.draft)
         assertEquals("保留的草稿", agent.recoverableDraft)
         assertEquals(4L, agent.restricted?.requestRevision)
+        assertFalse(agent.canReturnToFriends)
         assertFalse(agent.canSend)
         assertEquals(4, reads().size)
         assertEquals("@lin", reads().last()["query"].asString)
@@ -104,13 +107,17 @@ class FriendSearchTest {
         replaced.set(true)
         desk.openAgent(list.rows.single())
         active()
-        assertNotNull(desk.error)
+        assertNull(desk.error)
+        val expired = checkNotNull(desk.agent)
+        assertTrue(expired.canReturnToFriends)
         assertNull(desk.agent?.friend)
         assertNull(agent.recoverableDraft)
         assertNull(desk.agent?.recoverableDraft)
         assertEquals(1, count("friendHistory"))
-        desk.back()
+        expired.returnToFriends()
+        expired.returnToFriends()
         active()
+        assertEquals(Page.FRIENDS, desk.page)
         assertEquals(" @LIN ", people.query)
         assertEquals("new", list.rows.single().id)
         assertEquals("保留的草稿", desk.seat.friendDrafts["friend"]?.text)
@@ -128,6 +135,95 @@ class FriendSearchTest {
         desk.back()
         assertNull(people.query)
         assertEquals(Page.FRIENDS, desk.page)
+        leave()
+    }
+
+    @Test fun missingHistoryAndFailedLookupsAreRetryableUntilTheDirectoryConfirmsRemoval() = exercise {
+        browse()
+        desk.openAgent(desk.people.list.rows.single())
+        active()
+        val agent = checkNotNull(desk.agent)
+        agent.edit("原稿")
+        removed = true // Only friendHistory reports not_found.
+        desk.refresh()
+        active()
+        assertEquals(Problem.NOT_FOUND.hint, desk.error)
+        assertFalse(agent.unavailable)
+        removed = false
+        val original = pc.answer
+        for (reply in listOf(
+            """{"action":"error","code":"denied"}""",
+            """{"action":"friends","friends":[],"total":1}""",
+        )) {
+            pc.answer = { if (it.has("query")) reply else original(it) }
+            desk.refresh()
+            active()
+            assertNotNull(desk.error)
+            assertFalse(agent.unavailable)
+            assertFalse(agent.canSend)
+        }
+        pc.answer = original
+        desk.refresh()
+        active()
+        assertTrue(agent.canSend)
+        pc.answer = {
+            if (it["action"].asString == "friends") """{"action":"friends","friends":[],"total":0}"""
+            else original(it)
+        }
+        desk.refresh(Work.POLL)
+        active()
+        assertTrue(agent.canReturnToFriends)
+        assertEquals(Page.AGENT, desk.page)
+        assertTrue(agent.log.rows.isEmpty())
+        assertNull(agent.recoverableDraft)
+        assertFalse(agent.canSend)
+        agent.edit("")
+        agent.returnToFriends()
+        active()
+        assertEquals(Page.FRIENDS, desk.page)
+        assertTrue(desk.people.list.loaded && desk.people.list.rows.isEmpty())
+        assertEquals("原稿", desk.seat.friendDrafts["friend"]?.text)
+        assertEquals(0, count("friendRead") + count("friendSend") + count("friendAccessRequest"))
+        leave()
+    }
+
+    @Test fun confirmedRemovalAfterLegacyPagingKeepsTheFilterAndPrioritizesAnUncertainWrite() = exercise {
+        val absent = AtomicBoolean(false)
+        namesakes(AtomicBoolean(false), AtomicBoolean(false), absent)
+        browse()
+        desk.people.search(" 林夏 ")
+        active()
+        val list = desk.people.list
+        desk.more(list.position, automatic = true)
+        active()
+        desk.openAgent(list.rows.last())
+        active()
+        val agent = checkNotNull(desk.agent)
+        val original = pc.answer
+        pc.answer = {
+            if (it["query"]?.asString == "@lin") """{"action":"error","code":"unsupported"}"""
+            else original(it)
+        }
+        absent.set(true)
+        desk.seat.uncertain = true
+        desk.refresh(Work.POLL)
+        active()
+        assertTrue(agent.unavailable)
+        assertFalse(agent.canReturnToFriends)
+        agent.returnToFriends()
+        assertTrue(desk.seat.uncertain)
+        assertEquals(Page.AGENT, desk.page)
+        desk.seat.uncertain = false
+        desk.refresh(catalog = true)
+        active()
+        agent.returnToFriends()
+        assertTrue(list.rows.isEmpty())
+        active()
+        assertEquals(Page.FRIENDS, desk.page)
+        assertEquals(" 林夏 ", desk.people.query)
+        assertEquals(30, list.rows.size)
+        assertTrue(list.rows.none { it.id == "friend" })
+        assertEquals(0, count("friendRead") + count("friendSend") + count("friendAccessRequest"))
         leave()
     }
 
@@ -206,6 +302,7 @@ class FriendSearchTest {
         revoked.set(false)
         reconnect()
         assertEquals(Page.AGENT, desk.page)
+        assertTrue(desk.agent!!.canReturnToFriends)
         assertNull(desk.agent?.friend)
         assertFalse(desk.agent!!.log.loaded)
         assertFalse(desk.agent!!.canSend)
@@ -277,6 +374,7 @@ class FriendSearchTest {
         reconnect()
         assertEquals(Problem.BUSY.hint, desk.error)
         assertEquals(before + 1, count("friends"))
+        assertFalse(desk.agent!!.unavailable)
         assertNull(desk.agent?.friend)
         assertFalse(desk.agent!!.canSend)
         assertEquals(1, count("friendHistory"))

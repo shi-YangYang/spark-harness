@@ -215,7 +215,7 @@ internal fun AgentScreen(desk: Desktop, agent: Agent, layout: EditorLayout) {
                 TextButton(onClick = agent::earlierUnread, enabled = agent.canLocateUnread) {
                     Text(if (desk.work == Work.MORE) "加载中…" else "更早未读")
                 }
-            } else if (!agent.log.loaded && !desk.loading && desk.error == null) {
+            } else if (!agent.unavailable && !agent.log.loaded && !desk.loading && desk.error == null) {
                 Tool(Icons.Outlined.Refresh, "刷新聊天", !desk.locked) { desk.refresh() }
             }
         }
@@ -227,6 +227,15 @@ internal fun AgentScreen(desk: Desktop, agent: Agent, layout: EditorLayout) {
                 Header(agentName, handle, desk::back, subtitleLines = Int.MAX_VALUE, actions = actions)
             }
             HorizontalDivider(color = ink.outlineVariant, thickness = .5.dp)
+        }
+        if (agent.unavailable) {
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
+                Empty(
+                    "这段好友关系已失效", icon = Icons.Outlined.PersonOff,
+                    button = "返回好友列表", action = if (agent.canReturnToFriends) agent::returnToFriends else null,
+                )
+            }
+            return@Column
         }
         val rows = remember(agent.log.rows, friend?.name) {
             agent.log.friendLines(friend?.name ?: "好友")

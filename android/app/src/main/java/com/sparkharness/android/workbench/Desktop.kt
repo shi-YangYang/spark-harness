@@ -208,7 +208,6 @@ internal class Desktop(
         val message = when (failure.problem) {
             Problem.NOT_FOUND -> when (page) {
                 Page.CHAT -> "会话、附件或待办已变更。请刷新会话，再选择需要的内容。"
-                Page.AGENT -> "好友关系已变更，请返回好友列表。"
                 Page.FILES, Page.PREVIEW -> {
                     files.missingEntry()
                     "文件已变更，请返回目录重新选择。"
