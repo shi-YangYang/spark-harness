@@ -14,7 +14,7 @@ test('team directory: search, page and request a friend; clear stale pages on id
   await createAccount(relay, credentials)
   const peer = await provision(relay, { handle: 'bob', displayName: '小柏', password: randomUUID() })
   const remote = new TeamClient(relay, peer.token)
-  await button('团队/好友').click()
+  await button('好友').click()
   await page.getByLabel('账号', { exact: true }).fill(credentials.handle)
   await page.getByLabel('密码', { exact: true }).fill(credentials.password)
   await button('登录').click()

@@ -2,6 +2,8 @@ import { useRef, type ReactNode } from 'react'
 import { Button, IconSearchOutlineRegular, Input } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Friend } from '../../../src/shared/team.ts'
 import { FriendAvatar, Identity } from './FriendIdentity.tsx'
+import type { Team } from '../team.ts'
+import { RequestAccess } from './RequestAccess.tsx'
 import { taskRevision } from './drafts.ts'
 
 export function friendQuery(friends: Friend[], query: string) {
@@ -17,18 +19,21 @@ export function friendQuery(friends: Friend[], query: string) {
 
 // The caller owns the action: a locked friend can be inspected in the
 // personal picker, but can never receive a shared draft.
-type Choice = { label: string; action?: string; reason?: string; onPick?: () => void }
+type Choice = { label: string; onPick?: () => void }
 type Props = {
+  client: Team
   friends: Friend[]
   excludeId?: string
   query: string
   onQuery: (query: string) => void
-  choice: (friend: Friend, locked: boolean) => Choice
+  choice: (friend: Friend) => Choice
+  openLocked?: (friend: Friend) => void
+  busy?: boolean
   warning?: string
   empty?: ReactNode
 }
 
-export function FriendChoices({ friends, excludeId, query, onQuery, choice, warning, empty }: Props) {
+export function FriendChoices({ client, friends, excludeId, query, onQuery, choice, openLocked, busy, warning, empty }: Props) {
   const search = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const candidates = excludeId ? friends.filter(friend => friend.friendshipId !== excludeId) : friends
@@ -61,16 +66,26 @@ export function FriendChoices({ friends, excludeId, query, onQuery, choice, warn
       </span>}
       {matches.map(friend => {
         const revision = taskRevision(friend)
-        const { label, action, reason, onPick } = choice(friend, revision === undefined)
+        const identity = <><FriendAvatar user={friend} /><Identity user={friend} /></>
+        if (revision === undefined) {
+          const label = '打开 @' + friend.handle + ' 的 Agent 聊天'
+          return <div key={friend.friendshipId + ':locked'} className="spark-row spark-contact spark-locked-choice"
+            role="group" aria-label={'@' + friend.handle}>
+            {openLocked ? <Button className="spark-grow spark-contact" aria-label={label} title={label}
+              disabled={busy} onClick={() => openLocked(friend)}>{identity}</Button> : identity}
+            <RequestAccess key={friend.agentAccess?.canAskRevision} compact client={client} friend={friend} disabled={busy} />
+          </div>
+        }
+        const { label, onPick } = choice(friend)
         return <Button key={friend.friendshipId + ':' + revision} className="spark-contact"
-          aria-label={label} aria-description={reason ? friend.displayName + '，' + reason : friend.displayName}
-          disabled={!onPick} onClick={onPick}>
-          <FriendAvatar user={friend} />
-          <Identity user={friend} />
-          <span className="spark-choice-action">
-            {reason && <span className="spark-subtle">{reason}</span>}
-            {action}
-          </span>
+          aria-label={label} aria-description={friend.displayName} disabled={busy || !onPick} onClick={() => {
+            const { state, issue } = client.snapshot()
+            const team = state?.team
+            if (!issue && team?.status === 'online' && !team.error && team.taskAccessSupported &&
+                team.snapshot?.friends.includes(friend)) onPick?.()
+          }}>
+          {identity}
+          <span className="spark-choice-action">选择</span>
         </Button>
       })}
     </div>

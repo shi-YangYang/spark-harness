@@ -1,30 +1,25 @@
-import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useId, useLayoutEffect, useRef, useState } from 'react'
 import {
-  Button, IconAgentPresetOutlineRegular, IconChevronDownOutlineRegular,
-  IconShieldOutlineRegular, IconTrashOutlineRegular, isBehindModal, Modal, StateDot, Switch, Tag,
+  Button, IconChevronDownOutlineRegular,
+  IconShieldOutlineRegular, IconTrashOutlineRegular, isBehindModal, Modal, StateDot, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamState } from '../../../src/shared/studio.ts'
 import type { Friend } from '../../../src/shared/team.ts'
+import { reviewOf, type Review } from './access.ts'
+import { AccessDecision, AccessPeer, AccessRisk, LocalModelSetup, ModelSetup } from './AccessDecision.tsx'
 import { FriendAvatar, Identity } from './FriendIdentity.tsx'
 import { api, useAction, type Team } from '../team.ts'
 
 type Props = { client: Team; friend: Friend; team: TeamState }
-export const LocalModelSetup = createContext<(() => void) | undefined>(undefined)
-export const accessLabel = '允许对方完全访问我的 Agent'
+const accessLabel = '允许对方完全访问我的 Agent'
 export const reasons = {
   upgrade: '请联系管理员升级服务后再使用 Agent 聊天。',
-  waiting: '授权状态待同步，暂时无法发送消息。',
-  locked: '对方暂未开放 Agent 聊天。',
+  waiting: '授权状态待同步',
 }
 
 export function useAccessConnection(client: Team, team: TeamState) {
   const problem = client.useValue(view => view.issue) || team.error
   return { problem, online: !problem && team.status === 'online' }
-}
-
-export function accessGuide(handle: string) {
-  return '请在 Spark Harness 的「团队/好友」里选择我的账号 @' + handle + '，打开「聊天设置」，开启「' + accessLabel + '」。'
-    + '请只向信任的好友开放。这是单向授权，我可以直接交办任务。你的 Agent 可用工具读写你的工作区，模型费用由你承担。'
 }
 
 function device(team: TeamState, friend: Friend) {
@@ -131,7 +126,8 @@ export function ChatSettings({ client, friend, team, onClose }: Props & { onClos
   const openModels = useContext(LocalModelSetup)
   const grant = agentAccess?.allowed ? device(team, friend) : undefined
   const setup = online && (!grant || grant.local) ? openModels : undefined
-  const direction = useId()
+  const incoming = reviewOf(friend)
+  const [review, setReview] = useState<Review>()
   const help = useId()
   const status = useId()
   const modelHint = useId()
@@ -153,6 +149,8 @@ export function ChatSettings({ client, friend, team, onClose }: Props & { onClos
   }, [busy, error])
   const close = () => { if (!busy) onClose() }
   const remove = () => void run(() => api('friend', { action: 'remove', handle, friendshipId }))
+  if (review) return <AccessDecision client={client} team={team} review={review}
+    onClose={handled => handled ? onClose() : setReview(undefined)} />
   return removing ? <Modal key="remove" open onClose={close} closeLabel="关闭" title="删除好友？"
     tone="warning" className="spark-modal spark-chat-dialog" contentClassName="spark-scroll"
     footer={<>
@@ -167,50 +165,33 @@ export function ChatSettings({ client, friend, team, onClose }: Props & { onClos
   </Modal> : <Modal open onClose={close} closeLabel="关闭"
     title="聊天设置" className="spark-modal spark-chat-dialog" contentClassName="spark-scroll">
     <div className="spark-stack spark-chat-settings">
-      <div className="spark-row spark-access-peer">
-        <FriendAvatar user={friend} />
-        <Identity user={friend} />
-      </div>
-      {team.taskAccessSupported && agentAccess ? <>
-        <div id={direction} className="spark-row spark-access-direction" aria-live="polite" aria-atomic="true">
-          <IconAgentPresetOutlineRegular size={18} aria-hidden="true" />
-          <span className="spark-grow">我能与对方的 Agent 聊天吗？</span>
-          <Tag tone={!online ? 'warning' : agentAccess.canAsk ? 'success' : 'neutral'}>
-            {!online ? '待同步' : agentAccess.canAsk ? '对方已允许' : '需对方单独开启'}
-          </Tag>
-        </div>
-        <div className="spark-stack spark-access">
+      <AccessPeer user={friend} />
+      {team.taskAccessSupported && agentAccess ? incoming ? <div className="spark-row spark-review-link">
+        <span className="spark-grow">申请访问我的 Agent</span>
+        <Button variant="outline" onClick={() => setReview(incoming)}>处理访问申请</Button>
+      </div> : <div className="spark-stack spark-access">
+          <AccessRisk id={help} handle={handle} />
           <div ref={control} className="spark-stack spark-access-control">
             <div className="spark-row">
               <span className="spark-grow">{accessLabel}</span>
               <Switch label={accessLabel} checked={agentAccess.allowed}
-                describedBy={[status, setup && modelHint, help, direction].filter(Boolean).join(' ')}
+                describedBy={[status, setup && modelHint, help].filter(Boolean).join(' ')}
                 disabled={busy || (!agentAccess.allowed && !online)}
                 onChange={allowed => {
+                  const view = client.snapshot()
+                  if (view.state?.team !== team || (allowed && (view.issue || !online || friend.accessRequest?.incoming))) return
                   restore.current = control.current?.querySelector<HTMLButtonElement>('[role="switch"]:focus') ?? null
                   void run(() => api('taskAccess', { peer: handle, friendshipId, allowed, revision: agentAccess.revision }))
                 }} />
             </div>
             <span id={status} role="status" className="spark-row">
               {busy && <StateDot state="ongoing" />}
-              {busy ? '正在保存…' : !online ? '连接中断，授权状态待同步。'
-                : grant?.detail ?? '未开启'}
+              {busy ? '正在保存…' : !online ? '连接中断，授权状态待同步。' : grant?.detail}
             </span>
-            {setup && <span className="spark-row">
-              <span id={modelHint} className="spark-grow">本机默认模型未配置</span>
-              <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" aria-describedby={modelHint}
-                disabled={busy} onClick={setup}>去配置模型</Button>
-            </span>}
+            {setup && <ModelSetup id={modelHint} open={setup} busy={busy} />}
             {problem && <span ref={feedback} tabIndex={-1} className="spark-error" role="alert">{problem}</span>}
           </div>
-          <div id={help} className="spark-stack spark-access-help">
-            <strong className="spark-row"><IconShieldOutlineRegular size={16} aria-hidden="true" />仅向信任的好友开放单向访问。</strong>
-            <span>开启后，<bdi>@{handle}</bdi> 可直接与我的 Agent 聊天并交办任务，无需逐次确认。</span>
-            <span>任务会使用我的模型、上下文和工具，可读写本机工作区，模型费用由我承担。</span>
-            <span>结果可能包含读取的资料。关闭授权无法撤销已执行的操作。</span>
-          </div>
-        </div>
-      </> : <small className="spark-subtle">{!online ? reasons.waiting : reasons.upgrade}</small>}
+        </div> : <small className="spark-subtle">{!online ? reasons.waiting : reasons.upgrade}</small>}
       <div className="spark-remove-friend">
         <Button className="spark-error" disabled={busy} onClick={() => { setError(undefined); setRemoving(true) }}>
           <IconTrashOutlineRegular size={16} aria-hidden="true" />删除好友

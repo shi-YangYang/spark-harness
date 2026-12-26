@@ -84,11 +84,13 @@ Your chosen model service receives your question and the material it needs for t
 
 ### Ask a teammate’s AI
 
-1. In **Team/Friends** (团队/好友), search for your teammate’s full handle, such as `@bob`, and add them as a friend.
-2. Ask **your teammate** to turn on **Allow full access to my Agent** (允许对方完全访问我的 Agent) for you in **Chat settings** (聊天设置) and keep their app online.
-3. Select their name and ask your question in **Agent chat** (Agent 聊天). Their AI replies, not your teammate.
+1. Open **Friends** (好友), click **Add friend** (添加好友) and enter your teammate’s handle, such as `@bob`.
+2. Once you’re friends, select their name and choose **Request access** (申请访问). They can review the risks in **Friend requests** (好友申请) on their computer, then allow or decline. The request doesn't include your question.
+3. Once approved, ask your question in the same conversation. Your teammate’s computer needs to stay online. Their AI replies, not your teammate.
 
-**Only grant access to people you trust.** Full access is off by default. If you turn it on, your friend can ask your AI to read and change workspace files without your approval each time. You pay for the model usage. The team server stores questions sent to friends’ AI assistants and their replies without end-to-end encryption.
+**Only grant access to people you trust.** Full access is off by default and works in one direction. A friend you approve can have your AI read and change workspace files without your approval each time. You pay for model use, and replies can include workspace data. You can revoke access in **Chat settings** (聊天设置) at any time, but this won't undo completed actions. The team server stores questions and replies without end-to-end encryption.
+
+If an older relay doesn't support requests, your teammate can still grant access manually in **Chat settings** for your conversation.
 
 <details>
 <summary>Team admins: how do I ship an update?</summary>

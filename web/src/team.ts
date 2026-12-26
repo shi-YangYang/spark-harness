@@ -2,6 +2,7 @@ import { useState, useSyncExternalStore } from 'react'
 import { notificationCursor } from '../../src/shared/notifications.ts'
 import type { StudioApi, StudioState, TeamState } from '../../src/shared/studio.ts'
 import type { Friend, Message } from '../../src/shared/team.ts'
+import { requestRevision } from './friends/access.ts'
 import { createDrafts } from './friends/drafts.ts'
 import { serviceMessage } from './service-message.ts'
 
@@ -55,10 +56,12 @@ export function describe(error: unknown) {
     ? serviceMessage(error.message, '操作未完成，请稍后重试。') : '无法连接本机工作台'
 }
 
+type Application = { revision: number; acknowledged?: boolean }
 type View = {
   state?: Omit<StudioState, 'team'> & { team?: TeamState }
   issue?: string
   retry?: () => void
+  applying?: ReadonlyMap<string, Application>
   selected?: string
   alert?: string
 }
@@ -96,7 +99,33 @@ export function createTeam() {
     return () => listeners.delete(listener)
   }
 
-  function update(state: StudioState, issue?: string, retry?: () => void) {
+  // The same action can move between chat and two pickers before its receipt.
+  // Keep it locked through remounts until the stream confirms the new state.
+  async function requestAccess(friend: Friend) {
+    const team = view.state?.team
+    const { handle: peer, friendshipId } = friend
+    const revision = requestRevision(friend)
+    if (view.issue || !team?.user || team.error || team.status !== 'online' || !team.taskAccessSupported ||
+        !team.snapshot?.friends.includes(friend) || revision === undefined || view.applying?.has(friendshipId)) return
+    const ticket = { revision }
+    publish({ applying: new Map(view.applying).set(friendshipId, ticket) })
+    try {
+      await api('accessRequest', { action: 'request', peer, friendshipId, revision }, AbortSignal.timeout(10000))
+    } catch (error) {
+      if (view.applying?.get(friendshipId) !== ticket) return
+      const applying = new Map(view.applying)
+      applying.delete(friendshipId)
+      publish({ applying })
+      throw error
+    }
+    if (view.applying?.get(friendshipId) !== ticket) return
+    // A reset can erase the request before we ever see it pending. Only a read
+    // started with this receipt can confirm the same revision is available again.
+    publish({ applying: new Map(view.applying).set(friendshipId, { revision, acknowledged: true }) })
+    window.dispatchEvent(new Event('spark:update'))
+  }
+
+  function update(state: StudioState, atStart: View['applying'], issue?: string, retry?: () => void) {
     const { team, ...local } = state
     if (team.error) {
       const error = serviceMessage(team.error, '连接中断，请检查网络。')
@@ -104,19 +133,30 @@ export function createTeam() {
     }
     if (team.snapshot?.friends.some(incompatible)) {
       drafts.prune()
-      publish({ state: local, selected: undefined, alert: undefined, issue: upgrade, retry: undefined })
+      publish({ state: local, applying: undefined, selected: undefined, alert: undefined, issue: upgrade, retry: undefined })
       return
     }
-    let selected = view.selected
+    let { selected, applying } = view
     if (view.state?.team?.user?.handle !== team.user?.handle || view.state?.team?.relay !== team.relay) {
       drafts.prune()
       selected = undefined
+      applying = undefined
     } else if (team.snapshot) {
+      if (applying?.size && team.status === 'online' && !team.error && !issue) {
+        const pending = new Map<string, Application>()
+        for (const friend of team.snapshot.friends) {
+          const ticket = applying.get(friend.friendshipId)
+          if (!ticket || requestRevision(friend) !== ticket.revision) continue
+          if (ticket.acknowledged && atStart?.get(friend.friendshipId) === ticket) continue
+          pending.set(friend.friendshipId, ticket)
+        }
+        if (pending.size !== applying.size) applying = pending
+      }
       const valid = new Set(team.snapshot.friends.map(friend => friend.friendshipId))
       drafts.prune(valid)
       if (selected && !valid.has(selected)) selected = undefined
     }
-    publish({ state: reuse(view.state, state), selected, issue, retry })
+    publish({ state: reuse(view.state, state), selected, applying, issue, retry })
   }
 
   function connect() {
@@ -175,14 +215,15 @@ export function createTeam() {
         dirty = false
         const timeout = AbortSignal.timeout(8000)
         try {
+          const applying = view.applying
           const state = await api('state', {}, AbortSignal.any([stop.signal, timeout]))
           if (stop.signal.aborted) return
           if (!online) {
-            update(state, disconnected, schedule(listen))
+            update(state, applying, disconnected, schedule(listen))
             break
           }
           delay = 1000
-          update(state)
+          update(state, applying)
         } catch (error) {
           if (stop.signal.aborted) return
           if (error instanceof LoginRequired) return expired()
@@ -234,7 +275,7 @@ export function createTeam() {
   }
 
   return {
-    connect, subscribe,
+    connect, subscribe, requestAccess,
     snapshot: () => view,
     useView() { return useSyncExternalStore(subscribe, () => view) },
     useValue<T>(select: (view: View) => T) { return useSyncExternalStore(subscribe, () => select(view)) },

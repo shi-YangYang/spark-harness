@@ -9,6 +9,8 @@ import type { TeamState } from '../../../src/shared/studio.ts'
 import type { Friend, User } from '../../../src/shared/team.ts'
 import { accountHandle, handleFormat, HandleInput } from './AccountFields.tsx'
 import { AccountAccess, DraftLossWarning, FriendSummaries, reasons, useAccessConnection } from './AgentAccess.tsx'
+import { AccessDecision } from './AccessDecision.tsx'
+import { incomingCount, incomingId, reviewOf, type Review } from './access.ts'
 import { taskRevision, type DraftStatus } from './drafts.ts'
 import { CompanyDirectory } from './CompanyDirectory.tsx'
 import { DirectoryRows, DirectorySearch } from './DirectoryControls.tsx'
@@ -52,8 +54,8 @@ function requestHint({ snapshot, status, user }: TeamState, handle: string): { t
   if (status !== 'online') return { text: '重新连接后可添加好友' }
 }
 
-function Requests({ initial, team, close, onOpen }: {
-  initial: RequestView; team: TeamState; close: () => void; onOpen: Navigation['onOpen']
+function Requests({ client, initial, team, close, onOpen }: {
+  client: Team; initial: RequestView; team: TeamState; close: () => void; onOpen: Navigation['onOpen']
 }) {
   const prefilled = initial.page === 'add' && !!initial.handle
   const [view, setView] = useState(initial)
@@ -61,6 +63,7 @@ function Requests({ initial, team, close, onOpen }: {
   const [input, setInput] = useState(prefilled ? '@' + initial.handle : '')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<{ text: string; error?: boolean; anchor?: string }>()
+  const [review, setReview] = useState<Review>()
   const [tracked, setTracked] = useState<TrackedRequest>()
   const account = useRef<HTMLInputElement>(null)
   const receipt = useRef<HTMLDivElement>(null)
@@ -74,7 +77,9 @@ function Requests({ initial, team, close, onOpen }: {
   const adding = page === 'add'
   const incoming = page === 'incoming'
   const { snapshot } = team
-  const users = !adding && snapshot?.[page]
+  const users = adding ? undefined : snapshot?.[page]
+  const requests = !adding && team.taskAccessSupported && snapshot
+    ? snapshot.friends.filter(friend => incoming ? incomingId(friend) : friend.accessRequest?.outgoing) : []
   const anchor = notice ? notice.anchor : view.handle
   const added = tracked?.friendshipId
     ? snapshot?.friends.find(f => f.friendshipId === tracked.friendshipId && f.handle === tracked.handle) : undefined
@@ -140,6 +145,10 @@ function Requests({ initial, team, close, onOpen }: {
     {added && <Button variant="outline" aria-description={'打开 @' + added.handle + ' 的 Agent 聊天'}
       onClick={() => { close(); onOpen(added) }}>打开 Agent 聊天</Button>}
   </div>
+  if (review) return <AccessDecision client={client} team={team} review={review} onClose={handled => {
+    if (handled && !users?.length && !requests.some(friend => friend.friendshipId !== review.friendshipId)) close()
+    else setReview(undefined)
+  }} />
   const title = adding ? '添加好友' : '好友申请'
   return <Modal open headless title={title} onClose={() => { if (!busy) close() }}
     className="spark-modal spark-people-dialog spark-requests">
@@ -173,8 +182,26 @@ function Requests({ initial, team, close, onOpen }: {
       {feedback}
       <div key={page} className="spark-stack spark-scroll" role="tabpanel" id={id + '-' + page + '-panel'}
         aria-labelledby={id + '-' + page} aria-busy={busy}>
+        {requests.length > 0 && <h3>{incoming ? '申请访问我的 Agent' : '访问好友的 Agent'}</h3>}
+        {requests.map(friend => {
+          const decision = incoming && reviewOf(friend)
+          return <div key={friend.friendshipId} className="spark-row spark-request" role="group" aria-label={'@' + friend.handle}
+            data-modal-autofocus={friend.handle === view.handle || undefined} tabIndex={-1}>
+            <FriendAvatar user={friend} />
+            <Identity user={friend} />
+            {decision ? <Button variant="outline" disabled={busy} onClick={() => {
+              setView({ page, handle: friend.handle })
+              setNotice(undefined)
+              setTracked(undefined)
+              setReview(decision)
+            }}>查看申请</Button> : <span className="spark-subtle">
+              {friend.accessRequest?.outgoing === 'declined' ? '对方已拒绝' : '等待对方同意'}
+            </span>}
+          </div>
+        })}
+        {requests.length > 0 && users && users.length > 0 && <h3>添加好友</h3>}
         {!users ? <StateDot state="ongoing" /> : !users.length
-          ? <span className="spark-subtle spark-requests-empty">{incoming ? '暂无收到的申请' : '暂无已发送的申请'}</span>
+          ? !requests.length && <span className="spark-subtle spark-requests-empty">{incoming ? '暂无收到的申请' : '暂无已发送的申请'}</span>
           : users.map((user, index) => {
             const next = (users[index + 1] ?? users[index - 1])?.handle
             return <div key={user.handle} className="spark-row spark-request" role="group" aria-label={'@' + user.handle}
@@ -302,7 +329,8 @@ function useDirectoryFilter(client: Team, team: TeamState) {
     const pressed = mode === value
     function onClick() {
       // After a disconnect or a grant change, leaving this filter can remove the button itself.
-      if (pressed && value === 'available' && !mixed) search.current?.focus()
+      if (pressed && ((value === 'available' && !mixed) ||
+          (value === 'unread' && !friends?.some(friend => friend.unread)))) search.current?.focus()
       setMode(pressed ? undefined : value)
     }
     return { ref: pressed ? activeFilter : undefined, 'aria-pressed': pressed, onClick }
@@ -366,11 +394,11 @@ function Directory({ client, team, selected, onOpen, friends, filter, onRequest 
         className="spark-contact-filter spark-draft-filter">
         草稿
       </Button>}
-      <Button {...toggle('unread')} aria-label="未读"
+      {(unread > 0 || unreadOnly) && <Button {...toggle('unread')} aria-label="未读"
         aria-description={unread + ' 条未读'} title={unreadOnly ? '显示全部好友' : '只看未读'}
         className="spark-contact-filter spark-unread-filter">
         未读{unread > 0 && <span>{shortCount(unread)}</span>}
-      </Button>
+      </Button>}
     </div>
     <DirectoryRows rows={rows} search={search}>
       {result ? <div className="spark-stack spark-search-result">
@@ -406,7 +434,7 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
   const revision = snapshot?.teamRevision
   const [section, setSection] = useState<Section>(navigation.selected || snapshot?.friends.length ? 'friends' : 'members')
   const members = revision && section === 'members'
-  const count = snapshot?.incoming.length ?? 0
+  const count = incomingCount(team)
   const filter = useDirectoryFilter(client, team)
   const total = snapshot?.friends.length ?? 0
   const Mail = count ? IconMailUnreadOutlineRegular : IconMailReadOutlineRegular
@@ -437,9 +465,8 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
       : empty ? <div className="spark-stack spark-scroll spark-contacts-empty">
         <IconUsersOutlineRegular size={36} />
         <h2>暂无好友</h2>
-        <span>{revision ? '从团队中添加同事，或输入对方的账号。' : '把你的账号发给朋友，或输入对方的账号。'}</span>
-        <MyHandle handle={user.handle} />
         {add}
+        <MyHandle handle={user.handle} />
       </div> : <Directory {...navigation} client={client} team={team} friends={snapshot.friends} filter={filter} onRequest={setView} />
   return <div className="spark-contacts" onKeyDownCapture={event => {
     if (!isPanelFind(event)) return
@@ -478,6 +505,6 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
         aria-labelledby={id + '-' + section}>{content}</div>
     </> : content}
     {view === 'account' ? <Account client={client} team={team} user={user} close={close} />
-      : view && <Requests team={team} initial={view} close={close} onOpen={open} />}
+      : view && <Requests client={client} team={team} initial={view} close={close} onOpen={open} />}
   </div>
 }

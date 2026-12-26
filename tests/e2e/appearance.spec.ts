@@ -135,7 +135,7 @@ test('native theme follows saved preferences and system changes on the composer 
   await alice.keyboard.press('Escape')
   await checkComposer('dark')
   await duringStartup(alice, async () => {
-    await expect(button('团队/好友')).toBeVisible()
+    await expect(button('好友')).toBeVisible()
     await expectSend('dark')
     await button('设置').click()
     await checkPreference('深色', 'dark')
@@ -147,7 +147,7 @@ test('native theme follows saved preferences and system changes on the composer 
   await expectSend('light')
   await alice.emulateMedia({ colorScheme: 'dark' })
   await expectSend('dark')
-  await button('团队/好友').click()
+  await button('好友').click()
   const dialog = alice.getByRole('dialog', { name: '登录 Spark' })
   const login = dialog.getByRole('button', { name: '登录', exact: true })
   const account = dialog.getByLabel('账号', { exact: true })

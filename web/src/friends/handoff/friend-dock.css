@@ -50,6 +50,22 @@
 }
 .spark-picker > span:first-child { box-sizing: border-box; height: 36px; }
 .spark-picker .spark-directory { max-height: 42dvh; overscroll-behavior: contain; }
+.spark-picker .spark-locked-choice {
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.spark-locked-choice > button.spark-contact {
+  flex: 1;
+  min-width: 0;
+  margin: -8px;
+  padding-inline: 8px;
+}
+.spark-locked-choice .spark-apply { flex: none; padding-inline: 10px; font-size: 13px; }
+.spark-locked-choice .spark-access-state { max-width: 46%; font-size: 13px; text-align: end; }
+.spark-locked-choice .spark-error { flex-basis: 100%; text-align: end; font-size: 13px; }
 .spark-choice-action {
   display: flex;
   flex: none;

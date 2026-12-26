@@ -10,6 +10,7 @@ import {
 import type { FriendRecipient } from '../../../../src/shared/studio.ts'
 import type { Friend } from '../../../../src/shared/team.ts'
 import { FriendAvatar, Identity } from '../FriendIdentity.tsx'
+import { requestStatus } from '../RequestAccess.tsx'
 import { FriendChoices } from '../FriendChoices.tsx'
 import { SignInDialog } from '../SignIn.tsx'
 import { taskRevision } from '../drafts.ts'
@@ -19,11 +20,11 @@ import type { ClientContext } from '../../plugin.tsx'
 import { api, type Team } from '../../team.ts'
 
 const label = '选择好友 Agent'
-const noAccess = '对方未授权，暂时无法交办'
+const noAccess = (friend: Friend) => requestStatus(friend, true) ?? '对方未授权'
 type Dock = Pick<PropsRuntime<'conversation.input.dock'>, 'useSessions' | 'usePanelInfo'> & InputZone & {
   ctx: ClientContext; inputActions: InputActions; client: Team; handoff: FriendHandoff; showFriends: () => void
 }
-type Editor = Pick<Dock, 'input' | 'inputActions'> & {
+type Editor = Pick<Dock, 'input' | 'inputActions' | 'client'> & {
   friends: Friend[]; openAgent: (friend?: Friend) => void; editor: () => SessionInput | undefined
   preserved: ReturnType<FriendHandoff['usePreserved']>
 }
@@ -37,28 +38,24 @@ function processing({ session, input }: InputZone) {
   return session.running || session.awaitingFirstTurn || session.pendingSubmissions.length > 0 || input.queue.length > 0
 }
 
-type Directory = Pick<Editor, 'friends' | 'openAgent'> & { close: () => void }
+type Directory = Pick<Editor, 'friends' | 'openAgent' | 'client'> & { close: () => void }
 
-function Picker({ friends, openAgent, choose, close, warning, busy, changingFrom }: Directory & {
+function Picker({ client, friends, openAgent, choose, close, warning, busy, changingFrom }: Directory & {
   choose: (friend: Friend) => void; warning?: string; busy?: boolean; changingFrom?: string
 }) {
   const [query, setQuery] = useState('')
   return <Modal open title={label} closeLabel="关闭" onClose={close}
     className="spark-modal spark-people-dialog spark-choice-dialog" contentClassName="spark-scroll"
     description={changingFrom ? '选择后打开新的好友模式会话，原对话和草稿都会保留。' : '选择后只填入账号，写好任务再发送。'}>
-    <FriendChoices friends={friends} excludeId={changingFrom} query={query} onQuery={setQuery} warning={warning}
+    <FriendChoices client={client} openLocked={openAgent} busy={busy} friends={friends} excludeId={changingFrom} query={query} onQuery={setQuery} warning={warning}
       empty={<div className="spark-row">
         <span className="spark-subtle">还没有其他好友</span>
         <Button size="sm" onClick={() => openAgent()}>前往好友列表</Button>
       </div>}
-      choice={(friend, locked) => locked ? {
-        label: '打开 @' + friend.handle + ' 的 Agent 聊天', action: '去查看',
-        reason: friend.agentAccess?.canAsk === false ? '对方未开启' : '授权待同步',
-        onPick: busy ? undefined : () => openAgent(friend),
-      } : {
-        label: '选择 @' + friend.handle + ' 的 Agent', action: '选择',
-        onPick: busy || (!changingFrom && warning) ? undefined : () => choose(friend),
-      }} />
+      choice={friend => ({
+        label: '选择 @' + friend.handle + ' 的 Agent',
+        onPick: !changingFrom && warning ? undefined : () => choose(friend),
+      })} />
   </Modal>
 }
 
@@ -69,7 +66,7 @@ function SwitchPicker({ handoff, sessionId, ...directory }: Directory & Pick<Doc
   return <Picker {...directory} {...action} />
 }
 
-function ChooseFriend({ friends, openAgent, input, inputActions, editor, preserved }: Editor) {
+function ChooseFriend({ client, friends, openAgent, input, inputActions, editor, preserved }: Editor) {
   const [draft, setDraft] = useState<typeof input>()
   const [failed, setFailed] = useState(false)
   const resume = useRef<SessionInput | undefined>(undefined)
@@ -91,7 +88,7 @@ function ChooseFriend({ friends, openAgent, input, inputActions, editor, preserv
       if (preserved && address.friend.friendshipId !== preserved.friend.friendshipId) {
         return '草稿中是 @' + address.friend.handle + '，未改为 @' + preserved.friend.handle
       }
-      if (taskRevision(address.friend) === undefined) return noAccess
+      if (taskRevision(address.friend) === undefined) return noAccess(address.friend)
       return address.hasBody ? '已填入好友账号' : '已填入账号，接着写想请对方办的事'
     }
     if (!preserved) return '我的 Agent 会联系对方的 Agent'
@@ -120,7 +117,7 @@ function ChooseFriend({ friends, openAgent, input, inputActions, editor, preserv
       {address ? '改选好友 Agent' : label}<IconChevronDownOutlineRegular size={12} aria-hidden="true" />
     </Button>
     <span role="status" className={preserved ? 'spark-subtle spark-kept-draft' : 'spark-subtle spark-draft-hint'}>{hint()}</span>
-    {draft && <Picker friends={friends} openAgent={openAgent} choose={choose}
+    {draft && <Picker client={client} friends={friends} openAgent={openAgent} choose={choose}
       close={() => setDraft(undefined)} warning={warning} />}
   </>
 }
@@ -156,7 +153,7 @@ function Recipient({ session, handoff, ...props }: Editor & Pick<Dock, 'session'
         <FriendAvatar user={friend} />
         <Identity user={friend} />
       </span>
-      {taskRevision(friend) === undefined && <span className="spark-subtle" role="status">{noAccess}</span>}
+      {taskRevision(friend) === undefined && <span className="spark-subtle" role="status">{noAccess(friend)}</span>}
       <Button size="sm" variant="outline" className="spark-view-agent" aria-label="查看 Agent 聊天"
         aria-description={unreadLabel} onClick={() => props.openAgent(friend)}>
         查看 Agent 聊天
@@ -166,7 +163,7 @@ function Recipient({ session, handoff, ...props }: Editor & Pick<Dock, 'session'
       <Button size="sm" aria-haspopup="dialog" aria-expanded={changing} onClick={() => setChanging(true)}>
         换一位<IconChevronDownOutlineRegular size={12} />
       </Button>
-      {changing && <SwitchPicker handoff={handoff} sessionId={sessionId} close={() => setChanging(false)}
+      {changing && <SwitchPicker client={props.client} handoff={handoff} sessionId={sessionId} close={() => setChanging(false)}
         friends={props.friends} changingFrom={friend.friendshipId} openAgent={props.openAgent} />}
     </>
   }
@@ -227,7 +224,7 @@ function TeamRecipient({ client, showFriends, session, input, inputActions, ctx,
     if (current.removed || current.openState !== 'open' || processing({ session: current, input: target.state.getSnapshot() })) return
     return target
   }
-  return <Recipient key={JSON.stringify([sessionId, team.relay, team.user.handle, team.friendSummaries?.revision])}
+  return <Recipient client={client} key={JSON.stringify([sessionId, team.relay, team.user.handle, team.friendSummaries?.revision])}
     session={session} input={input} inputActions={inputActions} editor={editor} friends={friends} openAgent={open}
     handoff={handoff} preserved={preserved} />
 }
