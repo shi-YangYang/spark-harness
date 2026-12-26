@@ -42,6 +42,12 @@ function CopyDraft({ text }: { text: string }) {
   </>
 }
 
+function plainEscape(event: KeyboardEvent<HTMLElement>) {
+  return event.key === 'Escape' && !event.defaultPrevented && !event.ctrlKey && !event.metaKey
+    && !event.altKey && !event.shiftKey && !event.getModifierState('AltGraph')
+    && event.target instanceof Node && event.currentTarget.contains(event.target) && !isBehindModal(event.currentTarget)
+}
+
 function MessageDraft({ client, friend, restriction }: Props & { restriction?: Restriction }) {
   const draft = client.drafts.useDraft(friend.friendshipId)
   const { text, sending, error, answered } = draft
@@ -89,6 +95,10 @@ function MessageDraft({ client, friend, restriction }: Props & { restriction?: R
           // Holding Enter to open a chat must not submit its restored draft.
           // Esc belongs to the IME first, not the editor's cancel action.
           if (event.key !== 'Escape' && (event.key !== 'Enter' || event.shiftKey)) return
+          if (event.key === 'Escape' && !plainEscape(event)) {
+            event.stopPropagation()
+            return
+          }
           const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
           // InlineEditor saves on any non-Shift Enter. Match the workbench's send gestures.
           const nonSubmit = event.key === 'Enter' && (event.altKey || event.getModifierState('AltGraph')
@@ -133,6 +143,7 @@ export function FriendChat(props: Props) {
   const [showSettings, setShowSettings] = useState(false)
   const [showPending, setShowPending] = useState(false)
   const [searching, setSearching] = useState(false)
+  const panel = useRef<HTMLDivElement>(null)
   const searchButton = useRef<HTMLButtonElement>(null)
   const searchOrigin = useRef<HTMLElement | null>(null)
   function closeSearch() {
@@ -142,6 +153,17 @@ export function FriendChat(props: Props) {
     // A message may be virtualized out, or access revoked, during search.
     const next = origin?.isConnected && !origin.matches(':disabled') ? origin : searchButton.current
     next?.focus({ preventScroll: true })
+  }
+  function escape(event: KeyboardEvent<HTMLDivElement>) {
+    if (!plainEscape(event)) return
+    // Outside Find, leave the editor and message feedback to their own handlers.
+    if (!searching && event.target !== panel.current && !(event.target instanceof HTMLButtonElement)) return
+    event.stopPropagation()
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    event.preventDefault()
+    if (event.repeat) return
+    if (searching) closeSearch()
+    else client.open()
   }
   const reviewAtCenter = incoming && restriction && !friend.last
   const invitation = incoming && <>
@@ -168,14 +190,9 @@ export function FriendChat(props: Props) {
       }
       return
     }
-    // Escape closes the search before InlineEditor can leave the conversation.
-    if (!searching || event.key !== 'Escape' || event.defaultPrevented || isBehindModal(event.currentTarget)
-      || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
-    event.stopPropagation()
-    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
-    event.preventDefault()
-    if (!event.repeat) closeSearch()
-  }}>
+    // Only Find takes precedence over the editor's own cancel action.
+    if (searching) escape(event)
+  }} onKeyDown={searching ? undefined : escape}>
     <header className="spark-row">
       <Button size="sm" aria-label="返回好友列表" title="返回好友列表" onClick={() => client.open()}>
         <IconChevronLeftOutlineRegular size={16} />
@@ -196,14 +213,15 @@ export function FriendChat(props: Props) {
         <IconSettingsOutlineRegular size={16} /><span>聊天设置</span>
       </Button>
     </header>
-    <div className="spark-chat-panel">
+    <div className="spark-chat-panel" ref={panel} tabIndex={-1} role="region" aria-label={'@' + friend.handle + ' 的 Agent 聊天'}>
       {invitation && !reviewAtCenter && <div className="spark-row spark-review-link">{invitation}</div>}
       <History {...props} obscured={showPending || !!review} empty={empty} searching={searching} closeSearch={closeSearch} />
       {restriction && <div className="spark-stack spark-access-step" data-empty={!friend.last || undefined}>
         {!friend.last && <IconAgentPresetOutlineRegular size={36} aria-hidden="true" />}
         {reviewAtCenter && invitation}
         {restriction === 'locked' ? <RequestAccess client={client} friend={friend} reverse={!!incoming}
-          key={incoming?.requestId ?? friend.agentAccess?.canAskRevision} />
+          key={incoming?.requestId ?? friend.agentAccess?.canAskRevision}
+          focusOnRequest={() => panel.current?.focus({ preventScroll: true })} />
           : <span className="spark-access-state" role="status">{reasons[restriction]}</span>}
       </div>}
       <MessageDraft {...props} restriction={restriction} />
