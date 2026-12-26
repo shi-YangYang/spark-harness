@@ -4,6 +4,7 @@ import com.sparkharness.android.team.Friend
 import com.sparkharness.android.team.FriendHistory
 import com.sparkharness.android.team.FriendKind
 import com.sparkharness.android.team.FriendMessage
+import com.sparkharness.android.team.Problem
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -67,6 +68,23 @@ class FriendUnreadTest {
         assertEquals(listOf(2L, 34L), pc.inputs.filter { it["action"].asString == "friendRead" }.map { it["through"].asLong })
         assertEquals("保留草稿", agent.draft)
         assertEquals(0, count("friendSend") + count("friendAccessRequest"))
+        leave()
+    }
+
+    @Test fun pollingTheTailCannotRecoverAFailedEarlierPage() = exercise {
+        val agent = openHistory(last = 35, unread = 17)
+        val normal = pc.answer
+        pc.answer = { input ->
+            if (input.has("before")) """{"action":"error","code":"busy"}""" else normal(input)
+        }
+        desk.refresh(Work.MORE)
+        active()
+        assertEquals(Problem.BUSY.hint, desk.error)
+        desk.refresh(Work.POLL)
+        active()
+        assertEquals(Problem.BUSY.hint, desk.error)
+        assertTrue(agent.canLocateUnread)
+        assertEquals(2, count("friendHistory"))
         leave()
     }
 

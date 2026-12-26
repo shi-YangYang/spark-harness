@@ -17,7 +17,9 @@ import com.sparkharness.android.team.Workbench
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 private val workspacePages = setOf(Page.SESSIONS, Page.DRAFT, Page.CHAT, Page.FILES, Page.PREVIEW)
@@ -62,12 +64,17 @@ internal class Desktop(
         private set
     var retryPage by mutableStateOf<ListPosition?>(null)
         private set
-    var error by mutableStateOf<String?>(null)
+    private data class Feedback(val message: String, val readFor: Page? = null)
+    private var feedback by mutableStateOf<Feedback?>(null)
+    var error: String?
+        get() = feedback?.message
+        set(value) { feedback = value?.let { Feedback(it) } }
+
     private var closed = false
     private var submitting = false
     private var poll: Job? = null
     private var dirty: Change? = null
-    private val requests = Requests(scope, ::failed)
+    private val requests = Requests(scope) { failed(it) }
     val work get() = requests.work
     val locked get() = closed || requests.locked
     val canWrite get() = !locked && !seat.uncertain
@@ -170,11 +177,11 @@ internal class Desktop(
         files.reset()
     }
 
-    private fun failed(failure: SparkException) {
+    private fun failed(failure: SparkException, readFor: Page? = null) {
         if (closed) return
         if (failure.mayHaveCommitted && work == Work.WRITE) seat.uncertain = true
         if (work == Work.MORE) retryPage = nextPage()
-        error = when (failure.problem) {
+        val message = when (failure.problem) {
             Problem.NOT_FOUND -> when (page) {
                 Page.CHAT -> "会话、附件或待办已变更。请刷新会话，再选择需要的内容。"
                 Page.AGENT -> "好友关系已变更，请返回好友列表。"
@@ -194,6 +201,9 @@ internal class Desktop(
             Problem.UNSUPPORTED -> if (page == Page.PREVIEW) "仅支持 256 KB 以内的普通 UTF-8 文本。" else failure.problem.hint
             Problem.TOO_LARGE -> if (page == Page.USAGE) "模型明细过多，请缩短时间范围或更新电脑版。" else failure.problem.hint
             else -> failure.problem.hint
+        }
+        if (readFor == null || feedback == null || feedback?.readFor == readFor) {
+            feedback = Feedback(message, readFor)
         }
         when (failure.problem) {
             Problem.SIGNED_OUT, Problem.ACCOUNT_DISABLED, Problem.NETWORK, Problem.OFFLINE,
@@ -310,18 +320,36 @@ internal class Desktop(
         if (source === nextPage()) refresh(Work.MORE)
     }
 
+    // Only these page reads can be completed by a later poll. In particular,
+    // a catalog check and a write may share the request but not its outcome.
+    private suspend fun readPage(mode: Work, load: suspend () -> Unit) {
+        if (mode == Work.MORE) return load()
+        val target = page
+        try {
+            load()
+        } catch (failure: SparkException) {
+            // Keep access changes and workspace reconciliation on the normal failure path.
+            if (failure.problem == Problem.NOT_FOUND || failure.problem == Problem.DENIED) throw failure
+            currentCoroutineContext().ensureActive()
+            failed(failure, target)
+            return
+        }
+        currentCoroutineContext().ensureActive()
+        if (feedback?.readFor == target) feedback = null
+    }
+
     private suspend fun sync(mode: Work) {
         follow(chat?.target.takeIf { page == Page.CHAT })
         val onlyOutput = mode == Work.POLL && dirty == Change.OUTPUT
         if (mode != Work.MORE) dirty = null
         when (page) {
-            Page.SESSIONS -> sessions.load(mode == Work.MORE)
+            Page.SESSIONS -> readPage(mode) { sessions.load(mode == Work.MORE) }
             Page.DRAFT -> firstMessage?.useDefaultIfUnset()
-            Page.CHAT -> chat?.load(mode == Work.MORE, onlyOutput)
+            Page.CHAT -> chat?.let { readPage(mode) { it.load(mode == Work.MORE, onlyOutput) } }
             Page.FILES -> files.load(mode == Work.MORE)
             Page.PREVIEW -> files.preview()
-            Page.FRIENDS -> people.load(mode == Work.MORE)
-            Page.AGENT -> agent?.load(mode)
+            Page.FRIENDS -> readPage(mode) { people.load(mode == Work.MORE) }
+            Page.AGENT -> agent?.let { readPage(mode) { it.load(mode) } }
             Page.USAGE -> usage.load(mode == Work.MORE)
             Page.PROFILE -> Unit
         }

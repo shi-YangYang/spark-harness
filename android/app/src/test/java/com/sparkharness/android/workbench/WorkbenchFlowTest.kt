@@ -540,6 +540,55 @@ class WorkbenchFlowTest {
         return checkNotNull(desk.agent)
     }
 
+    @Test fun loadingTheCurrentChatCanRecoverPendingButNotTheCatalog() = exercise {
+        open()
+        val normal = pc.answer
+        pc.answer = { input ->
+            if (input["action"].asString == "overview") """{"action":"error","code":"busy"}"""
+            else normal(input)
+        }
+        desk.refresh(catalog = true)
+        active()
+        desk.refresh(Work.POLL)
+        active()
+        assertEquals(Problem.BUSY.hint, desk.error)
+        assertEquals(2, count("overview"))
+        desk.error = null
+        pc.answer = { input ->
+            if (input["action"].asString == "pending") """{"action":"error","code":"busy"}""" else normal(input)
+        }
+        desk.refresh(Work.POLL)
+        active()
+        assertFalse(chat.promptLive)
+        assertEquals(Problem.BUSY.hint, desk.error)
+        pc.answer = normal
+        desk.refresh(Work.POLL)
+        active()
+        assertTrue(chat.promptLive)
+        assertNull(desk.error)
+        leave()
+    }
+
+    @Test fun aCancelledPollCannotPublishItsFailureOnTheNextPage() = exercise {
+        open()
+        val normal = pc.answer
+        val release = CountDownLatch(1)
+        pc.answer = { input ->
+            if (input["action"].asString == "history") {
+                release.await(4, TimeUnit.SECONDS)
+                """{"action":"error","code":"busy"}"""
+            } else normal(input)
+        }
+        desk.refresh(Work.POLL)
+        until { count("history") == 2 }
+        desk.openPage(Page.FRIENDS)
+        release.countDown()
+        active()
+        assertTrue(desk.people.list.loaded)
+        assertNull(desk.error)
+        leave()
+    }
+
     @Test fun aBusyReceiptWaitsForAnotherVisitAndSuccessfulProgressSurvivesIt() = exercise {
         val normal = pc.answer
         val ask = """{"id":9,"kind":"ask","mine":true,"createdAt":1,"text":"问题"}"""
@@ -562,6 +611,7 @@ class WorkbenchFlowTest {
         active()
         desk.refresh(Work.POLL)
         active()
+        assertEquals(Problem.BUSY.hint, desk.error)
         first.viewed(10)
         active()
         assertEquals(1, count("friendRead"))

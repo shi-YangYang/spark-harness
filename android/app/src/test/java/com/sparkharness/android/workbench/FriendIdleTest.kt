@@ -5,6 +5,8 @@ import com.sparkharness.android.team.Problem
 import com.sparkharness.android.team.Reply
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 class FriendIdleTest {
@@ -21,6 +23,84 @@ class FriendIdleTest {
     private suspend fun WorkbenchFlow.poll() {
         desk.refresh(Work.POLL)
         active()
+    }
+
+    @Test fun firstDirectoryReadRecoversButPollingCannotDismissAnEditMadeDuringTheRead() = exercise {
+        val normal = pc.answer
+        val release = CountDownLatch(1)
+        pc.answer = { input ->
+            when {
+                input["action"].asString != "friends" -> normal(input)
+                count("friends") == 1 -> """{"action":"error","code":"busy"}"""
+                input.has("query") -> {
+                    release.await(4, TimeUnit.SECONDS)
+                    """{"action":"error","code":"busy"}"""
+                }
+                else -> normal(input)
+            }
+        }
+        hub.resume()
+        active()
+        desk.openPage(Page.FRIENDS)
+        active()
+        assertEquals(Problem.BUSY.hint, desk.error)
+        desk.refresh(Work.POLL)
+        assertEquals(Problem.BUSY.hint, desk.error)
+        active()
+        assertNull(desk.error)
+        desk.openAgent(desk.people.list.rows.single())
+        active()
+        val agent = checkNotNull(desk.agent)
+        agent.edit("保留草稿")
+        desk.refresh(Work.POLL)
+        until { pc.inputs.last().has("query") }
+        agent.edit("a".repeat(16_385))
+        release.countDown()
+        active()
+        assertEquals("问题最多 16,384 字。", desk.error)
+        pc.answer = normal
+        poll()
+        assertEquals("问题最多 16,384 字。", desk.error)
+        assertEquals("保留草稿", agent.draft)
+        desk.error = null
+        poll()
+        assertNull(desk.error)
+        assertEquals(0, count("friendSend"))
+        leave()
+    }
+
+    @Test fun onlyTheReadAfterAnAcknowledgedSendCanRecoverByPolling() = exercise {
+        val normal = pc.answer
+        val readFailure = AtomicReference<String?>()
+        pc.answer = { input ->
+            val action = input["action"].asString
+            val failure = when {
+                action == "friendSend" && count("friendSend") == 1 -> "busy"
+                action == "friends" -> readFailure.getAndSet(null)
+                else -> null
+            }
+            if (failure == null) normal(input) else """{"action":"error","code":"$failure"}"""
+        }
+        val agent = openFriend()
+        agent.edit("请核对")
+        agent.send()
+        active()
+        assertEquals(Problem.BUSY.hint, desk.error)
+        readFailure.set("unavailable")
+        poll()
+        assertEquals(Problem.BUSY.hint, desk.error)
+        poll()
+        assertEquals(Problem.BUSY.hint, desk.error)
+        assertEquals("请核对", agent.draft)
+        readFailure.set("busy")
+        agent.send()
+        active()
+        assertEquals("", agent.draft)
+        assertEquals(Problem.BUSY.hint, desk.error)
+        poll()
+        assertNull(desk.error)
+        assertEquals(2, count("friendSend"))
+        leave()
     }
 
     @Test fun pollingRefreshesUnreadAndAccessButNeverAdoptsAReplacementRelationship() = exercise {
@@ -74,6 +154,7 @@ class FriendIdleTest {
         assertEquals(10L, agent.log.rows.last().id)
         assertTrue(agent.unread.ids.isEmpty())
         poll()
+        assertNull(desk.error)
         assertEquals(12L, agent.log.rows.last().id)
         assertEquals(setOf(12L), agent.unread.ids)
         desk.refresh(Work.MORE)
@@ -98,7 +179,9 @@ class FriendIdleTest {
         }
         val agent = openFriend()
         assertFalse(agent.log.loaded)
+        assertEquals(Problem.BUSY.hint, desk.error)
         poll()
+        assertNull(desk.error)
         assertTrue(agent.log.loaded)
         poll()
         assertEquals(2, count("friendHistory"))
