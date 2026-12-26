@@ -258,7 +258,7 @@ export function mobileWorkbench(ctx: Context, options: Options) {
   }
 
   const desktop: DesktopMobile = new DesktopMobile({
-    db, relay, developmentHandle: options.developmentHandle,
+    db, relay, developmentHandle: options.developmentHandle, friendsChanged: signals.friendsChanged,
     notify() {
       if (!desktop.state?.connections) signals.clear()
       options.notify()

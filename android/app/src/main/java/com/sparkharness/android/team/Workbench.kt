@@ -11,6 +11,10 @@ class Workbench internal constructor(private val link: MobileChannel) {
     internal suspend fun watch(cursor: String?, interest: Interest): Updates =
         link.call(action("watch").apply {
             input(!interest.background || interest.focus == null)
+            if (interest.friends) {
+                input(!interest.background && interest.focus == null)
+                addProperty("friends", true)
+            }
             putId("cursor", cursor)
             if (interest.background) addProperty("background", true)
             interest.focus?.let { target ->

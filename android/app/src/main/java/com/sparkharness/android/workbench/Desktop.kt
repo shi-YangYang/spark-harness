@@ -22,6 +22,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
+internal val Page.watchesFriends get() = this == Page.FRIENDS || this == Page.AGENT
+private enum class FriendRefresh(val wait: Long) { CHANGED(220L), RETRY(2_500L) }
+
 private val workspacePages = setOf(Page.SESSIONS, Page.DRAFT, Page.CHAT, Page.FILES, Page.PREVIEW)
 
 // Older desktops appended the route's own six-character prefix to duplicate
@@ -41,7 +44,7 @@ internal class Desktop(
     val seat: Seat,
     initial: Overview,
     private val scope: CoroutineScope,
-    val eventDriven: Boolean,
+    private val stream: EventStream?,
     private val follow: (Target?) -> Unit,
     private val lost: (SparkException) -> Unit,
 ) {
@@ -73,7 +76,9 @@ internal class Desktop(
     private var closed = false
     private var submitting = false
     private var poll: Job? = null
+    val eventDriven get() = stream != null
     private var dirty: Change? = null
+    private var friendRefresh: FriendRefresh? = null
     private val requests = Requests(scope) { failed(it) }
     val work get() = requests.work
     val locked get() = closed || requests.locked
@@ -130,6 +135,13 @@ internal class Desktop(
     // or allowed to interrupt a write. Unrelated sessions never open a log.
     fun changed(batch: Updates) {
         if (closed || !eventDriven) return
+        if (page.watchesFriends) {
+            if (stream?.friendEvents != true || !batch.friendsChanged && !batch.reset) return
+            if (friendRefresh == FriendRefresh.CHANGED) return
+            friendRefresh = FriendRefresh.CHANGED
+            if (work == null) schedulePoll()
+            return
+        }
         val change = when (page) {
             Page.CHAT -> batch.events.firstOrNull { it.target == chat?.target }
             Page.SESSIONS -> batch.events.firstOrNull { it.kind != Change.OUTPUT && it.target.workspaceId == workspace?.id }
@@ -139,6 +151,12 @@ internal class Desktop(
         else if (change == null) return
         else if (dirty == null || change.kind != Change.OUTPUT) dirty = change.kind
         if (work == null && poll?.isActive != true) schedulePoll()
+    }
+
+    // The first directory read may already have finished before a legacy
+    // desktop rejects the watch option. Restart only this page's timer.
+    fun legacyFriends() {
+        if (page.watchesFriends && work == null) schedulePoll()
     }
 
     private fun schedulePoll() {
@@ -151,13 +169,18 @@ internal class Desktop(
                 chat?.session?.running == true || chat?.prompt != null -> 1_300L
                 else -> 3_200L
             }
-            Page.AGENT -> if (agent?.friend != null) 2_500L else return
+            Page.AGENT, Page.FRIENDS -> when {
+                page == Page.FRIENDS && people.list.paged -> return
+                stream?.friendEvents == true -> friendRefresh?.wait ?: return
+                page == Page.FRIENDS -> 6_000L
+                agent?.friend != null -> 2_500L
+                else -> return
+            }
             Page.SESSIONS -> when {
                 workspace == null || seat.search.isNotBlank() || sessions.list.paged -> return
                 eventDriven -> if (dirty != null) 220L else return
                 else -> 6_000L
             }
-            Page.FRIENDS -> if (!people.list.paged) 6_000L else return
             else -> return
         }
         poll = scope.launch {
@@ -253,6 +276,11 @@ internal class Desktop(
             try {
                 block()
             } catch (failure: SparkException) {
+                // A rejected write can invalidate the displayed grant. Only
+                // re-read it; never repeat the action or clear its feedback.
+                if (mode == Work.WRITE && page == Page.AGENT && friendRefresh == null) {
+                    friendRefresh = FriendRefresh.RETRY
+                }
                 // A missing session or file need not mean its workspace vanished.
                 // Check the catalog, never retry the user's operation.
                 if (failure.problem != Problem.NOT_FOUND || page !in workspacePages || workspace == null) throw failure
@@ -326,12 +354,19 @@ internal class Desktop(
     private suspend fun readPage(mode: Work, load: suspend () -> Unit) {
         if (mode == Work.MORE) return load()
         val target = page
+        // Only a full page read consumes an invalidation. Keep a new event
+        // received during that read, and restore it if pagination interrupts.
+        if (target.watchesFriends) friendRefresh = null
         try {
             load()
+        } catch (cancelled: CancellationException) {
+            if (target.watchesFriends && target == page) friendRefresh = FriendRefresh.CHANGED
+            throw cancelled
         } catch (failure: SparkException) {
             // Keep access changes and workspace reconciliation on the normal failure path.
             if (failure.problem == Problem.NOT_FOUND || failure.problem == Problem.DENIED) throw failure
             currentCoroutineContext().ensureActive()
+            if (target.watchesFriends && friendRefresh == null) friendRefresh = FriendRefresh.RETRY
             failed(failure, target)
             return
         }

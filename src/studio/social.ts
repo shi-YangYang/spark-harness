@@ -438,12 +438,14 @@ export class Social {
             s.unfinished.set(request.id, { message: '本机已认领此任务，未确认结果。为避免重复操作，不再执行。' })
           }
         }
+        const previous = s.snapshot
         s.snapshot = snapshot
         s.pending = pending
         const connected = connection.status === 'syncing'
         if (connected) connection.status = 'online'
         s.error = null
         if (connection.status === 'online') this.#mobile?.online(s)
+        if (previous) this.#mobile?.friendsChanged(previous.friends, snapshot.friends)
         if (connected && this.#mobile) this.#describeDesktop(s)
         s.retryDelay = 1000
         for (const check of s.replyWaiters) check(friends)

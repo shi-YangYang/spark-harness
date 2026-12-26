@@ -33,7 +33,8 @@ export const mobileAction = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('overview') }),
   z.strictObject({
     action: z.literal('watch'), cursor: id.optional(), focus: target.optional(), background: z.boolean().optional(),
-  }).refine(input => !input.background || !input.focus),
+    friends: z.literal(true).optional(),
+  }).refine(({ background, focus, friends }) => [background, focus, friends].filter(Boolean).length <= 1),
   workspace.extend({
     action: z.literal('sessions'), query: z.string().max(160).optional(),
     offset: offset.optional(), limit, archived: z.boolean().optional(),
@@ -107,6 +108,7 @@ export const mobileResult = z.discriminatedUnion('action', [
   }),
   z.strictObject({
     action: z.literal('watch'), cursor: id, events: z.array(event).max(48), reset: z.boolean(), deferred: z.literal(true).optional(),
+    friendsChanged: z.boolean().optional(),
   }),
   z.strictObject({ action: z.literal('sessions'), sessions: z.array(session).max(50), total: offset }),
   history,
@@ -180,7 +182,10 @@ export function matchesMobileResult(input: MobileAction, result: MobileResult) {
   if (input.action !== result.action ||
       ('sessionId' in input && (!('session' in result) || result.session.id !== input.sessionId))) return false
   if (input.action === 'watch' && result.action === 'watch') {
-    if (result.reset || !input.cursor) return !result.events.length
+    if (!!input.friends !== (result.friendsChanged !== undefined)) return false
+    if (result.reset || !input.cursor || result.deferred || result.cursor === input.cursor) {
+      return !result.events.length && !result.friendsChanged
+    }
     return result.events.every(e => e.kind === 'output'
       ? e.sessionId === input.focus?.sessionId && e.workspaceId === input.focus.workspaceId
       : !input.background || e.kind !== 'changed')

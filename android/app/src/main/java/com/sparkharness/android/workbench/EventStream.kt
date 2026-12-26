@@ -5,6 +5,7 @@ import com.sparkharness.android.team.Problem
 import com.sparkharness.android.team.SparkException
 import com.sparkharness.android.team.Updates
 import com.sparkharness.android.team.Workbench
+import com.sparkharness.android.team.rejectedFriendOption
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -17,10 +18,13 @@ internal class EventStream(
     private val api: Workbench,
     initial: Interest,
     private val active: () -> Boolean,
+    private val legacyFriends: () -> Unit,
     private val receive: (Updates) -> Unit,
 ) {
     private val requested = MutableStateFlow(initial)
     private lateinit var cursor: String
+    var friendEvents = true
+        private set
 
     fun follow(interest: Interest) {
         requested.value = interest
@@ -28,20 +32,29 @@ internal class EventStream(
 
     suspend fun open(): Boolean {
         try {
-            cursor = api.watch(null, requested.value).cursor
+            // First establish the original stream. Only the visible friends
+            // page may negotiate the extension, without resetting this cursor.
+            cursor = api.watch(null, requested.value.copy(friends = false)).cursor
             return true
         } catch (error: SparkException) {
             // A pre-watch desktop rejects an unknown read-only action at its schema.
-            if (error.problem == Problem.INVALID_INPUT || error.problem == Problem.UNSUPPORTED) return false
+            if (error.rejectedFriendOption) return false
             throw error
         }
     }
 
     suspend fun collect() = requested.collectLatest { interest ->
         while (active()) {
+            val query = if (friendEvents) interest else interest.copy(friends = false)
             val update = try {
-                api.watch(cursor, interest)
+                api.watch(cursor, query)
             } catch (error: SparkException) {
+                currentCoroutineContext().ensureActive()
+                if (query.friends && error.rejectedFriendOption) {
+                    friendEvents = false
+                    legacyFriends()
+                    continue
+                }
                 if (error.problem != Problem.BUSY) throw error
                 delay(1_000)
                 continue

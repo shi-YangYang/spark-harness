@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { serveMobile, type MobileHostOptions } from '../shared/mobile-client.ts'
 import type { DesktopMobileState, StudioApi } from '../shared/studio.ts'
-import { TeamError } from '../shared/team.ts'
+import { TeamError, type Friend } from '../shared/team.ts'
 import { desktopPlatform, staleLogin, type TeamIdentity } from './team-login.ts'
 
 type Host = {
@@ -11,6 +11,7 @@ type Host = {
   relay: string
   developmentHandle?: string
   notify(): void
+  friendsChanged(before: Friend[], next: Friend[]): void
   bind(owner: string): MobileHostOptions['handle']
   unbind(): void
 }
@@ -39,6 +40,10 @@ export class DesktopMobile {
   }
 
   get state() { return this.#state }
+
+  friendsChanged(before: Friend[], next: Friend[]) {
+    if (this.#state?.connections) this.#host.friendsChanged(before, next)
+  }
 
   online(login: TeamIdentity) {
     const { user, client } = login
