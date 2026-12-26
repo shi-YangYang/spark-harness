@@ -3628,6 +3628,89 @@ test('agent answers: format both directions as inert text and search the origina
   expect(errors).toEqual([])
 })
 
+test('agent tables: align both replies, preserve examples and copy and find the source', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { beta } = await inbox(alice)
+  const writes = await allowFirstCopy(alice)
+  await beta.allow(true)
+  const replyAsMe = await beta.grantElsewhere()
+  const entry = agentEntry(alice, 'beta')
+  const preview = entry.locator('.spark-preview bdi')
+  const short = '项目 | 截止\n--- | ---\n初稿 | 周三'
+  const human = await beta.receive(short)
+  await expect(preview).toHaveText(short)
+  const mine = await replyAsMe(human.id, short)
+  await expect(preview).toHaveText('项目 · 截止')
+
+  const invalid = [
+    '| 项目 | 日期 |\n| --- | --- |\n| 初稿 | 周三 |\n| 缺一列 |',
+    '普通 | 文字\n----\n分隔线',
+    '甲 | 乙\n--- | --- | ---\n一 | 二',
+    '甲 | 乙\n--- | ---\n`未结束 | 二',
+    '甲 | 乙\n--- | ---',
+  ].join('\n\n')
+  const examples = await beta.reply((await beta.ask('看一下示例')).id,
+    [invalid, '```md', short, '```', '~~~md', short, '~~~', '```', short].join('\n'))
+  await expect(preview).toHaveText('| 项目 | 日期 |')
+
+  const link = '[文件](file:///tmp/notes.md)'
+  const image = '<img src="https://assets.invalid/item">'
+  const requests: string[] = []
+  await alice.route('https://assets.invalid/**', route => {
+    requests.push(route.request().url())
+    return route.abort()
+  })
+  const answer = await beta.reply((await beta.ask(short)).id, [
+    '| **项目** | 负责人 | 日期 |', '| :--- | :---: | ---: |',
+    '| **上线** | 小雨 | 周五 |', '| `QA|产品` | | 周四 |', '| 甲\\|乙 | 林夏 | 周三 |',
+    '', '后续安排：', '文件 | 图示 | 编号 | 时段 | 地点 | 备注', '---|---|---|---|---|---',
+    [link, image, 'X'.repeat(500), '上午', '深圳', '复查'].join(' | '), '已确认。',
+  ].join('\n'))
+  await expect(preview).toHaveText('项目 · 负责人 · 日期')
+  await entry.click()
+  const log = alice.getByRole('log')
+  const body = (id: number) => log.locator('[data-message-id="' + id + '"] .spark-bubble')
+  await expect(body(human.id)).toHaveText(short)
+  await expect(body(mine.id).getByRole('columnheader')).toHaveText(['项目', '截止'])
+  await expect(body(mine.id).getByRole('cell')).toHaveText(['初稿', '周三'])
+  const raw = body(examples.id)
+  await expect(raw.getByRole('table')).toHaveCount(0)
+  expect(await raw.textContent()).toContain(invalid)
+  expect(await raw.locator('pre code').textContent()).toBe(short)
+  expect(await raw.textContent()).toContain('~~~md\n' + short + '\n~~~')
+  expect(await raw.textContent()).toContain('```\n' + short)
+
+  const reply = body(answer.id)
+  const tables = reply.getByRole('table')
+  await expect(tables).toHaveCount(2)
+  const schedule = tables.first()
+  await expect(schedule.getByRole('columnheader')).toHaveText(['项目', '负责人', '日期'])
+  await expect(schedule.getByRole('cell')).toHaveText(['上线', '小雨', '周五', 'QA|产品', '', '周四', '甲|乙', '林夏', '周三'])
+  await expect(schedule.locator('td strong')).toHaveText('上线')
+  await expect(schedule.locator('td code')).toHaveText('QA|产品')
+  for (const row of [schedule.locator('thead tr'), schedule.locator('tbody tr').first()]) {
+    expect(await row.evaluate(el => Array.from(el.children, c => getComputedStyle(c).textAlign)))
+      .toEqual(['left', 'center', 'right'])
+  }
+  for (const text of ['后续安排：', link, image, '已确认。']) await expect(reply).toContainText(text)
+  await expect(reply.locator('a, img, iframe, button')).toHaveCount(0)
+  await reply.press('Control+c')
+  await expect.poll(() => writes).toEqual([answer.text])
+  await button(alice, '搜索聊天记录').click()
+  const query = alice.getByRole('textbox', { name: '搜索聊天记录' })
+  await query.fill(':---: | ---:')
+  await expect(reply.locator('mark')).toBeInViewport()
+  expect(await reply.textContent()).toBe(answer.text)
+  await query.press('Escape')
+  await expect(tables).toHaveCount(2)
+  await alice.setViewportSize({ width: 390, height: 620 })
+  expect(await log.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  expect(await tables.last().evaluate(node => node.scrollWidth > node.parentElement!.clientWidth)).toBe(true)
+  expect(requests).toEqual([])
+  expect(calls).toEqual([])
+  expect(errors).toEqual([])
+})
+
 test('history search: reach each literal hit inside a long answer without changing its text or the draft', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const { beta } = await inbox(alice)

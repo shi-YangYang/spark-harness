@@ -1,15 +1,19 @@
 import { memo, type ReactNode } from 'react'
+import { answerTable, fenceStart, marker, spans } from './answer-text.ts'
 
 // A reply is text from another account. No HTML, URL handling or host Markdown
 // components: even displaying an image would disclose that a message was read.
-const marker = /^(#{1,6}|[-*>])[ \t]+(?=\S)/
 const opening = /^ {0,3}(`{3,})[ \t]*(?:[\w.+#-]+[ \t]*)?$/
-const closing = /^ {0,3}(`{3,})[ \t]*$/
-const spans = /(?<![\\`])(`+)([^`\r\n]+)\1(?!`)|(?<![\\*])\*\*(?!\s)([^*\r\n]+)(?<!\s)\*\*(?!\*)/g
+const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
 
 export function answerPreview(text: string) {
   const [first, next] = text.trimStart().split(/[\r\n]+/, 2)
   if (opening.test(first) && next?.trim()) return next
+  if (first.includes('|')) {
+    const lines = text.split(/\r\n?|\n/)
+    const table = answerTable(lines, lines.findIndex(line => !!line.trim()))
+    if (table) return table.header.map(cell => cell.replace(spans, '$2$3')).join(' · ')
+  }
   return first.replace(marker, '').replace(spans, '$2$3')
 }
 
@@ -43,19 +47,31 @@ export const AgentAnswer = memo(function AgentAnswer({ text }: { text: string })
   for (let i = 0; i < lines.length;) {
     const start = i
     const line = lines[i++]
-    const fence = opening.exec(line)?.[1]
+    const fence = fenceStart.exec(line)?.[1]
     const prefix = marker.exec(line)
-    if (!fence && !prefix) continue
+    const table = answerTable(lines, start)
+    if (!fence && !prefix && !table) continue
     paragraph(start)
     if (fence) {
       // Only a dedicated closing line at least as long as the opening fence
-      // ends a sample. Leave unclosed or empty samples intact, including markers.
-      while (i < lines.length && (closing.exec(lines[i])?.[1].length ?? 0) < fence.length) i++
+      // ends a sample. Keep unsupported, unclosed or empty samples literal.
+      while (i < lines.length && !closing.exec(lines[i])?.[1].startsWith(fence)) i++
       const code = lines.slice(start + 1, i).join('\n')
-      blocks.push(i === lines.length || !code.trim()
+      blocks.push(!opening.test(line) || i === lines.length || !code.trim()
         ? <div key={start}>{lines.slice(start, i + 1).join('\n')}</div>
         : <pre key={start}><code>{code}</code></pre>)
       i++
+    } else if (table) {
+      const { header, align, rows, end } = table
+      blocks.push(<div key={start} className="spark-answer-table">
+        <table>
+          <thead><tr>{header.map((cell, col) =>
+            <th key={col} scope="col" data-align={align[col]}>{inline(cell)}</th>)}</tr></thead>
+          <tbody>{rows.map((row, index) => <tr key={index}>{row.map((cell, col) =>
+            <td key={col} data-align={align[col]}>{inline(cell)}</td>)}</tr>)}</tbody>
+        </table>
+      </div>)
+      i = end
     } else if (prefix) {
       const content = line.slice(prefix[0].length)
       if (prefix[1].startsWith('#')) {

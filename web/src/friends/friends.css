@@ -457,6 +457,29 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   border-radius: var(--dsw-radius-xs);
   background: var(--spark-control, var(--dsw-alias-interactive-bg-hover));
 }
+.spark-answer-table { overflow-x: auto; }
+.spark-answer-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.spark-answer-table :is(th, td) {
+  min-width: 6em;
+  padding: .35em .8em;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  text-align: start;
+}
+.spark-answer-table th {
+  font-weight: 600;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+.spark-answer-table td { border-top: var(--spark-line, 1px solid var(--dsw-alias-border-l2)); }
+.spark-answer-table [data-align="left"] { text-align: left; }
+.spark-answer-table [data-align="center"] { text-align: center; }
+.spark-answer-table [data-align="right"] { text-align: right; }
 .spark-answer pre {
   padding: .65em .9em;
   border-radius: var(--dsw-radius-sm);
