@@ -10,6 +10,7 @@ import type { TeamState } from '../../../src/shared/studio.ts'
 import type { Friend, User } from '../../../src/shared/team.ts'
 import { accountHandle, handleFormat, HandleInput } from './AccountFields.tsx'
 import { AccountAccess, DraftLossWarning, FriendSummaries, reasons, useAccessConnection } from './AgentAccess.tsx'
+import { answerPreview } from './AgentAnswer.tsx'
 import { AccessDecision } from './AccessDecision.tsx'
 import { incomingCount, incomingId, reviewOf, type RequestedGrants, type Review } from './access.ts'
 import { taskRevision, type DraftStatus } from './drafts.ts'
@@ -316,7 +317,9 @@ const Contact = memo(function Contact({ friend, pending, status, current, onOpen
       </span>
       {last && <span className="spark-row">
         {marker}
-        <span className="spark-grow spark-preview"><span>{messageAuthor(last, handle)}：</span><bdi>{last.text}</bdi></span>
+        <span className="spark-grow spark-preview">
+          <span>{messageAuthor(last, handle)}：</span><bdi>{last.kind === 'reply' ? answerPreview(last.text) : last.text}</bdi>
+        </span>
         {pending > 0 && <span className="spark-queued" title={taskLabel}>
           <IconQueueOutlineRegular size={14} />{shortCount(pending)}
         </span>}

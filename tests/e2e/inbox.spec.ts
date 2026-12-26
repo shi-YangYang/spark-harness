@@ -69,6 +69,10 @@ async function inbox(page: Page, open = true) {
         await expect.poll(async () => (await current())?.agentAccess).toMatchObject({
           allowed: true, revision: grant.revision, onThisDevice: false,
         })
+        const responder = secondary
+        return (replyTo: number, text: string) => responder.send({
+          to: handle, friendshipId, text, kind: 'reply', replyTo, clientId: randomUUID(),
+        })
       },
       async grant() {
         const revision = (await current())!.agentAccess!.revision
@@ -3397,6 +3401,79 @@ test('copy one message: reach a long answer at the tail and keep native selectio
   await expect(button(alice, '回到最新消息')).toBeFocused()
   await expect(editor).toHaveValue('保留草稿')
   expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
+test('agent answers: format both directions as inert text and search the original markers', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { beta } = await inbox(alice)
+  await beta.allow(true)
+  const replyAsMe = await beta.grantElsewhere()
+  const entry = agentEntry(alice, 'beta')
+  const preview = entry.locator('.spark-preview bdi')
+  const requests: string[] = []
+  await alice.route('https://assets.invalid/**', route => {
+    requests.push(route.request().url())
+    return route.abort()
+  })
+  const incoming = await beta.receive('> 请保留 **示例**')
+  const sample = '```js\n  **这是代码**\n```'
+  const unfinished = '```js\n## 未闭合\n**不排版**'
+  await replyAsMe(incoming.id, ['**原样示例**', '```保留这一行```', '````md', sample, '````', unfinished].join('\n'))
+  await expect(preview).toHaveText('原样示例')
+  const outgoing = await beta.ask('## **上线**')
+  await expect(preview).toHaveText(outgoing.text)
+  const code = '  const value = "' + '0123456789'.repeat(100) + '"\n  return value'
+  const image = '![示意图](https://assets.invalid/photo.png)'
+  const html = '<img src="https://assets.invalid/pixel">'
+  const link = '[资料](file:///tmp/notes.md)'
+  const answer = await beta.reply(outgoing.id, [
+    '## 核对清单', '', '- **运营**：确认时间', '* 研发：核对 `release`', '> 暂勿发布',
+    image, html, link, '未闭合的 **符号', '```ts', code, '```',
+  ].join('\n'))
+  await expect(preview).toHaveText('核对清单')
+  await entry.click()
+  const log = alice.getByRole('log')
+  const body = (name: string) => log.getByRole('article', { name, exact: true }).locator('.spark-bubble')
+  await expect(body('@beta')).toHaveText(incoming.text)
+  await expect(body('我')).toHaveText(outgoing.text)
+  const mine = body('我的 Agent')
+  await expect(mine.locator('strong')).toHaveText('原样示例')
+  await expect(mine).toContainText('保留这一行')
+  expect(await mine.locator('pre code').textContent()).toBe(sample)
+  expect(await mine.textContent()).toContain(unfinished)
+  const reply = body('@beta 的 Agent')
+  await expect(reply.getByRole('heading')).toHaveText('核对清单')
+  await expect(reply.getByRole('listitem')).toHaveText(['运营：确认时间', '研发：核对 release'])
+  await expect(reply.locator('li strong')).toHaveText('运营')
+  await expect(reply.locator('li code')).toHaveText('release')
+  await expect(reply.locator('blockquote')).toHaveText('暂勿发布')
+  for (const raw of [image, html, link, '未闭合的 **符号']) await expect(reply).toContainText(raw)
+  await expect(reply.locator('a, img, iframe, button')).toHaveCount(0)
+  await expect.poll(beta.unread).toBe(0)
+  const editor = alice.getByLabel('消息', { exact: true })
+  await editor.fill('保留草稿')
+  await button(alice, '搜索聊天记录').click()
+  const query = alice.getByRole('textbox', { name: '搜索聊天记录' })
+  await query.fill('**运营**')
+  await expect(reply.locator('mark')).toBeInViewport()
+  await expect(reply.locator('mark')).toHaveText('**运营**')
+  expect(await reply.textContent()).toBe(answer.text)
+  await expect(mine.locator('strong')).toHaveText('原样示例')
+  await query.press('Escape')
+  await expect(reply.locator('li strong')).toHaveText('运营')
+  await expect(editor).toHaveValue('保留草稿')
+  await alice.setViewportSize({ width: 390, height: 620 })
+  expect(await log.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  expect(await reply.locator('pre code').evaluate(node => {
+    const selection = window.getSelection()!
+    selection.selectAllChildren(node)
+    const value = selection.toString()
+    selection.removeAllRanges()
+    return value
+  })).toBe(code)
+  expect(requests).toEqual([])
+  expect(calls).toEqual([])
   expect(errors).toEqual([])
 })
 

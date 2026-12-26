@@ -437,6 +437,37 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 .spark-message-line { display: contents; }
 .spark-entry .spark-copy-message { display: none; }
 .spark-message { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font-size: var(--dsh-content-font-size, 14px); }
+
+.spark-answer > * { margin: 0; }
+.spark-answer > * + * { margin-block-start: .6em; }
+.spark-answer :is(h3, h4, strong) { font-weight: 600; }
+.spark-answer h3 { font-size: 1.2em; }
+.spark-answer h4 { font-size: 1.08em; }
+.spark-answer ul { padding-inline-start: 1.35em; list-style: disc; }
+.spark-answer li + li { margin-block-start: .15em; }
+.spark-answer li::marker { color: var(--spark-accent, var(--dsw-alias-state-business-primary)); }
+.spark-answer blockquote {
+  border-inline-start: 3px solid var(--spark-field-border, var(--dsw-alias-label-tertiary));
+  padding-inline-start: .8em;
+  color: var(--spark-secondary, var(--dsw-alias-label-secondary));
+}
+.spark-answer code { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: .94em; }
+.spark-answer :not(pre) > code {
+  padding: .1em .3em;
+  border-radius: var(--dsw-radius-xs);
+  background: var(--spark-control, var(--dsw-alias-interactive-bg-hover));
+}
+.spark-answer pre {
+  padding: .65em .9em;
+  border-radius: var(--dsw-radius-sm);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  font: inherit;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+
 @media (min-width: 768px) {
   .spark-log {
     --peer-bubble: var(--spark-control);
