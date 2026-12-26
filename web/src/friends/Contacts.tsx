@@ -414,6 +414,8 @@ function Directory({ client, team, selected, onOpen, friends, filter, onRequest 
     if (!id || selected) return
     const friend = friends.find(f => f.friendshipId === id)
     if (!friend) {
+      // The chat disappeared, but the user may already be working in the directory.
+      if (search.current?.closest('.spark-contacts:focus-within')) return
       setQuery('')
       setMode(undefined)
     }

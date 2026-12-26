@@ -1530,8 +1530,8 @@ test('request continuity: a vanished request cannot attach to a later friendship
 })
 
 test('friend search restores the selected row but not a removed friendship', async ({ pair }) => {
-  const { alice } = pair
-  const { beta, coco } = await inbox(alice)
+  const { alice, calls, errors } = pair
+  const { beta, coco, add } = await inbox(alice)
   const search = alice.getByLabel('搜索好友', { exact: true })
   const contact = agentEntry(alice, 'beta')
   const other = agentEntry(alice, 'coco')
@@ -1554,10 +1554,47 @@ test('friend search restores the selected row but not a removed friendship', asy
   expect(await coco.unread()).toBe(1)
   await search.fill('beta')
   await contact.click()
+  await expect(button(alice, '申请访问')).toBeFocused()
   await beta.remove()
   await expect(search).toHaveValue('')
+  await expect(search).toBeFocused()
   await expect(other).toBeVisible()
   await expect(contact).toHaveCount(0)
+
+  // A removal while typing must not restart the search or open a namesake.
+  const chang = await add('chang', '小周')
+  const ming = await add('ming', '小周')
+  const chat = alice.locator('.spark-chat header small')
+  await agentEntry(alice, 'ming').click()
+  await expect(chat).toHaveText('@ming')
+  await search.fill('@cha')
+  await ming.remove()
+  await expect(chat).toHaveCount(0)
+  await expect(search).toBeFocused()
+  await alice.keyboard.type('ng')
+  await expect(search).toHaveValue('@chang')
+  await expect(alice.locator('[data-contact]')).toHaveCount(1)
+  await expect(agentEntry(alice, 'chang')).toBeVisible()
+  await alice.keyboard.press('Enter')
+  await expect(chat).toHaveText('@chang')
+
+  // Keyboard focus on an unread row is not a selection until Enter.
+  const unread = button(alice, '未读')
+  await unread.click()
+  await search.fill('@coco')
+  await search.press('ArrowDown')
+  await expect(other).toBeFocused()
+  await chang.remove()
+  await expect(chat).toHaveCount(0)
+  await expect(other).toBeFocused()
+  await expect(other).not.toHaveAttribute('aria-current', 'true')
+  await expect(search).toHaveValue('@coco')
+  await expect(unread).toHaveAttribute('aria-pressed', 'true')
+  expect(await coco.unread()).toBe(1)
+  await alice.keyboard.press('Enter')
+  await expect(chat).toHaveText('@coco')
+  expect(calls).toEqual([])
+  expect(errors).toEqual([])
 })
 
 test('available agents: filter by permission to ask, not a reverse grant or stale connection', async ({ pair }) => {
