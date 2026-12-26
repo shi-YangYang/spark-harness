@@ -178,15 +178,17 @@ function Recipient({ session, handoff, ...props }: Editor & Pick<Dock, 'session'
       {locked && (canRequest
         ? <DockRequest client={props.client} friend={friend} input={props.input} editor={props.editor} />
         : <span className="spark-subtle" role="status">{requestStatus(friend, true) ?? '对方未授权'}</span>)}
-      <Button size="sm" variant="outline" className="spark-view-agent" aria-label="查看 Agent 聊天"
-        aria-description={unreadLabel} onClick={() => props.openAgent(friend)}>
-        查看 Agent 聊天
-        {unread > 0 && <span className="spark-count" title={unreadLabel} aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
-      </Button>
-      <span role="status" className="spark-agent-notice">{unreadLabel && 'Agent 聊天有 ' + unreadLabel}</span>
-      <Button size="sm" aria-haspopup="dialog" aria-expanded={changing} onClick={() => setChanging(true)}>
-        换一位<IconChevronDownOutlineRegular size={12} />
-      </Button>
+      <span className="spark-row spark-recipient-actions">
+        <Button size="sm" variant="outline" className="spark-view-agent" aria-label="查看 Agent 聊天"
+          aria-description={unreadLabel} onClick={() => props.openAgent(friend)}>
+          查看 Agent 聊天
+          {unread > 0 && <span className="spark-count" title={unreadLabel} aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
+        </Button>
+        <span role="status" className="spark-agent-notice">{unreadLabel && 'Agent 聊天有 ' + unreadLabel}</span>
+        <Button size="sm" aria-haspopup="dialog" aria-expanded={changing} onClick={() => setChanging(true)}>
+          换一位<IconChevronDownOutlineRegular size={12} />
+        </Button>
+      </span>
       {changing && <SwitchPicker client={props.client} handoff={handoff} sessionId={sessionId} close={() => setChanging(false)}
         friends={props.friends} changingFrom={friend.friendshipId} openAgent={props.openAgent} />}
     </>

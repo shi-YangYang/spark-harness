@@ -871,17 +871,25 @@ test('friend handoff: revocation keeps the current history and removes an open c
 
 test('friend handoff: a stale blank cannot be its own replacement and the picker stays usable', async ({ pair }) => {
   const { alice, calls, errors } = pair
-  const { state, coco } = await inbox(alice, false)
+  const { state, coco, add } = await inbox(alice, false)
+  const handle = 'design_team_and_qa_members_v2001'
+  await add(handle, '何知夏')
   await coco.allow(true)
   // Simulate a bound thread while the native catalog still considers it reusable.
-  const beta = (await state()).snapshot!.friends.find(f => f.handle === 'beta')!
+  const bound = (await state()).snapshot!.friends.find(f => f.handle === handle)!
   await alice.route('**/spark/friendRecipient', route =>
-    route.fulfill({ json: { status: 'bound', friendshipId: beta.friendshipId } }))
+    route.fulfill({ json: { status: 'bound', friendshipId: bound.friendshipId } }))
   await selectPreset(alice, '好友模式', 'spark-demo')
   const editor = alice.locator('[data-composer-input="true"]')
   await editor.focus()
   await alice.keyboard.insertText('@coco 原会话的草稿')
-  await expect(alice.locator('.spark-friend-dock')).toContainText('对方未授权')
+  await alice.setViewportSize({ width: 360, height: 680 })
+  const dock = alice.locator('.spark-friend-dock')
+  await expect(dock).toContainText('对方未授权')
+  const account = dock.getByText('@' + handle, { exact: true })
+  await expect(account).toBeInViewport({ ratio: 1 })
+  expect(await account.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  expect(await dock.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   await expect(button(alice, '申请访问')).toHaveCount(0)
   await button(alice, '换一位').click()
   const choice = button(alice, '选择 @coco 的 Agent')
@@ -993,6 +1001,32 @@ test('friend mode sends the named task directly once, cannot relay a reply or us
   // This includes the reverse-direction question from beta, not coco's reply.
   await expect(view.locator('.spark-count')).toHaveText('1')
   await capture(alice, 'friend-direct')
+
+  const desktop = alice.viewportSize()!
+  await alice.setViewportSize({ width: 412, height: 620 })
+  const dock = alice.locator('.spark-friend-dock')
+  const center = (node: Element) => {
+    const box = node.getBoundingClientRect()
+    return box.top + box.height / 2
+  }
+  await expect(dock.getByText('@beta', { exact: true })).toBeVisible()
+  const row = await dock.locator('.spark-recipient').evaluate(center)
+  expect(await view.evaluate(center)).toBeCloseTo(row, 0)
+  expect(await button(alice, '换一位').evaluate(center)).toBeCloseTo(row, 0)
+
+  // Scroll a real message action under the recipient, then return via the native control.
+  const share = button(alice, '发给好友 Agent').last()
+  const scroll = alice.locator('[data-conversation-scroll]')
+  await scroll.evaluate((el, delta) => { el.scrollTop += delta }, await share.evaluate(center) - row)
+  const bottom = button(alice, '回到底部')
+  await expect(bottom).toBeVisible()
+  expect(Math.abs(await share.evaluate(center) - await dock.locator('.spark-recipient').evaluate(center))).toBeLessThan(2)
+  await expect(dock).toHaveCSS('background-color', /^rgb\(/)
+  await expect(view.locator('.spark-count')).toBeInViewport({ ratio: 1 })
+  await bottom.click()
+  await expect(bottom).toHaveCount(0)
+  await share.click({ trial: true })
+  await alice.setViewportSize(desktop)
   const sent = (await beta.history()).messages.at(-1)!
   expect(sent.kind).toBe('ask')
   expect(sent.text).toBe(text)
