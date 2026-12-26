@@ -25,6 +25,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.sparkharness.android.workbench.Agent
 import com.sparkharness.android.workbench.Desktop
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -81,11 +83,11 @@ internal fun ColumnScope.TranscriptView(
         }
         val window = LocalWindowInfo.current
         LaunchedEffect(agent, state, window) {
-            snapshotFlow {
+            trackFriendReading(agent::viewed) {
                 if (!window.isWindowFocused || desk.work != null || state.isScrollInProgress || agent.unreadTarget != null) null
                 else state.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? Long }
                     .filter { visible[it] == true && it in agent.unread.ids }.maxOrNull()
-            }.collect { id -> if (id != null) agent.viewed(id) }
+            }
         }
     }
     Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -117,6 +119,15 @@ internal fun ColumnScope.TranscriptView(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).size(48.dp),
             ) { Icon(Icons.Outlined.ArrowDownward, "跳到最新消息") }
         }
+    }
+}
+
+// Keep null in the flow: losing focus or scrolling must cancel an unfinished read.
+internal suspend fun trackFriendReading(viewed: (Long) -> Unit, readable: () -> Long?) {
+    snapshotFlow(readable).collectLatest { id ->
+        if (id == null) return@collectLatest
+        delay(300)
+        if (readable() == id) viewed(id)
     }
 }
 
