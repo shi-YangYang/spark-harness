@@ -26,21 +26,36 @@ import com.sparkharness.android.workbench.Desktop
 
 @Composable
 internal fun FriendsScreen(desk: Desktop) {
-    val list = desk.people.list
+    val people = desk.people
+    val list = people.list
+    val position = list.position
+    val query = people.query
+    var focusSearch by remember(people) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        Header("好友") {
+        if (query != null) {
+            SearchHeader(query, "昵称或账号", null, focusSearch, people::search, desk::back)
+        } else Header("好友") {
+            if (people.canSearch && list.rows.isNotEmpty()) {
+                Tool(Icons.Outlined.Search, "搜索好友", !desk.locked) {
+                    focusSearch = true
+                    people.search("")
+                }
+            }
             if (list.paged || !list.loaded && !desk.loading && desk.error == null) {
                 Tool(Icons.Outlined.Refresh, "刷新好友") { desk.refresh() }
             }
         }
         HorizontalDivider(thickness = .5.dp, color = ink.outlineVariant)
         if (desk.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        PagedColumn(desk, list.position, list.hasMore, Modifier.fillMaxSize(), PaddingValues(vertical = 8.dp)) {
+        PagedColumn(desk, position, list.hasMore, Modifier.fillMaxSize(), PaddingValues(vertical = 8.dp)) {
             if (list.loaded && list.rows.isEmpty()) {
-                item { Empty("暂无好友", "在电脑的「好友」中添加好友。", Icons.Outlined.PeopleAlt) }
+                item {
+                    if (query.isNullOrBlank()) Empty("暂无好友", "在电脑的「好友」中添加好友。", Icons.Outlined.PeopleAlt)
+                    else Empty("没有匹配的好友", icon = Icons.Outlined.Search)
+                }
             }
             items(list.rows, key = { it.id }) { friend ->
-                FriendRow(friend, desk.seat.friendDrafts[friend.id]) { desk.openAgent(friend) }
+                FriendRow(friend, desk.seat.friendDrafts[friend.id]) { desk.openAgent(friend, position) }
             }
         }
     }
@@ -66,7 +81,7 @@ private fun FriendRow(friend: Friend, draft: String?, click: () -> Unit) {
         }
         Column(Modifier.weight(1f)) {
             Text(friend.name, style = type.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Label("@${friend.handle}")
+            Label("@${friend.handle}", lines = Int.MAX_VALUE)
             val last = friend.last
             when {
                 draft != null -> Label("草稿 · $draft", color = ink.primary)
@@ -115,7 +130,7 @@ internal fun AgentScreen(desk: Desktop, agent: Agent, layout: EditorLayout) {
     Column(Modifier.fillMaxSize()) {
         val editingOnly = layout.editingOnly && agent.authorized
         if (!editingOnly) {
-            Header(agentName, friend?.let { "@${it.handle}" }, desk::back) {
+            Header(agentName, friend?.let { "@${it.handle}" }, desk::back, subtitleLines = Int.MAX_VALUE) {
                 if (!agent.log.loaded && !desk.loading && desk.error == null) {
                     Tool(Icons.Outlined.Refresh, "刷新聊天", !desk.locked) { desk.refresh() }
                 }

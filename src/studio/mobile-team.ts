@@ -1,3 +1,4 @@
+import { friendQuery } from '../shared/friend-query.ts'
 import type { MobileAction, MobileResult } from '../shared/mobile.ts'
 import type { UsageQuery, UsageReport, UsageRow } from '../shared/studio.ts'
 import { TeamError, type Friend, type Message } from '../shared/team.ts'
@@ -36,7 +37,8 @@ export async function mobileFriends(
     const id = (friendshipId: string) => reference('friend', owner, friendshipId)
     if (input.action === 'friends') {
       const { offset = 0, limit = 30 } = input
-      const page = friends.slice(offset, offset + limit).map(friend => {
+      const visible = input.query ? friends.filter(friendQuery(friends, input.query).matches) : friends
+      const page = visible.slice(offset, offset + limit).map(friend => {
         const { handle, displayName, friendshipId, agentAccess, unread, last } = friend
         const canAsk = !!(taskAccessSupported && agentAccess?.canAsk && agentAccess.canAskRevision)
         return {
@@ -46,7 +48,7 @@ export async function mobileFriends(
           ...(last && { last: entry(last, owner, true) }),
         }
       })
-      return { action: 'friends', friends: page, total: friends.length }
+      return { action: 'friends', friends: page, total: visible.length }
     }
     const { friendId, action } = input
     const row = friends.find(friend => id(friend.friendshipId) === friendId)

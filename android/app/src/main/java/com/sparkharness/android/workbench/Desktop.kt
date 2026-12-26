@@ -411,8 +411,8 @@ internal class Desktop(
         sessions.list.clear()
     }
 
-    fun openAgent(friend: Friend) {
-        if (locked) return
+    fun openAgent(friend: Friend, source: ListPosition = people.list.position) {
+        if (locked || page != Page.FRIENDS || source !== people.list.position || friend !in people.list.rows) return
         seat.friendId = friend.id
         agent = Agent(this, friend.id, friend)
         seat.page = Page.AGENT
@@ -461,6 +461,7 @@ internal class Desktop(
                 else -> openPage(Page.SESSIONS)
             }
             Page.AGENT -> openPage(Page.FRIENDS)
+            Page.FRIENDS -> if (people.query != null) people.search(null) else openPage(Page.SESSIONS)
             Page.USAGE -> openPage(Page.PROFILE)
             Page.SESSIONS -> when {
                 seat.searching -> sessions.endSearch()

@@ -1,21 +1,11 @@
 import { useRef, type ReactNode } from 'react'
 import { Button, IconSearchOutlineRegular, Input } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { friendQuery } from '../../../src/shared/friend-query.ts'
 import type { Friend } from '../../../src/shared/team.ts'
 import { FriendAvatar, Identity } from './FriendIdentity.tsx'
 import type { Team } from '../team.ts'
 import { RequestAccess } from './RequestAccess.tsx'
 import { taskRevision } from './drafts.ts'
-
-export function friendQuery(friends: Friend[], query: string) {
-  const term = query.trim().toLowerCase()
-  const byHandle = term.startsWith('@')
-  const text = byHandle ? term.slice(1) : term
-  // Resolve an explicit account before any filter can hide it and expose a namesake instead.
-  const exact = byHandle ? friends.find(friend => friend.handle === text) : undefined
-  const matches = ({ handle, displayName }: Friend) => exact ? handle === exact.handle
-    : handle.includes(text) || (!byHandle && displayName.toLowerCase().includes(text))
-  return { term, exact, matches }
-}
 
 // The caller owns the action: a locked friend can be inspected in the
 // personal picker, but can never receive a shared draft.

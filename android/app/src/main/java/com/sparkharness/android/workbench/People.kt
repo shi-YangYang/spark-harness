@@ -8,14 +8,42 @@ import com.sparkharness.android.team.FriendKind
 import com.sparkharness.android.team.Problem
 import com.sparkharness.android.team.SparkException
 import com.sparkharness.android.team.Workbench
+import com.sparkharness.android.team.rejectedFriendOption
 import java.util.UUID
 
 internal class People(private val desk: Desktop) {
     val list = Pages<Friend> { it.id }
     private val pageSize = 30
 
+    // null closes the header; an empty field still browses the ordinary directory.
+    var query by mutableStateOf<String?>(null)
+        private set
+    var canSearch by mutableStateOf(true)
+        private set
+    private val term get() = query?.trim()?.ifEmpty { null }
+
+    fun search(text: String?) {
+        if (desk.page != Page.FRIENDS || desk.locked || !canSearch || text == query) return
+        if (text != null && text.length > 160) return
+        val before = term
+        query = text
+        if (term == before) return
+        list.clear()
+        desk.refresh(if (term == null) Work.OPEN else Work.SEARCH)
+    }
+
     suspend fun load(more: Boolean) {
-        val result = desk.api.friends(if (more) list.offset else 0, pageSize)
+        val filter = term
+        val result = try {
+            desk.api.friends(if (more) list.offset else 0, pageSize, filter)
+        } catch (error: SparkException) {
+            if (filter == null || !error.rejectedFriendOption) throw error
+            canSearch = false
+            query = null
+            list.clear()
+            if (desk.seat.notice == null) desk.seat.notice = "搜索好友需要更新电脑版。"
+            return load(false)
+        }
         list.accept(result.friends, result.total, more)
     }
 
@@ -23,7 +51,8 @@ internal class People(private val desk: Desktop) {
     // (possibly older) metadata from when the conversation was opened.
     suspend fun revisit(id: String) {
         val latest = find(id)
-        if (latest != null && list.update(latest)) return
+        val renamed = term != null && list.rows.find { it.id == id }?.name != latest?.name
+        if (!renamed && latest != null && list.update(latest)) return
         list.clear()
         load(false)
     }
@@ -32,6 +61,11 @@ internal class People(private val desk: Desktop) {
         // Checking a live grant must not truncate or reorder the user's directory.
         // Probe the last known page first; fall back if newer messages moved it.
         val index = list.rows.indexOfFirst { it.id == id }
+        if (term != null && index >= 0) {
+            // Use the account to narrow the read, never as proof of the original friendship.
+            val account = "@${list.rows[index].handle}"
+            return desk.api.friends(limit = 1, query = account).friends.singleOrNull { it.id == id }
+        }
         val hint = (index.coerceAtLeast(0) / pageSize) * pageSize
         val probe = if (hint > 0) desk.api.friends(hint, pageSize) else null
         probe?.friends?.find { it.id == id }?.let { return it }

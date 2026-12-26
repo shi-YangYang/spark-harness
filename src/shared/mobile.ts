@@ -52,7 +52,11 @@ export const mobileAction = z.discriminatedUnion('action', [
   workspace.extend({ action: z.literal('preview'), fileId: id }),
   target.extend({ action: z.literal('pending') }),
   target.extend({ action: z.literal('respond'), promptId: id, answer: mobileAnswer }),
-  page.extend({ action: z.literal('friends'), accessRequests: z.literal(true).optional() }),
+  page.extend({
+    action: z.literal('friends'), accessRequests: z.literal(true).optional(),
+    // Match Android's UTF-16 length; Zod max counts Unicode code points.
+    query: z.string().refine(text => text.length <= 160).optional(),
+  }),
   friendAccessRequest,
   friend.extend({ action: z.literal('friendHistory'), before: idSchema.optional(), limit }),
   friend.extend({ action: z.literal('friendSend'), text: messageText.refine(text => text.isWellFormed()),

@@ -149,22 +149,21 @@ class Workbench internal constructor(private val link: MobileChannel) {
 
     private var supportsAccessRequests: Boolean? = null
 
-    suspend fun friends(offset: Int = 0, limit: Int = 30): Friends {
-        supportsAccessRequests?.let { return readFriends(offset, limit, it) }
+    suspend fun friends(offset: Int = 0, limit: Int = 30, query: String? = null): Friends {
+        supportsAccessRequests?.let { return readFriends(offset, limit, it, query) }
         return try {
-            readFriends(offset, limit, true).also { supportsAccessRequests = true }
+            readFriends(offset, limit, true, query).also { supportsAccessRequests = true }
         } catch (error: SparkException) {
-            // Only a desktop rejecting the extended read identifies a legacy link.
-            if (!error.rejectedByDesktop ||
-                error.problem != Problem.INVALID_INPUT && error.problem != Problem.UNSUPPORTED) throw error
+            // A rejected search says nothing about access requests. Negotiate them on the plain list.
+            if (query != null || !error.rejectedFriendOption) throw error
             supportsAccessRequests = false
-            readFriends(offset, limit, false)
+            readFriends(offset, limit, false, null)
         }
     }
 
-    private suspend fun readFriends(offset: Int, limit: Int, accessRequests: Boolean): Friends =
+    private suspend fun readFriends(offset: Int, limit: Int, accessRequests: Boolean, query: String?): Friends =
         link.call(action("friends").apply {
-            page(offset, limit)
+            page(offset, limit, query)
             if (accessRequests) addProperty("accessRequests", true)
         }, false) {
             Friends(list("friends") { friend(accessRequests) }, count("total"))
@@ -237,6 +236,9 @@ class Workbench internal constructor(private val link: MobileChannel) {
         const val MAX_JPEG_BYTES = 40 * 1024
     }
 }
+
+internal val SparkException.rejectedFriendOption
+    get() = rejectedByDesktop && (problem == Problem.INVALID_INPUT || problem == Problem.UNSUPPORTED)
 
 private fun action(name: String, workspaceId: String? = null) = json {
     addProperty("action", name)

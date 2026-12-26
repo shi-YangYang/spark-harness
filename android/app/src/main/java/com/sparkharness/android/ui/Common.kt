@@ -61,7 +61,7 @@ internal fun Dot() {
 
 @Composable
 internal fun Header(
-    title: String, subtitle: String? = null, back: (() -> Unit)? = null,
+    title: String, subtitle: String? = null, back: (() -> Unit)? = null, subtitleLines: Int = 1,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
@@ -71,7 +71,7 @@ internal fun Header(
         if (back != null) Tool(Icons.AutoMirrored.Outlined.ArrowBack, "返回", action = back)
         Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
             Heading(title)
-            if (!subtitle.isNullOrBlank()) Label(subtitle)
+            if (!subtitle.isNullOrBlank()) Label(subtitle, lines = subtitleLines)
         }
         actions()
     }

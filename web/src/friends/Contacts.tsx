@@ -5,6 +5,7 @@ import {
   IconUserOutlineRegular, IconUsersOutlineRegular, isBehindModal, Modal,
   SegmentedControl, StateDot, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { friendQuery } from '../../../src/shared/friend-query.ts'
 import type { TeamState } from '../../../src/shared/studio.ts'
 import type { Friend, User } from '../../../src/shared/team.ts'
 import { accountHandle, handleFormat, HandleInput } from './AccountFields.tsx'
@@ -14,7 +15,6 @@ import { incomingCount, incomingId, reviewOf, type Review } from './access.ts'
 import { taskRevision, type DraftStatus } from './drafts.ts'
 import { CompanyDirectory } from './CompanyDirectory.tsx'
 import { DirectoryRows, DirectorySearch } from './DirectoryControls.tsx'
-import { friendQuery } from './FriendChoices.tsx'
 import { isPanelFind } from './panelFind.ts'
 import { FriendAvatar, Identity } from './FriendIdentity.tsx'
 import { useCopy } from './useCopy.ts'
