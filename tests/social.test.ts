@@ -557,6 +557,40 @@ test('studio social: results stay queryable after a revoke but never cross an ac
   await assert.rejects(p.owner.agentReply(input), { code: 'signed_out' })
 })
 
+test('studio social: only a current desktop approval creates local consent; requests and declines never run tasks', async t => {
+  const calls: number[] = []
+  const p = await pair(t, async request => { calls.push(request.id); return '完成' })
+  const { owner, peer, toAlice, toBob, until } = p
+  const outgoing = () => owner.state().snapshot?.friends[0].accessRequest?.outgoing
+  const incoming = () => peer.state().snapshot?.friends[0].accessRequest?.incoming
+  const request = { ...toBob, action: 'request', revision: 0 } as const
+  await owner.accessRequest(request)
+  await until(() => !!incoming() && outgoing() === 'pending')
+  const decision = { ...toAlice, revision: 0, requestId: incoming()! }
+  await assert.rejects(p.send('还没允许'), { code: 'agent_access_denied' })
+  await peer.accessRequest({ ...decision, action: 'decline' })
+  await until(() => outgoing() === 'declined')
+  await assert.rejects(peer.taskAccess({ ...decision, allowed: true }), { code: 'agent_access_changed' })
+  assert.deepEqual(peer.state().localTaskAccess, [])
+  assert.deepEqual(peer.state().pending, [])
+  assert.deepEqual(calls, [])
+
+  await p.access()
+  assert.equal(outgoing(), undefined)
+  await p.access(false)
+  await owner.accessRequest({ ...request, revision: 2 })
+  await until(() => !!incoming())
+  await peer.taskAccess({ ...toAlice, revision: 2, requestId: incoming()!, allowed: true })
+  await until(() => !!owner.state().snapshot?.friends[0].agentAccess?.canAsk)
+  assert.deepEqual(peer.state().localTaskAccess, [toAlice.friendshipId])
+  assert.equal(incoming(), undefined)
+  const task = await p.send('允许后执行')
+  await p.replied(task.id)
+  assert.deepEqual(calls, [task.id])
+  await p.access(false)
+  assert.deepEqual(peer.state().localTaskAccess, [])
+})
+
 test('studio social: a matching legacy grant plus relay-only consent cannot authorize local execution', async t => {
   const calls: number[] = []
   const p = await pair(t, async request => { calls.push(request.id); return '任务结果' })

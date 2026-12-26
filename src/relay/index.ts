@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { openDatabase } from '../shared/database.ts'
 import { developmentMember } from '../shared/environment.ts'
 import {
-  TeamError, desktopDevice, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
+  TeamError, accessRequestInput, desktopDevice, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
   agentOnly, channelSchema, developmentPassword, loginSchema, taskAccessInput, taskUpgradeRequired, teamMemberQuery,
 } from '../shared/team.ts'
 import { Accounts } from './accounts.ts'
@@ -136,6 +136,7 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
         const snapshot = contacts.snapshot(session, {
           agentAccess: url.searchParams.get('agentAccess') === '1', askRevision: url.searchParams.get('askRevision') === '1',
           channels: url.searchParams.get('channels') === '1', taskAccess: url.searchParams.get('taskAccess') === '1',
+          accessRequest: req.headers['x-spark-access-request'] === '1',
         })
         // Older clients reject unknown fields in the snapshot.
         if (req.headers['x-spark-team-directory'] === '1') snapshot.teamRevision = accounts.teamRevision(session)
@@ -151,6 +152,13 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
       }
       case 'POST /v1/agent-access':
         throw taskUpgradeRequired()
+      case 'POST /v1/access-request': {
+        limits.take('contacts:' + me, 60)
+        if (url.search) throw new TeamError(400, 'invalid_input', '访问申请不接受地址参数')
+        const input = parse(accessRequestInput, body)
+        if (contacts.accessRequest(session, input)) server.refresh(me, input.peer)
+        return json(res, { ok: true })
+      }
       case 'POST /v1/task-access': {
         limits.take('contacts:' + me, 60)
         const input = parse(taskAccessInput, body)

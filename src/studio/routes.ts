@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import {
-  TeamError, channelSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
+  TeamError, accessRequestInput, channelSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
   loginSchema, messageText, taskAccessInput, taskUpgradeRequired, teamMemberQuery,
 } from '../shared/team.ts'
 import { finishMobileCard, presentMobileCard } from '../shared/mobile-prompts.ts'
@@ -129,6 +129,7 @@ export function studioRoutes(social: Social, friendRecipient: (sessionId: string
     friend: input => social.friend(friend.parse(input)),
     history: input => social.history(history.parse(input)),
     read: input => social.read(read.parse(input)),
+    accessRequest: (input, signal) => social.accessRequest(accessRequestInput.parse(input), signal),
     taskAccess: input => social.taskAccess(taskAccessInput.parse(input)),
     agentAccess: () => { throw taskUpgradeRequired() },
     auto: () => { throw taskUpgradeRequired() },

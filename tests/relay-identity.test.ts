@@ -430,6 +430,84 @@ test('accounts: legacy data, search, password reset, session streams, grants, di
   assert.doesNotMatch(JSON.stringify(audit), /changed-password|test-password|verifier/)
 })
 
+test('account reset and disable clear both access request directions without granting or replaying them', async t => {
+  const { url, admin } = await start(t)
+  const { revision } = await createAccount(url, alice)
+  const login = async (password: string) =>
+    new TeamClient(url, (await new TeamClient(url).login({ handle: alice.handle, password })).token)
+  const first = await login(alice.password)
+  const peer = new TeamClient(url, (await provision(url, { ...alice, handle: 'bob' })).token)
+  await first.friend('request', 'bob')
+  await peer.friend('accept', 'alice')
+  const friend = async () => (await peer.snapshot({ agentAccess: true })).friends[0]
+  const { friendshipId } = await friend()
+  const request = { action: 'request', peer: 'alice', friendshipId, revision: 0 } as const
+  const reverse = { ...request, peer: 'bob' }
+  await first.accessRequest(reverse)
+  await peer.accessRequest(request)
+  const pending = (await friend()).accessRequest!
+  assert.ok(pending.incoming)
+  assert.equal(pending.outgoing, 'pending')
+
+  const password = 'replacement-password'
+  const reset = await admin('accounts/alice/password', 'POST', { password }, revision)
+  assert.deepEqual((await friend()).accessRequest, {})
+  const restored = await login(password)
+  await restored.accessRequest(reverse)
+  await assert.rejects(peer.taskAccess('alice', friendshipId, true, 0, pending.incoming), { code: 'agent_access_changed' })
+  await peer.accessRequest(request)
+  const disabled = await admin('accounts/alice', 'PATCH', { enabled: false }, reset.revision)
+  assert.deepEqual((await friend()).accessRequest, {})
+  await assert.rejects(peer.accessRequest(request), { code: 'account_disabled' })
+  await admin('accounts/alice', 'PATCH', { enabled: true }, disabled.revision)
+  const current = (await (await login(password)).snapshot({ agentAccess: true })).friends[0]
+  assert.deepEqual(current.accessRequest, {})
+  assert.equal(current.agentAccess!.allowed || current.agentAccess!.canAsk, false)
+})
+
+test('account changes on an older relay invalidate only the affected pairs of access requests', async t => {
+  const database = storage(t)
+  const { url, server } = await start(t, { database })
+  const { token } = await provision(url, { ...alice, handle: 'bob' })
+  const bob = new TeamClient(url, token)
+  const db = new DatabaseSync(database)
+  t.after(() => db.close())
+  for (const handle of ['alice', 'carol', 'dan']) {
+    const peer = new TeamClient(url, (await provision(url, { ...alice, handle })).token)
+    // Legacy users have no control row until their first account change.
+    if (handle === 'alice') db.exec("DELETE FROM account_controls WHERE handle = 'alice'")
+    await peer.friend('request', 'bob')
+    await bob.friend('accept', handle)
+    const { friendshipId } = (await peer.snapshot()).friends[0]
+    await peer.accessRequest({ action: 'request', peer: 'bob', friendshipId, revision: 0 })
+    await bob.accessRequest({ action: 'request', peer: handle, friendshipId, revision: 0 })
+  }
+  const before = (await bob.snapshot({ agentAccess: true })).friends
+  await server[Symbol.asyncDispose]()
+
+  // Reproduce the old relay's account writes without touching the new request table.
+  db.exec(`
+    INSERT INTO account_controls (handle, enabled, revision) VALUES ('alice', 1, 'reset');
+    UPDATE account_controls SET enabled = 0, revision = 'disabled' WHERE handle = 'carol';
+    UPDATE account_controls SET enabled = 1, revision = 'enabled' WHERE handle = 'carol';
+    DELETE FROM sessions WHERE handle IN ('alice', 'carol');
+  `)
+  const current = new TeamClient((await start(t, { database })).url, token)
+  const after = (await current.snapshot({ agentAccess: true })).friends
+  for (const { handle, friendshipId, accessRequest } of before) {
+    assert.ok(accessRequest?.incoming)
+    assert.equal(accessRequest.outgoing, 'pending')
+    const friend = after.find(row => row.friendshipId === friendshipId)!
+    assert.deepEqual(friend.accessRequest, handle === 'dan' ? accessRequest : {})
+    if (handle === 'dan') continue
+    await assert.rejects(current.taskAccess(handle, friendshipId, true, 0, accessRequest.incoming),
+      { code: 'agent_access_changed' })
+    await current.accessRequest({ action: 'request', peer: handle, friendshipId, revision: 0 })
+  }
+  assert.ok((await current.snapshot({ agentAccess: true })).friends.every(row =>
+    row.accessRequest?.outgoing === 'pending' && !row.agentAccess?.allowed && !row.agentAccess?.canAsk))
+})
+
 test('active sessions slide in place at most hourly, including streams, and never revive', async t => {
   const db = openDatabase(':memory:')
   t.after(() => db.close())

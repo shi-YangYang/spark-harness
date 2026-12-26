@@ -69,12 +69,13 @@ The default Spark SDK also asks the model to refuse shell access to Spark's own 
 
 ## Chat with a friend's Agent · 与好友的 Agent 聊天
 
-Add each other first. On **Bob's workbench**, Bob selects your name and turns on **Chat settings → Allow full access to my Agent**.
+Add Bob as a friend, then request access to his Agent. Bob reviews the risks on **his computer** and can approve or decline.
+He can also grant access directly in chat settings.
 This only grants you access to his Agent. Each `ask` goes to his DSH as written, with your authenticated handle supplied separately.
 Follow-ups use a session specific to this friendship and grant. Bob's Agent can read or change his workspace under local policy.
 He pays for model use. Replies may include data the Agent reads. The relay stores messages and replies without end-to-end encryption.
 
-先成为好友。Bob 在**他的工作台**点你的名字，开启「聊天设置 → 允许对方完全访问我的 Agent」。这只允许你使用他的 Agent。
+先成为好友，再申请使用 Bob 的 Agent。Bob 在**他的电脑**上查看风险后决定是否允许，也可在聊天设置里主动开启。这只允许你使用他的 Agent。
 每条 `ask` 的正文原样交给他的 DSH，另附经过认证的发件账号。同一好友在本次授权下可接着上次的对话追问。
 Bob 的 Agent 可按本机策略读写工作区，模型费用由他承担，回复可能含读取的资料。中转保存消息和回复，不提供端到端加密。
 
@@ -142,11 +143,27 @@ Use `team.snapshot({ agentAccess: true })` to request permissions. The two direc
 | `canAsk`, `canAskRevision` | Their grant to you. Send this version as `taskRevision` with `friendshipId` on every `ask`. 对方是否允许你交办；发任务时用这个版本和关系 ID。 |
 | `allowed`, `revision`, `onThisDevice` | Your grant to them, its version and whether it's bound to this login. 你是否允许对方交办、授权版本及是否绑定当前登录。 |
 
-`team.taskAccess(peer, friendshipId, allowed, revision)` changes **only your side on the relay** and returns `{ revision, through }`.
+### Access requests · 访问申请
+
+`team.snapshot({ agentAccess: true })` opts in with `X-Spark-Access-Request: 1` and `taskAccess=1`. An empty `friend.accessRequest` means supported but idle. If absent, keep using chat settings. A request is neither a message nor a grant.
+
+`team.snapshot({ agentAccess: true })` 用 `X-Spark-Access-Request: 1` 和 `taskAccess=1` 协商。好友的 `accessRequest` 为 `{}` 表示支持且暂无申请，缺少该字段时仍用聊天设置。申请不是消息，也不是授权。
+
+| Action · 操作 | SDK |
+| --- | --- |
+| Request when `canAsk` is false · 对方尚未允许时申请 | `team.accessRequest({ action: 'request', peer, friendshipId, revision: access.canAskRevision })` |
+| Decline on your computer · 在我的电脑上拒绝 | `team.accessRequest({ action: 'decline', peer, friendshipId, revision: access.revision, requestId })` |
+| Approve on your computer · 在我的电脑上允许 | `team.taskAccess(peer, friendshipId, true, access.revision, requestId)` |
+
+Here `access` is `friend.agentAccess`. Only the recipient's desktop receives `requestId` in `accessRequest.incoming`. The sender sees `outgoing: 'pending' | 'declined'`; refresh after notifications and reconnects. Repeats don't notify twice. A decline blocks another request for this friendship and grant version. Never retry a stale approval without its ID.
+
+`access` 指 `friend.agentAccess`。只有接收方电脑能从 `accessRequest.incoming` 取得待审的 `requestId`。发起方只看到 `outgoing` 为 `pending` 或 `declined`，收到通知或重连后刷新。重复申请不重复提醒；拒绝后，同一好友关系和授权版本不能再申请。审批过期时不要去掉申请标识重试。
+
+`team.taskAccess(peer, friendshipId, allowed, revision, requestId?)` changes **only your side on the relay** and returns `{ revision, through }`.
 It cannot grant local workspace consent. Enable access from the receiving workbench instead. Another login can revoke access, not take it over. Signing out revokes grants tied to that login.
 Upgrade the relay first, then each workbench. A dual-channel relay can supply an Agent-only summary, but a mixed summary is never a fallback. Without versioned grants, don't send tasks. Existing Agent grants remain valid; old Q&A permissions don't count.
 
-`team.taskAccess(peer, friendshipId, allowed, revision)` **只修改你在中转上授予对方的权限**，返回 `{ revision, through }`，不能代替本机工作区同意。
+`team.taskAccess(peer, friendshipId, allowed, revision, requestId?)` **只修改你在中转上授予对方的权限**，返回 `{ revision, through }`，不能代替本机工作区同意。
 请在接收任务的工作台开启授权。其他登录可以关闭，不能直接接管。退出登录会撤销绑定该登录的授权。
 先升级中转，再升级各工作台。旧版双频道中转可提供独立的 Agent 摘要，SDK 不会退回混合摘要。中转不支持授权版本时不能交办。已有的有效 Agent 授权保留，旧版问答权限不能用于执行任务。
 

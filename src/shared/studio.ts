@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { finishMobileCard, MobileAnswer, MobileTicket, presentMobileCard } from './mobile-prompts.ts'
 import type {
-  AgentAccessInput, ConnectionState, Credentials, FriendAction, HistoryPage, LoginMethods, Message, Snapshot,
+  AccessRequestInput, AgentAccessInput, ConnectionState, Credentials, FriendAction, HistoryPage, LoginMethods, Message, Snapshot,
   SignedDevice, TaskAccessInput, TeamChannel, TeamMemberPage, TeamMemberQuery, User,
 } from './team.ts'
 
@@ -231,6 +231,7 @@ export type StudioApi = {
   history: [Peer & { before?: number; channel?: TeamChannel }, HistoryPage]
   read: [Peer & { through: number; channel?: TeamChannel }, Result]
   send: [Peer & { text: string; kind: 'ask'; clientId: string; taskRevision?: number }, Message]
+  accessRequest: [AccessRequestInput, Result]
   taskAccess: [TaskAccessInput, Result]
   /** @deprecated Returns task_upgrade_required. */
   agentAccess: [AgentAccessInput, Result]

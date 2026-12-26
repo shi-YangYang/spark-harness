@@ -146,6 +146,13 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
       { ...access, recipient: 'bob' }, { ...access, revision: -1 }, { ...access, revision: undefined }]) {
       assert.equal((await post('taskAccess', invalid)).status, 400)
     }
+    const request = { peer: 'amy', friendshipId: access.friendshipId, action: 'request', revision: 0 }
+    assert.equal((await post('accessRequest', request, { cookie: '' })).status, 401)
+    assert.equal((await post('accessRequest', request, { origin: 'https://external.invalid' })).status, 403)
+    assert.equal((await post('accessRequest', request)).status, 401)
+    assert.equal((await post('accessRequest', { ...request, text: 'hello' })).status, 400)
+    assert.equal((await post('accessRequest', { ...request, action: 'decline' })).status, 400)
+    assert.equal((await post('taskAccess', { ...access, requestId: randomUUID(), allowed: false })).status, 400)
     const question = { peer: 'amy', friendshipId: randomUUID(), id: 1 }
     assert.equal((await post('answer', question)).status, 400)
     assert.equal((await post('answer', { ...question, resendId: randomUUID() })).status, 401)
@@ -281,8 +288,12 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.equal((await post('send', { ...task, askRevision: 1 })).status, 400)
     assert.equal((await post('send', { ...task, taskRevision: 1, kind: 'text' })).status, 400)
     assert.equal((await post('send', { ...task, taskRevision: 1 })).status, 403)
+    assert.equal((await post('accessRequest', { ...request, friendshipId })).status, 200)
+    assert.deepEqual((await team()).snapshot?.friends[0].accessRequest, { outgoing: 'pending' })
+    assert.equal((await post('send', { ...task, taskRevision: 1 })).status, 403)
     await amy.taskAccess('sam', friendshipId, true, 0)
     await t.waitFor(async () => assert.equal((await team()).snapshot?.friends[0].agentAccess?.canAskRevision, 1))
+    assert.deepEqual((await team()).snapshot?.friends[0].accessRequest, {})
     for (const kind of ['text', 'reply', undefined, null, 1]) {
       assert.equal((await post('send', { ...task, kind })).status, 400)
       assert.equal((await post('send', { ...task, taskRevision: 1, kind })).status, 400)

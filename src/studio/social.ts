@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { RelayAuthority } from '../shared/relay-http.ts'
 import type { StudioApi, TeamState } from '../shared/studio.ts'
 import {
-  type TeamClient, TeamError, accessChanged, accessUnsupported, agentOnly, askDenied, taskVersion,
+  type TeamClient, TeamError, accessChanged, accessRequestUnsupported, accessUnsupported, agentOnly, askDenied, taskVersion,
   type Credentials, type Friend, type PendingMessage,
   type Snapshot, type User,
 } from '../shared/team.ts'
@@ -412,7 +412,10 @@ export class Social {
           f.agentAccess?.onThisDevice !== undefined && f.agentAccess.canAskRevision !== undefined)
         if (!s.taskAccessSupported) {
           // Some relays support Agent history but not versioned task grants.
-          for (const f of snapshot.friends) f.agentAccess = { allowed: false, canAsk: false, revision: 0, through: 0 }
+          for (const f of snapshot.friends) {
+            f.agentAccess = { allowed: false, canAsk: false, revision: 0, through: 0 }
+            delete f.accessRequest
+          }
         }
         const friends = new Map(snapshot.friends.map(f => [f.friendshipId, f]))
         if (s.snapshot?.friends.some(f => {
@@ -615,13 +618,26 @@ export class Social {
     }
   }
 
+  async accessRequest(input: StudioApi['accessRequest'][0], signal?: AbortSignal) {
+    const s = this.#active()
+    this.#online(s)
+    const friend = this.#friend(s, input)
+    if (!s.taskAccessSupported || !friend.accessRequest) throw accessRequestUnsupported()
+    await s.client.accessRequest(input, signal)
+    this.#check(s, input)
+    await this.#refresh(s)
+    this.#check(s, input)
+    return ok
+  }
+
   async taskAccess(input: StudioApi['taskAccess'][0]) {
     const s = this.#active()
     const friend = this.#friend(s, input)
     const access = friend.agentAccess
     if (!s.taskAccessSupported || !access) throw accessUnsupported()
-    const { peer, friendshipId, allowed, revision } = input
-    if (revision !== access.revision) throw accessChanged()
+    const { peer, friendshipId, allowed, revision, requestId } = input
+    if (revision !== access.revision || (requestId !== undefined &&
+        (!allowed || requestId !== friend.accessRequest?.incoming))) throw accessChanged()
     if (!allowed) {
       return this.#withdraw(s, friendshipId, '撤销授权', () => s.client.taskAccess(peer, friendshipId, false, revision))
     }
@@ -635,7 +651,7 @@ export class Social {
     const change = Symbol()
     s.changingAccess.set(friendshipId, change)
     try {
-      const grant = await s.client.taskAccess(peer, friendshipId, allowed, revision)
+      const grant = await s.client.taskAccess(peer, friendshipId, allowed, revision, requestId)
       this.#check(s, input)
       await this.#refresh(s)
       this.#check(s, input)

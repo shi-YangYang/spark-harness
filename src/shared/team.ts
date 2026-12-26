@@ -25,7 +25,13 @@ export const friendRemoval = z.strictObject({ handle: handleSchema, action: z.li
 export const agentAccessInput = z.strictObject({
   peer: handleSchema, friendshipId: z.uuid(), allowed: z.boolean(), revision: z.int().nonnegative().optional()
 })
-export const taskAccessInput = agentAccessInput.required()
+const accessTarget = agentAccessInput.omit({ allowed: true }).required()
+export const accessRequestInput = z.discriminatedUnion('action', [
+  accessTarget.extend({ action: z.literal('request') }),
+  accessTarget.extend({ action: z.literal('decline'), requestId: z.uuid() }),
+])
+export const taskAccessInput = agentAccessInput.required().extend({ requestId: z.uuid().optional() })
+  .refine(input => input.allowed || input.requestId === undefined)
 const grant = z.strictObject({ revision: z.int().nonnegative(), through: z.int().nonnegative() })
 export const messageInput = z.strictObject({
   to: handleSchema, text: messageText, kind: z.enum(['ask', 'reply']),
@@ -75,6 +81,9 @@ const summary = z.strictObject({ unread: z.int().nonnegative(), last: message.nu
 // Project only the negotiated Agent summary; never fall back to the aggregate.
 const wireFriend = z.object({
   ...user.shape, friendshipId: z.uuid(), agentAccess: agentAccess.optional(),
+  accessRequest: z.strictObject({
+    incoming: z.uuid().optional(), outgoing: z.enum(['pending', 'declined']).optional(),
+  }).optional(),
   channels: z.object({ agent: summary }).optional(),
 })
 const snapshot = z.strictObject({
@@ -92,6 +101,7 @@ export type Friend = z.infer<typeof wireFriend> & z.infer<typeof summary>
 export type TeamChannel = z.infer<typeof channelSchema>
 export type FriendAction = z.infer<typeof friendAction>
 export type AgentAccessInput = z.infer<typeof agentAccessInput>
+export type AccessRequestInput = z.infer<typeof accessRequestInput>
 export type TaskAccessInput = z.infer<typeof taskAccessInput>
 export type AgentReply = z.infer<typeof agentReply>
 export type Session = z.infer<typeof session>
@@ -120,6 +130,7 @@ export class TeamError extends Error {
 
 export const accessChanged = () => new TeamError(409, 'agent_access_changed', 'Agent 聊天权限已变化，请刷新后重试')
 export const accessUnsupported = () => new TeamError(501, 'agent_access_unsupported', '请先升级中转服务，再使用 Agent 聊天')
+export const accessRequestUnsupported = () => new TeamError(501, 'access_request_unsupported', '请先升级中转服务，再申请访问 Agent')
 export const taskUpgradeRequired = () => new TeamError(426, 'task_upgrade_required', '请升级工作台后再使用 Agent 聊天')
 export const askDenied = () => new TeamError(403, 'agent_access_denied', '对方尚未允许你访问其 Agent')
 export const agentOnly = () => new TeamError(400, 'invalid_input', '只支持 Agent 聊天')
@@ -307,6 +318,7 @@ export class TeamClient {
       if (access && (access.onThisDevice === undefined || access.canAskRevision === undefined)) {
         friend.agentAccess = { allowed: false, canAsk: false, revision: 0, through: 0 }
       }
+      if (!options?.agentAccess || friend.agentAccess?.canAskRevision === undefined) delete friend.accessRequest
       return { ...friend, ...channels.agent, ...(options?.agentAccess && { channels }) }
     })
     // A previous relay sorted by activity across both channels.
@@ -325,9 +337,18 @@ export class TeamClient {
     throw taskUpgradeRequired()
   }
 
-  async taskAccess(peer: string, friendshipId: string, allowed: boolean, revision: number) {
+  async accessRequest(input: AccessRequestInput, signal?: AbortSignal) {
     try {
-      return await this.#request('/task-access', grant, { peer, friendshipId, allowed, revision })
+      await this.#request('/access-request', ok, input, signal)
+    } catch (error) {
+      if (error instanceof TeamError && error.code === 'not_found') throw accessRequestUnsupported()
+      throw error
+    }
+  }
+
+  async taskAccess(peer: string, friendshipId: string, allowed: boolean, revision: number, requestId?: string) {
+    try {
+      return await this.#request('/task-access', grant, { peer, friendshipId, allowed, revision, requestId })
     } catch (error) {
       if (error instanceof TeamError && error.code === 'not_found') throw accessUnsupported()
       throw error
@@ -420,7 +441,10 @@ export class TeamClient {
     try {
       const headers = new Headers({ Accept: path === '/events' ? 'text/event-stream' : 'application/json' })
       if (path.startsWith('/pending?')) headers.set('X-Spark-Task-Access', '1')
-      if (path.startsWith('/snapshot?')) headers.set('X-Spark-Team-Directory', '1')
+      if (path.startsWith('/snapshot?')) {
+        headers.set('X-Spark-Team-Directory', '1')
+        if (path.includes('taskAccess=1')) headers.set('X-Spark-Access-Request', '1')
+      }
       if (path === '/login' || path === '/auth/dingtalk/exchange') headers.set('X-Spark-Platform', 'Desktop')
       if (path === '/devices') headers.set('X-Spark-Device-Presence', '1')
       if (this.#token) headers.set('Authorization', 'Bearer ' + this.#token)
