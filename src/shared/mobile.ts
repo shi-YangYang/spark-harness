@@ -19,6 +19,8 @@ const event = target.extend({
 export type MobileEvent = z.infer<typeof event>
 const page = z.strictObject({ offset: offset.optional(), limit })
 const friend = z.strictObject({ friendId: id })
+const requestRevision = z.int().nonnegative()
+const friendAccessRequest = friend.extend({ action: z.literal('friendAccessRequest'), requestRevision })
 const promptText = messageText.refine(text => text.isWellFormed() && !/dsh-(?:session|plugin):/i.test(text))
 export const mobileImageBytes = 40 * 1024
 const image = z.strictObject({
@@ -50,7 +52,8 @@ export const mobileAction = z.discriminatedUnion('action', [
   workspace.extend({ action: z.literal('preview'), fileId: id }),
   target.extend({ action: z.literal('pending') }),
   target.extend({ action: z.literal('respond'), promptId: id, answer: mobileAnswer }),
-  page.extend({ action: z.literal('friends') }),
+  page.extend({ action: z.literal('friends'), accessRequests: z.literal(true).optional() }),
+  friendAccessRequest,
   friend.extend({ action: z.literal('friendHistory'), before: idSchema.optional(), limit }),
   friend.extend({ action: z.literal('friendSend'), text: messageText.refine(text => text.isWellFormed()),
     clientId: z.uuidv4(), taskRevision: idSchema }),
@@ -83,7 +86,12 @@ const friendMessage = z.strictObject({
 })
 const contact = item.extend({
   handle: handleSchema, canAsk: z.boolean(), taskRevision: idSchema.optional(),
+  requestRevision: requestRevision.optional(), accessRequest: z.enum(['pending', 'declined']).optional(),
   unread: offset, last: friendMessage.optional(),
+}).refine(row => {
+  if (row.requestRevision === undefined && !row.accessRequest) return true
+  if (row.canAsk || row.taskRevision !== undefined) return false
+  return row.requestRevision === undefined || !row.accessRequest
 })
 const counters = z.strictObject({
   requests: offset, uncachedInputTokens: offset, outputTokens: offset, cacheReadTokens: offset, cacheWriteTokens: offset,
@@ -110,6 +118,7 @@ export const mobileResult = z.discriminatedUnion('action', [
   }),
   z.strictObject({ action: z.literal('respond'), session, promptId: id }),
   z.strictObject({ action: z.literal('friends'), friends: z.array(contact).max(50), total: offset }),
+  friendAccessRequest,
   friend.extend({ action: z.literal('friendHistory'), messages: z.array(friendMessage).max(50), hasMore: z.boolean() }),
   friend.extend({ action: z.literal('friendSend'), clientId: z.uuidv4(), messageId: idSchema }),
   friend.extend({ action: z.literal('friendRead'), through: idSchema }),
@@ -172,7 +181,10 @@ export function matchesMobileResult(input: MobileAction, result: MobileResult) {
       ? e.sessionId === input.focus?.sessionId && e.workspaceId === input.focus.workspaceId
       : !input.background || e.kind !== 'changed')
   }
-  for (const key of ['workspaceId', 'fileId', 'friendId', 'clientId', 'through', 'channel', 'days', 'promptId'] as const) {
+  if (input.action === 'friends' && result.action === 'friends' && !input.accessRequests) {
+    return result.friends.every(row => row.requestRevision === undefined && !row.accessRequest)
+  }
+  for (const key of ['workspaceId', 'fileId', 'friendId', 'requestRevision', 'clientId', 'through', 'channel', 'days', 'promptId'] as const) {
     if (key in result && Reflect.get(result, key) !== Reflect.get(input, key)) return false
   }
   return true

@@ -149,6 +149,7 @@ export function mobileWorkbench(ctx: Context, options: Options) {
       case 'preview': return files.preview(scope, channel, input)
       case 'usage': return mobileUsage(options.usage, scope, input)
       case 'friends':
+      case 'friendAccessRequest':
       case 'friendHistory':
       case 'friendSend':
       case 'friendRead':

@@ -87,7 +87,10 @@ data class Friend(
     val canAsk: Boolean,
     val taskRevision: Long?,
     val last: FriendMessage?,
+    val requestRevision: Long? = null,
+    val accessRequest: AccessRequest? = null,
 )
+enum class AccessRequest { PENDING, DECLINED }
 enum class FriendKind { ASK, REPLY }
 data class FriendMessage(
     val id: Long,

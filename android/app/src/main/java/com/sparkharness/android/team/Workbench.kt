@@ -147,9 +147,38 @@ class Workbench internal constructor(private val link: MobileChannel) {
             obj("session") { session() }
         }
 
-    suspend fun friends(offset: Int = 0, limit: Int = 30): Friends =
-        link.call(action("friends").apply { page(offset, limit) }, false) {
-            Friends(list("friends") { friend() }, count("total"))
+    private var supportsAccessRequests: Boolean? = null
+
+    suspend fun friends(offset: Int = 0, limit: Int = 30): Friends {
+        supportsAccessRequests?.let { return readFriends(offset, limit, it) }
+        return try {
+            readFriends(offset, limit, true).also { supportsAccessRequests = true }
+        } catch (error: SparkException) {
+            // Only a desktop rejecting the extended read identifies a legacy link.
+            if (!error.rejectedByDesktop ||
+                error.problem != Problem.INVALID_INPUT && error.problem != Problem.UNSUPPORTED) throw error
+            supportsAccessRequests = false
+            readFriends(offset, limit, false)
+        }
+    }
+
+    private suspend fun readFriends(offset: Int, limit: Int, accessRequests: Boolean): Friends =
+        link.call(action("friends").apply {
+            page(offset, limit)
+            if (accessRequests) addProperty("accessRequests", true)
+        }, false) {
+            Friends(list("friends") { friend(accessRequests) }, count("total"))
+        }
+
+    suspend fun friendAccessRequest(friend: Friend): Unit =
+        link.call(action("friendAccessRequest").apply {
+            if (supportsAccessRequests != true || friend.canAsk || friend.accessRequest != null) fail(Problem.DENIED)
+            putId("friendId", friend.id)
+            cursor("requestRevision", friend.requestRevision ?: fail(Problem.DENIED))
+        }, true) {
+            id("friendId")
+            long("requestRevision")
+            Unit
         }
 
     suspend fun friendHistory(friendId: String, before: Long? = null, limit: Int = 30): FriendHistory =

@@ -1,3 +1,6 @@
+# 当前 · Spec 065–067 / 好友协作
+EXISTING，dev。用户选择站内一键申请，在电脑查看风险并决定。中转和 SDK 见 Spec 065、Decision 079，桌面统一入口见 Spec 066、Decision 080，同账号 Android 仅发起见 Spec 067、Decision 081。 保留 Spec 062–064 本机改动。仅本地修改，不提交、推送、部署或替换安装。三项均经独立验收，见对应 acceptance.md。以下为历史记录。
+
 # 当前 · Spec 064、063 / 全套测试与工作台优化
 EXISTING，dev。见 Spec 064、Decision 078；同时保留 Spec 063 的设置竞态修复和 Spec 062 未提交的本机同步。用量总览只取汇总，兼容旧版完整报告与手机协议。不提交、不推送、不部署、不替换安装版。两项均经独立验收，见对应 acceptance.md。以下为历史记录。
 

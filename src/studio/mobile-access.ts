@@ -124,7 +124,7 @@ export function mobileAccess(ctx: Context, db: DatabaseSync, relay: string, isPe
       }))
     }
 
-    return { check, workspace, session, owns, workspaces, target }
+    return { owner: user, check, workspace, session, owns, workspaces, target }
   }
   return { bind, unbind: () => { owner = undefined }, scope }
 }

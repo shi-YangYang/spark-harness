@@ -11,10 +11,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.sparkharness.android.team.AccessRequest
 import com.sparkharness.android.team.Friend
 import com.sparkharness.android.team.FriendKind
 import com.sparkharness.android.workbench.Agent
@@ -24,7 +28,7 @@ import com.sparkharness.android.workbench.Desktop
 internal fun FriendsScreen(desk: Desktop) {
     val list = desk.people.list
     Column(Modifier.fillMaxSize()) {
-        Header("好友 Agent") {
+        Header("好友") {
             if (list.paged || !list.loaded && !desk.loading && desk.error == null) {
                 Tool(Icons.Outlined.Refresh, "刷新好友") { desk.refresh() }
             }
@@ -33,7 +37,7 @@ internal fun FriendsScreen(desk: Desktop) {
         if (desk.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         PagedColumn(desk, list.position, list.hasMore, Modifier.fillMaxSize(), PaddingValues(vertical = 8.dp)) {
             if (list.loaded && list.rows.isEmpty()) {
-                item { Empty("暂无好友", "在电脑端的「团队/好友」里添加好友。", Icons.Outlined.PeopleAlt) }
+                item { Empty("暂无好友", "在电脑的「好友」中添加好友。", Icons.Outlined.PeopleAlt) }
             }
             items(list.rows, key = { it.id }) { friend ->
                 FriendRow(friend, desk.seat.friendDrafts[friend.id]) { desk.openAgent(friend) }
@@ -65,7 +69,6 @@ private fun FriendRow(friend: Friend, draft: String?, click: () -> Unit) {
             Label("@${friend.handle}")
             val last = friend.last
             when {
-                !friend.canAsk -> Label("对方尚未授权")
                 draft != null -> Label("草稿 · $draft", color = ink.primary)
                 last != null -> Label(last.text + if (last.truncated) "…" else "")
             }
@@ -83,8 +86,31 @@ private fun FriendRow(friend: Friend, draft: String?, click: () -> Unit) {
 }
 
 @Composable
+private fun AccessStep(desk: Desktop, agent: Agent, friend: Friend) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = space), contentAlignment = Alignment.Center) {
+        val revision = friend.requestRevision
+        if (revision != null) {
+            Primary("申请访问", desk.canWrite, modifier = Modifier.widthIn(min = 146.dp)) {
+                agent.requestAccess(revision)
+            }
+        } else {
+            val status = when (friend.accessRequest) {
+                AccessRequest.PENDING -> "已申请，等待对方同意"
+                AccessRequest.DECLINED -> "对方已拒绝访问申请"
+                null -> "请对方在「聊天设置」中允许你访问 Agent。"
+            }
+            Text(
+                status, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = ink.onSurfaceVariant, style = type.bodyMedium, textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
 internal fun AgentScreen(desk: Desktop, agent: Agent, layout: EditorLayout) {
     val friend = agent.friend
+    val restricted = agent.restricted
     val agentName = friend?.let { "${it.name}的 Agent" } ?: "好友 Agent"
     Column(Modifier.fillMaxSize()) {
         val editingOnly = layout.editingOnly && agent.authorized
@@ -116,15 +142,15 @@ internal fun AgentScreen(desk: Desktop, agent: Agent, layout: EditorLayout) {
         TranscriptView(
             desk, rows, agent.log.hasEarlier, agent.log.loaded, viewed = agent::viewed, hidden = editingOnly,
             empty = {
-                if (!layout.compact && agent.authorized) Empty("暂无消息", icon = Icons.Outlined.ChatBubbleOutline)
+                if (restricted != null) AccessStep(desk, agent, restricted)
+                else if (!layout.compact && agent.authorized) Empty("暂无消息", icon = Icons.Outlined.ChatBubbleOutline)
             },
             tail = {
                 if (agent.waiting && agent.authorized) Label("等待对方 Agent 回复", Modifier.padding(vertical = 6.dp))
             },
         )
         when {
-            friend == null -> Unit
-            !friend.canAsk -> Banner("请让对方在电脑端「聊天设置」中授权访问 Agent。", false)
+            restricted != null && (rows.isNotEmpty() || agent.log.hasEarlier) -> AccessStep(desk, agent, restricted)
             agent.authorized -> {
                 Composer(
                     agent::draft, agent::edit, desk.canWrite, agent.canSend, layout,

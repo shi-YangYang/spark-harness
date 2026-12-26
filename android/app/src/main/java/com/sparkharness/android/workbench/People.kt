@@ -56,6 +56,7 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
         private set
     private val active get() = desk.agent === this
     val authorized get() = current && friend?.canAsk == true && friend?.taskRevision != null
+    val restricted get() = friend?.takeIf { active && current && log.loaded && !it.canAsk }
     val waiting get() = log.rows.lastOrNull()?.let { it.mine && it.kind == FriendKind.ASK } == true
     val canSend get() = active && desk.canWrite && log.loaded && authorized && draft.isNotBlank()
 
@@ -95,6 +96,19 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
         clientId = null
         draft = value
         desk.seat.saveFriend(id, value)
+    }
+
+    fun requestAccess(revision: Long) {
+        val recipient = restricted ?: return
+        if (recipient.requestRevision != revision || !desk.canWrite) return
+        desk.write {
+            try {
+                friendAccessRequest(recipient)
+            } finally {
+                // A receipt is not a grant. Only a fresh directory may enable another action.
+                current = false
+            }
+        }
     }
 
     fun send() {
