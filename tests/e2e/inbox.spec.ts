@@ -1597,6 +1597,55 @@ test('friend search restores the selected row but not a removed friendship', asy
   expect(errors).toEqual([])
 })
 
+test('live directory: keep the visible reader or keyboard target when activity reorders namesakes', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  await alice.setViewportSize({ width: 1180, height: 540 })
+  const { beta, add } = await inbox(alice)
+  const guests = []
+  for (let i = 0; i < 10; i++) guests.push(await add('guest' + i, '同名好友'))
+  for (const peer of [beta, guests[5], guests[6]]) await peer.grantElsewhere()
+  const list = alice.locator('.spark-contact-list')
+  const first = list.locator('[data-contact]').first()
+  const target = agentEntry(alice, 'guest5')
+  const offset = () => target.evaluate(row => row.getBoundingClientRect().top - row.parentElement!.getBoundingClientRect().top)
+  await expect(list.locator('[data-contact]')).toHaveCount(12)
+
+  // Scrolling away from a focused row must not lock the viewport to it.
+  await alice.getByLabel('搜索好友', { exact: true }).press('ArrowDown')
+  await expect(agentEntry(alice, 'beta')).toBeFocused()
+  await target.evaluate(row => row.scrollIntoView({ block: 'center' }))
+  await expect(first).not.toBeInViewport()
+  const before = await offset()
+  await guests[6].receive('核对时间')
+  await expect(first).toContainText('@guest6')
+  await expect(target).toBeInViewport({ ratio: 1 })
+  expect(Math.abs(await offset() - before)).toBeLessThanOrEqual(4)
+
+  await agentEntry(alice, 'guest4').press('ArrowDown')
+  await expect(target).toBeFocused()
+  const focused = await offset()
+  await beta.receive('核对地址')
+  await expect(first).toContainText('@beta')
+  await expect(target).toBeFocused()
+  expect(Math.abs(await offset() - focused)).toBeLessThanOrEqual(4)
+  await guests[5].receive('核对人数')
+  await expect(first).toContainText('@guest5')
+  await expect(target).toBeFocused()
+  await expect(target).toBeInViewport({ ratio: 1 })
+
+  // Now at the top: the latest contact should be visible, without taking focus.
+  await guests[6].receive('核对日期')
+  await expect(first).toContainText('@guest6')
+  await expect(first).toBeInViewport({ ratio: 1 })
+  await expect(target).toBeFocused()
+  await expect(alice.locator('.spark-chat')).toHaveCount(0)
+  expect(await guests[5].unread()).toBe(1)
+  await alice.keyboard.press('Enter')
+  await expect(alice.locator('.spark-chat header small')).toHaveText('@guest5')
+  expect(calls).toEqual([])
+  expect(errors).toEqual([])
+})
+
 test('available agents: filter by permission to ask, not a reverse grant or stale connection', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const { coco, add } = await inbox(alice)

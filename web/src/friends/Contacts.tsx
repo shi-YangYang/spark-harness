@@ -15,7 +15,8 @@ import { AccessDecision } from './AccessDecision.tsx'
 import { incomingCount, incomingId, reviewOf, type RequestedGrants, type Review } from './access.ts'
 import { taskRevision, type DraftStatus } from './drafts.ts'
 import { CompanyDirectory } from './CompanyDirectory.tsx'
-import { DirectoryRows, DirectorySearch } from './DirectoryControls.tsx'
+import { ContactRows } from './ContactRows.tsx'
+import { DirectorySearch } from './DirectoryControls.tsx'
 import { isPanelFind } from './panelFind.ts'
 import { FriendAvatar, Identity } from './FriendIdentity.tsx'
 import { useCopy } from './useCopy.ts'
@@ -445,7 +446,7 @@ function Directory({ client, team, selected, onOpen, friends, filter, onRequest 
         未读{unread > 0 && <span>{shortCount(unread)}</span>}
       </Button>}
     </div>
-    <DirectoryRows rows={rows} search={search}>
+    <ContactRows rows={rows} search={search} matches={matches} query={query} mode={mode} selected={selected}>
       {result ? <div className="spark-stack spark-search-result">
         <div role="status">
           <bdi>@{result}</bdi>
@@ -465,7 +466,7 @@ function Directory({ client, team, selected, onOpen, friends, filter, onRequest 
       {matches.map(friend => <Contact key={friend.friendshipId} friend={friend}
         current={selected === friend.friendshipId} status={statuses.get(friend.friendshipId)}
         pending={team.pendingByFriend[friend.friendshipId]?.length ?? 0} onOpen={onOpen} />)}
-    </DirectoryRows>
+    </ContactRows>
   </section>
 }
 
