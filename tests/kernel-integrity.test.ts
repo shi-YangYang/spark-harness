@@ -143,6 +143,7 @@ test('changing or removing any extra manifest file breaks runtime verification',
 test('Easy-Search binds the unmodified upstream package once, only to the Web bundle', () => {
   const { packages } = JSON.parse(readFileSync('package-lock.json', 'utf8'))
   assertKernelLock(packages)
+  assert.equal(Object.keys(packages).some(path => path.endsWith('/dsh-free-search')), false)
   packages['node_modules/' + easySearchPackage].version = '0.0.0'
   assert.throws(() => assertKernelLock(packages), /Easy-Search/)
   const read = (name: string, file = 'package.json') =>
@@ -228,6 +229,7 @@ test('a stale manifest, mixed packages or invalid patch report cannot be reused'
     }
     writeFileSync(report, JSON.stringify(realReport))
     for (const stale of [
+      { dsh: '0.3.0-rc.4' }, { unregulated: '1.5.1' },
       { dsh: '0.3.0-rc.2' }, { unregulated: '1.4.1' },
       { dsh: '0.3.0-rc.1' }, { easySearch: '0.0.0' }, { unregulated: '1.2.0' }, { unregulatedScope: 'diagnostics-only' },
       { patches: 0 }, { patches: 1 }, { promptSha256: 'stale' }, { sourceSha256: '0'.repeat(64) },

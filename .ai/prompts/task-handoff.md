@@ -1,3 +1,6 @@
+# 当前 · Spec 062 / 本机 DSH 版本同步
+EXISTING，dev。Spec 062、Decision 076。当前实施范围为精确同步 0.3.0-rc.5 和 Unregulated 1.5.5，搜索为本机已启用的 Easy-Search 0.1.0，不加 Free-Search。保留用户选择和权限，不提交、不推送、不部署，不操作独立安装版。独立验收通过，见 acceptance.md。以下为历史记录。
+
 # 当前 · Spec 061 / 精简发行附件
 EXISTING，dev。见 Spec 061、Decision 075。草稿与本地发行不写出单独的校验文件，保留签发与摘要核对。本轮不提交、推送、打包上线或部署。独立验收通过，见 acceptance.md。以下为历史记录。
 
