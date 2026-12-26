@@ -10,6 +10,7 @@ type Props = {
   compact?: boolean
   reverse?: boolean
   disabled?: boolean
+  canRequest?: () => boolean
   focusOnRequest?: () => void
 }
 
@@ -23,7 +24,7 @@ export function requestStatus(friend: Friend, compact = false) {
   if (friend.accessRequest.outgoing === 'declined') return compact ? '对方已拒绝' : '对方已拒绝访问申请'
 }
 
-export function RequestAccess({ client, friend, compact, reverse, disabled, focusOnRequest }: Props) {
+export function RequestAccess({ client, friend, compact, reverse, disabled, canRequest, focusOnRequest }: Props) {
   const busy = client.useValue(view => view.applying?.has(friend.friendshipId) ?? false)
   const [error, setError] = useState<string>()
   const button = useRef<HTMLButtonElement>(null)
@@ -44,6 +45,7 @@ export function RequestAccess({ client, friend, compact, reverse, disabled, focu
         }
       }}
       onClick={() => {
+        if (canRequest && !canRequest()) return
         // Move before the button disables. A late receipt must not interrupt typing elsewhere.
         focusOnRequest?.()
         setError(undefined)

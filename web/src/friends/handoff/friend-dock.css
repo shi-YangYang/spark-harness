@@ -30,6 +30,9 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.spark-dock-access { flex-wrap: wrap; border-radius: var(--dsw-radius-md); }
+.spark-dock-access .spark-apply { min-height: 32px; padding-inline: 10px; font-size: 13px; }
+.spark-dock-access .spark-error { color: var(--dsw-alias-state-error-primary); }
 .spark-recipient { flex: 1 1 160px; }
 .spark-recipient .spark-avatar { width: 32px; height: 32px; font-size: 14px; }
 .spark-recipient .spark-identity > span { font-weight: 500; }
