@@ -1,3 +1,6 @@
+# 当前 · Spec 101 / 好友聊天不再把非发送组合键当成发送
+EXISTING，dev。好友聊天不把个人输入框里的非发送组合键当成提交，保留普通回车和换行。 见 spec-101-desktop-draft-enter-gestures 的规格与计划，依据 Decision 080，Spec 017、066、078、088。S1，按模块独立验收后仅本地提交；不推送、不部署、不替换安装版。独立验收已通过，见对应 acceptance.md。以下为历史记录。
+
 # 当前 · Spec 100 / 一位好友离开时，保留正在查找的另一位好友
 EXISTING，dev。移除旧关系时，保留已转到通讯录的搜索和仍可操作的焦点，继续打字与按回车不串人。 见 spec-100-desktop-directory-search-continuity 的规格与计划，依据 Decision 022、080，Spec 017、066、078、088、090。S2，按模块独立验收后仅本地提交；不推送、不部署、不替换安装版。独立验收已通过，见对应 acceptance.md。以下为历史记录。
 

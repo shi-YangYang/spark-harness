@@ -90,8 +90,12 @@ function MessageDraft({ client, friend, restriction }: Props & { restriction?: R
           // Esc belongs to the IME first, not the editor's cancel action.
           if (event.key !== 'Escape' && (event.key !== 'Enter' || event.shiftKey)) return
           const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
-          if (composing || event.repeat) event.stopPropagation()
-          if (event.repeat && !composing) event.preventDefault()
+          // InlineEditor saves on any non-Shift Enter. Match the workbench's send gestures.
+          const nonSubmit = event.key === 'Enter' && (event.altKey || event.getModifierState('AltGraph')
+            || (event.ctrlKey && event.metaKey))
+          if (!composing && !event.repeat && !nonSubmit) return
+          event.stopPropagation()
+          if (!composing) event.preventDefault()
         }}>
         <InlineEditor label="消息" value={text} onChange={text => client.drafts.edit(friend, text)}
           onSave={send} onCancel={() => client.open()} />
