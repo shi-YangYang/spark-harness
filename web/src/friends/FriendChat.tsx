@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import {
   Button, IconAgentPresetOutlineRegular, IconCheckOutlineRegular, IconChevronLeftOutlineRegular, IconCopyOutlineRegular,
   IconRefreshOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular,
@@ -105,6 +105,11 @@ function MessageDraft({ client, friend, restriction }: Props & { restriction?: R
   </div>
 }
 
+// Opening a chat moves focus before the user releases Enter.
+function preventRepeatedEnter(event: KeyboardEvent<HTMLButtonElement>) {
+  if (event.key === 'Enter' && event.repeat) event.preventDefault()
+}
+
 export function FriendChat(props: Props) {
   const { client, friend, team } = props
   const { online } = useAccessConnection(client, team)
@@ -132,7 +137,7 @@ export function FriendChat(props: Props) {
   const invitation = incoming && <>
     <span>对方申请访问我的 Agent</span>
     <Button key={incoming.requestId} variant="primary" className="spark-view-request" aria-haspopup="dialog"
-      onClick={() => setReview(incoming)}>查看申请</Button>
+      onKeyDown={preventRepeatedEnter} onClick={() => setReview(incoming)}>查看申请</Button>
   </>
   const empty = !restriction && <div className="spark-stack spark-task-start">
     <IconAgentPresetOutlineRegular size={36} />
@@ -176,7 +181,8 @@ export function FriendChat(props: Props) {
         onClick={() => searching ? closeSearch() : setSearching(true)}>
         <IconSearchOutlineRegular size={17} />
       </Button>}
-      <Button size="sm" className="spark-chat-options" aria-label="聊天设置" title="聊天设置" aria-haspopup="dialog" onClick={() => setShowSettings(true)}>
+      <Button size="sm" className="spark-chat-options" aria-label="聊天设置" title="聊天设置" aria-haspopup="dialog"
+        onKeyDown={preventRepeatedEnter} onClick={() => setShowSettings(true)}>
         <IconSettingsOutlineRegular size={16} /><span>聊天设置</span>
       </Button>
     </header>

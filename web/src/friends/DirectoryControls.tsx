@@ -3,8 +3,9 @@ import { Button, IconCloseOutlineRegular, IconSearchOutlineRegular, Input } from
 
 type Controls = { search: RefObject<HTMLInputElement | null>; rows: RefObject<HTMLDivElement | null> }
 
-export function DirectorySearch({ search, rows, label, placeholder = label, maxLength, query, onQuery }: Controls & {
+export function DirectorySearch({ search, rows, label, placeholder = label, maxLength, query, onQuery, onEnter }: Controls & {
   label: string; placeholder?: string; maxLength?: number; query: string; onQuery: (query: string) => void
+  onEnter?: () => void
 }) {
   function clear() {
     onQuery('')
@@ -19,6 +20,11 @@ export function DirectorySearch({ search, rows, label, placeholder = label, maxL
         if (event.key === 'Escape' && query) {
           event.preventDefault()
           clear()
+        } else if (event.key === 'Enter' && onEnter && !event.repeat
+          && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          event.preventDefault()
+          event.stopPropagation()
+          onEnter()
         } else if (event.key === 'ArrowDown') {
           event.preventDefault()
           rows.current?.querySelector('button')?.focus()

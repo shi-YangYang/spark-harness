@@ -954,12 +954,94 @@ test('friend search: self, an existing friend and a live incoming request never 
   await expect(dialog.getByRole('status')).toHaveText('对方已发来好友申请')
   await expect(button(alice, '发送申请')).toBeDisabled()
   await alice.keyboard.press('Escape')
+  await search.press('Enter')
+  await expect(alice.getByRole('dialog')).toHaveCount(0)
   await button(alice, '查看收到的申请').click()
   const row = alice.getByRole('group', { name: '@dana' })
   await expect(row).toBeFocused()
   await alice.keyboard.press('Enter')
   await expect(row.getByRole('button', { name: '同意' })).toBeEnabled()
   expect(writes).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test('friend search: plain Enter opens only a single friend and never acts on the next focused control', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { coco, add } = await inbox(alice)
+  const namesake = await add('beta2', '何知夏')
+  await namesake.requestAccess()
+  await coco.allow(true)
+  await expect(button(alice, '好友申请')).toHaveAccessibleDescription('1 条收到的申请')
+  const search = alice.getByLabel('搜索好友', { exact: true })
+  const back = button(alice, '返回好友列表')
+  const available = button(alice, '可委托')
+  const writes: string[] = []
+  alice.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (/^\/spark\/(accessRequest|send|taskAccess|friend|read)$/.test(path)) writes.push(path)
+  })
+  async function holdEnter(target: Locator) {
+    await search.focus()
+    await alice.keyboard.down('Enter')
+    await expect(target).toBeFocused()
+    await alice.keyboard.down('Enter')
+    await alice.keyboard.up('Enter')
+    await expect(target).toBeFocused()
+    await expect(alice.getByRole('dialog')).toHaveCount(0)
+  }
+
+  // @coc offers both adding that account and opening the similar @coco.
+  for (const query of ['何知夏', '@未知', '@nobody', '@coc']) {
+    await search.fill(query)
+    await search.press('Enter')
+    await expect(search).toBeFocused()
+    await expect(back).toHaveCount(0)
+    await expect(alice.getByRole('dialog')).toHaveCount(0)
+  }
+  const exact = ' @BETA '
+  await search.fill(exact)
+  await expect(agentEntry(alice, 'beta')).toBeVisible()
+  for (const event of [{ isComposing: true }, { keyCode: 229 }, { repeat: true },
+    { shiftKey: true }, { ctrlKey: true }, { altKey: true }, { metaKey: true }]) {
+    await search.dispatchEvent('keydown', { key: 'Enter', ...event })
+    await expect(search).toBeFocused()
+  }
+  await holdEnter(button(alice, '申请访问'))
+  await expect(alice.locator('.spark-chat header small')).toHaveText('@beta')
+  expect(writes).toEqual([])
+  await alice.keyboard.press('Enter')
+  await expect(alice.getByText('已申请，等待对方同意')).toBeVisible()
+  await back.click()
+  await expect(search).toHaveValue(exact)
+  await expect(agentEntry(alice, 'beta')).toBeFocused()
+  await holdEnter(button(alice, '聊天设置'))
+  await back.click()
+  await search.fill('@beta2')
+  await holdEnter(button(alice, '查看申请'))
+  await alice.keyboard.press('Enter')
+  await expect(alice.getByRole('dialog', { name: '访问申请' })).toContainText('@beta2')
+  await alice.keyboard.press('Escape')
+  await back.click()
+
+  await search.press('Escape')
+  await available.click()
+  await expect(agentEntry(alice, 'coco')).toBeVisible()
+  for (const query of ['', '  ', '@']) {
+    await search.fill(query)
+    await search.press('Enter')
+    await expect(back).toHaveCount(0)
+  }
+  await search.fill('小周')
+  await search.press('Enter')
+  const editor = alice.getByLabel('消息', { exact: true })
+  await expect(editor).toBeFocused()
+  await editor.fill('等核实后再发')
+  await editor.press('Escape')
+  await expect(search).toHaveValue('小周')
+  await holdEnter(editor)
+  await expect(editor).toHaveValue('等核实后再发')
+  expect(writes).toEqual(['/spark/accessRequest'])
+  expect(calls).toEqual([])
   expect(errors).toEqual([])
 })
 
@@ -988,6 +1070,8 @@ test('exact friend: a full @account never falls through to a more active namesak
   await button(alice, '可委托').click()
   await expect(alice.getByText('这位好友不在当前筛选结果中')).toBeVisible()
   await expect(button(alice, '添加为好友')).toHaveCount(0)
+  await search.press('Enter')
+  await expect(button(alice, '可委托')).toHaveAttribute('aria-pressed', 'true')
   await search.press('ArrowDown')
   await expect(button(alice, '取消筛选')).toBeFocused()
   await alice.keyboard.press('Enter')

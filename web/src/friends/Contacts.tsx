@@ -377,6 +377,8 @@ function Directory({ client, team, selected, onOpen, friends, filter, onRequest 
   const candidate = proposed && !matches.some(friend => friend.handle === proposed) ? proposed : ''
   const filtered = mode && !matches.length && !(availableOnly && unavailable) ? exact : undefined
   const result = filtered?.handle ?? candidate
+  // An account action alongside a similar friend is still an ambiguous result.
+  const onlyFriend = term && term !== '@' && !result && matches.length === 1 ? matches[0] : undefined
   const hint = candidate ? requestHint(team, candidate) : undefined
   const page = hint ? hint.page : 'add'
   const empty = availableOnly ? unavailable ?? (term ? '没有匹配的可委托好友' : '暂无可委托的好友')
@@ -406,7 +408,8 @@ function Directory({ client, team, selected, onOpen, friends, filter, onRequest 
 
   return <section aria-label="通讯录" className="spark-stack spark-directory">
     <div className="spark-row spark-contact-controls">
-      <DirectorySearch search={search} rows={rows} label="搜索好友" placeholder="昵称或账号" query={query} onQuery={setQuery} />
+      <DirectorySearch search={search} rows={rows} label="搜索好友" placeholder="昵称或账号" query={query} onQuery={setQuery}
+        onEnter={onlyFriend ? () => onOpen(onlyFriend) : undefined} />
       {statuses.size > 0 && <Button {...toggle('drafts')} aria-description={statuses.size + ' 个会话，含发送中和发送未确认'}
         title={draftsOnly ? '显示全部好友' : '只看草稿、发送中和发送未确认的会话'}
         className="spark-contact-filter spark-draft-filter">
