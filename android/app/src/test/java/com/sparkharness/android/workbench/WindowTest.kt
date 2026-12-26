@@ -1,9 +1,11 @@
 package com.sparkharness.android.workbench
 
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import com.sparkharness.android.team.*
 import com.sparkharness.android.ui.Block
 import com.sparkharness.android.ui.EditorLayout
+import com.sparkharness.android.ui.FriendCaret
 import com.sparkharness.android.ui.SheetLayout
 import com.sparkharness.android.ui.markdownBlocks
 import kotlinx.coroutines.runBlocking
@@ -43,6 +45,61 @@ class WindowTest {
             assertFalse(portrait.singleRow)
             assertEquals(if (page == Page.DRAFT) 3..10 else 1..5, portrait.lines)
         }
+    }
+
+    @Test fun friendNoticeUsesMeasuredLinesAndProtectsTheEditorWhenTheHeaderWraps() {
+        val layout = EditorLayout(199.dp, 1.5f, Page.AGENT, keyboard = true, attachment = false, pending = false)
+        assertTrue(layout.friend)
+        assertFalse(layout.inlineRecipient)
+        // At 320dp width a storage line fits, but a wrapped warning above it can squeeze out the text.
+        assertTrue(layout.noticeFits(129.dp, 29.dp))
+        assertTrue(layout.noticeFits(129.dp, 58.dp))
+        assertFalse(layout.noticeFits(129.dp, 87.dp))
+        assertFalse(layout.noticeFits(100.dp, 58.dp))
+        assertTrue(layout.friendHeaderLimit + 1.dp + 69.dp <= 199.dp)
+    }
+
+    @Test fun shortFriendWindowKeepsRecipientAlongsideWithOrWithoutTheIme() {
+        for (ime in listOf(false, true)) {
+            val short = EditorLayout(112.dp, 1.5f, Page.AGENT, ime, attachment = false, pending = false)
+            assertTrue(short.inlineRecipient)
+            assertTrue(short.singleRow)
+            assertEquals(ime, short.editingOnly)
+            assertEquals(1..2, short.lines)
+            val restored = EditorLayout(480.dp, 1.5f, Page.AGENT, ime, attachment = false, pending = false)
+            assertFalse(restored.inlineRecipient)
+            assertFalse(restored.singleRow)
+            assertEquals(1..5, restored.lines)
+            for (page in listOf(Page.CHAT, Page.DRAFT)) {
+                val other = EditorLayout(112.dp, 1.5f, page, ime, attachment = true, pending = page == Page.CHAT)
+                assertFalse(other.friend)
+                assertFalse(other.inlineRecipient)
+            }
+        }
+    }
+
+    @Test fun friendCursorFollowsTheSameLineWhenOnlyTheViewportShrinksAndReflowMovesItBack() {
+        val caret = FriendCaret()
+        // The last 80px line was visible before the IME removed 52px, with no selection change.
+        assertEquals(178, caret.scroll(178, 142, 240, 320))
+        assertEquals(230, caret.scroll(178, 90, 240, 320))
+        // Narrow wrapping followed by wider text and a taller viewport.
+        assertEquals(800, caret.scroll(230, 80, 800, 880))
+        assertEquals(320, caret.scroll(800, 160, 320, 400))
+        assertEquals(240, caret.scroll(0, 160, 320, 400))
+        assertEquals(270, caret.scroll(270, 160, 320, 400))
+        assertEquals(330, caret.scroll(0, 60, 320, 400))
+    }
+
+    @Test fun friendCursorPreservesTheActiveSelectionEdgeAndLeavesUnfocusedReadingAlone() {
+        val caret = FriendCaret()
+        assertEquals(77, caret.offset(TextRange(77), focused = false))
+        assertNull(caret.offset(TextRange(77), focused = false))
+        assertEquals(77, caret.offset(TextRange(77), focused = true))
+        assertEquals(52, caret.offset(TextRange(52, 77), focused = true))
+        assertEquals(52, caret.offset(TextRange(52, 77), focused = true))
+        assertEquals(38, caret.offset(TextRange(52, 38), focused = true))
+        assertNull(caret.offset(TextRange(52, 38), focused = false))
     }
 
     @Test fun attachmentsAndApprovalsMoveAlongsideWithoutHidingTheTitleWhenThereIsRoom() {

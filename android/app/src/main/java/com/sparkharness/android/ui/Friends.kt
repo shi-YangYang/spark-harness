@@ -1,6 +1,7 @@
 package com.sparkharness.android.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -8,6 +9,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -206,15 +208,23 @@ internal fun AgentScreen(desk: Desktop, agent: Agent, layout: EditorLayout) {
     val agentName = friend?.let { "${it.name}的 Agent" } ?: "好友 Agent"
     Column(Modifier.fillMaxSize()) {
         val editingOnly = layout.editingOnly && agent.authorized
-        if (!editingOnly) {
-            Header(agentName, friend?.let { "@${it.handle}" }, desk::back, subtitleLines = Int.MAX_VALUE) {
-                if (agent.hasEarlierUnread) {
-                    TextButton(onClick = agent::earlierUnread, enabled = agent.canLocateUnread) {
-                        Text(if (desk.work == Work.MORE) "加载中…" else "更早未读")
-                    }
-                } else if (!agent.log.loaded && !desk.loading && desk.error == null) {
-                    Tool(Icons.Outlined.Refresh, "刷新聊天", !desk.locked) { desk.refresh() }
+        val inlineRecipient = layout.inlineRecipient && agent.authorized
+        val handle = friend?.let { "@${it.handle}" }
+        val actions: @Composable RowScope.() -> Unit = {
+            if (agent.hasEarlierUnread) {
+                TextButton(onClick = agent::earlierUnread, enabled = agent.canLocateUnread) {
+                    Text(if (desk.work == Work.MORE) "加载中…" else "更早未读")
                 }
+            } else if (!agent.log.loaded && !desk.loading && desk.error == null) {
+                Tool(Icons.Outlined.Refresh, "刷新聊天", !desk.locked) { desk.refresh() }
+            }
+        }
+        if (!inlineRecipient) {
+            val limit = if (agent.authorized) {
+                Modifier.heightIn(max = layout.friendHeaderLimit).verticalScroll(rememberScrollState())
+            } else Modifier
+            Box(limit) {
+                Header(agentName, handle, desk::back, subtitleLines = Int.MAX_VALUE, actions = actions)
             }
             HorizontalDivider(color = ink.outlineVariant, thickness = .5.dp)
         }
@@ -235,13 +245,30 @@ internal fun AgentScreen(desk: Desktop, agent: Agent, layout: EditorLayout) {
                     agent::draft, agent::edit, desk.canWrite, agent.canSend, layout,
                     placeholder = "向 Agent 提问",
                     details = {
-                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                            if (editingOnly) Label(agentName, color = ink.onSurface)
-                            if (agent.staleDraft) Label(
-                                "对方的授权已变化，请修改草稿后再发送。",
-                                Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = ink.error, lines = 2,
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = space).verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            if (inlineRecipient) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (!editingOnly) Tool(Icons.AutoMirrored.Outlined.ArrowBack, "返回", action = desk::back)
+                                    Label(
+                                        handle?.let { "$it · Agent" } ?: agentName,
+                                        Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
+                                        color = ink.onSurface,
+                                    )
+                                }
+                            }
+                            if (agent.staleDraft) Text(
+                                "授权已变，修改后发送",
+                                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                color = ink.error, style = type.bodySmall, textAlign = TextAlign.Center,
                             )
-                            Label("消息由团队服务保存", lines = 2)
+                            Text(
+                                "消息由团队服务保存", color = ink.onSurfaceVariant, style = type.bodySmall,
+                                textAlign = TextAlign.Center,
+                            )
+                            if (inlineRecipient && !editingOnly) Row(content = actions)
                         }
                     },
                     send = agent::send,
