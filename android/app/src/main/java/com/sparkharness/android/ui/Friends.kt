@@ -23,6 +23,7 @@ import com.sparkharness.android.team.Friend
 import com.sparkharness.android.team.FriendKind
 import com.sparkharness.android.workbench.Agent
 import com.sparkharness.android.workbench.Desktop
+import com.sparkharness.android.workbench.FriendLog
 import com.sparkharness.android.workbench.Work
 
 @Composable
@@ -123,6 +124,29 @@ private fun AccessStep(desk: Desktop, agent: Agent, friend: Friend) {
     }
 }
 
+internal fun FriendLog.friendLines(friendName: String): List<Line> {
+    // The log merges pages in ID order. Only an incoming reply to an earlier ask of ours can clear it.
+    val unanswered = mutableSetOf<Long>()
+    for (message in rows) {
+        if (message.mine && message.kind == FriendKind.ASK) unanswered.add(message.id)
+        if (!message.mine && message.kind == FriendKind.REPLY) message.replyTo?.let { unanswered.remove(it) }
+    }
+    return rows.map { message ->
+        val ask = message.kind == FriendKind.ASK
+        val author = when {
+            ask && message.mine -> "我"
+            ask -> friendName
+            message.mine -> "我的 Agent"
+            else -> "${friendName}的 Agent"
+        }
+        val status = if (message.id in unanswered) " · 未收到回复" else ""
+        Line(
+            message.id, message.text, ask, "$author · ${timestamp(message.createdAt)}$status",
+            truncated = message.truncated,
+        )
+    }
+}
+
 @Composable
 internal fun AgentScreen(desk: Desktop, agent: Agent, layout: EditorLayout) {
     val friend = agent.friend
@@ -143,30 +167,13 @@ internal fun AgentScreen(desk: Desktop, agent: Agent, layout: EditorLayout) {
             HorizontalDivider(color = ink.outlineVariant, thickness = .5.dp)
         }
         val rows = remember(agent.log.rows, friend?.name) {
-            val history = agent.log.rows.associateBy { it.id }
-            agent.log.rows.map { message ->
-                val ask = message.kind == FriendKind.ASK
-                val name = when {
-                    ask && message.mine -> "我"
-                    ask -> friend?.name
-                    message.mine -> "我的 Agent"
-                    else -> agentName
-                }
-                val question = message.replyTo?.let { history[it]?.text }
-                Line(
-                    message.id, message.text, ask, "$name · ${timestamp(message.createdAt)}", message.truncated,
-                    reference = question?.let { "回复：$it" },
-                )
-            }
+            agent.log.friendLines(friend?.name ?: "好友")
         }
         TranscriptView(
             desk, rows, agent.log.hasEarlier, agent.log.loaded, agent = agent, hidden = editingOnly,
             empty = {
                 if (restricted != null) AccessStep(desk, agent, restricted)
                 else if (!layout.compact && agent.authorized) Empty("暂无消息", icon = Icons.Outlined.ChatBubbleOutline)
-            },
-            tail = {
-                if (agent.waiting && agent.authorized) Label("等待对方 Agent 回复", Modifier.padding(vertical = 6.dp))
             },
         )
         when {

@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.sparkharness.android.workbench.Agent
 import com.sparkharness.android.workbench.Desktop
@@ -28,8 +29,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 internal data class Line(
-    val id: Long, val text: String, val human: Boolean, val author: String? = null,
-    val truncated: Boolean = false, val partial: Boolean = false, val reference: String? = null,
+    val id: Long, val text: String, val human: Boolean, val byline: String? = null,
+    val truncated: Boolean = false, val partial: Boolean = false,
 )
 
 /** Reverse layout keeps the newest edge stable while streaming. Durable keys hold the
@@ -43,7 +44,7 @@ internal fun ColumnScope.TranscriptView(
     agent: Agent? = null,
     hidden: Boolean = false,
     empty: @Composable () -> Unit,
-    tail: @Composable () -> Unit = {},
+    tail: (@Composable () -> Unit)? = null,
 ) {
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -69,8 +70,9 @@ internal fun ColumnScope.TranscriptView(
             LaunchedEffect(target, rows) {
                 val index = rows.indexOfFirst { it.id == target }
                 if (index >= 0) {
-                    // Reverse order, with the status row at zero. Keep receipts paused until layout catches up.
-                    state.requestScrollToItem(rows.size - index)
+                    // Keep receipts paused until the target is laid out in the reversed list.
+                    val firstMessage = if (tail == null) 0 else 1
+                    state.requestScrollToItem(firstMessage + rows.lastIndex - index)
                     snapshotFlow { state.layoutInfo.visibleItemsInfo.any { it.key == target } }.first { it }
                     following = !state.canScrollBackward
                 }
@@ -89,10 +91,10 @@ internal fun ColumnScope.TranscriptView(
     Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(), state = state, reverseLayout = true,
-            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Top),
+            contentPadding = PaddingValues(start = 16.dp, top = if (agent == null) 16.dp else 8.dp, end = 16.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (agent == null) 8.dp else 4.dp, Alignment.Top),
         ) {
-            item(key = "state") { tail() }
+            if (tail != null) item(key = "state") { tail() }
             items(
                 rows.asReversed(), key = { if (it.partial) "partial" else it.id },
                 contentType = { it.human },
@@ -118,7 +120,7 @@ internal fun ColumnScope.TranscriptView(
     }
 }
 
-// A clipped row can show only its author, quote or copy button. Require a line of the body.
+// A clipped row can show only its byline or copy button. Require a line of the body.
 @Composable
 private fun visibleBody(id: Long, visible: MutableMap<Long, Boolean>): Modifier {
     val line = with(LocalDensity.current) { type.bodyLarge.lineHeight.toPx() }
@@ -135,18 +137,21 @@ private fun Message(row: Line, body: Modifier) {
         Modifier.fillMaxWidth(),
         horizontalAlignment = if (row.human) Alignment.End else Alignment.Start,
     ) {
-        if (!row.human || row.author != null) {
+        val friend = row.byline != null
+        if (!row.human || friend) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (!row.human) Flame(22.dp)
-                Text(row.author ?: "Spark", style = type.titleSmall, color = ink.onSurfaceVariant)
+                if (row.human) Copy(row.text) else Flame(22.dp)
+                Text(
+                    row.byline ?: "Spark", Modifier.weight(1f, fill = false),
+                    textAlign = if (row.human) TextAlign.End else TextAlign.Start,
+                    style = type.titleSmall, color = ink.onSurfaceVariant,
+                )
+                if (friend && !row.human) Copy(row.text)
             }
-            Spacer(Modifier.height(6.dp))
-        }
-        row.reference?.let {
-            Label(it, Modifier.padding(bottom = 6.dp), lines = 2)
+            if (!friend) Spacer(Modifier.height(6.dp))
         }
         if (row.human) {
             Surface(
@@ -160,10 +165,12 @@ private fun Message(row: Line, body: Modifier) {
         } else {
             SelectionContainer(modifier = body) { Markdown(row.text) }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (row.truncated) Label("内容较长，仅显示节选", color = ink.primary)
-            if (row.partial) Label("正在生成…", color = ink.primary)
-            else Copy(row.text)
+        if (!friend || row.truncated) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (row.truncated) Label("内容较长，仅显示节选", color = ink.primary)
+                if (row.partial) Label("正在生成…", color = ink.primary)
+                else if (!friend) Copy(row.text)
+            }
         }
     }
 }

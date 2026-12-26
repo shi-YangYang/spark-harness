@@ -5,7 +5,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.sparkharness.android.team.Friend
-import com.sparkharness.android.team.FriendKind
 import com.sparkharness.android.team.Problem
 import com.sparkharness.android.team.SparkException
 import com.sparkharness.android.team.Workbench
@@ -105,7 +104,6 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
     val authorized get() = revision != null
     val staleDraft get() = authorized && input.taskRevision != null && input.taskRevision != revision
     val restricted get() = friend?.takeIf { active && current && log.loaded && !it.canAsk }
-    val waiting get() = log.rows.lastOrNull()?.let { it.mine && it.kind == FriendKind.ASK } == true
     val canSend get() = active && desk.canWrite && log.loaded && authorized && !staleDraft && draft.isNotBlank()
 
     suspend fun load(work: Work) {
