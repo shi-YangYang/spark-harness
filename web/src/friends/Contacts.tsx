@@ -11,7 +11,7 @@ import type { Friend, User } from '../../../src/shared/team.ts'
 import { accountHandle, handleFormat, HandleInput } from './AccountFields.tsx'
 import { AccountAccess, DraftLossWarning, FriendSummaries, reasons, useAccessConnection } from './AgentAccess.tsx'
 import { AccessDecision } from './AccessDecision.tsx'
-import { incomingCount, incomingId, reviewOf, type Review } from './access.ts'
+import { incomingCount, incomingId, reviewOf, type RequestedGrants, type Review } from './access.ts'
 import { taskRevision, type DraftStatus } from './drafts.ts'
 import { CompanyDirectory } from './CompanyDirectory.tsx'
 import { DirectoryRows, DirectorySearch } from './DirectoryControls.tsx'
@@ -55,6 +55,12 @@ function requestHint({ snapshot, status, user }: TeamState, handle: string): { t
   if (status !== 'online') return { text: '重新连接后可添加好友' }
 }
 
+function accessRequests({ snapshot, taskAccessSupported }: TeamState, page: RequestPage, online: boolean, grants?: RequestedGrants) {
+  if (!snapshot || !taskAccessSupported || page === 'add') return []
+  return snapshot.friends.filter(friend => page === 'incoming' ? incomingId(friend)
+    : friend.accessRequest?.outgoing || (online && grants?.has(friend.friendshipId)))
+}
+
 function Requests({ client, initial, team, close, onOpen }: {
   client: Team; initial: RequestView; team: TeamState; close: () => void; onOpen: Navigation['onOpen']
 }) {
@@ -82,9 +88,7 @@ function Requests({ client, initial, team, close, onOpen }: {
   const users = adding ? undefined : snapshot?.[page]
   const { online } = useAccessConnection(client, team)
   const requestedGrants = client.useValue(view => view.requestedGrants)
-  const requests = !adding && team.taskAccessSupported && snapshot
-    ? snapshot.friends.filter(friend => incoming ? incomingId(friend)
-      : friend.accessRequest?.outgoing || (online && requestedGrants?.has(friend.friendshipId))) : []
+  const requests = accessRequests(team, page, online, requestedGrants)
   const anchor = notice ? notice.anchor : view.handle
   const added = tracked?.friendshipId
     ? snapshot?.friends.find(f => f.friendshipId === tracked.friendshipId && f.handle === tracked.handle) : undefined
@@ -464,6 +468,12 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
     navigation.onOpen(friend)
   }
 
+  function openRequests() {
+    const showSent = count === 0 && (snapshot?.outgoing.length ||
+      accessRequests(team, 'outgoing', filter.online, client.snapshot().requestedGrants).length)
+    setView({ page: showSent ? 'outgoing' : 'incoming' })
+  }
+
   function memberAction({ handle }: User) {
     const friend = snapshot?.friends.find(item => item.handle === handle)
     if (friend) return <Button size="sm" variant="outline" onClick={() => open(friend)}>打开会话</Button>
@@ -507,7 +517,7 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
         <IconUserOutlineRegular size={20} />
       </Button>
       <Button aria-label="好友申请" title="好友申请" aria-description={count ? count + ' 条收到的申请' : undefined}
-        aria-haspopup="dialog" className={empty && count ? 'spark-incoming' : undefined} onClick={() => setView({ page: 'incoming' })}>
+        aria-haspopup="dialog" className={empty && count ? 'spark-incoming' : undefined} onClick={openRequests}>
         <Mail size={20} />{empty && count > 0 && '好友申请'}
         {count > 0 && <span className="spark-count">{shortCount(count)}</span>}
       </Button>
