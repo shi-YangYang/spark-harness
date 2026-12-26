@@ -14,6 +14,7 @@ import com.sparkharness.android.team.rejectedFriendOption
 internal class People(private val desk: Desktop) {
     val list = Pages<Friend> { it.id }
     private val pageSize = 30
+    private var canLookup = true
 
     // null closes the header; an empty field still browses the ordinary directory.
     var query by mutableStateOf<String?>(null)
@@ -57,15 +58,21 @@ internal class People(private val desk: Desktop) {
         load(false)
     }
 
-    suspend fun find(id: String): Friend? {
-        // Checking a live grant must not truncate or reorder the user's directory.
+    suspend fun find(id: String, handle: String? = null): Friend? {
+        val account = handle ?: if (term != null) list.rows.find { it.id == id }?.handle else null
+        if (account != null && canSearch && canLookup) {
+            // The account narrows the read. Only the original friendship may supply a grant.
+            try {
+                val result = desk.api.friends(limit = 1, query = "@$account")
+                return result.friends.singleOrNull { it.id == id }
+            } catch (error: SparkException) {
+                if (!error.rejectedFriendOption) throw error
+                // Don't retry this probe on this link or close the user's search.
+                canLookup = false
+            }
+        }
         // Probe the last known page first; fall back if newer messages moved it.
         val index = list.rows.indexOfFirst { it.id == id }
-        if (term != null && index >= 0) {
-            // Use the account to narrow the read, never as proof of the original friendship.
-            val account = "@${list.rows[index].handle}"
-            return desk.api.friends(limit = 1, query = account).friends.singleOrNull { it.id == id }
-        }
         val hint = (index.coerceAtLeast(0) / pageSize) * pageSize
         val probe = if (hint > 0) desk.api.friends(hint, pageSize) else null
         probe?.friends?.find { it.id == id }?.let { return it }
@@ -83,7 +90,6 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
     var friend by mutableStateOf(initial)
         private set
     val log = FriendLog()
-    private var polls = 0
     // Idle work re-emits visible rows. Only confirmed progress survives this visit.
     private var attemptedReadThrough = desk.seat.readThrough[id] ?: 0L
     private var current by mutableStateOf(false)
@@ -116,11 +122,14 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
     }
 
     private suspend fun refresh(work: Work) {
-        if (work == Work.OPEN || !current || work == Work.POLL && ++polls % 3 == 0) {
-            friend = desk.people.find(id)
+        val polling = work == Work.POLL
+        if (work == Work.OPEN || polling || !current) {
+            friend = desk.people.find(id, if (polling) friend?.handle else null)
             current = true
         }
-        if (friend == null) throw SparkException(Problem.NOT_FOUND)
+        val latest = friend ?: throw SparkException(Problem.NOT_FOUND)
+        // Compare with the loaded window, not a preview whose history read may have failed.
+        if (polling && log.loaded && latest.last?.id == log.rows.lastOrNull()?.id) return
         val before = if (work == Work.MORE) log.rows.firstOrNull()?.id else null
         val page = desk.api.friendHistory(id, before)
         log.accept(page, before != null)
