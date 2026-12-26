@@ -172,9 +172,24 @@ internal class Transcript {
     }
 }
 
+/** A layout change alone does not mean the reader has left the latest edge. */
+internal class TranscriptPosition {
+    var following by mutableStateOf(true)
+    private var moving = false
+    val reading get() = moving || !following
+
+    fun scrolled(moving: Boolean, away: Boolean) {
+        this.moving = moving
+        if (moving || !away) following = !away
+    }
+}
+
 internal data class FriendUnread(val missing: Int = 0, val ids: Set<Long> = emptySet())
 
 internal class FriendLog {
+    private var pending by mutableStateOf<FriendHistory?>(null)
+    val hasPending get() = pending != null
+    val loadedTail get() = pending?.messages?.lastOrNull()?.id ?: rows.lastOrNull()?.id
     var rows by mutableStateOf(emptyList<FriendMessage>())
         private set
     var hasEarlier by mutableStateOf(false)
@@ -183,22 +198,37 @@ internal class FriendLog {
         private set
 
     fun clear() {
+        pending = null
         rows = emptyList()
         hasEarlier = false
         loaded = false
     }
 
+    fun showLatest() {
+        val latest = pending ?: return
+        pending = null
+        accept(latest, earlier = false)
+    }
+
     // A receipt covers the entire prefix, but the directory counts only incoming messages.
     fun unread(friend: Friend?): FriendUnread {
-        if (friend == null || friend.unread == 0 || rows.isEmpty() || friend.last?.id != rows.last().id) return FriendUnread()
+        if (hasPending || friend == null || friend.unread == 0 || rows.isEmpty() || friend.last?.id != rows.last().id) return FriendUnread()
         val incoming = rows.mapNotNull { if (it.mine) null else it.id }
         val missing = friend.unread - incoming.size
         return if (missing > 0) FriendUnread(missing) else FriendUnread(ids = incoming.takeLast(friend.unread).toSet())
     }
 
-    fun accept(result: FriendHistory, earlier: Boolean) {
-        // This endpoint has no forward cursor. Don't silently join disjoint windows.
-        val overlap = rows.isNotEmpty() && result.messages.any { it.id == rows.last().id }
+    fun accept(result: FriendHistory, earlier: Boolean, reading: Boolean = false) {
+        // No forward cursor: keep just the newest disconnected page until an explicit jump.
+        val last = rows.lastOrNull()?.id
+        val overlap = result.messages.any { it.id == last }
+        if (!earlier) {
+            if (!overlap && last != null && result.hasMore && result.messages.isNotEmpty() && (reading || hasPending)) {
+                pending = result
+                return
+            }
+            pending = null
+        }
         val replace = !earlier && (!overlap || !result.hasMore)
         val keep = if (replace) emptyList() else rows
         rows = (keep + result.messages).associateBy { it.id }.toSortedMap().values.toList()

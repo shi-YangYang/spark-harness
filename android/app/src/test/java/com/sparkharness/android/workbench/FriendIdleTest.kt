@@ -166,6 +166,86 @@ class FriendIdleTest {
         leave()
     }
 
+    @Test fun readingKeepsOnePendingTailWithoutPollingItAgainOrSplicingALateOlderPage() = exercise {
+        val normal = pc.answer
+        val last = AtomicReference(36)
+        val release = CountDownLatch(1)
+        fun message(id: Int): String {
+            val mine = id % 2 == 1
+            val kind = if (mine) "ask" else "reply"
+            return """{"id":$id,"kind":"$kind","mine":$mine,"createdAt":$id,"text":"第 $id 条"}"""
+        }
+        pc.answer = { input ->
+            val latest = last.get()
+            when (input["action"].asString) {
+                "friends" -> """{"action":"friends","friends":[{"id":"friend","name":"联系人","handle":"friend",
+                    "canAsk":true,"taskRevision":3,"unread":${(latest - 36) / 2},"last":${message(latest)}}],"total":1}"""
+                "friendHistory" -> {
+                    val before = input["before"]?.asInt
+                    if (before == 7) release.await(4, TimeUnit.SECONDS)
+                    val end = before?.minus(1) ?: latest
+                    val start = maxOf(1, end - input["limit"].asInt + 1)
+                    val messages = (start..end).joinToString(",") { message(it) }
+                    """{"action":"friendHistory","friendId":"friend","messages":[$messages],"hasMore":${start > 1}}"""
+                }
+                else -> normal(input)
+            }
+        }
+        val agent = openFriend()
+        val original = agent.log.rows
+        agent.position.scrolled(moving = true, away = true)
+        agent.position.scrolled(moving = false, away = true)
+        last.set(70)
+        poll()
+        poll()
+        assertEquals(2, count("friendHistory"))
+        assertTrue(agent.log.hasPending)
+        assertSame(original, agent.log.rows)
+        assertFalse(agent.hasEarlierUnread)
+        agent.viewed(70)
+        active()
+        assertEquals(0, count("friendRead"))
+
+        // Reaching the end of the old window does not opt in to the new one.
+        agent.position.scrolled(moving = false, away = false)
+        last.set(72)
+        poll()
+        poll()
+        assertSame(original, agent.log.rows)
+        assertEquals(3, count("friendHistory"))
+        desk.refresh(Work.MORE)
+        until { count("friendHistory") == 4 }
+        assertEquals(7L, pc.inputs.last()["before"].asLong)
+        assertTrue(agent.showLatest())
+        release.countDown()
+        active()
+        assertFalse(agent.log.hasPending)
+        assertEquals((43L..72L).toList(), agent.log.rows.map { it.id })
+        assertEquals(3, agent.unread.missing)
+        agent.viewed(72)
+        active()
+        assertEquals(0, count("friendRead"))
+        agent.earlierUnread()
+        active()
+        assertEquals(43L, pc.inputs.last()["before"].asLong)
+        assertEquals(38L, agent.unreadTarget)
+        agent.located(38)
+
+        last.set(106)
+        agent.position.scrolled(moving = true, away = true)
+        poll()
+        assertTrue(agent.log.hasPending)
+        hub.pause()
+        hub.resume()
+        active()
+        assertFalse(agent.showLatest())
+        val resumed = checkNotNull(desk.agent)
+        assertFalse(resumed.log.hasPending)
+        assertEquals(106L, resumed.log.rows.last().id)
+        assertEquals(0, count("friendRead") + count("friendSend") + count("friendAccessRequest"))
+        leave()
+    }
+
     @Test fun onlySuccessfullyLoadedEmptyHistoryMayBeSkippedAndOnlyOnPoll() = exercise {
         val normal = pc.answer
         pc.answer = { input ->

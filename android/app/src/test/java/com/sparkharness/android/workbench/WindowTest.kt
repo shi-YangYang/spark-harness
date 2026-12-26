@@ -99,6 +99,35 @@ class WindowTest {
         assertTrue(log.hasEarlier)
     }
 
+    @Test fun readingDefersOnlyDisconnectedTailsAndKeepsEarlierPagesInTheVisibleWindow() {
+        val log = FriendLog()
+        fun page(vararg ids: Long, more: Boolean = true) = FriendHistory(
+            "f", ids.map { FriendMessage(it, FriendKind.REPLY, false, 1, "答") }, more,
+        )
+        log.accept(page(30, 39), earlier = false, reading = true)
+        log.accept(page(39, 51), earlier = false, reading = true)
+        assertEquals(listOf(30L, 39L, 51L), log.rows.map { it.id })
+        log.accept(page(301, 350), earlier = false, reading = true)
+        log.accept(page(5, 20, more = false), earlier = true)
+        assertEquals(listOf(5L, 20L, 30L, 39L, 51L), log.rows.map { it.id })
+        assertFalse(log.hasEarlier)
+        assertEquals(350L, log.loadedTail)
+        log.showLatest()
+        assertTrue(log.hasEarlier)
+        assertEquals(listOf(301L, 350L), log.rows.map { it.id })
+
+        log.accept(page(402), earlier = false, reading = true)
+        log.accept(page(more = false), earlier = false, reading = true)
+        assertFalse(log.hasPending)
+        assertTrue(log.rows.isEmpty())
+        assertNull(log.loadedTail)
+        log.accept(page(502), earlier = false)
+        log.accept(page(603), earlier = false, reading = true)
+        log.clear()
+        assertFalse(log.hasPending)
+        assertNull(log.loadedTail)
+    }
+
     @Test fun workspaceNamesRemainDistinctAcrossReorderingWithoutShowingOrSearchingIds() {
         val items = listOf(Item("abcdefghb", "资料"), Item("abcdefgha", "资料"), Item("other", "资料（2）"))
         val choices = workspaceChoices(items)

@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.sparkharness.android.workbench.Agent
 import com.sparkharness.android.workbench.Desktop
+import com.sparkharness.android.workbench.TranscriptPosition
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -50,7 +51,7 @@ internal fun ColumnScope.TranscriptView(
 ) {
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var following by remember { mutableStateOf(true) }
+    val position = agent?.position ?: remember { TranscriptPosition() }
     // Capture only the first successful page of this visit, never a poll or a later edit.
     var openingTarget by remember(agent, loaded) {
         mutableStateOf(if (loaded) agent?.unread?.ids?.minOrNull() else null)
@@ -64,11 +65,11 @@ internal fun ColumnScope.TranscriptView(
     val target = agent?.unreadTarget ?: openingTarget
     LaunchedEffect(state) {
         snapshotFlow { state.isScrollInProgress to state.canScrollBackward }.collect { (moving, away) ->
-            if (moving || !away) following = !away
+            position.scrolled(moving, away)
         }
     }
     LaunchedEffect(last?.id, last?.partial, last?.text?.length) {
-        if (following && !state.isScrollInProgress && target == null) state.scrollToItem(0)
+        if (position.following && !state.isScrollInProgress && target == null) state.scrollToItem(0)
     }
     val visible = if (agent != null) remember(agent) { mutableStateMapOf<Long, Boolean>() } else null
     if (agent != null && visible != null) {
@@ -78,7 +79,7 @@ internal fun ColumnScope.TranscriptView(
                 if (index >= 0) {
                     val firstMessage = if (tail == null) 0 else 1
                     state.locateUnread(target, firstMessage + rows.lastIndex - index)
-                    following = !state.canScrollBackward
+                    position.following = !state.canScrollBackward
                 }
                 openingTarget = null
                 agent.located(target)
@@ -118,11 +119,24 @@ internal fun ColumnScope.TranscriptView(
                 if (loaded) empty() else if (desk.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
             }
         }
-        if (!following && rows.isNotEmpty()) {
+        val pending = agent?.log?.hasPending == true
+        if ((pending || !position.following) && rows.isNotEmpty()) {
             FilledTonalIconButton(
-                onClick = { scope.launch { state.animateScrollToItem(0); following = true } },
+                onClick = {
+                    if (agent?.showLatest() == true) {
+                        openingTarget = null
+                        state.requestScrollToItem(0)
+                    } else scope.launch {
+                        state.animateScrollToItem(0)
+                        position.following = true
+                    }
+                },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).size(48.dp),
-            ) { Icon(Icons.Outlined.ArrowDownward, "跳到最新消息") }
+            ) {
+                BadgedBox(badge = { if (pending) Badge() }) {
+                    Icon(Icons.Outlined.ArrowDownward, if (pending) "有新消息，跳到最新消息" else "跳到最新消息")
+                }
+            }
         }
     }
 }

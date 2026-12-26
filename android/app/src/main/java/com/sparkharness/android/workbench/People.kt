@@ -94,6 +94,7 @@ internal class Agent(private val desk: Desktop, target: FriendTarget, initial: F
     var friend by mutableStateOf(initial)
         private set
     val log = FriendLog()
+    val position = TranscriptPosition()
     // Idle work re-emits visible rows. Only confirmed progress survives this visit.
     private var attemptedReadThrough = desk.seat.readThrough[id] ?: 0L
     private var current by mutableStateOf(false)
@@ -120,6 +121,7 @@ internal class Agent(private val desk: Desktop, target: FriendTarget, initial: F
             if (error.problem == Problem.NOT_FOUND || error.problem == Problem.DENIED) {
                 current = false
                 friend = null
+                unreadTarget = null
                 log.clear()
             }
             throw error
@@ -134,10 +136,20 @@ internal class Agent(private val desk: Desktop, target: FriendTarget, initial: F
         }
         val latest = friend ?: throw SparkException(Problem.NOT_FOUND)
         // Compare with the loaded window, not a preview whose history read may have failed.
-        if (polling && log.loaded && latest.last?.id == log.rows.lastOrNull()?.id) return
+        if (polling && log.loaded && latest.last?.id == log.loadedTail) return
         val before = if (work == Work.MORE) log.rows.firstOrNull()?.id else null
         val page = desk.api.friendHistory(id, before)
-        log.accept(page, before != null)
+        // A jump may have replaced the window while its older page was in flight.
+        if (before != null && before != log.rows.firstOrNull()?.id) return
+        log.accept(page, earlier = before != null, reading = position.reading)
+    }
+
+    fun showLatest(): Boolean {
+        if (!active || !current || !log.hasPending) return false
+        unreadTarget = null
+        position.following = true
+        log.showLatest()
+        return true
     }
 
     fun edit(value: String) {
