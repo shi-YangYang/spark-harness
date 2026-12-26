@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.sparkharness.android.team.AccessRequest
 import com.sparkharness.android.team.Friend
 import com.sparkharness.android.team.FriendKind
+import com.sparkharness.android.team.FriendMessage
 import com.sparkharness.android.workbench.Agent
 import com.sparkharness.android.workbench.Desktop
 import com.sparkharness.android.workbench.FriendLog
@@ -66,6 +67,33 @@ internal fun FriendsScreen(desk: Desktop) {
     }
 }
 
+private fun FriendMessage.author(friendName: String? = null) = when {
+    kind == FriendKind.ASK -> if (mine) "我" else friendName ?: "好友"
+    mine -> "我的 Agent"
+    friendName != null -> "${friendName}的 Agent"
+    else -> "对方 Agent"
+}
+
+internal data class FriendPreview(val text: String, val isDraft: Boolean = false)
+
+private val previewSpaces = Regex("""\s+""")
+
+private fun String.previewLine(truncated: Boolean = false): String? {
+    val start = indexOfFirst { !it.isWhitespace() }
+    if (start < 0) return if (truncated) "…" else null
+    // Bound local drafts like the desktop's 128-unit snapshot, without splitting a surrogate pair.
+    val end = minOf(length, start + 128)
+    val line = substring(start, end).dropLastWhile(Char::isHighSurrogate).trimEnd().replace(previewSpaces, " ")
+    return if (truncated || end < length) "$line…" else line
+}
+
+internal fun friendPreview(last: FriendMessage?, draft: String?): FriendPreview? {
+    draft?.previewLine()?.let { return FriendPreview("草稿 · $it", isDraft = true) }
+    if (last == null) return null
+    val body = if (last.kind == FriendKind.REPLY) markdownPreview(last.text) else last.text
+    return body.previewLine(last.truncated)?.let { FriendPreview("${last.author()}：$it") }
+}
+
 @Composable
 private fun FriendRow(friend: Friend, draft: String?, click: () -> Unit) {
     Row(
@@ -85,21 +113,26 @@ private fun FriendRow(friend: Friend, draft: String?, click: () -> Unit) {
             }
         }
         Column(Modifier.weight(1f)) {
-            Text(friend.name, style = type.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Label("@${friend.handle}", lines = Int.MAX_VALUE)
-            val last = friend.last
-            when {
-                draft != null -> Label("草稿 · $draft", color = ink.primary)
-                last != null -> Label(last.text + if (last.truncated) "…" else "")
+            Row(
+                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(space),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(friend.name, style = type.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Label("@${friend.handle}", lines = Int.MAX_VALUE)
+                }
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    friend.last?.let { Label(timestamp(it.createdAt)) }
+                    if (friend.unread > 0) {
+                        Badge(
+                            containerColor = ink.primary,
+                            modifier = Modifier.semantics { contentDescription = "${friend.unread} 条未读消息" },
+                        ) { Text(if (friend.unread > 99) "99+" else friend.unread.toString()) }
+                    }
+                }
             }
-        }
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            friend.last?.let { Label(timestamp(it.createdAt)) }
-            if (friend.unread > 0) {
-                Badge(
-                    containerColor = ink.primary,
-                    modifier = Modifier.semantics { contentDescription = "${friend.unread} 条未读消息" },
-                ) { Text(if (friend.unread > 99) "99+" else friend.unread.toString()) }
+            friendPreview(friend.last, draft)?.let {
+                Label(it.text, color = if (it.isDraft) ink.primary else ink.onSurfaceVariant)
             }
         }
     }
@@ -157,12 +190,7 @@ internal fun FriendLog.friendLines(friendName: String): List<Line> {
     }
     return rows.map { message ->
         val ask = message.kind == FriendKind.ASK
-        val author = when {
-            ask && message.mine -> "我"
-            ask -> friendName
-            message.mine -> "我的 Agent"
-            else -> "${friendName}的 Agent"
-        }
+        val author = message.author(friendName)
         val status = if (message.id in unanswered) " · 未收到回复" else ""
         Line(
             message.id, message.text, ask, "$author · ${timestamp(message.createdAt)}$status",

@@ -1,3 +1,6 @@
+# 当前 · Spec 081 / 手机好友列表一眼看清最后是谁说的
+EXISTING，dev。手机好友保持一行预览，能区分四种发言来源，草稿优先，Agent 预览以内容开头。 见 spec-081-mobile-friend-preview 的规格与计划，依据 Decision 045、081，Spec 069、071、074、075、080。S2，按模块独立验收后仅本地提交；不推送、不部署、不替换安装版。独立验收已通过，见对应 acceptance.md。以下为历史记录。
+
 # 当前 · Spec 080 / 桌面好友 Agent 的答复按内容排版
 EXISTING，dev。电脑好友 Agent 的文字答复按内容排版，保留原文查找、复制和隐私边界。 见 spec-080-agent-answer-format 的规格与计划，依据 Spec 014、017、074，Decision 022、080，Decision 094。S2，按模块独立验收后仅本地提交；不推送、不部署、不替换安装版。独立验收已通过，见对应 acceptance.md。以下为历史记录。
 

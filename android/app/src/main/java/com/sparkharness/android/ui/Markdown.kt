@@ -39,6 +39,30 @@ internal fun markdownBlocks(source: String): List<Block> {
 // Plain spans only: no WebView, URL handler, HTML or remote image fetching.
 private val inline = Regex("""\*\*([^*\n]+)\*\*|`([^`\n]+)`""")
 private val heading = Regex("""^(#{1,6})\s+""")
+private val previewFence = Regex("""`{3,}[ \t]*[\w.+#-]*""")
+
+// A snapshot can stop mid-span. Only remove unambiguous pairs on the first readable line.
+internal fun markdownPreview(source: String): String {
+    val lines = source.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.iterator()
+    if (!lines.hasNext()) return ""
+    val first = lines.next()
+    if (previewFence.matches(first) && lines.hasNext()) return lines.next()
+    val line = if (first.length > 1 && first[0] in "-*>" && first[1].isWhitespace()) {
+        first.drop(2).trimStart()
+    } else first.replaceFirst(heading, "")
+    return inline.replace(line) { span ->
+        val marker = span.value.first()
+        val before = line.getOrNull(span.range.first - 1)
+        val bold = span.groupValues[1]
+        when {
+            before == '\\' || before == marker || line.getOrNull(span.range.last + 1) == marker -> span.value
+            bold.isEmpty() -> span.groupValues[2]
+            bold.first().isWhitespace() || bold.last().isWhitespace() -> span.value
+            else -> bold
+        }
+    }
+}
+
 private fun render(source: String) = buildAnnotatedString {
     source.lineSequence().forEachIndexed { index, raw ->
         if (index > 0) append('\n')

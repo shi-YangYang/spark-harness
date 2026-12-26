@@ -4,8 +4,10 @@ import com.sparkharness.android.team.FriendHistory
 import com.sparkharness.android.team.FriendKind.ASK
 import com.sparkharness.android.team.FriendKind.REPLY
 import com.sparkharness.android.team.FriendMessage
+import com.sparkharness.android.ui.FriendPreview
 import com.sparkharness.android.ui.Line
 import com.sparkharness.android.ui.friendLines
+import com.sparkharness.android.ui.friendPreview
 import com.sparkharness.android.ui.timestamp
 import org.junit.Assert.*
 import org.junit.Test
@@ -23,6 +25,38 @@ class FriendTranscriptTest {
     }
 
     private fun List<Line>.unanswered() = filter { it.byline.orEmpty().endsWith("未收到回复") }.map { it.id }
+
+    @Test fun listPreviewDistinguishesFourSpeakersWithoutRepeatingTheContact() {
+        val question = first.copy(text = "排期已确认")
+        val answer = day.copy(text = "\r\n  ## **排期已确认**\n更多细节")
+        assertEquals("我：排期已确认", friendPreview(question, null)?.text)
+        assertEquals("好友：排期已确认", friendPreview(question.copy(mine = false), null)?.text)
+        assertEquals("我的 Agent：排期已确认", friendPreview(answer.copy(mine = true), null)?.text)
+        assertEquals("对方 Agent：排期已确认", friendPreview(answer, null)?.text)
+        assertEquals(answer.text, page(answer).single().text)
+    }
+
+    @Test fun draftsTakePrecedenceAndHumanTextStaysLiteral() {
+        val draft = "\n  ## **原文**\r\n  `保留`  "
+        val question = first.copy(text = draft)
+        assertEquals(FriendPreview("草稿 · ## **原文** `保留`", isDraft = true), friendPreview(day, draft))
+        assertEquals(FriendPreview("我：## **原文** `保留`"), friendPreview(question, "  \n"))
+        assertNull(friendPreview(null, null))
+        val prefix = "文".repeat(127)
+        assertEquals("草稿 · $prefix…", friendPreview(null, "\n".repeat(150) + prefix + "📅更多")?.text)
+    }
+
+    @Test fun answerPreviewsKeepLiteralPunctuationCodeAndUnfinishedSpans() {
+        fun preview(text: String) = friendPreview(day.copy(text = text), null)?.text
+        for (marker in listOf("- ", "* ", "> ")) {
+            assertEquals("对方 Agent：明天 14:00", preview("$marker**明天** `14:00`"))
+        }
+        val literal = "#12：-3 >2；2 ** 3 ** 2，`未闭合"
+        assertEquals("对方 Agent：$literal", preview(literal))
+        assertEquals("对方 Agent：# **原文**", preview("```kt\n\n# **原文**\n```"))
+        val excerpt = day.copy(text = "> **只收到一半", truncated = true)
+        assertEquals("对方 Agent：**只收到一半…", friendPreview(excerpt, null)?.text)
+    }
 
     @Test fun eachIncomingReplyClearsOnlyItsQuestion() {
         assertEquals(listOf(1L, 2L), page(first, second).unanswered())
