@@ -246,11 +246,13 @@ class BrowsingTest {
                 val offset = request["offset"].asInt
                 val version = revision.get()
                 val canAsk = version == 1
-                val rows = (offset until minOf(31, offset + request["limit"].asInt)).joinToString(",") { index ->
+                val matches = if (request["query"]?.asString == "@lin") listOf(30) else (0..30).toList()
+                val rows = matches.drop(offset).take(request["limit"].asInt).joinToString(",") { index ->
                     val id = if (index == 30) "friend" else "friend$index"
-                    """{"id":"$id","handle":"$id","name":"联系人$version","unread":0,"canAsk":$canAsk,"taskRevision":$version}"""
+                    val handle = if (index == 30) "lin" else "lin$index"
+                    """{"id":"$id","handle":"$handle","name":"联系人$version","unread":$version,"canAsk":$canAsk,"taskRevision":$version}"""
                 }
-                """{"action":"friends","friends":[$rows],"total":31}"""
+                """{"action":"friends","friends":[$rows],"total":${matches.size}}"""
             }
         }
         hub.resume()
@@ -267,14 +269,22 @@ class BrowsingTest {
         desk.openAgent(list.rows.last())
         active()
         val agent = checkNotNull(desk.agent)
+        assertEquals("联系人2", agent.friend?.name)
         assertFalse(agent.authorized)
+        assertEquals(1, count("friendHistory"))
         agent.edit("不应发送")
         agent.send()
         revision.set(3)
         desk.back()
         active()
+        val reads = pc.inputs.filter { it["action"].asString == "friends" }
+        assertEquals(listOf(null, null, "@lin", "@lin"), reads.map { it["query"]?.asString })
+        assertEquals(listOf(0, 30, 0, 0), reads.map { it["offset"].asInt })
+        assertEquals(listOf(30, 30, 1, 1), reads.map { it["limit"].asInt })
         assertSame(position, list.position)
         assertEquals(31, list.rows.size)
+        assertEquals(1, list.rows.first().unread)
+        assertEquals(3, list.rows.last().unread)
         assertEquals("联系人3", list.rows.last().name)
         assertFalse(list.rows.last().canAsk)
         assertEquals(0, count("friendSend") + count("friendRead"))

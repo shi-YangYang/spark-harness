@@ -32,7 +32,7 @@ class FriendIdleTest {
             when {
                 input["action"].asString != "friends" -> normal(input)
                 count("friends") == 1 -> """{"action":"error","code":"busy"}"""
-                input.has("query") -> {
+                input.has("query") && count("friendHistory") > 0 -> {
                     release.await(4, TimeUnit.SECONDS)
                     """{"action":"error","code":"busy"}"""
                 }
@@ -103,7 +103,33 @@ class FriendIdleTest {
         leave()
     }
 
+    @Test fun openingFromTheDirectoryRetriesABusyLookupWithoutUsingTheOldGrant() = exercise {
+        val normal = pc.answer
+        pc.answer = { input ->
+            if (input["query"]?.asString == "@friend" && count("friends") == 2)
+                """{"action":"error","code":"busy"}"""
+            else normal(input)
+        }
+        val agent = openFriend()
+        assertEquals(Problem.BUSY.hint, desk.error)
+        assertFalse(agent.authorized)
+        assertEquals(0, count("friendHistory"))
+        desk.refresh()
+        active()
+        assertNull(desk.error)
+        assertTrue(agent.authorized)
+        assertEquals(1, count("friendHistory"))
+        desk.back()
+        active()
+        val reads = pc.inputs.filter { it["action"].asString == "friends" }
+        assertEquals(listOf(null, "@friend", "@friend", null), reads.map { it["query"]?.asString })
+        assertEquals(listOf(30, 1, 1, 30), reads.map { it["limit"].asInt })
+        assertEquals(0, count("friendRead") + count("friendAccessRequest") + count("friendSend"))
+        leave()
+    }
+
     @Test fun pollingRefreshesUnreadAndAccessButNeverAdoptsAReplacementRelationship() = exercise {
+        val agent = openFriend()
         val normal = pc.answer
         val state = AtomicReference(""""id":"friend","canAsk":false,"accessRequest":"pending"""")
         pc.answer = { input ->
@@ -111,7 +137,6 @@ class FriendIdleTest {
             else """{"action":"friends","friends":[{"name":"联系人","handle":"friend","unread":0,${state.get()},
                 "last":{"id":10,"kind":"reply","mine":false,"createdAt":1,"text":"完成"}}],"total":1}"""
         }
-        val agent = openFriend()
         agent.edit("保留这份问题")
         assertEquals(setOf(10L), agent.unread.ids)
         poll()
@@ -128,7 +153,7 @@ class FriendIdleTest {
         assertFalse(agent.canSend)
         assertEquals("保留这份问题", agent.draft)
         val queries = pc.inputs.filter { it.has("query") }
-        assertEquals(3, queries.size)
+        assertEquals(4, queries.size)
         assertTrue(queries.all { it["query"].asString == "@friend" && it["limit"].asInt == 1 })
         assertEquals(1, count("friendHistory"))
         assertEquals(0, count("friendRead") + count("friendAccessRequest") + count("friendSend"))
@@ -136,6 +161,7 @@ class FriendIdleTest {
     }
 
     @Test fun aFailedHistoryReadCannotMakeThePreviewTheLoadedTail() = exercise {
+        val agent = openFriend()
         val normal = pc.answer
         val next = """{"id":12,"kind":"reply","mine":false,"createdAt":3,"text":"新答复"}"""
         pc.answer = { input ->
@@ -147,7 +173,6 @@ class FriendIdleTest {
                 else -> """{"action":"friendHistory","friendId":"friend","messages":[$next],"hasMore":true}"""
             }
         }
-        val agent = openFriend()
         poll()
         assertEquals(Problem.BUSY.hint, desk.error)
         assertEquals(12L, agent.friend?.last?.id)
@@ -287,6 +312,8 @@ class FriendIdleTest {
             else normal(input)
         }
         val agent = openFriend()
+        assertEquals(listOf(null, "@friend", null), pc.inputs.filter { it["action"].asString == "friends" }
+            .map { it["query"]?.asString })
         val route = relay.reply
         relay.reply = { if (it.route == "mobile/call") Reply("{}", 400) else route(it) }
         poll()

@@ -138,7 +138,9 @@ class MobileEventsTest {
         until { pc.inputs.any { it.has("friends") } }
         desk.openAgent(desk.people.list.rows.single())
         active()
-        until { desk.work == null && pc.inputs.any { it["query"]?.asString == "@friend" } }
+        val reads = count("friends")
+        until { desk.work == null && count("friends") > reads }
+        assertEquals("@friend", pc.inputs.last { it["action"].asString == "friends" }["query"].asString)
         assertTrue(desk.eventDriven)
         assertEquals(1, count("friendHistory"))
         desk.openPage(Page.SESSIONS)

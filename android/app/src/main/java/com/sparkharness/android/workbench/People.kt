@@ -60,7 +60,7 @@ internal class People(private val desk: Desktop) {
     }
 
     suspend fun find(id: String, handle: String? = null): Friend? {
-        val account = handle ?: if (term != null) list.rows.find { it.id == id }?.handle else null
+        val account = handle ?: list.rows.find { it.id == id }?.handle
         if (account != null && canSearch && canLookup) {
             // The account narrows the read. Only the original friendship may supply a grant.
             try {
@@ -89,8 +89,7 @@ internal class People(private val desk: Desktop) {
 
 internal class Agent(private val desk: Desktop, target: FriendTarget, initial: Friend? = null) {
     val id = target.id
-    // A fresh link has no directory page. Use the handle only as a hint, never as a grant.
-    private val resumeHandle = target.handle.takeIf { initial == null }
+    private val originalHandle = target.handle
     var friend by mutableStateOf(initial)
         private set
     val log = FriendLog()
@@ -131,7 +130,7 @@ internal class Agent(private val desk: Desktop, target: FriendTarget, initial: F
     private suspend fun refresh(work: Work) {
         val polling = work == Work.POLL
         if (work == Work.OPEN || polling || !current) {
-            friend = desk.people.find(id, friend?.handle?.takeIf { polling } ?: resumeHandle)
+            friend = desk.people.find(id, friend?.handle ?: originalHandle)
             current = true
         }
         val latest = friend ?: throw SparkException(Problem.NOT_FOUND)
