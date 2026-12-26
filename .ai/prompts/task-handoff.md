@@ -1,3 +1,6 @@
+# Spec 063 / 全套测试与首次打开设置
+EXISTING，dev。见 Spec 063、Decision 077。保留 Spec 062 未提交的本机同步，以真实工作台验证并修复就绪竞态，优化重复操作。不提交、不推送、不部署、不替换安装版。以下为历史记录。
+
 # 当前 · Spec 062 / 本机 DSH 版本同步
 EXISTING，dev。Spec 062、Decision 076。当前实施范围为精确同步 0.3.0-rc.5 和 Unregulated 1.5.5，搜索为本机已启用的 Easy-Search 0.1.0，不加 Free-Search。保留用户选择和权限，不提交、不推送、不部署，不操作独立安装版。独立验收通过，见 acceptance.md。以下为历史记录。
 
