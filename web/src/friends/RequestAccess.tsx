@@ -4,7 +4,14 @@ import type { Friend } from '../../../src/shared/team.ts'
 import { describe, type Team } from '../team.ts'
 import { requestRevision } from './access.ts'
 
-type Props = { client: Team; friend: Friend; compact?: boolean; reverse?: boolean; disabled?: boolean }
+type Props = {
+  client: Team
+  friend: Friend
+  compact?: boolean
+  reverse?: boolean
+  disabled?: boolean
+  focusOnRequest?: () => void
+}
 
 export function requestStatus(friend: Friend, compact = false) {
   const access = friend.agentAccess
@@ -16,15 +23,16 @@ export function requestStatus(friend: Friend, compact = false) {
   if (friend.accessRequest.outgoing === 'declined') return compact ? '对方已拒绝' : '对方已拒绝访问申请'
 }
 
-export function RequestAccess({ client, friend, compact, reverse, disabled }: Props) {
+export function RequestAccess({ client, friend, compact, reverse, disabled, focusOnRequest }: Props) {
   const busy = client.useValue(view => view.applying?.has(friend.friendshipId) ?? false)
   const [error, setError] = useState<string>()
   const button = useRef<HTMLButtonElement>(null)
   const status = requestStatus(friend, compact)
   useLayoutEffect(() => {
+    if (focusOnRequest) return
     const target = button.current
     if (error && target && document.activeElement === document.body && !isBehindModal(target)) target.focus()
-  }, [error])
+  }, [error, focusOnRequest])
   if (status) return <span role="status" className="spark-access-state">{status}</span>
   if (requestRevision(friend) === undefined) return null
   return <>
@@ -36,6 +44,8 @@ export function RequestAccess({ client, friend, compact, reverse, disabled }: Pr
         }
       }}
       onClick={() => {
+        // Move before the button disables. A late receipt must not interrupt typing elsewhere.
+        focusOnRequest?.()
         setError(undefined)
         void client.requestAccess(friend).catch(reason => setError(describe(reason)))
       }}>

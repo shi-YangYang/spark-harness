@@ -63,7 +63,8 @@ export function FriendChoices({ client, friends, excludeId, query, onQuery, choi
             role="group" aria-label={'@' + friend.handle}>
             {openLocked ? <Button className="spark-grow spark-contact" aria-label={label} title={label}
               disabled={busy} onClick={() => openLocked(friend)}>{identity}</Button> : identity}
-            <RequestAccess key={friend.agentAccess?.canAskRevision} compact client={client} friend={friend} disabled={busy} />
+            <RequestAccess key={friend.agentAccess?.canAskRevision} compact client={client} friend={friend} disabled={busy}
+              focusOnRequest={() => search.current?.focus()} />
           </div>
         }
         const { label, onPick } = choice(friend)
