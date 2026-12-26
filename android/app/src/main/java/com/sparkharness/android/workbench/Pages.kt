@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.sparkharness.android.team.Friend
 import com.sparkharness.android.team.FriendHistory
 import com.sparkharness.android.team.FriendMessage
 import com.sparkharness.android.team.History
@@ -167,6 +168,8 @@ internal class Transcript {
     }
 }
 
+internal data class FriendUnread(val missing: Int = 0, val ids: Set<Long> = emptySet())
+
 internal class FriendLog {
     var rows by mutableStateOf(emptyList<FriendMessage>())
         private set
@@ -179,6 +182,14 @@ internal class FriendLog {
         rows = emptyList()
         hasEarlier = false
         loaded = false
+    }
+
+    // A receipt covers the entire prefix, but the directory counts only incoming messages.
+    fun unread(friend: Friend?): FriendUnread {
+        if (friend == null || friend.unread == 0 || rows.isEmpty() || friend.last?.id != rows.last().id) return FriendUnread()
+        val incoming = rows.mapNotNull { if (it.mine) null else it.id }
+        val missing = friend.unread - incoming.size
+        return if (missing > 0) FriendUnread(missing) else FriendUnread(ids = incoming.takeLast(friend.unread).toSet())
     }
 
     fun accept(result: FriendHistory, earlier: Boolean) {

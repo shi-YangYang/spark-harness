@@ -1,5 +1,6 @@
 package com.sparkharness.android.workbench
 
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -86,6 +87,11 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
     // Idle work re-emits visible rows. Only confirmed progress survives this visit.
     private var attemptedReadThrough = desk.seat.readThrough[id] ?: 0L
     private var current by mutableStateOf(false)
+    val unread by derivedStateOf { log.unread(friend?.takeIf { current }) }
+    var unreadTarget by mutableStateOf<Long?>(null)
+        private set
+    val hasEarlierUnread get() = log.hasEarlier && unread.missing > 0
+    val canLocateUnread get() = hasEarlierUnread && unreadTarget == null && (desk.work == null || desk.work == Work.POLL)
     private var input by mutableStateOf(desk.seat.friendDrafts[id] ?: FriendDraft(""))
     val draft get() = input.text
     private val active get() = desk.agent === this
@@ -159,10 +165,26 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
         }
     }
 
+    fun earlierUnread() {
+        if (!active || !canLocateUnread) return
+        val before = log.rows.first().id
+        val missing = unread.missing
+        desk.request(Work.MORE) {
+            load(Work.MORE)
+            // This page may start with read messages, or contain only our own.
+            val older = log.rows.takeWhile { it.id < before }
+            val first = older.filterNot { it.mine }.takeLast(missing).firstOrNull()
+            unreadTarget = (first ?: older.firstOrNull())?.id
+        }
+    }
+
+    fun located(id: Long) {
+        if (id == unreadTarget) unreadTarget = null
+    }
+
     /** Never mark merely fetched or off-screen history as read. */
     fun viewed(through: Long) {
-        if (!active || !log.loaded || friend == null || through <= attemptedReadThrough) return
-        if (log.rows.none { it.id == through }) return
+        if (!active || unreadTarget != null || through <= attemptedReadThrough || through !in unread.ids) return
         desk.request(Work.READ_RECEIPT) {
             attemptedReadThrough = through
             desk.api.friendRead(id, through)

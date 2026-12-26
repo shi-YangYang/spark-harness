@@ -23,6 +23,7 @@ import com.sparkharness.android.team.Friend
 import com.sparkharness.android.team.FriendKind
 import com.sparkharness.android.workbench.Agent
 import com.sparkharness.android.workbench.Desktop
+import com.sparkharness.android.workbench.Work
 
 @Composable
 internal fun FriendsScreen(desk: Desktop) {
@@ -131,7 +132,11 @@ internal fun AgentScreen(desk: Desktop, agent: Agent, layout: EditorLayout) {
         val editingOnly = layout.editingOnly && agent.authorized
         if (!editingOnly) {
             Header(agentName, friend?.let { "@${it.handle}" }, desk::back, subtitleLines = Int.MAX_VALUE) {
-                if (!agent.log.loaded && !desk.loading && desk.error == null) {
+                if (agent.hasEarlierUnread) {
+                    TextButton(onClick = agent::earlierUnread, enabled = agent.canLocateUnread) {
+                        Text(if (desk.work == Work.MORE) "加载中…" else "更早未读")
+                    }
+                } else if (!agent.log.loaded && !desk.loading && desk.error == null) {
                     Tool(Icons.Outlined.Refresh, "刷新聊天", !desk.locked) { desk.refresh() }
                 }
             }
@@ -155,7 +160,7 @@ internal fun AgentScreen(desk: Desktop, agent: Agent, layout: EditorLayout) {
             }
         }
         TranscriptView(
-            desk, rows, agent.log.hasEarlier, agent.log.loaded, viewed = agent::viewed, hidden = editingOnly,
+            desk, rows, agent.log.hasEarlier, agent.log.loaded, agent = agent, hidden = editingOnly,
             empty = {
                 if (restricted != null) AccessStep(desk, agent, restricted)
                 else if (!layout.compact && agent.authorized) Empty("暂无消息", icon = Icons.Outlined.ChatBubbleOutline)

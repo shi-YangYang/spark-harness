@@ -14,11 +14,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
+import com.sparkharness.android.workbench.Agent
 import com.sparkharness.android.workbench.Desktop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 internal data class Line(
@@ -34,7 +40,7 @@ internal fun ColumnScope.TranscriptView(
     rows: List<Line>,
     hasEarlier: Boolean,
     loaded: Boolean,
-    viewed: ((Long) -> Unit)? = null,
+    agent: Agent? = null,
     hidden: Boolean = false,
     empty: @Composable () -> Unit,
     tail: @Composable () -> Unit = {},
@@ -48,21 +54,36 @@ internal fun ColumnScope.TranscriptView(
         return
     }
     val last = rows.lastOrNull()
-    val currentRead by rememberUpdatedState(viewed)
     LaunchedEffect(state) {
         snapshotFlow { state.isScrollInProgress to state.canScrollBackward }.collect { (moving, away) ->
             if (moving || !away) following = !away
         }
     }
     LaunchedEffect(last?.id, last?.partial, last?.text?.length) {
-        if (following && !state.isScrollInProgress) state.scrollToItem(0)
+        if (following && !state.isScrollInProgress && agent?.unreadTarget == null) state.scrollToItem(0)
     }
-    if (viewed != null) {
-        LaunchedEffect(state, desk.work) {
-            if (desk.work == null) {
-                snapshotFlow { state.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? Long }.maxOrNull() }
-                    .collect { id -> if (id != null) currentRead?.invoke(id) }
+    val visible = if (agent != null) remember(agent) { mutableStateMapOf<Long, Boolean>() } else null
+    if (agent != null && visible != null) {
+        val target = agent.unreadTarget
+        if (target != null) {
+            LaunchedEffect(target, rows) {
+                val index = rows.indexOfFirst { it.id == target }
+                if (index >= 0) {
+                    // Reverse order, with the status row at zero. Keep receipts paused until layout catches up.
+                    state.requestScrollToItem(rows.size - index)
+                    snapshotFlow { state.layoutInfo.visibleItemsInfo.any { it.key == target } }.first { it }
+                    following = !state.canScrollBackward
+                }
+                agent.located(target)
             }
+        }
+        val window = LocalWindowInfo.current
+        LaunchedEffect(agent, state, window) {
+            snapshotFlow {
+                if (!window.isWindowFocused || desk.work != null || state.isScrollInProgress || agent.unreadTarget != null) null
+                else state.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? Long }
+                    .filter { visible[it] == true && it in agent.unread.ids }.maxOrNull()
+            }.collect { id -> if (id != null) agent.viewed(id) }
         }
     }
     Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -75,7 +96,12 @@ internal fun ColumnScope.TranscriptView(
             items(
                 rows.asReversed(), key = { if (it.partial) "partial" else it.id },
                 contentType = { it.human },
-            ) { row -> Message(row) }
+            ) { row ->
+                val body = if (agent != null && visible != null && row.id in agent.unread.ids) {
+                    visibleBody(row.id, visible)
+                } else Modifier
+                Message(row, body)
+            }
             if (hasEarlier) item { More(desk, "加载更早的消息") }
         }
         if (rows.isEmpty() && !hasEarlier) {
@@ -92,8 +118,19 @@ internal fun ColumnScope.TranscriptView(
     }
 }
 
+// A clipped row can show only its author, quote or copy button. Require a line of the body.
 @Composable
-private fun Message(row: Line) {
+private fun visibleBody(id: Long, visible: MutableMap<Long, Boolean>): Modifier {
+    val line = with(LocalDensity.current) { type.bodyLarge.lineHeight.toPx() }
+    DisposableEffect(id) { onDispose { visible.remove(id) } }
+    return Modifier.onGloballyPositioned {
+        val bounds = it.boundsInWindow()
+        visible[id] = bounds.width > 0 && bounds.height + 1 >= minOf(line, it.size.height.toFloat())
+    }
+}
+
+@Composable
+private fun Message(row: Line, body: Modifier) {
     Column(
         Modifier.fillMaxWidth(),
         horizontalAlignment = if (row.human) Alignment.End else Alignment.Start,
@@ -117,11 +154,11 @@ private fun Message(row: Line) {
                 color = ink.secondaryContainer, contentColor = ink.onSurface, shape = shape.medium,
             ) {
                 SelectionContainer {
-                    Text(row.text, Modifier.padding(horizontal = 15.dp, vertical = 10.dp), style = type.bodyLarge)
+                    Text(row.text, Modifier.padding(horizontal = 15.dp, vertical = 10.dp).then(body), style = type.bodyLarge)
                 }
             }
         } else {
-            SelectionContainer { Markdown(row.text) }
+            SelectionContainer(modifier = body) { Markdown(row.text) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (row.truncated) Label("内容较长，仅显示节选", color = ink.primary)
