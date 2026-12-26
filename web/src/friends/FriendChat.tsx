@@ -147,13 +147,18 @@ export function FriendChat(props: Props) {
   const searchButton = useRef<HTMLButtonElement>(null)
   const searchOrigin = useRef<HTMLElement | null>(null)
   function closeSearch() {
+    searchOrigin.current ??= searchButton.current
     setSearching(false)
+  }
+  // A compact chat restores the draft and access buttons only after Find closes.
+  useLayoutEffect(() => {
     const origin = searchOrigin.current
+    if (searching || !origin) return
     searchOrigin.current = null
     // A message may be virtualized out, or access revoked, during search.
-    const next = origin?.isConnected && !origin.matches(':disabled') ? origin : searchButton.current
+    const next = origin.isConnected && !origin.matches(':disabled') ? origin : searchButton.current
     next?.focus({ preventScroll: true })
-  }
+  }, [searching])
   function escape(event: KeyboardEvent<HTMLDivElement>) {
     if (!plainEscape(event)) return
     // Outside Find, leave the editor and message feedback to their own handlers.

@@ -4254,6 +4254,61 @@ test('history search: reach each literal hit inside a long answer without changi
   expect(errors).toEqual([])
 })
 
+test('restricted search: read the full hit above a locked draft and restore both access actions', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { beta } = await inbox(alice)
+  const copies = await allowFirstCopy(alice)
+  await beta.allow(true)
+  const question = await beta.ask('会议时间和地点？')
+  const answer = await beta.reply(question.id, '周五下午两点，三楼会议室。')
+  await agentEntry(alice, 'beta').click()
+  const log = alice.getByRole('log')
+  await expect(log).toContainText(answer.text)
+  const draft = '  请核对名单。\n' + '确认协作者与负责人。\n'.repeat(16)
+  const editor = alice.getByLabel('消息', { exact: true })
+  await editor.fill(draft)
+  await beta.allow(false)
+  const copy = button(alice, '复制草稿')
+  await expect(copy).toBeEnabled()
+  const submitted: string[] = []
+  alice.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (/^\/spark\/(accessRequest|send|taskAccess)$/.test(path)) submitted.push(path)
+  })
+  const bar = alice.getByRole('search', { name: '聊天记录' })
+  const input = bar.getByRole('textbox')
+  const hit = log.locator('mark')
+  const review = button(alice, '查看申请')
+  const reverse = button(alice, '申请使用对方的 Agent')
+  for (const size of [{ width: 900, height: 600 }, { width: 568, height: 320 }]) {
+    await alice.setViewportSize(size)
+    await copy.press('Control+f')
+    await expect(input).toBeFocused()
+    await input.fill('三楼')
+    await expect(bar.getByRole('status')).toHaveText('1 / 1')
+    await expect(hit).toHaveText('三楼')
+    if (size.width === 900) {
+      await beta.requestAccess()
+      await expect(review).toBeVisible()
+    }
+    await expect(hit).toBeInViewport({ ratio: 1 })
+    await expect(log.locator('.spark-message:has(mark)')).toBeInViewport({ ratio: 1 })
+    await input.press('Escape')
+    await expect(bar).toHaveCount(0)
+    await expect(copy).toBeFocused()
+    for (const control of [review, reverse, copy]) await expect(control).toBeInViewport({ ratio: 1 })
+    await expect(editor).toBeDisabled()
+    await expect(editor).toHaveValue(draft)
+  }
+  expect(copies).toEqual([])
+  await copy.click()
+  await expect.poll(() => copies).toEqual([draft])
+  expect(submitted).toEqual([])
+  expect((await beta.history()).messages).toHaveLength(2)
+  expect(calls).toEqual([])
+  expect(errors).toEqual([])
+})
+
 test('answer search: keep the exact occurrence, clear excluded hits and reset on close', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const { beta } = await inbox(alice)

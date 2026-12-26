@@ -62,7 +62,13 @@ function revealStart(node: HTMLElement, id?: number, minHeight = 0) {
 }
 
 function firstHitLine(node: HTMLElement) {
-  return node.querySelector('.spark-bubble mark')?.getClientRects()[0]
+  const mark = node.querySelector('.spark-bubble mark')
+  const rect = mark?.getClientRects()[0]
+  if (!mark || !rect) return
+  // Inline rects omit the line's leading. Keep the lower half in view too,
+  // without using the height of a whole paragraph or a multi-line match.
+  const leading = parseFloat(getComputedStyle(mark).lineHeight) - rect.height
+  return { rect, below: Math.max(0, Math.ceil(leading / 2)) }
 }
 
 type Props = { client: Team; team: TeamState; friend: Friend }
@@ -343,9 +349,10 @@ export function History(props: Props & {
       if (searching && next < height) {
         // Only reveal the part lost to this resize. Don't pull a reader back to a hit they left.
         const line = firstHitLine(node)
-        if (line && line.height <= next) {
-          const bottom = line.bottom - node.getBoundingClientRect().top
-          if (next < bottom && bottom <= height) node.scrollTop += Math.ceil(bottom - next)
+        if (line && line.rect.height <= next) {
+          const bottom = line.rect.bottom - node.getBoundingClientRect().top
+          const edge = bottom + Math.min(line.below, next - line.rect.height)
+          if (next < edge && bottom <= height) node.scrollTop += Math.ceil(Math.min(height, edge) - next)
         }
       }
       height = next
@@ -362,7 +369,7 @@ export function History(props: Props & {
     const node = scroller.current!
     // A reply can span many screens. Center the first line of the actual
     // match inside the log, without moving focus or scrolling the workspace.
-    const line = firstHitLine(node)
+    const line = firstHitLine(node)?.rect
     if (!line) return
     node.scrollTop += line.top - node.getBoundingClientRect().top - (node.clientHeight - line.height) / 2
     rememberPosition(node)

@@ -368,6 +368,22 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   padding-block: 8px;
 }
 .spark-access-step[data-empty] { flex: 1; justify-content: center; }
+/* Size a locked draft against the space left after the workbench and chat headers.
+   Keep a preview, but leave room for the log, Find and both directions of access. */
+.spark-chat-panel:has(> .spark-access-step:not([data-empty])) {
+  container: spark-restricted / size;
+}
+@container spark-restricted (height) {
+  .spark-editor:has(.spark-copy-draft) { --draft-room: max(16cqh, 100cqh - 14lh - var(--review-room, 0px)); }
+  .spark-review-link ~ .spark-editor { --review-room: 3lh; }
+}
+@container spark-restricted (height < 20lh) {
+  .spark-chat-panel > :is(.spark-review-link, .spark-access-step) { padding-block: 0; }
+  .spark-chat-panel:has(> .spark-history-search) >
+    :is(.spark-review-link, .spark-access-step, .spark-editor:has(.spark-copy-draft)):not(:focus-within) {
+    display: none;
+  }
+}
 .spark-access-step :is(.spark-apply, .spark-view-request) { min-width: 128px; min-height: 40px; }
 .spark-chat-panel:has(.spark-view-request) .spark-apply {
   color: var(--spark-secondary, var(--dsw-alias-label-secondary));
@@ -651,7 +667,7 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 .spark-editor textarea {
   width: 100%;
   min-height: var(--control);
-  max-height: min(18dvh, 127px);
+  max-height: min(18dvh, 127px, var(--draft-room, 100dvh));
   padding-block: calc((var(--control) - 1lh) / 2);
   border: 0;
   font-size: inherit;
@@ -682,7 +698,7 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   }
   .spark-editor textarea {
     min-height: 36px;
-    max-height: min(40dvh, var(--dsh-composer-text-max-height, 336px));
+    max-height: min(40dvh, var(--dsh-composer-text-max-height, 336px), var(--draft-room, 100dvh));
     caret-color: var(--dsw-alias-state-business-primary);
     overflow-wrap: anywhere;
   }
