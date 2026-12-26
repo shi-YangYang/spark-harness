@@ -46,11 +46,18 @@ function openingUnread(messages: Message[], friend: Friend, me?: string) {
   }
 }
 
-function revealStart(node: HTMLElement, id?: number) {
+function visibleLog(node: HTMLElement) {
+  return !document.hidden && node.isConnected &&
+    !node.closest('[inert],[hidden],[aria-hidden="true"]') && !isBehindModal(node)
+}
+
+function revealStart(node: HTMLElement, id?: number, minHeight = 0) {
   const target = id && node.querySelector(`[data-message-id="${id}"]`)
   if (!target) return false
+  const rect = target.getBoundingClientRect()
+  if (rect.height <= minHeight) return false
   // The browser clamps this to the tail if the rest already fits.
-  node.scrollTop += target.getBoundingClientRect().top - node.getBoundingClientRect().top
+  node.scrollTop += rect.top - node.getBoundingClientRect().top
   return true
 }
 
@@ -87,8 +94,7 @@ function ReadReceipt({ friend, through, ready, scroller, content, pinned }: {
     if (!ready || failed || sent.current) return
     const node = scroller.current!
     const readable = () => {
-      if (sent.current || document.hidden || !node.isConnected || !pinned.current || awayFromTail(node)) return false
-      if (node.closest('[inert],[hidden],[aria-hidden="true"]') || isBehindModal(node)) return false
+      if (sent.current || !pinned.current || awayFromTail(node) || !visibleLog(node)) return false
       // At the bottom, a task control or our own messages may be the only
       // visible content. Wait for at least one line of the incoming text.
       const body = node.querySelector(`[data-message-id="${through}"] .spark-message`)
@@ -202,7 +208,8 @@ export function History(props: Props & {
     if (answeredDraft) client.drafts.markAnswered(friendshipId, answeredDraft)
   }, [client, friendshipId, answeredDraft])
   const first = messages[0]?.id
-  const last = messages.at(-1)?.id
+  const tail = messages.at(-1)
+  const last = tail?.id
   // Keep one Tab stop for the bubbles, even after loading many earlier pages.
   const [focusId, setFocusId] = useState<number>()
   const tabStop = focusId && index.has(focusId) ? focusId : last
@@ -218,6 +225,7 @@ export function History(props: Props & {
   // Track both edges of the last pinned viewport, or null while reading history.
   const pinned = useRef<Pin>({ top: 0, bottom: 0 })
   const opening = useRef(unread > 0)
+  const displayedTail = useRef<number | undefined>(undefined)
   const [away, setAway] = useState(false)
   const [hit, setHit] = useState<HistoryHit>()
   const rows = useHistoryWindow(messages, index, scroller, tabStop, hit?.id)
@@ -283,7 +291,7 @@ export function History(props: Props & {
     setPage(p => p?.pending ?? p)
   }
 
-  function followTail(node: HTMLElement) {
+  function followTail(node: HTMLElement, prior?: number) {
     const pin = pinned.current
     if (!pin || !node.clientHeight) return
     // A growing viewport clamps scrollTop to keep the old end visible. New rows
@@ -296,18 +304,27 @@ export function History(props: Props & {
       if (!searching && through && receipt && revealStart(node, openingUnread(messages, friend, me))) {
         return rememberPosition(node)
       }
+    } else if (prior && through && !searching && !obscured && tail?.kind === 'reply' && tail.from === peer &&
+      tail.replyTo === prior && messages.at(-2)?.id === prior && answered.has(prior) && visibleLog(node)) {
+      // The verified question was already on screen. Only a single new
+      // answer taller than the viewport needs a different reading position.
+      if (revealStart(node, tail.id, node.clientHeight)) return rememberPosition(node)
     }
     toLatest(node)
   }
 
   useLayoutEffect(() => {
     const node = scroller.current!
+    // Consume the transition even when reading or covered. A resize, refresh
+    // or explicit jump must never replay the arrival of this answer.
+    const prior = displayedTail.current
+    displayedTail.current = last
     rows.measure(node)
     const saved = previous.current
     if (saved && first && first < saved.first) {
       if (!revealStart(node, saved.reveal) && !rows.restore(node)) node.scrollTop += node.scrollHeight - saved.savedHeight
       rememberPosition(node)
-    } else if (pinned.current) followTail(node)
+    } else if (pinned.current) followTail(node, prior)
     else {
       rows.restore(node)
       rememberPosition(node)
