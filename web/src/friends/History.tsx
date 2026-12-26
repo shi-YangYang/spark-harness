@@ -32,6 +32,28 @@ function awayFromTail(node: HTMLElement) {
   return node.scrollHeight - node.scrollTop - node.clientHeight > 1
 }
 
+// Count back only through incoming rows. A newer question of ours may
+// follow all of the unread replies, or appear between them.
+function openingUnread(messages: Message[], friend: Friend, me?: string) {
+  const tail = messages.at(-1)
+  if (tail?.from !== friend.last?.from || tail?.to !== friend.last?.to) return
+  let remaining = friend.unread
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const { id, from, to } = messages[i]
+    if (from === me && to === friend.handle) continue
+    if (from !== friend.handle || to !== me) return
+    if (--remaining === 0) return id
+  }
+}
+
+function revealStart(node: HTMLElement, id?: number) {
+  const target = id && node.querySelector(`[data-message-id="${id}"]`)
+  if (!target) return false
+  // The browser clamps this to the tail if the rest already fits.
+  node.scrollTop += target.getBoundingClientRect().top - node.getBoundingClientRect().top
+  return true
+}
+
 function firstHitLine(node: HTMLElement) {
   return node.querySelector('.spark-bubble mark')?.getClientRects()[0]
 }
@@ -195,6 +217,7 @@ export function History(props: Props & {
   const previous = useRef<{ savedHeight: number; first: number; reveal?: number } | null>(null)
   // Track both edges of the last pinned viewport, or null while reading history.
   const pinned = useRef<Pin>({ top: 0, bottom: 0 })
+  const opening = useRef(unread > 0)
   const [away, setAway] = useState(false)
   const [hit, setHit] = useState<HistoryHit>()
   const rows = useHistoryWindow(messages, index, scroller, tabStop, hit?.id)
@@ -242,6 +265,7 @@ export function History(props: Props & {
   function rememberPosition(node: HTMLElement) {
     const reading = awayFromTail(node)
     pinned.current = reading || searching ? null : { top: node.scrollTop, bottom: node.scrollHeight }
+    if (!pinned.current) opening.current = false
     rows.remember(node, !!pinned.current)
     setAway(reading)
   }
@@ -261,12 +285,19 @@ export function History(props: Props & {
 
   function followTail(node: HTMLElement) {
     const pin = pinned.current
-    if (!pin) return
+    if (!pin || !node.clientHeight) return
     // A growing viewport clamps scrollTop to keep the old end visible. New rows
     // can arrive before the browser reports that resize or the resulting scroll.
     const clamped = Math.abs(node.scrollTop + node.clientHeight - pin.bottom) <= 1
-    if (node.scrollTop < pin.top && !clamped) rememberPosition(node)
-    else toLatest(node)
+    if (node.scrollTop < pin.top && !clamped) return rememberPosition(node)
+    // Decide once on the first loaded page, before paint or any read timer.
+    if (opening.current && page) {
+      opening.current = false
+      if (!searching && through && receipt && revealStart(node, openingUnread(messages, friend, me))) {
+        return rememberPosition(node)
+      }
+    }
+    toLatest(node)
   }
 
   useLayoutEffect(() => {
@@ -274,9 +305,7 @@ export function History(props: Props & {
     rows.measure(node)
     const saved = previous.current
     if (saved && first && first < saved.first) {
-      const target = saved.reveal && node.querySelector(`[data-message-id="${saved.reveal}"]`)
-      if (target) node.scrollTop += target.getBoundingClientRect().top - node.getBoundingClientRect().top
-      else if (!rows.restore(node)) node.scrollTop += node.scrollHeight - saved.savedHeight
+      if (!revealStart(node, saved.reveal) && !rows.restore(node)) node.scrollTop += node.scrollHeight - saved.savedHeight
       rememberPosition(node)
     } else if (pinned.current) followTail(node)
     else {
