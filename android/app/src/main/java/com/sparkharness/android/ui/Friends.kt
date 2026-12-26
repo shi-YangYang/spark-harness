@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -22,6 +23,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.sparkharness.android.team.AccessRequest
 import com.sparkharness.android.team.Friend
@@ -145,45 +147,69 @@ private fun FriendRow(friend: Friend, draft: String?, click: () -> Unit) {
 }
 
 @Composable
-private fun AccessStep(desk: Desktop, agent: Agent, friend: Friend) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = space),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(space),
-    ) {
-        val revision = friend.requestRevision
-        if (revision != null) {
-            Primary("申请访问", desk.canWrite, modifier = Modifier.widthIn(min = 146.dp)) {
-                agent.requestAccess(revision)
-            }
-        } else {
-            val status = when (friend.accessRequest) {
-                AccessRequest.PENDING -> "已申请，等待对方同意"
-                AccessRequest.DECLINED -> "对方已拒绝访问申请"
-                null -> "请对方在「聊天设置」中允许你访问 Agent。"
-            }
-            Text(
-                status, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                color = ink.onSurfaceVariant, style = type.bodyMedium, textAlign = TextAlign.Center,
-            )
-        }
-        val draft = agent.recoverableDraft
-        if (draft != null) key(agent, draft) {
-            Surface(color = ink.surfaceContainer, shape = shape.medium) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = space),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Label("草稿", Modifier.padding(end = space), color = ink.primary)
-                    SelectionContainer(
-                        Modifier.weight(1f).padding(vertical = 8.dp).heightIn(max = 80.dp)
-                            .verticalScroll(rememberScrollState()),
+private fun AccessStep(desk: Desktop, agent: Agent, friend: Friend, layout: EditorLayout? = null) {
+    val draft = agent.recoverableDraft
+    // Column measures the header first; reserve history from the actual remaining height.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val limit = layout?.accessLimit(maxHeight) ?: Dp.Infinity
+        val compact = layout?.compactAccess(limit, draft != null) == true
+        val side = compact && draft != null
+        EditorNotice(
+            alongside = side,
+            modifier = Modifier.heightIn(max = limit).padding(
+                horizontal = if (compact) 8.dp else gutter, vertical = if (compact) 8.dp else space,
+            ),
+            notice = {
+                val width = if (side) Modifier else Modifier.fillMaxWidth()
+                Box(width.verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
+                    AccessAction(desk, agent, friend, compact)
+                }
+            },
+        ) {
+            if (draft != null) key(agent, draft) {
+                val gap = if (side) Modifier.padding(start = 8.dp) else Modifier.padding(top = space)
+                val inset = if (side) 8.dp else space
+                val preview = if (side) with(LocalDensity.current) { type.bodyMedium.lineHeight.toDp() } else 80.dp
+                Surface(gap, color = ink.surfaceContainer, shape = shape.medium) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = inset),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(draft, style = type.bodyMedium)
+                        Label("草稿", Modifier.padding(end = inset), color = ink.primary)
+                        SelectionContainer(
+                            Modifier.weight(1f).padding(vertical = 8.dp).heightIn(max = preview)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            Text(draft, style = type.bodyMedium)
+                        }
+                        Copy(draft, "复制草稿", canCopy = { agent.recoverableDraft == draft })
                     }
-                    Copy(draft, "复制草稿", canCopy = { agent.recoverableDraft == draft })
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AccessAction(desk: Desktop, agent: Agent, friend: Friend, compact: Boolean) {
+    val revision = friend.requestRevision
+    if (revision != null) {
+        Primary(
+            "申请访问", desk.canWrite, modifier = Modifier.widthIn(min = 146.dp),
+            contentPadding = if (compact) PaddingValues(horizontal = 8.dp, vertical = 4.dp) else ButtonDefaults.ContentPadding,
+        ) {
+            agent.requestAccess(revision)
+        }
+    } else {
+        val status = when (friend.accessRequest) {
+            AccessRequest.PENDING -> "已申请，等待对方同意"
+            AccessRequest.DECLINED -> "对方已拒绝访问申请"
+            null -> "请对方在「聊天设置」中允许你访问 Agent。"
+        }
+        Text(
+            status, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            color = ink.onSurfaceVariant, style = type.bodyMedium, textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -209,6 +235,7 @@ internal fun FriendLog.friendLines(friendName: String): List<Line> {
 internal fun AgentScreen(desk: Desktop, agent: Agent, layout: EditorLayout) {
     val friend = agent.friend
     val restricted = agent.restricted
+    val hasHistory = agent.log.rows.isNotEmpty() || agent.log.hasEarlier
     val agentName = friend?.let { "${it.name}的 Agent" } ?: "好友 Agent"
     Column(Modifier.fillMaxSize()) {
         val editingOnly = layout.editingOnly && agent.authorized
@@ -224,9 +251,12 @@ internal fun AgentScreen(desk: Desktop, agent: Agent, layout: EditorLayout) {
             }
         }
         if (!inlineRecipient) {
-            val limit = if (agent.authorized) {
-                Modifier.heightIn(max = layout.friendHeaderLimit).verticalScroll(rememberScrollState())
-            } else Modifier
+            val height = when {
+                agent.authorized -> layout.friendHeaderLimit
+                restricted != null && hasHistory -> layout.accessHeaderLimit
+                else -> null
+            }
+            val limit = if (height == null) Modifier else Modifier.heightIn(max = height).verticalScroll(rememberScrollState())
             Box(limit) {
                 Header(agentName, handle, desk::back, subtitleLines = Int.MAX_VALUE, actions = actions)
             }
@@ -252,7 +282,7 @@ internal fun AgentScreen(desk: Desktop, agent: Agent, layout: EditorLayout) {
             },
         )
         when {
-            restricted != null && (rows.isNotEmpty() || agent.log.hasEarlier) -> AccessStep(desk, agent, restricted)
+            restricted != null && hasHistory -> AccessStep(desk, agent, restricted, layout)
             agent.authorized -> {
                 Composer(
                     agent::draft, agent::edit, desk.canWrite, agent.canSend, layout,

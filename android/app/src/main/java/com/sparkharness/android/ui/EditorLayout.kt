@@ -29,6 +29,17 @@ internal class EditorLayout(
     val inlineRecipient = friend && height < header + editor
     fun noticeFits(available: Dp, notice: Dp) = available >= notice + editor
 
+    // The transcript follows the bottom edge. Keep two body lines and its bottom
+    // inset so a short reply that wraps still shows its beginning at large sizes.
+    private val reply = 50.dp * scale + 8.dp
+    private val access = maxOf(52.dp, 24.dp * scale + 8.dp)
+    val accessHeaderLimit = maxOf(48.dp, height - 1.dp - reply - access - 16.dp)
+    fun accessLimit(available: Dp) = maxOf(access + 16.dp, available - reply)
+    fun compactAccess(limit: Dp, hasDraft: Boolean): Boolean {
+        val recovery = if (hasDraft) space + maxOf(48.dp, 22.dp * scale + 16.dp) else 0.dp
+        return limit < access + space * 2 + recovery
+    }
+
     private val tools = when (page) {
         Page.DRAFT -> 48.dp
         Page.AGENT -> 19.dp * scale

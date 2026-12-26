@@ -60,6 +60,27 @@ class WindowTest {
         assertTrue(layout.friendHeaderLimit + 1.dp + 69.dp <= 199.dp)
     }
 
+    @Test fun restrictedFriendKeepsTheWrappedReplyAboveDraftRecoveryAfterMeasuringTheHeader() {
+        fun screen(height: Int) =
+            EditorLayout(height.dp, 1.5f, Page.AGENT, keyboard = false, attachment = false, pending = false)
+        // At 150% the short split has 223dp after system bars and 154dp after the header.
+        val split = screen(223)
+        val limit = split.accessLimit(154.dp)
+        assertTrue(split.compactAccess(limit, hasDraft = true))
+        assertTrue(limit >= 52.dp + 16.dp)
+        assertTrue(154.dp - limit >= 8.dp + 25.dp * 1.5f * 2)
+        assertTrue(split.accessHeaderLimit + 1.dp + 68.dp + 83.dp <= 223.dp)
+
+        val wide = screen(272)
+        val room = wide.accessLimit(203.dp)
+        assertTrue(wide.compactAccess(room, hasDraft = true))
+        assertFalse(wide.compactAccess(room, hasDraft = false))
+        val portrait = screen(549)
+        val restored = portrait.accessLimit(480.dp)
+        assertFalse(portrait.compactAccess(restored, hasDraft = true))
+        assertTrue(restored >= 52.dp + 36.dp + 96.dp)
+    }
+
     @Test fun shortFriendWindowKeepsRecipientAlongsideWithOrWithoutTheIme() {
         for (ime in listOf(false, true)) {
             val short = EditorLayout(112.dp, 1.5f, Page.AGENT, ime, attachment = false, pending = false)
