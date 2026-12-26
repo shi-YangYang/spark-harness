@@ -20,6 +20,9 @@ internal class FriendDraft(val text: String, val taskRevision: Long? = null) {
     val clientId by lazy { UUID.randomUUID().toString() }
 }
 
+/** An account narrows the lookup; only the original relationship identifies the conversation. */
+internal data class FriendTarget(val id: String, val handle: String)
+
 /** Only in memory, shared across brief interruptions of this particular computer registration.
  * File references, pictures, prompts, grants and chat history never belong here. */
 internal class Seat {
@@ -32,7 +35,8 @@ internal class Seat {
     var page by mutableStateOf(Page.SESSIONS)
     var recipient by mutableStateOf<Recipient?>(null)
     val session get() = (recipient as? Recipient.Existing)?.target
-    var friendId by mutableStateOf<String?>(null)
+    var friendTarget: FriendTarget? = null
+    var friendQuery by mutableStateOf<String?>(null)
     var archived by mutableStateOf(false)
     var search by mutableStateOf("")
     var searching by mutableStateOf(false)

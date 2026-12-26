@@ -9,6 +9,8 @@ import com.sparkharness.android.team.Problem
 import com.sparkharness.android.team.SparkException
 import com.sparkharness.android.team.Workbench
 import com.sparkharness.android.team.rejectedFriendOption
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 internal class People(private val desk: Desktop) {
     val list = Pages<Friend> { it.id }
@@ -16,8 +18,7 @@ internal class People(private val desk: Desktop) {
     private var canLookup = true
 
     // null closes the header; an empty field still browses the ordinary directory.
-    var query by mutableStateOf<String?>(null)
-        private set
+    val query get() = desk.seat.friendQuery
     var canSearch by mutableStateOf(true)
         private set
     private val term get() = query?.trim()?.ifEmpty { null }
@@ -26,7 +27,7 @@ internal class People(private val desk: Desktop) {
         if (desk.page != Page.FRIENDS || desk.locked || !canSearch || text == query) return
         if (text != null && text.length > 160) return
         val before = term
-        query = text
+        desk.seat.friendQuery = text
         if (term == before) return
         list.clear()
         desk.refresh(if (term == null) Work.OPEN else Work.SEARCH)
@@ -38,8 +39,9 @@ internal class People(private val desk: Desktop) {
             desk.api.friends(if (more) list.offset else 0, pageSize, filter)
         } catch (error: SparkException) {
             if (filter == null || !error.rejectedFriendOption) throw error
+            currentCoroutineContext().ensureActive()
             canSearch = false
-            query = null
+            desk.seat.friendQuery = null
             list.clear()
             if (desk.seat.notice == null) desk.seat.notice = "搜索好友需要更新电脑版。"
             return load(false)
@@ -85,7 +87,10 @@ internal class People(private val desk: Desktop) {
     }
 }
 
-internal class Agent(private val desk: Desktop, val id: String, initial: Friend? = null) {
+internal class Agent(private val desk: Desktop, target: FriendTarget, initial: Friend? = null) {
+    val id = target.id
+    // A fresh link has no directory page. Use the handle only as a hint, never as a grant.
+    private val resumeHandle = target.handle.takeIf { initial == null }
     var friend by mutableStateOf(initial)
         private set
     val log = FriendLog()
@@ -124,7 +129,7 @@ internal class Agent(private val desk: Desktop, val id: String, initial: Friend?
     private suspend fun refresh(work: Work) {
         val polling = work == Work.POLL
         if (work == Work.OPEN || polling || !current) {
-            friend = desk.people.find(id, if (polling) friend?.handle else null)
+            friend = desk.people.find(id, friend?.handle?.takeIf { polling } ?: resumeHandle)
             current = true
         }
         val latest = friend ?: throw SparkException(Problem.NOT_FOUND)

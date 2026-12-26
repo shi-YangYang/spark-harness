@@ -84,6 +84,7 @@ internal class Desktop(
         applyOverview(catalog)
         if (destination != null && seat.picking == null) {
             if (!visit(destination)) {
+                seat.friendTarget = null
                 seat.recipient = null
                 seat.page = Page.SESSIONS
             }
@@ -94,7 +95,7 @@ internal class Desktop(
         if (address != null) enterEditor(address)
         else if (page == Page.PREVIEW) seat.page = Page.FILES
         if (page == Page.AGENT) {
-            seat.friendId?.let { agent = Agent(this, it) } ?: run { seat.page = Page.FRIENDS }
+            seat.friendTarget?.let { agent = Agent(this, it) } ?: run { seat.page = Page.FRIENDS }
         }
         refresh()
     }
@@ -106,7 +107,7 @@ internal class Desktop(
         }
         if (workspace?.id != target.workspaceId) clearWorkspace(target.workspaceId)
         seat.picking = null
-        seat.friendId = null
+        seat.friendTarget = null
         agent = null
         enterEditor(seat.existing(target))
         return true
@@ -369,7 +370,7 @@ internal class Desktop(
         if (next != Page.FILES && next != Page.PREVIEW) files.reset()
         if (next != Page.SESSIONS) toAttach = null
         seat.recipient = null
-        seat.friendId = null
+        seat.friendTarget = null
         seat.picking = null
         editor = null
         agent = null
@@ -441,8 +442,9 @@ internal class Desktop(
 
     fun openAgent(friend: Friend, source: ListPosition = people.list.position) {
         if (locked || page != Page.FRIENDS || source !== people.list.position || friend !in people.list.rows) return
-        seat.friendId = friend.id
-        agent = Agent(this, friend.id, friend)
+        val target = FriendTarget(friend.id, friend.handle)
+        seat.friendTarget = target
+        agent = Agent(this, target, friend)
         seat.page = Page.AGENT
         refresh()
     }
