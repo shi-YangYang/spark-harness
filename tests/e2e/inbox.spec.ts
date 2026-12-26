@@ -252,6 +252,68 @@ test('first invitation: move only the entry, not a keypress, the draft or the op
   expect(errors).toEqual([])
 })
 
+test('ordinary invitations: retire only successful decisions while the directory catches up', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { state } = await inbox(alice)
+  const { member, post } = await contacts(alice)
+  await member('dana', '小夏')
+  await post('friend', { action: 'request', handle: 'dana' })
+  const last = await member('guest3', '小夏')
+  for (const peer of [await member('guest1', '小夏'), await member('guest2', '小夏'), last]) {
+    await peer.friend('request', 'alpha')
+  }
+  const writes = trackFriendActions(alice)
+  const entry = button(alice, '好友申请')
+  const list = alice.getByRole('dialog', { name: '好友申请' })
+  const row = (handle: string) => list.getByRole('group', { name: '@' + handle, exact: true })
+  const withdraw = row('dana').getByRole('button', { name: '撤回' })
+  await expect(entry).toHaveAccessibleDescription('3 条收到的申请')
+  await entry.click()
+  await list.getByRole('tab', { name: '已发送' }).click()
+  await alice.route('**/spark/friend', route => route.fulfill({
+    status: 503, json: { message: '未能撤回申请' },
+  }), { times: 1 })
+  await withdraw.press('Enter')
+  await expect(list.getByRole('alert')).toHaveText('未能撤回申请')
+  await expect(row('dana')).toBeFocused()
+  await expect(withdraw).toBeEnabled()
+
+  const release = Promise.withResolvers<void>()
+  await alice.route('**/spark/state', async route => {
+    await release.promise
+    await route.continue()
+  }, { times: 1 })
+  try {
+    await withdraw.press('Enter')
+    await expect(list.getByRole('status')).toHaveText('已撤回申请 · @dana')
+    await expect(list.getByRole('status')).toBeFocused()
+    await expect(row('dana')).toHaveCount(0)
+    await list.getByRole('tab', { name: '收到的' }).click()
+    await row('guest2').getByRole('button', { name: '同意' }).press('Enter')
+    await expect(row('guest2')).toHaveCount(0)
+    await expect(row('guest3')).toBeFocused()
+    await alice.keyboard.press('Enter')
+    await row('guest3').getByRole('button', { name: '拒绝' }).press('Enter')
+    await expect(list.getByRole('status')).toHaveText('已拒绝申请 · @guest3')
+    await expect(list.getByRole('group')).toHaveCount(1)
+    await expect(row('guest1')).toBeFocused()
+    await alice.keyboard.press('Enter')
+    await expect(entry).toHaveAccessibleDescription('3 条收到的申请')
+  } finally { release.resolve() }
+  await expect(entry).toHaveAccessibleDescription('1 条收到的申请')
+  await expect(row('guest1')).toBeFocused()
+  await last.friend('request', 'alpha')
+  await expect(row('guest3').getByRole('button', { name: '同意' })).toBeEnabled()
+  await expect(row('guest1')).toBeFocused()
+  expect(writes).toEqual([
+    { action: 'cancel', handle: 'dana' }, { action: 'cancel', handle: 'dana' },
+    { action: 'accept', handle: 'guest2' }, { action: 'reject', handle: 'guest3' },
+  ])
+  expect((await state()).localTaskAccess).toEqual([])
+  expect(calls).toEqual([])
+  expect(errors).toEqual([])
+})
+
 test('accepted requests: only an explicit action opens chat for the same friendship', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const { member, post, state } = await contacts(alice)

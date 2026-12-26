@@ -77,8 +77,10 @@ function Requests({ client, initial, team, close, onOpen }: {
   const [view, setView] = useState(initial)
   const { page } = view
   const [input, setInput] = useState(prefilled ? '@' + initial.handle : '')
-  const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState<{ text: string; error?: boolean; anchor?: string }>()
+  const [submitting, setSubmitting] = useState<string>()
+  const busy = !!submitting
+  const [decisions, setDecisions] = useState(() => new Map<string, Direction>())
+  const [notice, setNotice] = useState<{ text: string; error?: boolean; order?: string[] }>()
   const [review, setReview] = useState<{ item: Review; returnOrder: string[] }>()
   const [handledIds, setHandledIds] = useState(() => new Set<string>())
   const [tracked, setTracked] = useState<TrackedRequest>()
@@ -95,12 +97,19 @@ function Requests({ client, initial, team, close, onOpen }: {
   const adding = page === 'add'
   const incoming = page === 'incoming'
   const { snapshot } = team
-  const users = adding ? undefined : snapshot?.[page]
+  function invitations(state: TeamState, direction: Direction) {
+    return state.snapshot?.[direction].filter(({ handle }) => handle === submitting || decisions.get(handle) !== direction)
+  }
+  const users = adding ? undefined : invitations(team, page)
   const { online } = useAccessConnection(client, team)
   const requestedGrants = client.useValue(view => view.requestedGrants)
   const requests = adding ? [] : incoming ? incomingAccessRequests(team, handledIds)
     : outgoingAccessRequests(team, online, requestedGrants)
-  const anchor = notice ? notice.anchor : view.handle
+  let anchor = notice ? undefined : view.handle
+  if (notice?.order && users) {
+    const visible = new Set(users.map(user => user.handle))
+    anchor = notice.order.find(handle => visible.has(handle)) ?? (notice.error ? undefined : users[0]?.handle)
+  }
   const added = tracked?.friendshipId
     ? snapshot?.friends.find(f => f.friendshipId === tracked.friendshipId && f.handle === tracked.handle) : undefined
 
@@ -108,6 +117,18 @@ function Requests({ client, initial, team, close, onOpen }: {
   // Only an observed pending row can disappear; bind the first friendship once.
   useLayoutEffect(() => {
     if (!snapshot) return
+    // Ordinary invitations have no request ID. Forget a decision as soon as that
+    // direction disappears, even if the same account reapplies before the RPC returns.
+    setDecisions(current => {
+      if (!current.size) return current
+      const remaining = new Map<string, Direction>()
+      for (const { value } of directions) {
+        for (const { handle } of snapshot[value]) {
+          if (current.get(handle) === value) remaining.set(handle, value)
+        }
+      }
+      return remaining.size === current.size ? current : remaining
+    })
     setTracked(current => {
       if (!current || current.stage === 'resolved') return current
       const matches = (peer: User) => peer.handle === current.handle
@@ -122,17 +143,21 @@ function Requests({ client, initial, team, close, onOpen }: {
   }, [snapshot])
 
   useLayoutEffect(() => {
-    if (busy || (!notice && (adding || !anchor))) return
-    // Keep the next Tab near the handled request, without arming a button for Enter.
+    if (busy || (!notice && (adding || !view.handle))) return
+    // Focus once per receipt, not again when a later snapshot changes the nearest row.
     const target = adding ? account.current : nearby.current ?? receipt.current
     target?.focus({ preventScroll: true })
     const reveal = adding ? receipt.current : nearby.current
     reveal?.scrollIntoView({ block: 'nearest' })
-  }, [notice, adding, anchor, busy])
+  }, [notice, adding, view.handle, busy])
 
-  async function change(action: keyof typeof receipts, peer: string, anchor?: string) {
+  async function change(action: keyof typeof receipts, peer: string) {
     if (busy) return
-    setBusy(true)
+    // While submitting, keep the row visible but disabled. Success retires it; failure unlocks it.
+    setSubmitting(peer)
+    if (action !== 'request') {
+      setDecisions(current => new Map(current).set(peer, action === 'cancel' ? 'outgoing' : 'incoming'))
+    }
     setNotice(undefined)
     setTracked(action === 'accept' ? { handle: peer, stage: 'incoming' }
       : action === 'request' ? { handle: peer, stage: 'unobserved' } : undefined)
@@ -142,11 +167,18 @@ function Requests({ client, initial, team, close, onOpen }: {
         setInput('')
         setView({ page: 'outgoing' })
       }
-      setNotice({ text: receipts[action] + ' · @' + peer, anchor })
+      const index = users?.findIndex(user => user.handle === peer) ?? -1
+      const order = users && [...users.slice(index + 1), ...users.slice(0, index).reverse()].map(user => user.handle)
+      setNotice({ text: receipts[action] + ' · @' + peer, order })
     } catch (error) {
+      if (action !== 'request') setDecisions(current => {
+        const next = new Map(current)
+        next.delete(peer)
+        return next
+      })
       setTracked(undefined)
-      setNotice({ text: describe(error), error: true, anchor: peer })
-    } finally { setBusy(false) }
+      setNotice({ text: describe(error), error: true, order: [peer] })
+    } finally { setSubmitting(undefined) }
   }
 
   function send() {
@@ -176,7 +208,7 @@ function Requests({ client, initial, team, close, onOpen }: {
     const resolved = handled ? new Set(handledIds).add(review.item.requestId) : handledIds
     const pending = new Set(incomingAccessRequests(latest, resolved).map(incomingId))
     const requestId = review.returnOrder.find(id => pending.has(id)) ?? pending.values().next().value
-    const handle = requestId ? undefined : latest.snapshot?.incoming[0]?.handle
+    const handle = requestId ? undefined : invitations(latest, 'incoming')?.[0]?.handle
     if (handled && !requestId && !handle) return close()
     if (handled) setHandledIds(resolved)
     setView({ page, requestId, handle })
@@ -241,22 +273,19 @@ function Requests({ client, initial, team, close, onOpen }: {
         {requests.length > 0 && users && users.length > 0 && <h3>添加好友</h3>}
         {!users ? <StateDot state="ongoing" /> : !users.length
           ? !requests.length && !(notice && added) && <span className="spark-subtle spark-requests-empty">{incoming ? '暂无收到的申请' : '暂无已发送的申请'}</span>
-          : users.map((user, index) => {
-            const next = (users[index + 1] ?? users[index - 1])?.handle
-            return <div key={user.handle} className="spark-row spark-request" role="group" aria-label={'@' + user.handle}
-              data-modal-autofocus={user.handle === view.handle || undefined}
-              ref={user.handle === anchor ? nearby : undefined} tabIndex={-1}>
-              <FriendAvatar user={user} />
-              <Identity user={user} />
-              <div className="spark-row">
-                {incoming && <Button disabled={busy} onClick={() => void change('reject', user.handle, next)}>拒绝</Button>}
-                <Button variant={incoming ? 'primary' : 'outline'} disabled={busy}
-                  onClick={() => void change(incoming ? 'accept' : 'cancel', user.handle, next)}>
-                  {incoming ? '同意' : '撤回'}
-                </Button>
-              </div>
+          : users.map(user => <div key={user.handle} className="spark-row spark-request" role="group" aria-label={'@' + user.handle}
+            data-modal-autofocus={user.handle === view.handle || undefined}
+            ref={user.handle === anchor ? nearby : undefined} tabIndex={-1}>
+            <FriendAvatar user={user} />
+            <Identity user={user} />
+            <div className="spark-row">
+              {incoming && <Button disabled={busy} onClick={() => void change('reject', user.handle)}>拒绝</Button>}
+              <Button variant={incoming ? 'primary' : 'outline'} disabled={busy}
+                onClick={() => void change(incoming ? 'accept' : 'cancel', user.handle)}>
+                {incoming ? '同意' : '撤回'}
+              </Button>
             </div>
-          })}
+          </div>)}
       </div>
     </>}
   </Modal>
