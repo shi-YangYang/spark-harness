@@ -51,42 +51,47 @@ internal fun ColumnScope.TranscriptView(
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var following by remember { mutableStateOf(true) }
+    // Capture only the first successful page of this visit, never a poll or a later edit.
+    var openingTarget by remember(agent, loaded) {
+        mutableStateOf(if (loaded) agent?.unread?.ids?.minOrNull() else null)
+    }
     // Keep the reading position, but never mark hidden messages as viewed.
     if (hidden) {
         Spacer(Modifier.weight(1f))
         return
     }
     val last = rows.lastOrNull()
+    val target = agent?.unreadTarget ?: openingTarget
     LaunchedEffect(state) {
         snapshotFlow { state.isScrollInProgress to state.canScrollBackward }.collect { (moving, away) ->
             if (moving || !away) following = !away
         }
     }
     LaunchedEffect(last?.id, last?.partial, last?.text?.length) {
-        if (following && !state.isScrollInProgress && agent?.unreadTarget == null) state.scrollToItem(0)
+        if (following && !state.isScrollInProgress && target == null) state.scrollToItem(0)
     }
     val visible = if (agent != null) remember(agent) { mutableStateMapOf<Long, Boolean>() } else null
     if (agent != null && visible != null) {
-        val target = agent.unreadTarget
         if (target != null) {
             LaunchedEffect(target, rows) {
                 val index = rows.indexOfFirst { it.id == target }
                 if (index >= 0) {
-                    // Keep receipts paused until the target is laid out in the reversed list.
                     val firstMessage = if (tail == null) 0 else 1
-                    state.requestScrollToItem(firstMessage + rows.lastIndex - index)
-                    snapshotFlow { state.layoutInfo.visibleItemsInfo.any { it.key == target } }.first { it }
+                    state.locateUnread(target, firstMessage + rows.lastIndex - index)
                     following = !state.canScrollBackward
                 }
+                openingTarget = null
                 agent.located(target)
             }
-        }
-        val window = LocalWindowInfo.current
-        LaunchedEffect(agent, state, window) {
-            trackFriendReading(agent::viewed) {
-                if (!window.isWindowFocused || desk.work != null || state.isScrollInProgress || agent.unreadTarget != null) null
-                else state.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? Long }
-                    .filter { visible[it] == true && it in agent.unread.ids }.maxOrNull()
+        } else if (loaded) {
+            // Start a fresh dwell only after positioning, never on the old viewport.
+            val window = LocalWindowInfo.current
+            LaunchedEffect(agent, state, window) {
+                trackFriendReading(agent::viewed) {
+                    if (!window.isWindowFocused || desk.work != null || state.isScrollInProgress || agent.unreadTarget != null) null
+                    else state.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? Long }
+                        .filter { visible[it] == true && it in agent.unread.ids }.maxOrNull()
+                }
             }
         }
     }
@@ -120,6 +125,24 @@ internal fun ColumnScope.TranscriptView(
             ) { Icon(Icons.Outlined.ArrowDownward, "跳到最新消息") }
         }
     }
+}
+
+private suspend fun LazyListState.locateUnread(target: Long, index: Int) {
+    if (isScrollInProgress) return
+    if (layoutInfo.visibleItemsInfo.none { it.key == target }) requestScrollToItem(index)
+    val layout = snapshotFlow { if (isScrollInProgress) null else layoutInfo }.first { info ->
+        info == null || info.viewportEndOffset > info.afterContentPadding && info.visibleItemsInfo.any { it.key == target }
+    } ?: return
+    val row = layout.visibleItemsInfo.first { it.key == target }
+    val height = layout.viewportEndOffset - layout.afterContentPadding
+    unreadStartOffset(row.offset, row.size, height, !canScrollBackward)?.let { scrollToItem(index, it) }
+}
+
+// In reverse layout zero aligns the bottom. Negative offsets fit newer rows below a short
+// message; a positive offset moves the clipped start of a tall message into view.
+internal fun unreadStartOffset(rowOffset: Int, rowSize: Int, height: Int, atLatest: Boolean): Int? {
+    if (atLatest && rowOffset >= 0 && rowOffset + rowSize <= height) return null
+    return rowSize - height
 }
 
 // Keep null in the flow: losing focus or scrolling must cancel an unfinished read.

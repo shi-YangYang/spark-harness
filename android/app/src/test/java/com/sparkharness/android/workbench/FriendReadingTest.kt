@@ -3,6 +3,7 @@ package com.sparkharness.android.workbench
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import com.sparkharness.android.ui.trackFriendReading
+import com.sparkharness.android.ui.unreadStartOffset
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
@@ -13,6 +14,18 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FriendReadingTest {
+    @Test fun openingKeepsTheLatestEdgeOnlyWhenTheFirstUnreadFits() {
+        assertNull(unreadStartOffset(rowOffset = 550, rowSize = 250, height = 800, atLatest = true))
+        assertEquals(-550, unreadStartOffset(rowOffset = 551, rowSize = 250, height = 800, atLatest = true))
+        // After locating a covered row, fill the remaining space with newer messages.
+        assertEquals(-550, unreadStartOffset(rowOffset = 0, rowSize = 250, height = 800, atLatest = false))
+    }
+
+    @Test fun aTallUnreadStartsAtItsBylineEvenWhenItIsTheNewestItem() {
+        assertEquals(2300, unreadStartOffset(rowOffset = 0, rowSize = 3100, height = 800, atLatest = true))
+        assertEquals(1900, unreadStartOffset(rowOffset = 0, rowSize = 3100, height = 1200, atLatest = false))
+    }
+
     @Test fun leavingAfterAGlimpseCancelsTheReceipt() = runTest {
         val receipts = mutableListOf<Long>()
         val visit = backgroundScope.launch { trackFriendReading(receipts::add) { 10L } }
