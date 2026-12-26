@@ -56,13 +56,24 @@ internal fun ColumnScope.TranscriptView(
     var openingTarget by remember(agent, loaded) {
         mutableStateOf(if (loaded) agent?.unread?.ids?.minOrNull() else null)
     }
+    val last = rows.lastOrNull()
+    val unreadTarget = agent?.unreadTarget ?: openingTarget
+    val window = LocalWindowInfo.current
+    // Sample the outgoing layout once, before the new rows are measured. An edit,
+    // a return to the foreground or an explicit jump must never replay this arrival.
+    var arrival by remember(agent, last?.id) {
+        val reply = if (agent != null && loaded && !hidden && unreadTarget == null &&
+            window.isWindowFocused && !position.reading && agent.friend?.last?.id == last?.id
+        ) agent.log.liveAnswerAfter(state.restingTail()) else null
+        mutableStateOf(reply)
+    }
     // Keep the reading position, but never mark hidden messages as viewed.
     if (hidden) {
+        if (arrival != null) SideEffect { arrival = null }
         Spacer(Modifier.weight(1f))
         return
     }
-    val last = rows.lastOrNull()
-    val target = agent?.unreadTarget ?: openingTarget
+    val target = unreadTarget ?: arrival
     LaunchedEffect(state) {
         snapshotFlow { state.isScrollInProgress to state.canScrollBackward }.collect { (moving, away) ->
             position.scrolled(moving, away)
@@ -78,15 +89,17 @@ internal fun ColumnScope.TranscriptView(
                 val index = rows.indexOfFirst { it.id == target }
                 if (index >= 0) {
                     val firstMessage = if (tail == null) 0 else 1
-                    state.locateUnread(target, firstMessage + rows.lastIndex - index)
+                    state.locateStart(target, firstMessage + rows.lastIndex - index) {
+                        unreadTarget != null || window.isWindowFocused && position.following
+                    }
                     position.following = !state.canScrollBackward
                 }
+                arrival = null
                 openingTarget = null
                 agent.located(target)
             }
         } else if (loaded) {
             // Start a fresh dwell only after positioning, never on the old viewport.
-            val window = LocalWindowInfo.current
             LaunchedEffect(agent, state, window) {
                 trackFriendReading(agent::viewed) {
                     if (!window.isWindowFocused || desk.work != null || state.isScrollInProgress || agent.unreadTarget != null) null
@@ -141,10 +154,15 @@ internal fun ColumnScope.TranscriptView(
     }
 }
 
-private suspend fun LazyListState.locateUnread(target: Long, index: Int) {
-    if (isScrollInProgress) return
+private fun LazyListState.restingTail(): Long? {
+    if (isScrollInProgress || canScrollBackward || layoutInfo.viewportEndOffset <= layoutInfo.afterContentPadding) return null
+    return layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }?.key as? Long
+}
+
+private suspend fun LazyListState.locateStart(target: Long, index: Int, active: () -> Boolean) {
+    if (isScrollInProgress || !active()) return
     if (layoutInfo.visibleItemsInfo.none { it.key == target }) requestScrollToItem(index)
-    val layout = snapshotFlow { if (isScrollInProgress) null else layoutInfo }.first { info ->
+    val layout = snapshotFlow { if (isScrollInProgress || !active()) null else layoutInfo }.first { info ->
         info == null || info.viewportEndOffset > info.afterContentPadding && info.visibleItemsInfo.any { it.key == target }
     } ?: return
     val row = layout.visibleItemsInfo.first { it.key == target }

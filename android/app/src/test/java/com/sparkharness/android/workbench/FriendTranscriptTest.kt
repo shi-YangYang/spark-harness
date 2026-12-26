@@ -8,6 +8,7 @@ import com.sparkharness.android.ui.FriendPreview
 import com.sparkharness.android.ui.Line
 import com.sparkharness.android.ui.friendLines
 import com.sparkharness.android.ui.friendPreview
+import com.sparkharness.android.ui.liveAnswerAfter
 import com.sparkharness.android.ui.timestamp
 import org.junit.Assert.*
 import org.junit.Test
@@ -78,6 +79,39 @@ class FriendTranscriptTest {
         val rows = page(first.copy(text = text), answer, own.copy(id = 6))
         assertEquals(listOf(true, false, false), rows.map { it.human })
         assertTrue(rows.all { it.text == text })
+    }
+
+    @Test fun onlyOneDirectReplyToTheDisplayedTailCanStartAtItsByline() {
+        page(first, second)
+        page(second, time)
+        assertEquals(time.id, log.liveAnswerAfter(second.id))
+        assertNull(log.liveAnswerAfter(null)) // Opening with the pair already loaded.
+        assertNull(log.liveAnswerAfter(first.id)) // Two arrivals, not a reply to the displayed question.
+        assertNull(log.liveAnswerAfter(time.id)) // Repaint, paging or a jump back to latest.
+        page(second, day, time)
+        assertNull(log.liveAnswerAfter(second.id))
+        assertNull(log.liveAnswerAfter(day.id))
+    }
+
+    @Test fun lateReversedOrUnrelatedMessagesKeepTheOrdinaryTailBehavior() {
+        page(first, second, day)
+        assertNull(log.liveAnswerAfter(second.id))
+        val others = listOf(
+            time.copy(mine = true), time.copy(kind = ASK), time.copy(replyTo = null), time.copy(truncated = true),
+        )
+        for (other in others) {
+            page(second, other)
+            assertNull(log.liveAnswerAfter(second.id))
+        }
+        for (other in listOf(second.copy(mine = false), second.copy(kind = REPLY))) {
+            page(other, time)
+            assertNull(log.liveAnswerAfter(second.id))
+        }
+        page(first, day)
+        log.accept(FriendHistory("friend", listOf(second, time), hasMore = true), earlier = false, reading = true)
+        assertNull(log.liveAnswerAfter(first.id)) // Never position the old page while a different tail is pending.
+        log.showLatest()
+        assertNull(log.liveAnswerAfter(day.id)) // The jump goes to the end of the new page.
     }
 
     @Test fun eachIncomingReplyClearsOnlyItsQuestion() {

@@ -213,6 +213,17 @@ private fun AccessAction(desk: Desktop, agent: Agent, friend: Friend, compact: B
     }
 }
 
+// The previous layout must end on our question, not just somewhere in this batch.
+internal fun FriendLog.liveAnswerAfter(displayedTail: Long?): Long? {
+    if (displayedTail == null || hasPending) return null
+    val question = rows.getOrNull(rows.lastIndex - 1) ?: return null
+    if (question.id != displayedTail || !question.mine || question.kind != FriendKind.ASK) return null
+    val reply = rows.last()
+    return reply.id.takeIf {
+        !reply.mine && reply.kind == FriendKind.REPLY && !reply.truncated && reply.replyTo == question.id
+    }
+}
+
 internal fun FriendLog.friendLines(friendName: String): List<Line> {
     // The log merges pages in ID order. Only an incoming reply to an earlier ask of ours can clear it.
     val unanswered = mutableSetOf<Long>()
