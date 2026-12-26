@@ -54,6 +54,10 @@ class FriendTranscriptTest {
         val literal = "#12：-3 >2；2 ** 3 ** 2，`未闭合"
         assertEquals("对方 Agent：$literal", preview(literal))
         assertEquals("对方 Agent：# **原文**", preview("```kt\n\n# **原文**\n```"))
+        val short = day.copy(text = "```本周清单已核对```")
+        assertEquals("对方 Agent：本周清单已核对", preview(short.text))
+        assertEquals(short.text, page(short).single().text)
+        assertEquals("对方 Agent：```还没完``", preview("```还没完``"))
         val excerpt = day.copy(text = "> **只收到一半", truncated = true)
         assertEquals("对方 Agent：**只收到一半…", friendPreview(excerpt, null)?.text)
     }

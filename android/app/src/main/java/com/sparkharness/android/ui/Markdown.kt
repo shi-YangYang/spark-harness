@@ -18,35 +18,48 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal data class Block(val text: String, val language: String? = null)
+
+private val fence = Regex("""(`{3,})[ \t]*([A-Za-z0-9_.+#-]*)""")
+
 internal fun markdownBlocks(source: String): List<Block> {
     val blocks = mutableListOf<Block>()
-    val lines = mutableListOf<String>()
-    var language: String? = null
-    fun flush() {
-        if (lines.isNotEmpty()) blocks += Block(lines.joinToString("\n"), language)
-        lines.clear()
+    val lines = source.lines()
+    var plainStart = 0
+    fun plain(end: Int) {
+        val text = lines.subList(plainStart, end).joinToString("\n")
+        if (text.isNotBlank()) blocks += Block(text)
     }
-    source.lineSequence().forEach { line ->
-        if (line.trimStart().startsWith("```")) {
-            flush()
-            language = if (language == null) line.trimStart().drop(3).trim() else null
-        } else lines.add(line)
+    var index = 0
+    while (index < lines.size) {
+        val opening = index++
+        val (ticks, language) = fence.matchEntire(lines[opening].trim())?.destructured ?: continue
+        while (index < lines.size) {
+            val line = lines[index].trim()
+            if (line.length >= ticks.length && line.all { it == '`' }) break
+            index++
+        }
+        val code = lines.subList(opening + 1, index).joinToString("\n")
+        if (index < lines.size) index++
+        // Keep empty samples and lone fences literal until there is actual code to show.
+        if (code.isBlank()) continue
+        plain(opening)
+        blocks += Block(code, language)
+        plainStart = index
     }
-    flush()
+    plain(lines.size)
     return blocks
 }
 
 // Plain spans only: no WebView, URL handler, HTML or remote image fetching.
-private val inline = Regex("""\*\*([^*\n]+)\*\*|`([^`\n]+)`""")
+private val inline = Regex("""\*\*([^*\n]+)\*\*|(?<![\\`])(`+)(\s*[^`\s][^`\n]*)\2(?!`)""")
 private val heading = Regex("""^(#{1,6})\s+""")
-private val previewFence = Regex("""`{3,}[ \t]*[\w.+#-]*""")
 
 // A snapshot can stop mid-span. Only remove unambiguous pairs on the first readable line.
 internal fun markdownPreview(source: String): String {
     val lines = source.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.iterator()
     if (!lines.hasNext()) return ""
     val first = lines.next()
-    if (previewFence.matches(first) && lines.hasNext()) return lines.next()
+    if (fence.matches(first) && lines.hasNext()) return lines.next()
     val line = if (first.length > 1 && first[0] in "-*>" && first[1].isWhitespace()) {
         first.drop(2).trimStart()
     } else first.replaceFirst(heading, "")
@@ -56,7 +69,7 @@ internal fun markdownPreview(source: String): String {
         val bold = span.groupValues[1]
         when {
             before == '\\' || before == marker || line.getOrNull(span.range.last + 1) == marker -> span.value
-            bold.isEmpty() -> span.groupValues[2]
+            bold.isEmpty() -> span.groupValues[3]
             bold.first().isWhitespace() || bold.last().isWhitespace() -> span.value
             else -> bold
         }
@@ -79,7 +92,7 @@ private fun render(source: String) = buildAnnotatedString {
             append(line.substring(cursor, segment.range.first))
             val bold = segment.groupValues[1]
             if (bold.isNotEmpty()) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(bold) }
-            else withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(segment.groupValues[2]) }
+            else withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(segment.groupValues[3]) }
             cursor = segment.range.last + 1
         }
         append(line.substring(cursor))

@@ -2,6 +2,7 @@ package com.sparkharness.android.workbench
 
 import androidx.compose.ui.unit.dp
 import com.sparkharness.android.team.*
+import com.sparkharness.android.ui.Block
 import com.sparkharness.android.ui.EditorLayout
 import com.sparkharness.android.ui.SheetLayout
 import com.sparkharness.android.ui.markdownBlocks
@@ -148,6 +149,23 @@ class WindowTest {
         assertTrue(importText(byteArrayOf(0x80.toByte())) is LocalInput.Error)
         assertTrue(importText("a\u0000b".toByteArray()) is LocalInput.Error)
         assertTrue(importText("x".repeat(Workbench.MAX_TEXT + 1).toByteArray()) is LocalInput.Error)
+    }
+
+    @Test fun inlineAnswersAndEmptyFencesStayInTheTextInsteadOfBecomingLanguageNames() {
+        for (text in listOf(
+            "```本周清单已核对```", "```ok``` 后文", "```尚未完成\n下一行",
+            "```", "```kt\n", "```kt\n  \n```",
+        )) {
+            assertEquals(listOf(Block(text)), markdownBlocks(text))
+        }
+    }
+
+    @Test fun examplesKeepShorterFencesAndTrailingTextUntilAStandaloneClosingLine() {
+        val body = "  ```kt\n    val x = 2\n\n  ```\n````kt\n```` 后文"
+        val live = "说明\n```` markdown\n$body"
+        val blocks = listOf(Block("说明"), Block(body, "markdown"))
+        assertEquals(blocks, markdownBlocks(live))
+        assertEquals(blocks + Block("结果"), markdownBlocks("$live\n  `````  \n结果"))
     }
 
     @Test fun incompleteCodeFencesStayReadableAsTheReplyGrows() {
