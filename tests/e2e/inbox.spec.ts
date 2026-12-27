@@ -3344,6 +3344,21 @@ test('chat groups adjacent senders, breaks at midnight and five minutes, and kee
   ])
   expect(stamps[1].gap).toBeLessThan(stamps[2].gap)
   expect(stamps[4].gap).toBeLessThan(stamps[5].gap)
+  // Force a browser clamp, then shrink again before it can deliver the scroll event.
+  const { before, clamped, gap } = await log.evaluate(node => {
+    const height = node.clientHeight
+    const before = node.scrollTop
+    node.style.flex = `0 0 ${node.scrollHeight}px`
+    const clamped = node.scrollTop
+    node.style.flex = `0 0 ${height / 2}px`
+    return { before, clamped, gap: node.scrollHeight - node.clientHeight - node.scrollTop }
+  })
+  expect(clamped).toBeLessThan(before)
+  expect(gap).toBeGreaterThan(1)
+  await expect.poll(() => log.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop))
+    .toBeLessThanOrEqual(1)
+  await expect(button(alice, '回到最新消息')).toHaveCount(0)
+  await log.evaluate(node => node.style.removeProperty('flex'))
   await alice.setViewportSize({ width: 1080, height: 658 })
   const name = alice.locator('.spark-chat header').getByText('何知夏', { exact: true })
   expect(await name.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)

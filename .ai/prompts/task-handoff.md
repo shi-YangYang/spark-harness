@@ -1,3 +1,6 @@
+# 当前 · Spec 008 / 11A 后续 · 好友聊天连续缩放
+EXISTING，dev。修复 PR #9 的 Playwright 2/4，按 Spec 008 末尾补充与计划执行，沿用 Spec 085、107 和 Decision 044、073。S2，仅修改好友历史滚动与对应浏览器用例。独立验收后推送 dev，创建 dev → main PR 并跟到 CI 通过；用户合并，不部署、不发版。以下为历史记录。
+
 # 当前 · Spec 113 / Android 窄屏字号随窗口等比缩小
 EXISTING，dev。400dp 及以上维持原字号，窄屏按窗口宽度等比缩小，保留系统字体设置和触控范围。 见 spec-113-android-window-typography 的规格与计划，依据 Decision 059，Spec 045、047、089、093、105、108，Decision 127。S2，按模块独立验收后仅本地提交；不推送、不部署、不替换安装版。独立验收已通过，见对应 acceptance.md。以下为历史记录。
 

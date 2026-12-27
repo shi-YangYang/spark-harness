@@ -72,7 +72,8 @@ function firstHitLine(node: HTMLElement) {
 }
 
 type Props = { client: Team; team: TeamState; friend: Friend }
-type Pin = { top: number; bottom: number } | null
+const initialPin = { top: 0, bottom: 0, width: 0, height: 0 }
+type Pin = typeof initialPin | null
 
 // Keyed by the latest incoming message inside the current friendship. A late
 // failure can't replace a newer cursor's state or surface in a different chat.
@@ -228,8 +229,8 @@ export function History(props: Props & {
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const previous = useRef<{ savedHeight: number; first: number; reveal?: number } | null>(null)
-  // Track both edges of the last pinned viewport, or null while reading history.
-  const pinned = useRef<Pin>({ top: 0, bottom: 0 })
+  // Track the last pinned viewport, or null while reading history.
+  const pinned = useRef<Pin>(initialPin)
   const opening = useRef(unread > 0)
   const displayedTail = useRef<number | undefined>(undefined)
   const [away, setAway] = useState(false)
@@ -278,7 +279,9 @@ export function History(props: Props & {
 
   function rememberPosition(node: HTMLElement) {
     const reading = awayFromTail(node)
-    pinned.current = reading || searching ? null : { top: node.scrollTop, bottom: node.scrollHeight }
+    pinned.current = reading || searching ? null : {
+      top: node.scrollTop, bottom: node.scrollHeight, width: node.clientWidth, height: node.clientHeight,
+    }
     if (!pinned.current) opening.current = false
     rows.remember(node, !!pinned.current)
     setAway(reading)
@@ -293,7 +296,7 @@ export function History(props: Props & {
   function jumpToLatest() {
     if (!pending) return toLatest(scroller.current!)
     if (searching) closeSearch()
-    pinned.current = { top: 0, bottom: 0 }
+    pinned.current = initialPin
     setPage(p => p?.pending ?? p)
   }
 
@@ -303,7 +306,10 @@ export function History(props: Props & {
     // A growing viewport clamps scrollTop to keep the old end visible. New rows
     // can arrive before the browser reports that resize or the resulting scroll.
     const clamped = Math.abs(node.scrollTop + node.clientHeight - pin.bottom) <= 1
-    if (node.scrollTop < pin.top && !clamped) return rememberPosition(node)
+    // A second resize can shrink the log or rewrap its rows before the first
+    // scroll event. Only treat a lower offset in a stable viewport as scrolling up.
+    const resized = node.clientWidth !== pin.width || node.clientHeight !== pin.height
+    if (node.scrollTop < pin.top && !clamped && !resized) return rememberPosition(node)
     // Decide once on the first loaded page, before paint or any read timer.
     if (opening.current && page) {
       opening.current = false

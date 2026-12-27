@@ -144,3 +144,8 @@ PASS。按轮保留初验与复验记录；持续运行结果与交付边界见�
 - Validation：S0 汇总，核对已有记录未复跑。中转 300/300、16 次重启、8 次切版，数据库检查正常；双端 61/61；窄屏 90 分钟 121/121、零误发。长测使用受控响应。真实 Go 仅 Spec 009 的单次请求，HTTP 200，结果 10，55 tokens。
 - Issues / Required Rework：无。Regression Risks：跨版本本地长测，不是最终版本连续运行五小时，不代表生产或真机。
 - 交付边界：最终提交后，以外部 VERIFICATION.txt 的 ROUND008 段与 TRANSACTION_RESULTS.json 为源码归档、回滚副本、重施补丁的实际结果，不计入此独立验收。
+
+## 11A 后续 · PASS — 连续缩放与手动回看
+- Spec Coverage：在相邻两次布局间保留原有跟随意图，不改首次未读、长答复、查找或已读规则。原时间分组、末条可见、横向溢出断言和 CI 门槛均保留。
+- Validation：S2。独立审阅差异及实测结果。原用例在 Chrome 复现；同帧缩放回归在旧版距底 471px，修复后贴底。Web 构建、8 项相关 Chrome 用例和两文件的 ESLint、TypeScript 诊断通过。
+- Issues / Required Rework：无。Regression Risks：首次上滚与被动缩放同帧且事件尚未送达时，按此前记录的跟随状态处理。
