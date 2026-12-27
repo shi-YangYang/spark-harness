@@ -117,7 +117,7 @@ function ChooseFriend({ client, friends, openAgent, input, inputActions, editor,
     const target = editor()
     if (warning || !span || !target || !target.canInsertReferences() || taskRevision(friend) === undefined ||
       target.state.getSnapshot().attachmentIds !== draft?.attachmentIds ||
-      !inputActions.insertText('@' + friend.handle + ' ', span)) {
+      !inputActions.insertText('@' + friend.handle + (span.keepSeparator ? '' : ' '), span)) {
       setFailed(true)
       return
     }

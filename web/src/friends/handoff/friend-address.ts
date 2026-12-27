@@ -5,8 +5,10 @@ type Draft = Pick<InputState, 'draft' | 'draftRev' | 'phase'> & {
   occurrences: readonly { offset: number; length: number }[]
 }
 
+type AddressSpan = TokenSpan & { keepSeparator?: true }
+
 /** A safe edit range, not an interpretation of who the conversation is bound to. */
-export function friendAddressSpan({ draft, draftRev, phase, occurrences }: Draft, friends: User[]): TokenSpan | undefined {
+export function friendAddressSpan({ draft, draftRev, phase, occurrences }: Draft, friends: User[]): AddressSpan | undefined {
   if (phase !== 'plain') return
   // Reference clipboard text can itself look like @someone. No edit may
   // reach into a chip or depend on offsets on the far side of one.
@@ -19,7 +21,8 @@ export function friendAddressSpan({ draft, draftRev, phase, occurrences }: Draft
   plain += draft.slice(cursor)
   if (!plain.trim()) return { start: 0, end: plain.length, draftRev }
 
-  const prefix = /^(\s*)@([a-z0-9_-]{3,32})(?: |$)/i.exec(plain)
+  // A strict subset of the host's mention boundaries. Keep handles ASCII even in Unicode mode.
+  const prefix = /^(\s*)@([A-Za-z0-9_-]{3,32})(?:$|(\s|[，：](?=\p{Script=Han})))/u.exec(plain)
   if (prefix && !friends.some(friend => friend.handle === prefix[2].toLowerCase())) return
   const end = prefix?.[0].length ?? 0
   const body = plain.slice(end).trimStart().toLowerCase()
@@ -35,7 +38,12 @@ export function friendAddressSpan({ draft, draftRev, phase, occurrences }: Draft
     if (!word) break
     opening = opening.slice(word.length).trimStart()
   }
-  return { start: prefix?.[1].length ?? 0, end, draftRev }
+  const start = prefix?.[1].length ?? 0
+  const separator = prefix?.[3]
+  // Leave punctuation and native line breaks outside the edit. An ordinary space
+  // stays inside so the caret still lands after it when changing a recipient.
+  if (separator && separator !== ' ') return { start, end: end - separator.length, draftRev, keepSeparator: true }
+  return { start, end, draftRev }
 }
 
 /** A clue for the editor only. Reuse the picker's guards on references and ambiguous names. */

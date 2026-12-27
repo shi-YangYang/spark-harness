@@ -828,6 +828,47 @@ test('friend dock: request only the addressed namesake and keep every edit local
   expect(errors).toEqual([])
 })
 
+test('friend dock: changing a Chinese salutation preserves punctuation and line breaks without sending', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { add } = await inbox(alice, false)
+  const namesake = await add('beta2', '何知夏')
+  await namesake.allow(true)
+  const requests: string[] = []
+  alice.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (['/spark/accessRequest', '/spark/send', '/spark/taskAccess'].includes(path)) requests.push(path)
+  })
+  await selectPreset(alice, '好友模式', 'spark-demo')
+  const editor = alice.locator('[data-composer-input="true"]')
+  const apply = button(alice, '申请访问')
+  await expect(button(alice, '选择好友 Agent')).toBeVisible()
+  const task = '核对一下会议安排。'
+  for (const separator of ['，', '：', '\n', '　']) {
+    await editor.click()
+    if (await editor.textContent()) {
+      await editor.press('ControlOrMeta+a')
+      await editor.press('Backspace')
+      await expect(editor).toHaveText('')
+      await editor.click()
+    }
+    if (separator === '\n') {
+      await alice.keyboard.insertText('@BETA')
+      await editor.press('Shift+Enter')
+      await alice.keyboard.insertText(task)
+    } else await alice.keyboard.insertText('@BETA' + separator + task)
+    await expect(editor).toHaveText('@BETA' + separator + task, { useInnerText: true })
+    await expect(apply).toHaveAccessibleDescription('@beta 的 Agent')
+    await button(alice, '改选好友 Agent').click()
+    await button(alice, '选择 @beta2 的 Agent').click()
+    await expect(editor).toBeFocused()
+    expect(await editor.innerText()).toBe('@beta2' + separator + task)
+    await expect(apply).toHaveCount(0)
+  }
+  expect(requests).toEqual([])
+  expect(calls).toEqual([])
+  expect(errors).toEqual([])
+})
+
 test('friend handoff: keep the unsent question and change recipients only in the friend picker', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const { beta, add } = await inbox(alice, false)
