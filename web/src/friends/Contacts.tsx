@@ -82,7 +82,7 @@ function Requests({ client, initial, team, close, onOpen }: {
   const busy = !!submitting
   const [decisions, setDecisions] = useState(() => new Map<string, Decision>())
   const afterSync = client.useAfterSync()
-  const [notice, setNotice] = useState<{ text: string; error?: boolean; order?: string[] }>()
+  const [notice, setNotice] = useState<{ text: string; error?: boolean; order?: string[]; rejectedHandle?: string }>()
   const [review, setReview] = useState<{ item: Review; returnOrder: string[] }>()
   const [handledIds, setHandledIds] = useState(() => new Set<string>())
   const [tracked, setTracked] = useState<TrackedRequest>()
@@ -181,7 +181,7 @@ function Requests({ client, initial, team, close, onOpen }: {
       }
       const index = users?.findIndex(user => user.handle === peer) ?? -1
       const order = users && [...users.slice(index + 1), ...users.slice(0, index).reverse()].map(user => user.handle)
-      setNotice({ text: receipts[action] + ' · @' + peer, order })
+      setNotice({ text: receipts[action] + ' · @' + peer, order, rejectedHandle: action === 'reject' ? peer : undefined })
     } catch (error) {
       if (decision) release()
       setTracked(undefined)
@@ -200,12 +200,14 @@ function Requests({ client, initial, team, close, onOpen }: {
   }
 
   const changed = tracked?.stage === 'resolved' && !added
+  const renewed = incoming && notice?.rejectedHandle && users?.some(user => user.handle === notice.rejectedHandle)
   const result = changed ? (tracked.friendshipId ? '好友关系已变化' : '申请状态已变化')
-    : added ? receipts.accept + ' · @' + added.handle : notice?.text
+    : renewed ? '@' + notice.rejectedHandle + ' 再次发来好友申请'
+      : added ? receipts.accept + ' · @' + added.handle : notice?.text
   const feedback = notice && <div className="spark-row spark-request-result">
     <div ref={receipt} tabIndex={0} role={notice.error ? 'alert' : 'status'}
       className={notice.error ? 'spark-error' : added ? undefined : 'spark-subtle'}>
-      {!changed && !notice.error && <IconCheckCircleOutlineRegular size={18} aria-hidden="true" />}
+      {!changed && !renewed && !notice.error && <IconCheckCircleOutlineRegular size={18} aria-hidden="true" />}
       {result}
     </div>
     {added && openChat(added)}

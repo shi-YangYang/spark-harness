@@ -1,3 +1,6 @@
+# 当前 · Spec 112 / 明确区分刚收到的新邀请和上一条拒绝回执
+EXISTING，dev。让同一账号的新邀请替换旧拒绝提示，维持原位置和焦点。 见 spec-112-desktop-renewed-invitation-label 的规格与计划，依据 Decision 080，Spec 017、094、106、111。S1，按模块独立验收后仅本地提交；不推送、不部署、不替换安装版。独立验收已通过，见对应 acceptance.md。以下为历史记录。
+
 # 当前 · Spec 111 / 看见同一好友随后发来的新申请
 EXISTING，dev。旧回执不恢复旧操作；同一账号立即发来的新邀请在下一次确认同步后无需关窗重开。 见 spec-111-desktop-immediate-reinvite 的规格与计划，依据 Decision 080，Spec 017、066、077、090、094、106。S2，按模块独立验收后仅本地提交；不推送、不部署、不替换安装版。独立验收已通过，见对应 acceptance.md。以下为历史记录。
 

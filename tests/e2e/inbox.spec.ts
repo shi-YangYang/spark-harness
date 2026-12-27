@@ -351,6 +351,7 @@ test('ordinary invitations: only a fresh online read reveals an identical reappl
     await expect.poll(() => reads.length).toBe(index + 2)
     expect(reads[index + 1].team.snapshot).toEqual(reads[index].team.snapshot)
     await expect(row).toHaveCount(0)
+    await expect(receipt).toHaveText('已拒绝申请 · @dana')
     await expect(receipt).toBeFocused()
   }
   try {
@@ -360,6 +361,8 @@ test('ordinary invitations: only a fresh online read reveals an identical reappl
     await refresh()
     gates[1].resolve()
     await expect(accept).toBeEnabled()
+    await expect(receipt).toHaveText('@dana 再次发来好友申请')
+    await expect(receipt.locator('svg')).toHaveCount(0)
     await expect(receipt).toBeFocused()
     await alice.keyboard.press('Enter')
     await reapply(2)
@@ -367,8 +370,10 @@ test('ordinary invitations: only a fresh online read reveals an identical reappl
     gates[3].resolve()
     await expect(alice.getByText('连接已断开，正在重连')).toHaveCount(1)
     await expect(row).toHaveCount(0)
+    await expect(receipt).toHaveText('已拒绝申请 · @dana')
   } finally { for (const gate of gates) gate.resolve() }
   await expect(accept).toBeEnabled()
+  await expect(receipt).toHaveText('@dana 再次发来好友申请')
   await expect(receipt).toBeFocused()
   await alice.keyboard.press('Enter')
   await expect(accept).toBeEnabled()
