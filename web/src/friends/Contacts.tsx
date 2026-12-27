@@ -40,6 +40,7 @@ function MyHandle({ handle }: { handle: string }) {
 
 const directions = [{ value: 'incoming', label: '收到的' }, { value: 'outgoing', label: '已发送' }] as const
 type Direction = typeof directions[number]['value']
+type Decision = { direction: Direction }
 type RequestPage = 'add' | Direction
 type RequestView = { page: RequestPage; handle?: string; requestId?: string }
 type TrackedRequest = { handle: string; stage: 'unobserved' | Direction | 'resolved'; friendshipId?: string }
@@ -79,7 +80,8 @@ function Requests({ client, initial, team, close, onOpen }: {
   const [input, setInput] = useState(prefilled ? '@' + initial.handle : '')
   const [submitting, setSubmitting] = useState<string>()
   const busy = !!submitting
-  const [decisions, setDecisions] = useState(() => new Map<string, Direction>())
+  const [decisions, setDecisions] = useState(() => new Map<string, Decision>())
+  const afterSync = client.useAfterSync()
   const [notice, setNotice] = useState<{ text: string; error?: boolean; order?: string[] }>()
   const [review, setReview] = useState<{ item: Review; returnOrder: string[] }>()
   const [handledIds, setHandledIds] = useState(() => new Set<string>())
@@ -98,7 +100,7 @@ function Requests({ client, initial, team, close, onOpen }: {
   const incoming = page === 'incoming'
   const { snapshot } = team
   function invitations(state: TeamState, direction: Direction) {
-    return state.snapshot?.[direction].filter(({ handle }) => handle === submitting || decisions.get(handle) !== direction)
+    return state.snapshot?.[direction].filter(({ handle }) => handle === submitting || decisions.get(handle)?.direction !== direction)
   }
   const users = adding ? undefined : invitations(team, page)
   const { online } = useAccessConnection(client, team)
@@ -120,11 +122,12 @@ function Requests({ client, initial, team, close, onOpen }: {
     // Ordinary invitations have no request ID. Forget a decision as soon as that
     // direction disappears, even if the same account reapplies before the RPC returns.
     setDecisions(current => {
-      if (!current.size) return current
-      const remaining = new Map<string, Direction>()
+      if (!online || !current.size) return current
+      const remaining = new Map<string, Decision>()
       for (const { value } of directions) {
         for (const { handle } of snapshot[value]) {
-          if (current.get(handle) === value) remaining.set(handle, value)
+          const decision = current.get(handle)
+          if (decision?.direction === value) remaining.set(handle, decision)
         }
       }
       return remaining.size === current.size ? current : remaining
@@ -140,7 +143,7 @@ function Requests({ client, initial, team, close, onOpen }: {
       }
       return { ...current, stage: 'resolved', friendshipId }
     })
-  }, [snapshot])
+  }, [snapshot, online])
 
   useLayoutEffect(() => {
     if (busy || (!notice && (adding || !view.handle))) return
@@ -155,14 +158,23 @@ function Requests({ client, initial, team, close, onOpen }: {
     if (busy) return
     // While submitting, keep the row visible but disabled. Success retires it; failure unlocks it.
     setSubmitting(peer)
-    if (action !== 'request') {
-      setDecisions(current => new Map(current).set(peer, action === 'cancel' ? 'outgoing' : 'incoming'))
-    }
+    const decision: Decision | undefined = action === 'request' ? undefined
+      : { direction: action === 'cancel' ? 'outgoing' : 'incoming' }
+    if (decision) setDecisions(current => new Map(current).set(peer, decision))
+    const release = () => setDecisions(current => {
+      if (current.get(peer) !== decision) return current
+      const next = new Map(current)
+      next.delete(peer)
+      return next
+    })
     setNotice(undefined)
     setTracked(action === 'accept' ? { handle: peer, stage: 'incoming' }
       : action === 'request' ? { handle: peer, stage: 'unobserved' } : undefined)
     try {
       await api('friend', { action, handle: peer })
+      // The host refreshed before replying. A later live read may already
+      // contain a new, identical invitation without an intervening empty list.
+      if (decision) afterSync(release)
       if (action === 'request') {
         setInput('')
         setView({ page: 'outgoing' })
@@ -171,11 +183,7 @@ function Requests({ client, initial, team, close, onOpen }: {
       const order = users && [...users.slice(index + 1), ...users.slice(0, index).reverse()].map(user => user.handle)
       setNotice({ text: receipts[action] + ' · @' + peer, order })
     } catch (error) {
-      if (action !== 'request') setDecisions(current => {
-        const next = new Map(current)
-        next.delete(peer)
-        return next
-      })
+      if (decision) release()
       setTracked(undefined)
       setNotice({ text: describe(error), error: true, order: [peer] })
     } finally { setSubmitting(undefined) }

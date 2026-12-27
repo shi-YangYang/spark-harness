@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { notificationCursor } from '../../src/shared/notifications.ts'
 import type { StudioApi, StudioState, TeamState } from '../../src/shared/studio.ts'
 import type { Friend, Message } from '../../src/shared/team.ts'
@@ -84,6 +84,7 @@ function reuse<T>(previous: T | undefined, next: T): T {
 /** One stream for all slots. No account or draft is serialized in the browser. */
 export function createTeam() {
   const listeners = new Set<() => void>()
+  const confirmations = new Map<() => void, RefObject<boolean>>()
   const drafts = createDrafts(input => api('send', input), error =>
     error instanceof ApiError && ['agent_access_denied', 'agent_access_changed'].includes(error.code)
       ? { kind: 'access', message: '对方的授权已变化，草稿已保留。' }
@@ -133,6 +134,7 @@ export function createTeam() {
       state = { ...local, team: { ...team, error } }
     }
     if (team.snapshot?.friends.some(incompatible)) {
+      confirmations.clear()
       drafts.prune()
       publish({ state: local, applying: undefined, requestedGrants: undefined, selected: undefined,
         alert: undefined, issue: upgrade, retry: undefined })
@@ -140,6 +142,7 @@ export function createTeam() {
     }
     let { selected, applying, requestedGrants } = view
     if (view.state?.team?.user?.handle !== team.user?.handle || view.state?.team?.relay !== team.relay) {
+      confirmations.clear()
       drafts.prune()
       selected = undefined
       applying = undefined
@@ -182,6 +185,7 @@ export function createTeam() {
       window.clearTimeout(firstMessage)
       window.clearTimeout(pending?.id)
       events.close()
+      confirmations.clear()
       stop.abort()
       document.removeEventListener('visibilitychange', wake)
       window.removeEventListener('spark:update', refresh)
@@ -225,6 +229,8 @@ export function createTeam() {
         const timeout = AbortSignal.timeout(8000)
         try {
           const applying = view.applying
+          // Only receipts already received at the start of this read can be confirmed.
+          const waiting = confirmations.size && [...confirmations.keys()]
           const state = await api('state', {}, AbortSignal.any([stop.signal, timeout]))
           if (stop.signal.aborted) return
           if (!online) {
@@ -233,6 +239,10 @@ export function createTeam() {
           }
           delay = 1000
           update(state, applying)
+          const team = view.state?.team
+          if (waiting && !view.issue && team?.user && team.snapshot && team.status === 'online' && !team.error) {
+            for (const confirm of waiting) if (confirmations.delete(confirm)) confirm()
+          }
         } catch (error) {
           if (stop.signal.aborted) return
           if (error instanceof LoginRequired) return expired()
@@ -288,6 +298,20 @@ export function createTeam() {
     snapshot: () => view,
     useView() { return useSyncExternalStore(subscribe, () => view) },
     useValue<T>(select: (view: View) => T) { return useSyncExternalStore(subscribe, () => select(view)) },
+    // A fresh read may reuse the entire View. Notify only the panel awaiting it.
+    useAfterSync() {
+      const mounted = useRef(false)
+      useLayoutEffect(() => {
+        mounted.current = true
+        return () => {
+          mounted.current = false
+          for (const [confirm, owner] of confirmations) if (owner === mounted) confirmations.delete(confirm)
+        }
+      }, [])
+      return (confirm: () => void) => {
+        if (mounted.current) confirmations.set(confirm, mounted)
+      }
+    },
     alert(message?: string) { publish({ alert: message }) },
     open(friend?: Friend) {
       let { requestedGrants } = view

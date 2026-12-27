@@ -314,6 +314,70 @@ test('ordinary invitations: retire only successful decisions while the directory
   expect(errors).toEqual([])
 })
 
+test('ordinary invitations: only a fresh online read reveals an identical reapplication', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const { state } = await inbox(alice)
+  const { member } = await contacts(alice)
+  const dana = await member('dana', '小夏')
+  await dana.friend('request', 'alpha')
+  const writes = trackFriendActions(alice)
+  const entry = button(alice, '好友申请')
+  await expect(entry).toHaveAccessibleDescription('1 条收到的申请')
+  await entry.click()
+  const list = alice.getByRole('dialog', { name: '好友申请' })
+  const row = list.getByRole('group', { name: '@dana' })
+  const accept = row.getByRole('button', { name: '同意' })
+  const receipt = list.getByRole('status')
+  const refresh = () => alice.evaluate(() => window.dispatchEvent(new Event('spark:update')))
+  const reads: StudioApi['state'][1][] = []
+  const gates = Array.from({ length: 5 }, () => Promise.withResolvers<void>())
+  await alice.route('**/spark/state', async route => {
+    const response = await route.fetch()
+    const json: StudioApi['state'][1] = await response.json()
+    const index = reads.push(json) - 1
+    if (index === 3) json.team.status = 'offline'
+    await gates[index].promise
+    await route.fulfill({ json })
+  }, { times: gates.length })
+  async function reapply(index: number) {
+    await expect.poll(() => reads.length).toBe(index + 1)
+    await row.getByRole('button', { name: '拒绝' }).press('Enter')
+    await expect(receipt).toHaveText('已拒绝申请 · @dana')
+    await expect(row).toHaveCount(0)
+    expect((await state()).snapshot?.incoming).toEqual([])
+    await dana.friend('request', 'alpha')
+    await expect.poll(async () => (await state()).snapshot?.incoming).toEqual(reads[index].team.snapshot?.incoming)
+    gates[index].resolve()
+    await expect.poll(() => reads.length).toBe(index + 2)
+    expect(reads[index + 1].team.snapshot).toEqual(reads[index].team.snapshot)
+    await expect(row).toHaveCount(0)
+    await expect(receipt).toBeFocused()
+  }
+  try {
+    // Hold an old read through each rejection. Neither pair of snapshots shows the empty list.
+    await refresh()
+    await reapply(0)
+    await refresh()
+    gates[1].resolve()
+    await expect(accept).toBeEnabled()
+    await expect(receipt).toBeFocused()
+    await alice.keyboard.press('Enter')
+    await reapply(2)
+    await refresh()
+    gates[3].resolve()
+    await expect(alice.getByText('连接已断开，正在重连')).toHaveCount(1)
+    await expect(row).toHaveCount(0)
+  } finally { for (const gate of gates) gate.resolve() }
+  await expect(accept).toBeEnabled()
+  await expect(receipt).toBeFocused()
+  await alice.keyboard.press('Enter')
+  await expect(accept).toBeEnabled()
+  expect(writes).toEqual([{ action: 'reject', handle: 'dana' }, { action: 'reject', handle: 'dana' }])
+  expect((await state()).localTaskAccess).toEqual([])
+  expect(calls).toEqual([])
+  expect(errors).toEqual([])
+})
+
 test('accepted requests: only an explicit action opens chat for the same friendship', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const { member, post, state } = await contacts(alice)
