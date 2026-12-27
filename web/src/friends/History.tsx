@@ -32,12 +32,48 @@ function awayFromTail(node: HTMLElement) {
   return node.scrollHeight - node.scrollTop - node.clientHeight > 1
 }
 
+// Count back only through incoming rows. A newer question of ours may
+// follow all of the unread replies, or appear between them.
+function openingUnread(messages: Message[], friend: Friend, me?: string) {
+  const tail = messages.at(-1)
+  if (tail?.from !== friend.last?.from || tail?.to !== friend.last?.to) return
+  let remaining = friend.unread
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const { id, from, to } = messages[i]
+    if (from === me && to === friend.handle) continue
+    if (from !== friend.handle || to !== me) return
+    if (--remaining === 0) return id
+  }
+}
+
+function visibleLog(node: HTMLElement) {
+  return !document.hidden && node.isConnected &&
+    !node.closest('[inert],[hidden],[aria-hidden="true"]') && !isBehindModal(node)
+}
+
+function revealStart(node: HTMLElement, id?: number, minHeight = 0) {
+  const target = id && node.querySelector(`[data-message-id="${id}"]`)
+  if (!target) return false
+  const rect = target.getBoundingClientRect()
+  if (rect.height <= minHeight) return false
+  // The browser clamps this to the tail if the rest already fits.
+  node.scrollTop += rect.top - node.getBoundingClientRect().top
+  return true
+}
+
 function firstHitLine(node: HTMLElement) {
-  return node.querySelector('.spark-bubble mark')?.getClientRects()[0]
+  const mark = node.querySelector('.spark-bubble mark')
+  const rect = mark?.getClientRects()[0]
+  if (!mark || !rect) return
+  // Inline rects omit the line's leading. Keep the lower half in view too,
+  // without using the height of a whole paragraph or a multi-line match.
+  const leading = parseFloat(getComputedStyle(mark).lineHeight) - rect.height
+  return { rect, below: Math.max(0, Math.ceil(leading / 2)) }
 }
 
 type Props = { client: Team; team: TeamState; friend: Friend }
-type Pin = { top: number; bottom: number } | null
+const initialPin = { top: 0, bottom: 0, width: 0, height: 0 }
+type Pin = typeof initialPin | null
 
 // Keyed by the latest incoming message inside the current friendship. A late
 // failure can't replace a newer cursor's state or surface in a different chat.
@@ -65,8 +101,7 @@ function ReadReceipt({ friend, through, ready, scroller, content, pinned }: {
     if (!ready || failed || sent.current) return
     const node = scroller.current!
     const readable = () => {
-      if (sent.current || document.hidden || !node.isConnected || !pinned.current || awayFromTail(node)) return false
-      if (node.closest('[inert],[hidden],[aria-hidden="true"]') || isBehindModal(node)) return false
+      if (sent.current || !pinned.current || awayFromTail(node) || !visibleLog(node)) return false
       // At the bottom, a task control or our own messages may be the only
       // visible content. Wait for at least one line of the incoming text.
       const body = node.querySelector(`[data-message-id="${through}"] .spark-message`)
@@ -180,7 +215,8 @@ export function History(props: Props & {
     if (answeredDraft) client.drafts.markAnswered(friendshipId, answeredDraft)
   }, [client, friendshipId, answeredDraft])
   const first = messages[0]?.id
-  const last = messages.at(-1)?.id
+  const tail = messages.at(-1)
+  const last = tail?.id
   // Keep one Tab stop for the bubbles, even after loading many earlier pages.
   const [focusId, setFocusId] = useState<number>()
   const tabStop = focusId && index.has(focusId) ? focusId : last
@@ -193,8 +229,10 @@ export function History(props: Props & {
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const previous = useRef<{ savedHeight: number; first: number; reveal?: number } | null>(null)
-  // Track both edges of the last pinned viewport, or null while reading history.
-  const pinned = useRef<Pin>({ top: 0, bottom: 0 })
+  // Track the last pinned viewport, or null while reading history.
+  const pinned = useRef<Pin>(initialPin)
+  const opening = useRef(unread > 0)
+  const displayedTail = useRef<number | undefined>(undefined)
   const [away, setAway] = useState(false)
   const [hit, setHit] = useState<HistoryHit>()
   const rows = useHistoryWindow(messages, index, scroller, tabStop, hit?.id)
@@ -241,7 +279,10 @@ export function History(props: Props & {
 
   function rememberPosition(node: HTMLElement) {
     const reading = awayFromTail(node)
-    pinned.current = reading || searching ? null : { top: node.scrollTop, bottom: node.scrollHeight }
+    pinned.current = reading || searching ? null : {
+      top: node.scrollTop, bottom: node.scrollHeight, width: node.clientWidth, height: node.clientHeight,
+    }
+    if (!pinned.current) opening.current = false
     rows.remember(node, !!pinned.current)
     setAway(reading)
   }
@@ -255,30 +296,47 @@ export function History(props: Props & {
   function jumpToLatest() {
     if (!pending) return toLatest(scroller.current!)
     if (searching) closeSearch()
-    pinned.current = { top: 0, bottom: 0 }
+    pinned.current = initialPin
     setPage(p => p?.pending ?? p)
   }
 
-  function followTail(node: HTMLElement) {
+  function followTail(node: HTMLElement, prior?: number) {
     const pin = pinned.current
-    if (!pin) return
+    if (!pin || !node.clientHeight) return
     // A growing viewport clamps scrollTop to keep the old end visible. New rows
     // can arrive before the browser reports that resize or the resulting scroll.
     const clamped = Math.abs(node.scrollTop + node.clientHeight - pin.bottom) <= 1
-    if (node.scrollTop < pin.top && !clamped) rememberPosition(node)
-    else toLatest(node)
+    // A second resize can shrink the log or rewrap its rows before the first
+    // scroll event. Only treat a lower offset in a stable viewport as scrolling up.
+    const resized = node.clientWidth !== pin.width || node.clientHeight !== pin.height
+    if (node.scrollTop < pin.top && !clamped && !resized) return rememberPosition(node)
+    // Decide once on the first loaded page, before paint or any read timer.
+    if (opening.current && page) {
+      opening.current = false
+      if (!searching && through && receipt && revealStart(node, openingUnread(messages, friend, me))) {
+        return rememberPosition(node)
+      }
+    } else if (prior && through && !searching && !obscured && tail?.kind === 'reply' && tail.from === peer &&
+      tail.replyTo === prior && messages.at(-2)?.id === prior && answered.has(prior) && visibleLog(node)) {
+      // The verified question was already on screen. Only a single new
+      // answer taller than the viewport needs a different reading position.
+      if (revealStart(node, tail.id, node.clientHeight)) return rememberPosition(node)
+    }
+    toLatest(node)
   }
 
   useLayoutEffect(() => {
     const node = scroller.current!
+    // Consume the transition even when reading or covered. A resize, refresh
+    // or explicit jump must never replay the arrival of this answer.
+    const prior = displayedTail.current
+    displayedTail.current = last
     rows.measure(node)
     const saved = previous.current
     if (saved && first && first < saved.first) {
-      const target = saved.reveal && node.querySelector(`[data-message-id="${saved.reveal}"]`)
-      if (target) node.scrollTop += target.getBoundingClientRect().top - node.getBoundingClientRect().top
-      else if (!rows.restore(node)) node.scrollTop += node.scrollHeight - saved.savedHeight
+      if (!revealStart(node, saved.reveal) && !rows.restore(node)) node.scrollTop += node.scrollHeight - saved.savedHeight
       rememberPosition(node)
-    } else if (pinned.current) followTail(node)
+    } else if (pinned.current) followTail(node, prior)
     else {
       rows.restore(node)
       rememberPosition(node)
@@ -297,9 +355,10 @@ export function History(props: Props & {
       if (searching && next < height) {
         // Only reveal the part lost to this resize. Don't pull a reader back to a hit they left.
         const line = firstHitLine(node)
-        if (line && line.height <= next) {
-          const bottom = line.bottom - node.getBoundingClientRect().top
-          if (next < bottom && bottom <= height) node.scrollTop += Math.ceil(bottom - next)
+        if (line && line.rect.height <= next) {
+          const bottom = line.rect.bottom - node.getBoundingClientRect().top
+          const edge = bottom + Math.min(line.below, next - line.rect.height)
+          if (next < edge && bottom <= height) node.scrollTop += Math.ceil(Math.min(height, edge) - next)
         }
       }
       height = next
@@ -316,7 +375,7 @@ export function History(props: Props & {
     const node = scroller.current!
     // A reply can span many screens. Center the first line of the actual
     // match inside the log, without moving focus or scrolling the workspace.
-    const line = firstHitLine(node)
+    const line = firstHitLine(node)?.rect
     if (!line) return
     node.scrollTop += line.top - node.getBoundingClientRect().top - (node.clientHeight - line.height) / 2
     rememberPosition(node)

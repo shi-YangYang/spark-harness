@@ -28,11 +28,17 @@ internal fun Wire.friendMessage() = FriendMessage(
     text("text", max = 16_384), optional("replyTo") { long(it, 1) }, optional("truncated", ::flag) ?: false,
 )
 
-internal fun Wire.friend(): Friend {
+internal fun Wire.friend(accessRequests: Boolean): Friend {
     val revision = optional("taskRevision") { long(it, 1) }
+    val canAsk = flag("canAsk")
+    // Leave any unnegotiated or conflicting fields for Wire.finish to reject.
+    val restricted = accessRequests && !canAsk && revision == null
+    val state = if (restricted) optional("accessRequest") { enum<AccessRequest>(it) } else null
     return Friend(
-        id("id"), label("name"), handle(), count("unread"), flag("canAsk") && revision != null,
+        id("id"), label("name"), handle(), count("unread"), canAsk && revision != null,
         revision, optional("last") { obj(it) { friendMessage() } },
+        requestRevision = if (restricted && state == null) optional("requestRevision") { long(it) } else null,
+        accessRequest = state,
     )
 }
 

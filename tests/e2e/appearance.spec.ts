@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { Locator } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { test, expect } from './team-fixture.ts'
 
 // Spark desktop surfaces over the native DSH editor. Compare painted colors,
@@ -20,6 +20,21 @@ const desktop = {
   },
 }
 type Scheme = keyof typeof desktop
+
+async function duringStartup(page: Page, interact: () => Promise<void>) {
+  const release = Promise.withResolvers<void>()
+  await page.route('**/api/session/list', async route => {
+    await release.promise
+    await route.continue()
+  }, { times: 1 })
+  try {
+    await Promise.all([page.waitForRequest('**/api/session/list'), page.reload()])
+    await interact()
+  } finally {
+    release.resolve()
+  }
+  await expect(page.getByRole('button', { name: '选择模型，当前 spark-demo' })).toBeVisible()
+}
 
 async function paint(control: Locator) {
   return control.evaluate(node => {
@@ -119,10 +134,12 @@ test('native theme follows saved preferences and system changes on the composer 
   await checkPreference('深色', 'dark')
   await alice.keyboard.press('Escape')
   await checkComposer('dark')
-  await alice.reload()
-  await expect(button('团队/好友')).toBeVisible()
-  await expectSend('dark')
-  await button('设置').click()
+  await duringStartup(alice, async () => {
+    await expect(button('好友')).toBeVisible()
+    await expectSend('dark')
+    await button('设置').click()
+    await checkPreference('深色', 'dark')
+  })
   await checkPreference('深色', 'dark')
   await button('跟随系统').click()
   await checkPreference('跟随系统', 'light')
@@ -130,7 +147,7 @@ test('native theme follows saved preferences and system changes on the composer 
   await expectSend('light')
   await alice.emulateMedia({ colorScheme: 'dark' })
   await expectSend('dark')
-  await button('团队/好友').click()
+  await button('好友').click()
   const dialog = alice.getByRole('dialog', { name: '登录 Spark' })
   const login = dialog.getByRole('button', { name: '登录', exact: true })
   const account = dialog.getByLabel('账号', { exact: true })
@@ -157,5 +174,101 @@ test('native theme follows saved preferences and system changes on the composer 
     await account.focus()
   }
   expect(pair.calls).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test('session startup keeps the selected settings draft but respects explicit dismissal', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const button = (name: string) => alice.getByRole('button', { name, exact: true })
+  const dialog = alice.locator('[data-shortcut-modal="settings"]')
+  const address = dialog.locator('.spark-api-editor').getByLabel('API 地址', { exact: true })
+  const draft = 'https://example.invalid/v1'
+  await duringStartup(alice, async () => {
+    await button('打开运行检查').click()
+    await expect(button('运行检查')).toHaveAttribute('aria-current', 'true')
+    await button('模型').click()
+    await button('添加模型提供商').click()
+    await alice.getByRole('tab', { name: '自定义模型 API' }).click()
+    await address.fill(draft)
+    await expect(address).toBeFocused()
+  })
+  await expect(dialog).toHaveCount(1)
+  await expect(button('模型')).toHaveAttribute('aria-current', 'true')
+  await expect(address).toHaveValue(draft)
+  await expect(address).toBeFocused()
+  await alice.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+
+  await duringStartup(alice, async () => {
+    await button('打开运行检查').click()
+    await expect(dialog).toBeVisible()
+    await alice.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+  })
+  await expect(dialog).toHaveCount(0)
+  expect(calls).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test('settings survive a late profile but yield to actual onboarding', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const describe = '**/api/settings/describe'
+  const dialog = alice.locator('[data-shortcut-modal="settings"]')
+  const section = dialog.getByRole('button', { name: '运行检查', exact: true })
+  const openFile = dialog.getByRole('button', { name: '打开配置文件' })
+  const step = alice.locator('[data-slot="settings.onboarding"]')
+
+  async function openBeforeProfile(notice: 'current' | 'outdated') {
+    const release = Promise.withResolvers<void>()
+    await alice.route(describe, async route => {
+      await release.promise
+      if (notice === 'current') return route.continue()
+      // Change only the acknowledgement in the browser response, never the profile.
+      const response = await route.fetch()
+      const json = JSON.parse(await response.text(), (key, value) =>
+        key === 'welcomeNoticeVersion' && typeof value === 'string' ? 'outdated' : value)
+      await route.fulfill({ response, json })
+    }, { times: 1 })
+    const requested = alice.waitForRequest(describe)
+    try {
+      await duringStartup(alice, async () => {
+        await requested
+        await alice.getByRole('button', { name: '设置', exact: true }).click()
+        await section.click()
+        await expect(section).toBeFocused()
+      })
+      await expect(step).toBeAttached()
+      await expect(openFile).toHaveCount(0)
+      await expect(dialog).toBeVisible()
+      await expect(section).toHaveAttribute('aria-current', 'true')
+      await expect(section).toBeFocused()
+    } finally {
+      release.resolve()
+    }
+    const response = await (await requested).response()
+    expect(response?.status()).toBe(200)
+    expect(await response!.finished()).toBeNull()
+  }
+
+  await openBeforeProfile('current')
+  // Unlike the composer model, this action depends on the applied profile.
+  await expect(openFile).toBeVisible()
+  await expect(step).toHaveCount(0)
+  await expect(section).toHaveAttribute('aria-current', 'true')
+  await expect(section).toBeFocused()
+  await alice.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+
+  await openBeforeProfile('outdated')
+  const welcome = alice.getByRole('dialog', { name: '预览版说明' })
+  await expect(welcome.getByRole('heading')).toBeFocused()
+  await expect(dialog).toHaveCount(1)
+  await expect(dialog).toBeHidden()
+  await alice.keyboard.press('Tab')
+  await expect(welcome.getByRole('button', { name: '继续' })).toBeFocused()
+  await alice.keyboard.press('Escape')
+  await expect(welcome).toBeVisible()
+  await expect(dialog).toHaveCount(1)
+  expect(calls).toEqual([])
   expect(errors).toEqual([])
 })

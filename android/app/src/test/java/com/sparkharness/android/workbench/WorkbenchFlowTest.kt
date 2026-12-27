@@ -532,20 +532,147 @@ class WorkbenchFlowTest {
         leave()
     }
 
-    @Test fun onlyTheDisplayedMessageCanBecomeReadAndOneIntentHasOneFriendSend() = exercise {
-        hub.resume()
-        active()
+    private suspend fun WorkbenchFlow.openOnlyFriend(): Agent {
         desk.openPage(Page.FRIENDS)
         active()
         desk.openAgent(desk.people.list.rows.single())
         active()
-        val agent = desk.agent!!
+        return checkNotNull(desk.agent)
+    }
+
+    @Test fun loadingTheCurrentChatCanRecoverPendingButNotTheCatalog() = exercise {
+        open()
+        val normal = pc.answer
+        pc.answer = { input ->
+            if (input["action"].asString == "overview") """{"action":"error","code":"busy"}"""
+            else normal(input)
+        }
+        desk.refresh(catalog = true)
+        active()
+        desk.refresh(Work.POLL)
+        active()
+        assertEquals(Problem.BUSY.hint, desk.error)
+        assertEquals(2, count("overview"))
+        desk.error = null
+        pc.answer = { input ->
+            if (input["action"].asString == "pending") """{"action":"error","code":"busy"}""" else normal(input)
+        }
+        desk.refresh(Work.POLL)
+        active()
+        assertFalse(chat.promptLive)
+        assertEquals(Problem.BUSY.hint, desk.error)
+        pc.answer = normal
+        desk.refresh(Work.POLL)
+        active()
+        assertTrue(chat.promptLive)
+        assertNull(desk.error)
+        leave()
+    }
+
+    @Test fun aCancelledPollCannotPublishItsFailureOnTheNextPage() = exercise {
+        open()
+        val normal = pc.answer
+        val release = CountDownLatch(1)
+        pc.answer = { input ->
+            if (input["action"].asString == "history") {
+                release.await(4, TimeUnit.SECONDS)
+                """{"action":"error","code":"busy"}"""
+            } else normal(input)
+        }
+        desk.refresh(Work.POLL)
+        until { count("history") == 2 }
+        desk.openPage(Page.FRIENDS)
+        release.countDown()
+        active()
+        assertTrue(desk.people.list.loaded)
+        assertNull(desk.error)
+        leave()
+    }
+
+    @Test fun aBusyReceiptWaitsForAnotherVisitAndSuccessfulProgressSurvivesIt() = exercise {
+        val normal = pc.answer
+        val ask = """{"id":9,"kind":"ask","mine":true,"createdAt":1,"text":"问题"}"""
+        val reply = """{"id":10,"kind":"reply","mine":false,"createdAt":2,"text":"回答","replyTo":9}"""
+        pc.answer = { input ->
+            when (input["action"].asString) {
+                "friendHistory" -> """{"action":"friendHistory","friendId":"friend","messages":[$ask,$reply],"hasMore":false}"""
+                "friendRead" -> if (count("friendRead") == 1) """{"action":"error","code":"busy"}""" else normal(input)
+                else -> normal(input)
+            }
+        }
+        hub.resume()
+        active()
+        val first = openOnlyFriend()
+        first.viewed(10)
+        active()
+        assertEquals(Problem.BUSY.hint, desk.error)
+        assertNull(hub.seat.readThrough[first.id])
+        first.viewed(10) // the transcript reports the visible row when work returns to idle
+        active()
+        desk.refresh(Work.POLL)
+        active()
+        assertEquals(Problem.BUSY.hint, desk.error)
+        first.viewed(10)
+        active()
+        assertEquals(1, count("friendRead"))
+
+        val revisit = openOnlyFriend()
+        first.viewed(10)
+        active()
+        assertEquals(1, count("friendRead"))
+        revisit.viewed(10)
+        active()
+        assertEquals(2, count("friendRead"))
+        assertEquals(10L, hub.seat.readThrough[first.id])
+        val confirmed = openOnlyFriend()
+        confirmed.viewed(9)
+        active()
+        confirmed.viewed(10)
+        active()
+        assertEquals(2, count("friendRead"))
+        assertEquals(0, count("friendSend") + count("friendAccessRequest"))
+        leave()
+    }
+
+    @Test fun leavingDuringAReceiptDoesNotConfirmItOrResendUntilSeenAgain() = exercise {
+        val normal = pc.answer
+        val release = CountDownLatch(1)
+        pc.answer = { input ->
+            if (input["action"].asString == "friendRead") release.await(4, TimeUnit.SECONDS)
+            normal(input)
+        }
+        hub.resume()
+        active()
+        val original = openOnlyFriend()
+        original.viewed(10)
+        until { count("friendRead") == 1 }
+        desk.back()
+        release.countDown()
+        active()
+        assertEquals(Page.FRIENDS, desk.page)
+        assertNull(hub.seat.readThrough[original.id])
+        assertFalse(hub.seat.uncertain)
+        val revisit = openOnlyFriend()
+        assertEquals(1, count("friendRead"))
+        revisit.viewed(10)
+        active()
+        assertEquals(2, count("friendRead"))
+        assertEquals(10L, hub.seat.readThrough[original.id])
+        leave()
+    }
+
+    @Test fun onlyTheDisplayedMessageCanBecomeReadAndOneIntentHasOneFriendSend() = exercise {
+        hub.resume()
+        active()
+        val agent = openOnlyFriend()
         assertEquals(0, count("friendRead"))
         agent.viewed(400)
+        active()
         assertEquals(0, count("friendRead"))
         agent.viewed(10)
         active()
         agent.viewed(10)
+        active()
         assertEquals(1, count("friendRead"))
         agent.edit("请回答")
         agent.send()

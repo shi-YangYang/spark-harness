@@ -4,14 +4,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.sparkharness.android.team.Friend
 import com.sparkharness.android.team.FriendHistory
 import com.sparkharness.android.team.FriendMessage
 import com.sparkharness.android.team.History
 import com.sparkharness.android.team.Message
 import com.sparkharness.android.team.Target
+import java.util.UUID
 
 internal enum class Page { SESSIONS, DRAFT, CHAT, FILES, PREVIEW, FRIENDS, AGENT, PROFILE, USAGE }
 internal const val UNKNOWN_RESULT = "请先核对上次操作的结果，避免重复提交。"
+
+/** The revision identifies an edit, never a permission. Unbound text can join its first send. */
+internal class FriendDraft(val text: String, val taskRevision: Long? = null) {
+    val clientId by lazy { UUID.randomUUID().toString() }
+}
+
+/** An account narrows the lookup; only the original relationship identifies the conversation. */
+internal data class FriendTarget(val id: String, val handle: String)
 
 /** Only in memory, shared across brief interruptions of this particular computer registration.
  * File references, pictures, prompts, grants and chat history never belong here. */
@@ -25,7 +35,8 @@ internal class Seat {
     var page by mutableStateOf(Page.SESSIONS)
     var recipient by mutableStateOf<Recipient?>(null)
     val session get() = (recipient as? Recipient.Existing)?.target
-    var friendId by mutableStateOf<String?>(null)
+    var friendTarget: FriendTarget? = null
+    var friendQuery by mutableStateOf<String?>(null)
     var archived by mutableStateOf(false)
     var search by mutableStateOf("")
     var searching by mutableStateOf(false)
@@ -35,7 +46,7 @@ internal class Seat {
 
     val drafts = mutableStateMapOf<Target, String>()
     val newDrafts = mutableStateMapOf<String, Recipient.New>()
-    val friendDrafts = mutableStateMapOf<String, String>()
+    val friendDrafts = mutableStateMapOf<String, FriendDraft>()
     val readThrough = mutableMapOf<String, Long>()
     var picking by mutableStateOf<ImportTicket?>(null)
     val hasDrafts get() = newDrafts.isNotEmpty() || drafts.isNotEmpty() || friendDrafts.isNotEmpty()
@@ -51,7 +62,13 @@ internal class Seat {
         }
     }
 
-    fun saveFriend(id: String, text: String) = friendDrafts.saveText(id, text)
+    fun saveFriend(id: String, text: String, taskRevision: Long? = null): FriendDraft {
+        if (text.isBlank()) {
+            friendDrafts.remove(id)
+            return FriendDraft(text)
+        }
+        return FriendDraft(text, taskRevision).also { friendDrafts[id] = it }
+    }
 
     private fun <K> MutableMap<K, String>.saveText(key: K, text: String) {
         if (text.isBlank()) remove(key) else this[key] = text
@@ -155,7 +172,24 @@ internal class Transcript {
     }
 }
 
+/** A layout change alone does not mean the reader has left the latest edge. */
+internal class TranscriptPosition {
+    var following by mutableStateOf(true)
+    private var moving = false
+    val reading get() = moving || !following
+
+    fun scrolled(moving: Boolean, away: Boolean) {
+        this.moving = moving
+        if (moving || !away) following = !away
+    }
+}
+
+internal data class FriendUnread(val missing: Int = 0, val ids: Set<Long> = emptySet())
+
 internal class FriendLog {
+    private var pending by mutableStateOf<FriendHistory?>(null)
+    val hasPending get() = pending != null
+    val loadedTail get() = pending?.messages?.lastOrNull()?.id ?: rows.lastOrNull()?.id
     var rows by mutableStateOf(emptyList<FriendMessage>())
         private set
     var hasEarlier by mutableStateOf(false)
@@ -164,14 +198,37 @@ internal class FriendLog {
         private set
 
     fun clear() {
+        pending = null
         rows = emptyList()
         hasEarlier = false
         loaded = false
     }
 
-    fun accept(result: FriendHistory, earlier: Boolean) {
-        // This endpoint has no forward cursor. Don't silently join disjoint windows.
-        val overlap = rows.isNotEmpty() && result.messages.any { it.id == rows.last().id }
+    fun showLatest() {
+        val latest = pending ?: return
+        pending = null
+        accept(latest, earlier = false)
+    }
+
+    // A receipt covers the entire prefix, but the directory counts only incoming messages.
+    fun unread(friend: Friend?): FriendUnread {
+        if (hasPending || friend == null || friend.unread == 0 || rows.isEmpty() || friend.last?.id != rows.last().id) return FriendUnread()
+        val incoming = rows.mapNotNull { if (it.mine) null else it.id }
+        val missing = friend.unread - incoming.size
+        return if (missing > 0) FriendUnread(missing) else FriendUnread(ids = incoming.takeLast(friend.unread).toSet())
+    }
+
+    fun accept(result: FriendHistory, earlier: Boolean, reading: Boolean = false) {
+        // No forward cursor: keep just the newest disconnected page until an explicit jump.
+        val last = rows.lastOrNull()?.id
+        val overlap = result.messages.any { it.id == last }
+        if (!earlier) {
+            if (!overlap && last != null && result.hasMore && result.messages.isNotEmpty() && (reading || hasPending)) {
+                pending = result
+                return
+            }
+            pending = null
+        }
         val replace = !earlier && (!overlap || !result.hasMore)
         val keep = if (replace) emptyList() else rows
         rows = (keep + result.messages).associateBy { it.id }.toSortedMap().values.toList()

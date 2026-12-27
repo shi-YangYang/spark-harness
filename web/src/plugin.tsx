@@ -152,7 +152,7 @@ export function apply(ctx: ClientContext) {
           onClick={() => openSettings(inspectionSection)}>运行检查</Button>
       </div>
     }))
-  registerSettings(ctx)
+  registerSettings(ctx, id => navigate?.(id))
   registerMobile(ctx, client, id => navigate?.(id))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: inspectionSection, order: 32, label: '运行检查',
@@ -179,7 +179,7 @@ export function apply(ctx: ClientContext) {
   }, props => <FriendDock {...props} ctx={ctx} client={client} handoff={handoff}
     showFriends={() => ctx.layout.selectPanel(panel)} />))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-    name: 'sidebar.panellist', id: panel, order: 5, label: '团队/好友',
+    name: 'sidebar.panellist', id: panel, order: -1, label: '好友',
   }, ({ size }) => <IconUsersOutlineRegular size={size} />))
   ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register({
     name: 'sidebar.panellist.trailing', id: panel,

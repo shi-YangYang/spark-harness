@@ -17,8 +17,13 @@ import com.sparkharness.android.team.Workbench
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+
+internal val Page.watchesFriends get() = this == Page.FRIENDS || this == Page.AGENT
+private enum class FriendRefresh(val wait: Long) { CHANGED(220L), RETRY(2_500L) }
 
 private val workspacePages = setOf(Page.SESSIONS, Page.DRAFT, Page.CHAT, Page.FILES, Page.PREVIEW)
 
@@ -39,7 +44,7 @@ internal class Desktop(
     val seat: Seat,
     initial: Overview,
     private val scope: CoroutineScope,
-    val eventDriven: Boolean,
+    private val stream: EventStream?,
     private val follow: (Target?) -> Unit,
     private val lost: (SparkException) -> Unit,
 ) {
@@ -62,12 +67,19 @@ internal class Desktop(
         private set
     var retryPage by mutableStateOf<ListPosition?>(null)
         private set
-    var error by mutableStateOf<String?>(null)
+    private data class Feedback(val message: String, val readFor: Page? = null)
+    private var feedback by mutableStateOf<Feedback?>(null)
+    var error: String?
+        get() = feedback?.message
+        set(value) { feedback = value?.let { Feedback(it) } }
+
     private var closed = false
     private var submitting = false
     private var poll: Job? = null
+    val eventDriven get() = stream != null
     private var dirty: Change? = null
-    private val requests = Requests(scope, ::failed)
+    private var friendRefresh: FriendRefresh? = null
+    private val requests = Requests(scope) { failed(it) }
     val work get() = requests.work
     val locked get() = closed || requests.locked
     val canWrite get() = !locked && !seat.uncertain
@@ -77,6 +89,7 @@ internal class Desktop(
         applyOverview(catalog)
         if (destination != null && seat.picking == null) {
             if (!visit(destination)) {
+                seat.friendTarget = null
                 seat.recipient = null
                 seat.page = Page.SESSIONS
             }
@@ -87,7 +100,7 @@ internal class Desktop(
         if (address != null) enterEditor(address)
         else if (page == Page.PREVIEW) seat.page = Page.FILES
         if (page == Page.AGENT) {
-            seat.friendId?.let { agent = Agent(this, it) } ?: run { seat.page = Page.FRIENDS }
+            seat.friendTarget?.let { agent = Agent(this, it) } ?: run { seat.page = Page.FRIENDS }
         }
         refresh()
     }
@@ -99,7 +112,7 @@ internal class Desktop(
         }
         if (workspace?.id != target.workspaceId) clearWorkspace(target.workspaceId)
         seat.picking = null
-        seat.friendId = null
+        seat.friendTarget = null
         agent = null
         enterEditor(seat.existing(target))
         return true
@@ -122,6 +135,13 @@ internal class Desktop(
     // or allowed to interrupt a write. Unrelated sessions never open a log.
     fun changed(batch: Updates) {
         if (closed || !eventDriven) return
+        if (page.watchesFriends) {
+            if (stream?.friendEvents != true || !batch.friendsChanged && !batch.reset) return
+            if (friendRefresh == FriendRefresh.CHANGED) return
+            friendRefresh = FriendRefresh.CHANGED
+            if (work == null) schedulePoll()
+            return
+        }
         val change = when (page) {
             Page.CHAT -> batch.events.firstOrNull { it.target == chat?.target }
             Page.SESSIONS -> batch.events.firstOrNull { it.kind != Change.OUTPUT && it.target.workspaceId == workspace?.id }
@@ -131,6 +151,12 @@ internal class Desktop(
         else if (change == null) return
         else if (dirty == null || change.kind != Change.OUTPUT) dirty = change.kind
         if (work == null && poll?.isActive != true) schedulePoll()
+    }
+
+    // The first directory read may already have finished before a legacy
+    // desktop rejects the watch option. Restart only this page's timer.
+    fun legacyFriends() {
+        if (page.watchesFriends && work == null) schedulePoll()
     }
 
     private fun schedulePoll() {
@@ -143,13 +169,18 @@ internal class Desktop(
                 chat?.session?.running == true || chat?.prompt != null -> 1_300L
                 else -> 3_200L
             }
-            Page.AGENT -> if (agent?.friend != null) 2_500L else return
+            Page.AGENT, Page.FRIENDS -> when {
+                page == Page.FRIENDS && people.list.paged -> return
+                stream?.friendEvents == true -> friendRefresh?.wait ?: return
+                page == Page.FRIENDS -> 6_000L
+                agent?.friend != null -> 2_500L
+                else -> return
+            }
             Page.SESSIONS -> when {
                 workspace == null || seat.search.isNotBlank() || sessions.list.paged -> return
                 eventDriven -> if (dirty != null) 220L else return
                 else -> 6_000L
             }
-            Page.FRIENDS -> if (!people.list.paged) 6_000L else return
             else -> return
         }
         poll = scope.launch {
@@ -170,14 +201,13 @@ internal class Desktop(
         files.reset()
     }
 
-    private fun failed(failure: SparkException) {
+    private fun failed(failure: SparkException, readFor: Page? = null) {
         if (closed) return
         if (failure.mayHaveCommitted && work == Work.WRITE) seat.uncertain = true
         if (work == Work.MORE) retryPage = nextPage()
-        error = when (failure.problem) {
+        val message = when (failure.problem) {
             Problem.NOT_FOUND -> when (page) {
                 Page.CHAT -> "会话、附件或待办已变更。请刷新会话，再选择需要的内容。"
-                Page.AGENT -> "好友关系已变更，请返回好友列表。"
                 Page.FILES, Page.PREVIEW -> {
                     files.missingEntry()
                     "文件已变更，请返回目录重新选择。"
@@ -194,6 +224,9 @@ internal class Desktop(
             Problem.UNSUPPORTED -> if (page == Page.PREVIEW) "仅支持 256 KB 以内的普通 UTF-8 文本。" else failure.problem.hint
             Problem.TOO_LARGE -> if (page == Page.USAGE) "模型明细过多，请缩短时间范围或更新电脑版。" else failure.problem.hint
             else -> failure.problem.hint
+        }
+        if (readFor == null || feedback == null || feedback?.readFor == readFor) {
+            feedback = Feedback(message, readFor)
         }
         when (failure.problem) {
             Problem.SIGNED_OUT, Problem.ACCOUNT_DISABLED, Problem.NETWORK, Problem.OFFLINE,
@@ -242,6 +275,11 @@ internal class Desktop(
             try {
                 block()
             } catch (failure: SparkException) {
+                // A rejected write can invalidate the displayed grant. Only
+                // re-read it; never repeat the action or clear its feedback.
+                if (mode == Work.WRITE && page == Page.AGENT && friendRefresh == null) {
+                    friendRefresh = FriendRefresh.RETRY
+                }
                 // A missing session or file need not mean its workspace vanished.
                 // Check the catalog, never retry the user's operation.
                 if (failure.problem != Problem.NOT_FOUND || page !in workspacePages || workspace == null) throw failure
@@ -310,18 +348,43 @@ internal class Desktop(
         if (source === nextPage()) refresh(Work.MORE)
     }
 
+    // Only these page reads can be completed by a later poll. In particular,
+    // a catalog check and a write may share the request but not its outcome.
+    private suspend fun readPage(mode: Work, load: suspend () -> Unit) {
+        if (mode == Work.MORE) return load()
+        val target = page
+        // Only a full page read consumes an invalidation. Keep a new event
+        // received during that read, and restore it if pagination interrupts.
+        if (target.watchesFriends) friendRefresh = null
+        try {
+            load()
+        } catch (cancelled: CancellationException) {
+            if (target.watchesFriends && target == page) friendRefresh = FriendRefresh.CHANGED
+            throw cancelled
+        } catch (failure: SparkException) {
+            // Keep access changes and workspace reconciliation on the normal failure path.
+            if (failure.problem == Problem.NOT_FOUND || failure.problem == Problem.DENIED) throw failure
+            currentCoroutineContext().ensureActive()
+            if (target.watchesFriends && friendRefresh == null) friendRefresh = FriendRefresh.RETRY
+            failed(failure, target)
+            return
+        }
+        currentCoroutineContext().ensureActive()
+        if (feedback?.readFor == target) feedback = null
+    }
+
     private suspend fun sync(mode: Work) {
         follow(chat?.target.takeIf { page == Page.CHAT })
         val onlyOutput = mode == Work.POLL && dirty == Change.OUTPUT
         if (mode != Work.MORE) dirty = null
         when (page) {
-            Page.SESSIONS -> sessions.load(mode == Work.MORE)
+            Page.SESSIONS -> readPage(mode) { sessions.load(mode == Work.MORE) }
             Page.DRAFT -> firstMessage?.useDefaultIfUnset()
-            Page.CHAT -> chat?.load(mode == Work.MORE, onlyOutput)
+            Page.CHAT -> chat?.let { readPage(mode) { it.load(mode == Work.MORE, onlyOutput) } }
             Page.FILES -> files.load(mode == Work.MORE)
             Page.PREVIEW -> files.preview()
-            Page.FRIENDS -> people.load(mode == Work.MORE)
-            Page.AGENT -> agent?.load(mode)
+            Page.FRIENDS -> readPage(mode) { people.load(mode == Work.MORE) }
+            Page.AGENT -> agent?.let { readPage(mode) { it.load(mode) } }
             Page.USAGE -> usage.load(mode == Work.MORE)
             Page.PROFILE -> Unit
         }
@@ -341,7 +404,7 @@ internal class Desktop(
         if (next != Page.FILES && next != Page.PREVIEW) files.reset()
         if (next != Page.SESSIONS) toAttach = null
         seat.recipient = null
-        seat.friendId = null
+        seat.friendTarget = null
         seat.picking = null
         editor = null
         agent = null
@@ -411,10 +474,11 @@ internal class Desktop(
         sessions.list.clear()
     }
 
-    fun openAgent(friend: Friend) {
-        if (locked) return
-        seat.friendId = friend.id
-        agent = Agent(this, friend.id, friend)
+    fun openAgent(friend: Friend, source: ListPosition = people.list.position) {
+        if (locked || page != Page.FRIENDS || source !== people.list.position || friend !in people.list.rows) return
+        val target = FriendTarget(friend.id, friend.handle)
+        seat.friendTarget = target
+        agent = Agent(this, target, friend)
         seat.page = Page.AGENT
         refresh()
     }
@@ -461,6 +525,7 @@ internal class Desktop(
                 else -> openPage(Page.SESSIONS)
             }
             Page.AGENT -> openPage(Page.FRIENDS)
+            Page.FRIENDS -> if (people.query != null) people.search(null) else openPage(Page.SESSIONS)
             Page.USAGE -> openPage(Page.PROFILE)
             Page.SESSIONS -> when {
                 seat.searching -> sessions.endSearch()

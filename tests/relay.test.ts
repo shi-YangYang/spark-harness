@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
+import type { RelayServer } from '../src/relay/events.ts'
 import { createRelay } from '../src/relay/index.ts'
 import { fetchRelay } from '../src/shared/relay-http.ts'
 import { TeamClient, TeamError, type SendMessage, type TeamChannel } from '../src/shared/team.ts'
@@ -339,6 +340,114 @@ test('relay upgrade: isolate stored private messages from Agent history, preview
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM messages WHERE kind = 'text'").get()?.n, 5)
   assert.equal(db.prepare("SELECT through FROM channel_reads WHERE channel = 'chat'").get()?.through, last)
   assert.equal(db.prepare('SELECT readHi FROM friendships WHERE id = ?').get(friendshipId)?.readHi, ask.id)
+})
+
+test('access requests: one notification per direction, no chat or grant, and only desktop decisions', async t => {
+  const server = createRelay({ database: ':memory:', adminToken })
+  const url = await start(t, server)
+  const sender = new TeamClient(url, (await provision(url, alice)).token)
+  const bob = { ...alice, handle: 'bob' }
+  const { token } = await provision(url, bob)
+  const reader = new TeamClient(url, token)
+  const phone = new TeamClient(url, (await loginPhone(url, bob)).token)
+  const friend = async (client: TeamClient) => (await client.snapshot({ agentAccess: true })).friends[0]
+  await sender.friend('request', 'bob')
+  await reader.friend('accept', 'alice')
+  const { friendshipId, accessRequest } = await friend(reader)
+  assert.deepEqual(accessRequest, {})
+  const toBob = { action: 'request', peer: 'bob', friendshipId, revision: 0 } as const
+  const toAlice = { ...toBob, peer: 'alice' }
+  const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }
+  for (const invalid of [{ ...toAlice, text: 'no message' }, { ...toAlice, requestId: friendshipId },
+    { ...toAlice, recipient: 'bob' }, { ...toAlice, revision: undefined }, { ...toAlice, action: 'decline' },
+    { ...toAlice, action: 'allow' }, { ...toAlice, friendshipId: undefined }]) {
+    const response = await fetch(url + '/v1/access-request', { method: 'POST', headers, body: JSON.stringify(invalid) })
+    assert.equal(response.status, 400)
+  }
+  await assert.rejects(new TeamClient(url).accessRequest(toBob), denied(401))
+  await assert.rejects(reader.accessRequest({ ...toAlice, peer: 'carol' }), denied(403, 'not_friends'))
+  await assert.rejects(reader.accessRequest({ ...toAlice, revision: 1 }), denied(409, 'agent_access_changed'))
+  const notify = t.mock.method(server as RelayServer, 'refresh')
+  await Promise.all([sender.accessRequest(toBob), sender.accessRequest(toBob)])
+  assert.deepEqual(notify.mock.calls.map(call => call.arguments), [['alice', 'bob']])
+  const requestId = (await friend(reader)).accessRequest!.incoming!
+  assert.ok(requestId)
+  assert.deepEqual((await friend(sender)).accessRequest, { outgoing: 'pending' })
+  assert.deepEqual((await friend(phone)).accessRequest, {})
+  const old = await (await fetch(url + '/v1/snapshot?channels=1&taskAccess=1', { headers })).json()
+  assert.ok(!('accessRequest' in old.friends[0]))
+  assert.ok(!JSON.stringify(old).includes(requestId))
+  assert.deepEqual(await reader.pending(), [])
+  assert.deepEqual(await reader.history('alice'), { messages: [], hasMore: false })
+  assert.deepEqual((await friend(reader)).channels?.agent, { unread: 0, last: null })
+  await assert.rejects(sender.send({ to: 'bob', friendshipId, kind: 'ask', taskRevision: 0, text: '任务', clientId: 'a' }),
+    denied(403, 'agent_access_denied'))
+
+  await phone.accessRequest(toAlice)
+  const reverse = (await friend(sender)).accessRequest!.incoming!
+  assert.ok(reverse && reverse !== requestId)
+  assert.deepEqual((await friend(reader)).accessRequest, { incoming: requestId, outgoing: 'pending' })
+  assert.deepEqual((await friend(phone)).accessRequest, { outgoing: 'pending' })
+  const decline = { ...toAlice, action: 'decline', requestId } as const
+  await assert.rejects(phone.accessRequest(decline), denied(403, 'desktop_only'))
+  await assert.rejects(phone.taskAccess('alice', friendshipId, true, 0, requestId), denied(403, 'desktop_only'))
+  await assert.rejects(phone.taskAccess('alice', friendshipId, true, 0), denied(403, 'desktop_only'))
+  await assert.rejects(reader.taskAccess('alice', friendshipId, false, 0, requestId), denied(400))
+  await assert.rejects(reader.taskAccess('alice', friendshipId, true, 0, reverse), denied(409))
+  await assert.rejects(sender.accessRequest({ ...decline, peer: 'bob' }), denied(409))
+  await reader.accessRequest(decline)
+  await assert.rejects(sender.accessRequest(toBob), denied(409, 'access_request_declined'))
+  await assert.rejects(reader.taskAccess('alice', friendshipId, true, 0, requestId), denied(409))
+  assert.equal(notify.mock.callCount(), 3)
+  assert.deepEqual((await friend(reader)).accessRequest, { outgoing: 'pending' })
+  assert.deepEqual((await friend(sender)).accessRequest, { incoming: reverse, outgoing: 'declined' })
+  assert.equal((await friend(sender)).agentAccess!.canAsk, false)
+
+  await reader.taskAccess('alice', friendshipId, true, 0)
+  assert.deepEqual((await friend(sender)).accessRequest, { incoming: reverse })
+  await assert.rejects(sender.accessRequest({ ...toBob, revision: 1 }), denied(409))
+  await reader.taskAccess('alice', friendshipId, false, 1)
+  await assert.rejects(sender.accessRequest(toBob), denied(409))
+  await sender.accessRequest({ ...toBob, revision: 2 })
+  const nextId = (await friend(reader)).accessRequest!.incoming!
+  assert.ok(nextId && nextId !== requestId)
+  await assert.rejects(reader.accessRequest({ ...decline, revision: 2 }), denied(409))
+  assert.deepEqual(await reader.taskAccess('alice', friendshipId, true, 2, nextId), { revision: 3, through: 0 })
+  assert.deepEqual((await friend(sender)).accessRequest, { incoming: reverse })
+  assert.equal((await friend(sender)).agentAccess!.canAsk, true)
+  assert.equal((await friend(reader)).agentAccess!.canAsk, false)
+})
+
+test('access requests: persist across restart and login, not across removal and re-add', async t => {
+  const database = storage(t)
+  const server = createRelay({ database, adminToken })
+  const url = await start(t, server)
+  const { token } = await provision(url, alice)
+  const sender = new TeamClient(url, token)
+  const bob = { handle: 'bob', password: alice.password }
+  const reader = new TeamClient(url, (await provision(url, { ...bob, displayName: 'Bob' })).token)
+  await sender.friend('request', 'bob')
+  await reader.friend('accept', 'alice')
+  const { friendshipId } = (await reader.snapshot()).friends[0]
+  await reader.logout()
+  const input = { peer: 'bob', friendshipId, revision: 0, action: 'request' } as const
+  await sender.accessRequest(input)
+  await server[Symbol.asyncDispose]()
+  const reopened = await start(t, createRelay({ database }))
+  const owner = new TeamClient(reopened, token)
+  const peer = new TeamClient(reopened, (await new TeamClient(reopened).login(bob)).token)
+  const friend = async () => (await peer.snapshot({ agentAccess: true })).friends[0]
+  const requestId = (await friend()).accessRequest!.incoming!
+  assert.ok(requestId)
+  await owner.friend('remove', 'bob', friendshipId)
+  await owner.friend('request', 'bob')
+  await peer.friend('accept', 'alice')
+  const replacement = await friend()
+  assert.deepEqual(replacement.accessRequest, {})
+  await assert.rejects(owner.accessRequest(input), denied(409, 'friendship_changed'))
+  await assert.rejects(peer.taskAccess('alice', friendshipId, true, 0, requestId), denied(409, 'friendship_changed'))
+  await owner.accessRequest({ ...input, friendshipId: replacement.friendshipId })
+  await assert.rejects(peer.taskAccess('alice', replacement.friendshipId, true, 0, requestId), denied(409))
 })
 
 test('task access: require personal consent, a new version and a current friendship in the correct direction', async t => {
@@ -688,6 +797,9 @@ test('team client: old relay question settings and unnegotiated pending lists ne
     { allowed: false, canAsk: false, revision: 0, through: 0 })
   await assert.rejects(client.pending(), denied(501, 'agent_access_unsupported'))
   await assert.rejects(client.taskAccess('bob', friendshipId, true, 0), denied(501, 'agent_access_unsupported'))
+  assert.equal((await client.snapshot({ agentAccess: true })).friends[0].accessRequest, undefined)
+  await assert.rejects(client.accessRequest({ peer: 'bob', action: 'request', revision: 0, friendshipId }),
+    denied(501, 'access_request_unsupported'))
 })
 
 test('agent reply: distinguish an old relay and cancellation from missing or malformed replies', async t => {

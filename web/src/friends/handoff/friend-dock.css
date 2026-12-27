@@ -4,8 +4,11 @@
   width: calc(100% - 2 * var(--dsh-composer-side-clearance));
   max-width: var(--dsh-composer-card-max-width);
   padding-inline: 6px;
+  padding-block-start: var(--dsh-composer-dock-inset);
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: var(--spark-gap, 8px) 12px;
+  /* The native sticky composer fades at the top, behind this first row. */
+  background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
   line-height: 1.5;
@@ -30,7 +33,11 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.spark-recipient { flex: 1 1 160px; }
+.spark-dock-access { flex-wrap: wrap; border-radius: var(--dsw-radius-md); }
+.spark-dock-access .spark-apply { min-height: 32px; padding-inline: 10px; font-size: 13px; }
+.spark-dock-access .spark-error { color: var(--dsw-alias-state-error-primary); }
+.spark-recipient { flex: 1 1 auto; }
+.spark-friend-dock .spark-recipient-actions { flex-wrap: wrap; gap: inherit; margin-inline-start: auto; }
 .spark-recipient .spark-avatar { width: 32px; height: 32px; font-size: 14px; }
 .spark-recipient .spark-identity > span { font-weight: 500; }
 .spark-recipient .spark-identity small { white-space: normal; overflow-wrap: anywhere; }
@@ -50,6 +57,22 @@
 }
 .spark-picker > span:first-child { box-sizing: border-box; height: 36px; }
 .spark-picker .spark-directory { max-height: 42dvh; overscroll-behavior: contain; }
+.spark-picker .spark-locked-choice {
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.spark-locked-choice > button.spark-contact {
+  flex: 1;
+  min-width: 0;
+  margin: -8px;
+  padding-inline: 8px;
+}
+.spark-locked-choice .spark-apply { flex: none; padding-inline: 10px; font-size: 13px; }
+.spark-locked-choice .spark-access-state { max-width: 46%; font-size: 13px; text-align: end; }
+.spark-locked-choice .spark-error { flex-basis: 100%; text-align: end; font-size: 13px; }
 .spark-choice-action {
   display: flex;
   flex: none;
@@ -67,7 +90,6 @@
   /* The host already applies the same side clearance as the workspace row. */
   .spark-row.spark-friend-dock {
     padding-inline: 0;
-    row-gap: var(--spark-gap);
     color: var(--spark-ink);
     --dsh-button-outline-color: var(--spark-field-border);
   }

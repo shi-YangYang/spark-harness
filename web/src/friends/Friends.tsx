@@ -1,16 +1,18 @@
 import { useCallback, useRef } from 'react'
 import { Button, IconNewChatOutlineRegular, isBehindModal, StateDot, Tag, Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Friend } from '../../../src/shared/team.ts'
-import { LocalModelSetup } from './AgentAccess.tsx'
+import { LocalModelSetup } from './AccessDecision.tsx'
+import { incomingCount } from './access.ts'
 import { Contacts } from './Contacts.tsx'
 import { SignIn } from './SignIn.tsx'
 import { FriendChat } from './FriendChat.tsx'
 import type { Team } from '../team.ts'
 
 export function Unread({ client, wide }: { client: Team; wide: boolean }) {
-  const snapshot = client.useValue(view => view.state?.team?.snapshot)
-  if (!snapshot) return null
-  const count = snapshot.friends.reduce((n, friend) => n + friend.unread, snapshot.incoming.length)
+  const count = client.useValue(({ state }) => {
+    const team = state?.team
+    return team?.snapshot?.friends.reduce((n, friend) => n + friend.unread, incomingCount(team))
+  })
   if (!count) return null
   return wide ? <Tag tone="info">{count}</Tag> : <StateDot state="warning" size={7} />
 }
@@ -27,6 +29,7 @@ export function Friends({ client, openModels }: { client: Team; openModels: () =
       const chat = pages.current?.querySelector<HTMLElement>('.spark-chat')
       if (!chat || isBehindModal(chat)) return
       const control = chat.querySelector<HTMLTextAreaElement>('textarea:enabled')
+        ?? chat.querySelector<HTMLButtonElement>('.spark-view-request, .spark-apply:enabled')
         ?? chat.querySelector<HTMLButtonElement>('.spark-chat-options')
       control?.focus()
     })
@@ -35,7 +38,7 @@ export function Friends({ client, openModels }: { client: Team; openModels: () =
   const connection = warning && <div role="alert" className="spark-error">
     {warning} {retry && <Button size="sm" variant="outline" onClick={retry}>立即重试</Button>}
   </div>
-  return <section className="spark-team" aria-label="团队/好友">
+  return <section className="spark-team" aria-label="好友">
     {alert && <Toast text={alert} holdMs={4500} onDone={() => client.alert()} />}
     {(!team || team.user) && connection}
     {!team ? !issue && <StateDot state="ongoing" />
@@ -46,7 +49,7 @@ export function Friends({ client, openModels }: { client: Team; openModels: () =
             {friend ? <FriendChat key={friend.friendshipId} client={client} team={team} friend={friend} />
               : !!team.snapshot?.friends.length && <div className="spark-chat-placeholder">
                 <IconNewChatOutlineRegular size={40} />
-                <h2>选择好友，开始 Agent 聊天</h2>
+                <h2>选择好友开始对话</h2>
               </div>}
           </LocalModelSetup>
         </div>}

@@ -32,7 +32,6 @@
   padding: 0;
   color: var(--dsw-alias-label-secondary);
 }
-.spark-contacts-header .spark-incoming { width: auto; gap: 6px; padding-inline: 10px; }
 .spark-contacts-header .spark-available-filter { width: auto; padding-inline: 5px; font-size: 13px; }
 .spark-contacts-header:has(.spark-available-filter) h1 small { margin-inline-start: 5px; }
 .spark-contacts-header .spark-count {
@@ -40,7 +39,6 @@
   inset: -2px 0 auto auto;
   box-shadow: 0 0 0 2px var(--directory-bg, var(--dsw-alias-bg-base));
 }
-.spark-incoming .spark-count { position: static; }
 .spark-contacts-empty {
   box-sizing: border-box;
   align-items: center;
@@ -52,7 +50,7 @@
 }
 .spark-contacts-empty > * { flex: none; }
 .spark-contacts-empty > span { color: var(--dsw-alias-label-secondary); }
-.spark-contacts-empty .spark-add { margin-top: 8px; min-width: 132px; min-height: var(--control); }
+.spark-contacts-empty > button { margin-top: 8px; min-width: 132px; min-height: var(--control); }
 
 .spark-contacts .spark-directory { gap: 10px; flex: 1; }
 .spark-contact-controls { flex: none; margin-inline: 16px; }
@@ -208,7 +206,7 @@
     margin-top: 8px;
   }
   .spark-contacts-empty .spark-my-handle button { color: var(--spark-accent); font-size: 13px; }
-  .spark-contacts-empty .spark-add { min-width: 152px; min-height: 40px; }
+  .spark-contacts-empty > button { min-width: 152px; min-height: 40px; }
   .spark-contact-search { --dsw-alias-label-tertiary: var(--spark-secondary); }
   .spark-contact-search > span:not(:focus-within) {
     background: color-mix(in srgb, var(--spark-ink) 5%, var(--directory-bg));
@@ -259,7 +257,7 @@
 
 @media (min-width: 768px) and (forced-colors: active) {
   .spark-contact-search > span:focus-within { outline: 2px solid Highlight; }
-  .spark-contacts :is(.spark-count, .spark-add) { border: 1px solid ButtonText; }
+  .spark-contacts :is(.spark-count, .spark-add, .spark-contacts-empty > button) { border: 1px solid ButtonText; }
   .spark-contact[aria-current] .spark-identity > span,
   .spark-contact-filter[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 2px; }
 }

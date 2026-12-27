@@ -54,6 +54,14 @@ div:has(> [data-slot="settings.notice"] .spark-settings-shortcuts) { position: s
 
 [data-shortcut-modal="settings"] section[aria-labelledby$="-updates"] { display: none; }
 
+/* The native composer autofocuses when its session attaches. Keep keyboard
+   input in the settings dialog until the user dismisses it. */
+body:has([data-shortcut-modal="settings"]) [data-composer-input="true"] { interactivity: inert; }
+
+/* The settings portal sits outside #root. If onboarding appears later,
+   hide its background panel and mask without unmounting the user's form. */
+#root[inert] ~ [data-document-portal]:has([data-shortcut-modal="settings"]) { visibility: hidden; }
+
 .spark-settings-document { flex: none; }
 .spark-settings-document > button {
   justify-content: flex-start;

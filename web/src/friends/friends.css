@@ -195,16 +195,28 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 .spark-access-peer .spark-identity { user-select: text; }
 .spark-access-peer .spark-identity > span { font-size: 16px; font-weight: 500; }
 .spark-access-peer small { font-size: 13px; }
-.spark-access-direction { padding-bottom: 16px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
-.spark-access-direction > svg, .spark-access-help svg { flex: none; }
+.spark-access-help svg { flex: none; }
 .spark-access-control { gap: 4px; }
 .spark-access-control > div { font-weight: 500; min-height: 28px; }
 .spark-access-control [role="switch"]::after { content: ""; position: absolute; inset: -10px -6px; }
-.spark-access-control > span { font-size: 13px; }
+.spark-access-control > span, .spark-access-setup { font-size: 13px; }
+.spark-access-control [role="status"]:empty { display: none; }
 .spark-access-control [role="status"] { gap: 6px; color: var(--dsw-alias-label-secondary); }
 .spark-access-help { gap: 8px; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.6; }
 .spark-access-help strong { gap: 6px; color: var(--dsw-alias-label-primary); font-weight: 600; }
 .spark-chat-dialog bdi { color: var(--dsw-alias-label-primary); font-weight: 500; }
+.spark-access-peer:focus { outline: none; }
+.spark-access-review { gap: 16px; }
+.spark-decision-actions { justify-content: end; }
+.spark-decision-actions button { min-height: 38px; min-width: 88px; }
+.spark-review-link { justify-content: space-between; font-size: 14px; }
+.spark-review-link button, .spark-access-setup button { flex: none; }
+.spark-chat-panel > .spark-review-link {
+  padding: 8px 12px;
+  background: var(--spark-control, var(--dsw-alias-interactive-bg-hover));
+  border-radius: var(--dsw-radius-md);
+  flex: none;
+}
 .spark-remove-friend { border-top: 1px solid var(--dsw-alias-border-l2); padding-top: 8px; }
 .spark-remove-friend button { width: 100%; height: 40px; }
 .spark-modal.spark-questions { gap: 8px; padding: 12px 16px 16px; }
@@ -240,20 +252,17 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   }
   .spark-chat-settings { color: var(--spark-ink); }
   .spark-access-peer .spark-identity > span { font-weight: 600; }
-  .spark-access-direction, .spark-remove-friend { border-color: var(--spark-rule); }
-  .spark-access-direction > svg { color: var(--spark-secondary); }
-  .spark-access-direction > span[data-tone] { font-size: 13px; padding: 3px 10px; line-height: 18px; }
-  .spark-access-direction > span[data-tone="neutral"] { color: var(--spark-ink); background: var(--spark-control); }
+  .spark-remove-friend { border-color: var(--spark-rule); }
   /* The host loads its tinted Tag rules after the extension. Keep the fill and deepen only the label. */
-  .spark-modal :is(.spark-account-profile, .spark-access-direction) [data-tone="success"] {
+  .spark-modal .spark-account-profile [data-tone="success"] {
     color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 54%, var(--spark-ink));
   }
-  .spark-modal :is(.spark-account-profile, .spark-access-direction) [data-tone="warning"] {
+  .spark-modal .spark-account-profile [data-tone="warning"] {
     color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 54%, var(--spark-ink));
   }
   .spark-access-control { gap: 2px; }
   .spark-access-control > div { font-size: 15px; font-weight: 600; }
-  .spark-access-help, .spark-question {
+  .spark-question {
     background: color-mix(in srgb, var(--spark-control) 75%, var(--spark-surface));
     border-radius: var(--dsw-radius-lg);
     padding: 12px 14px;
@@ -284,7 +293,6 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 }
 @media (min-width: 768px) and (max-height: 560px) {
   .spark-chat-settings { gap: 10px; }
-  .spark-access-direction { padding-bottom: 10px; }
   .spark-access { gap: var(--spark-gap); }
   .spark-access-help { gap: 4px; padding-block: var(--spark-gap); }
   .spark-remove-friend { padding-top: 4px; }
@@ -293,7 +301,7 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   .spark-modal:is(.spark-chat-dialog, .spark-questions, :has(.spark-question)) button:not([role="switch"]) {
     border: 1px solid ButtonText;
   }
-  .spark-access-help, .spark-access-direction [data-tone], .spark-question:not(:focus-visible) {
+  .spark-question:not(:focus-visible) {
     outline: 1px solid CanvasText;
     outline-offset: -1px;
   }
@@ -348,11 +356,47 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   color: var(--dsw-alias-label-secondary);
   text-align: center;
 }
-.spark-task-start > svg { margin-bottom: 8px; color: var(--dsw-alias-label-tertiary); }
+/* Access requests are not messages. Keep the action out of the live log and
+   use its free space only until there is history to read. */
+.spark-chat-panel:has(.spark-access-step[data-empty]) .spark-log:not(:has(.spark-entry)) {
+  flex: none;
+  padding-block: 0;
+}
+.spark-access-step {
+  align-items: center;
+  text-align: center;
+  padding-block: 8px;
+}
+.spark-access-step[data-empty] { flex: 1; justify-content: center; }
+/* Size a locked draft against the space left after the workbench and chat headers.
+   Keep a preview, but leave room for the log, Find and both directions of access. */
+.spark-chat-panel:has(> .spark-access-step:not([data-empty])) {
+  container: spark-restricted / size;
+}
+@container spark-restricted (height) {
+  .spark-editor:has(.spark-copy-draft) { --draft-room: max(16cqh, 100cqh - 14lh - var(--review-room, 0px)); }
+  .spark-review-link ~ .spark-editor { --review-room: 3lh; }
+}
+@container spark-restricted (height < 20lh) {
+  .spark-chat-panel > :is(.spark-review-link, .spark-access-step) { padding-block: 0; }
+  .spark-chat-panel:has(> .spark-history-search) >
+    :is(.spark-review-link, .spark-access-step, .spark-editor:has(.spark-copy-draft)):not(:focus-within) {
+    display: none;
+  }
+}
+.spark-access-step :is(.spark-apply, .spark-view-request) { min-width: 128px; min-height: 40px; }
+.spark-chat-panel:has(.spark-view-request) .spark-apply {
+  color: var(--spark-secondary, var(--dsw-alias-label-secondary));
+  font-size: 13px;
+  min-height: 32px;
+}
+.spark-access-state { color: var(--spark-secondary, var(--dsw-alias-label-secondary)); }
+.spark-access-step > .spark-error { font-size: 13px; }
+:is(.spark-access-step, .spark-task-start) > svg { margin-bottom: 8px; color: var(--dsw-alias-label-tertiary); }
 .spark-task-start h2 { font-size: 18px; color: var(--dsw-alias-label-primary); }
 @media (min-width: 768px) {
   .spark-task-start { gap: var(--spark-gap); text-wrap: balance; }
-  .spark-task-start > svg {
+  :is(.spark-access-step, .spark-task-start) > svg {
     padding: 14px;
     border-radius: 50%;
     background: color-mix(in srgb, var(--spark-selection) 60%, var(--dsw-alias-bg-base));
@@ -409,6 +453,60 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 .spark-message-line { display: contents; }
 .spark-entry .spark-copy-message { display: none; }
 .spark-message { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font-size: var(--dsh-content-font-size, 14px); }
+
+.spark-answer > * { margin: 0; }
+.spark-answer > * + * { margin-block-start: .6em; }
+.spark-answer :is(h3, h4, strong) { font-weight: 600; }
+.spark-answer h3 { font-size: 1.2em; }
+.spark-answer h4 { font-size: 1.08em; }
+.spark-answer ul { padding-inline-start: 1.35em; list-style: disc; }
+.spark-answer li + li { margin-block-start: .15em; }
+.spark-answer li::marker { color: var(--spark-accent, var(--dsw-alias-state-business-primary)); }
+.spark-answer blockquote {
+  border-inline-start: 3px solid var(--spark-field-border, var(--dsw-alias-label-tertiary));
+  padding-inline-start: .8em;
+  color: var(--spark-secondary, var(--dsw-alias-label-secondary));
+}
+.spark-answer code { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: .94em; }
+.spark-answer :not(pre) > code {
+  padding: .1em .3em;
+  border-radius: var(--dsw-radius-xs);
+  background: var(--spark-control, var(--dsw-alias-interactive-bg-hover));
+}
+.spark-answer-table { overflow-x: auto; }
+.spark-answer-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.spark-answer-table :is(th, td) {
+  min-width: 6em;
+  padding: .35em .8em;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  text-align: start;
+}
+.spark-answer-table th {
+  font-weight: 600;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+.spark-answer-table td { border-top: var(--spark-line, 1px solid var(--dsw-alias-border-l2)); }
+.spark-answer-table [data-align="left"] { text-align: left; }
+.spark-answer-table [data-align="center"] { text-align: center; }
+.spark-answer-table [data-align="right"] { text-align: right; }
+.spark-answer pre {
+  padding: .65em .9em;
+  border-radius: var(--dsw-radius-sm);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  font: inherit;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+
 @media (min-width: 768px) {
   .spark-log {
     --peer-bubble: var(--spark-control);
@@ -500,6 +598,7 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   background: var(--spark-surface, var(--dsw-specific-input-major));
   box-shadow: var(--spark-input-shadow, var(--dsw-elevation-soft));
 }
+.spark-editor:not(:has(.spark-send)) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "draft" "notes"; }
 .spark-editor:has(textarea:focus) {
   --dsw-elevation-stroke-color: var(--dsw-alias-state-business-primary);
   box-shadow: var(--spark-focus-shadow, var(--dsw-elevation-soft));
@@ -514,21 +613,6 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 .spark-draft-notes small { font-size: 12px; }
 .spark-draft-notes bdi { color: var(--dsw-alias-label-primary); font-weight: 500; }
 .spark-draft-notes:empty { display: none; }
-.spark-task-route { flex-wrap: wrap; gap: 2px 8px; }
-.spark-task-route small:has(+ .spark-copy-guide) { flex: 1 1 10em; }
-.spark-task-route .spark-copy-guide {
-  min-width: calc(6em + 36px);
-  margin-inline: auto -6px;
-  padding-inline: 8px;
-  gap: 4px;
-  color: var(--spark-accent, var(--dsw-alias-state-business-primary));
-  font-size: 13px;
-  white-space: nowrap;
-}
-.spark-task-route .spark-copy-guide:focus-visible {
-  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: -2px;
-}
 .spark-copy-text {
   box-sizing: border-box;
   width: 100%;
@@ -583,7 +667,7 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
 .spark-editor textarea {
   width: 100%;
   min-height: var(--control);
-  max-height: min(18dvh, 127px);
+  max-height: min(18dvh, 127px, var(--draft-room, 100dvh));
   padding-block: calc((var(--control) - 1lh) / 2);
   border: 0;
   font-size: inherit;
@@ -614,22 +698,12 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
   }
   .spark-editor textarea {
     min-height: 36px;
-    max-height: min(40dvh, var(--dsh-composer-text-max-height, 336px));
+    max-height: min(40dvh, var(--dsh-composer-text-max-height, 336px), var(--draft-room, 100dvh));
     caret-color: var(--dsw-alias-state-business-primary);
     overflow-wrap: anywhere;
   }
   .spark-draft-notes { padding: 4px 0 8px 12px; }
   .spark-draft-notes small { font-size: 13px; line-height: 20px; }
-  .spark-task-route { flex: none; min-height: 32px; gap: 4px 12px; }
-  .spark-task-route .spark-copy-guide {
-    margin-inline: 0;
-    color: var(--spark-secondary);
-    font-weight: 500;
-    line-height: 20px;
-    --dsw-alias-interactive-bg-hover: color-mix(in srgb, var(--spark-selection) 60%, var(--spark-surface));
-    --dsw-alias-interactive-bg-active: var(--spark-selection);
-  }
-  .spark-copy-guide:is(:hover, :focus-visible) { color: var(--spark-accent); }
   .spark-editor .spark-send {
     width: 32px;
     height: 32px;
@@ -658,11 +732,6 @@ button.spark-share { width: 28px; padding: 0; color: var(--dsw-alias-label-terti
     border: 1px solid ButtonText;
   }
   .spark-chat :is(button, .spark-bubble):focus-visible { outline-color: Highlight; }
-}
-
-@media (max-height: 560px) {
-  /* In a short window the consequences should be seen before the switch scrolls into view. */
-  .spark-access { flex-direction: column-reverse; }
 }
 
 @media (max-width: 600px), (max-height: 480px) {

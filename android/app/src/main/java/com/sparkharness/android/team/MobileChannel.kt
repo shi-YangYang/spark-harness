@@ -106,7 +106,9 @@ internal class MobileChannel(
     }
 }
 
-private val correlated = listOf("workspaceId", "fileId", "friendId", "clientId", "through", "channel", "days", "promptId")
+private val correlated = listOf(
+    "workspaceId", "fileId", "friendId", "requestRevision", "clientId", "through", "channel", "days", "promptId",
+)
 
 internal fun <T> decodeReply(request: JsonObject, reply: JsonObject, decode: Wire.() -> T): T {
     if (reply["action"] == JsonPrimitive("error")) {

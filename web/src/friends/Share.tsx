@@ -103,13 +103,8 @@ function Picker({ client, messageId, useChat, showFriends, close }: Props & { cl
         </div>
       </>
     }
-    return <FriendChoices friends={friends} query={query} onQuery={setQuery}
-      choice={(friend, locked) => ({
-        label: '选择 @' + friend.handle,
-        action: locked ? undefined : '选择',
-        reason: locked ? '对方尚未授权' : undefined,
-        onPick: locked ? undefined : () => choose(friend),
-      })} />
+    return <FriendChoices client={client} friends={friends} query={query} onQuery={setQuery}
+      choice={friend => ({ label: '选择 @' + friend.handle, onPick: () => choose(friend) })} />
   }
 
   return <Modal open title={label} closeLabel="关闭" onClose={close}

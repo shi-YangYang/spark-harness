@@ -1,7 +1,8 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { notificationCursor } from '../../src/shared/notifications.ts'
 import type { StudioApi, StudioState, TeamState } from '../../src/shared/studio.ts'
 import type { Friend, Message } from '../../src/shared/team.ts'
+import { requestRevision, trackRequestedGrants, type RequestedGrants } from './friends/access.ts'
 import { createDrafts } from './friends/drafts.ts'
 import { serviceMessage } from './service-message.ts'
 
@@ -55,10 +56,13 @@ export function describe(error: unknown) {
     ? serviceMessage(error.message, '操作未完成，请稍后重试。') : '无法连接本机工作台'
 }
 
+type Application = { revision: number; acknowledged?: boolean }
 type View = {
   state?: Omit<StudioState, 'team'> & { team?: TeamState }
   issue?: string
   retry?: () => void
+  applying?: ReadonlyMap<string, Application>
+  requestedGrants?: RequestedGrants
   selected?: string
   alert?: string
 }
@@ -80,6 +84,7 @@ function reuse<T>(previous: T | undefined, next: T): T {
 /** One stream for all slots. No account or draft is serialized in the browser. */
 export function createTeam() {
   const listeners = new Set<() => void>()
+  const confirmations = new Map<() => void, RefObject<boolean>>()
   const drafts = createDrafts(input => api('send', input), error =>
     error instanceof ApiError && ['agent_access_denied', 'agent_access_changed'].includes(error.code)
       ? { kind: 'access', message: '对方的授权已变化，草稿已保留。' }
@@ -96,27 +101,74 @@ export function createTeam() {
     return () => listeners.delete(listener)
   }
 
-  function update(state: StudioState, issue?: string, retry?: () => void) {
+  // The same action can move between chat and two pickers before its receipt.
+  // Keep it locked through remounts until the stream confirms the new state.
+  async function requestAccess(friend: Friend) {
+    const team = view.state?.team
+    const { handle: peer, friendshipId } = friend
+    const revision = requestRevision(friend)
+    if (view.issue || !team?.user || team.error || team.status !== 'online' || !team.taskAccessSupported ||
+        !team.snapshot?.friends.includes(friend) || revision === undefined || view.applying?.has(friendshipId)) return
+    const ticket = { revision }
+    publish({ applying: new Map(view.applying).set(friendshipId, ticket) })
+    try {
+      await api('accessRequest', { action: 'request', peer, friendshipId, revision }, AbortSignal.timeout(10000))
+    } catch (error) {
+      if (view.applying?.get(friendshipId) !== ticket) return
+      const applying = new Map(view.applying)
+      applying.delete(friendshipId)
+      publish({ applying })
+      throw error
+    }
+    if (view.applying?.get(friendshipId) !== ticket) return
+    // A reset can erase the request before we ever see it pending. Only a read
+    // started with this receipt can confirm the same revision is available again.
+    publish({ applying: new Map(view.applying).set(friendshipId, { revision, acknowledged: true }) })
+    window.dispatchEvent(new Event('spark:update'))
+  }
+
+  function update(state: StudioState, atStart: View['applying'], issue?: string, retry?: () => void) {
     const { team, ...local } = state
     if (team.error) {
       const error = serviceMessage(team.error, '连接中断，请检查网络。')
       state = { ...local, team: { ...team, error } }
     }
     if (team.snapshot?.friends.some(incompatible)) {
+      confirmations.clear()
       drafts.prune()
-      publish({ state: local, selected: undefined, alert: undefined, issue: upgrade, retry: undefined })
+      publish({ state: local, applying: undefined, requestedGrants: undefined, selected: undefined,
+        alert: undefined, issue: upgrade, retry: undefined })
       return
     }
-    let selected = view.selected
+    let { selected, applying, requestedGrants } = view
     if (view.state?.team?.user?.handle !== team.user?.handle || view.state?.team?.relay !== team.relay) {
+      confirmations.clear()
       drafts.prune()
       selected = undefined
+      applying = undefined
+      requestedGrants = undefined
     } else if (team.snapshot) {
+      if (applying?.size && team.status === 'online' && !team.error && !issue) {
+        const pending = new Map<string, Application>()
+        for (const friend of team.snapshot.friends) {
+          const ticket = applying.get(friend.friendshipId)
+          if (!ticket || requestRevision(friend) !== ticket.revision) continue
+          if (ticket.acknowledged && atStart?.get(friend.friendshipId) === ticket) continue
+          pending.set(friend.friendshipId, ticket)
+        }
+        if (pending.size !== applying.size) applying = pending
+      }
       const valid = new Set(team.snapshot.friends.map(friend => friend.friendshipId))
       drafts.prune(valid)
       if (selected && !valid.has(selected)) selected = undefined
     }
-    publish({ state: reuse(view.state, state), selected, issue, retry })
+    const current = reuse(view.state, state)
+    if (!team.user || !team.snapshot || !team.taskAccessSupported) requestedGrants = undefined
+    // Offline snapshots mask canAsk. Hide returns until a live read confirms them.
+    else if (!issue && !team.error && team.status === 'online' && (view.issue || current.team !== view.state?.team)) {
+      requestedGrants = trackRequestedGrants(team.snapshot.friends, requestedGrants, selected)
+    }
+    publish({ state: current, selected, applying, requestedGrants, issue, retry })
   }
 
   function connect() {
@@ -133,6 +185,7 @@ export function createTeam() {
       window.clearTimeout(firstMessage)
       window.clearTimeout(pending?.id)
       events.close()
+      confirmations.clear()
       stop.abort()
       document.removeEventListener('visibilitychange', wake)
       window.removeEventListener('spark:update', refresh)
@@ -140,7 +193,7 @@ export function createTeam() {
 
     function expired() {
       disconnect()
-      publish({ issue: reopen, retry: undefined })
+      publish({ issue: reopen, retry: undefined, requestedGrants: undefined })
     }
 
     function cancelRetry() {
@@ -175,14 +228,21 @@ export function createTeam() {
         dirty = false
         const timeout = AbortSignal.timeout(8000)
         try {
+          const applying = view.applying
+          // Only receipts already received at the start of this read can be confirmed.
+          const waiting = confirmations.size && [...confirmations.keys()]
           const state = await api('state', {}, AbortSignal.any([stop.signal, timeout]))
           if (stop.signal.aborted) return
           if (!online) {
-            update(state, disconnected, schedule(listen))
+            update(state, applying, disconnected, schedule(listen))
             break
           }
           delay = 1000
-          update(state)
+          update(state, applying)
+          const team = view.state?.team
+          if (waiting && !view.issue && team?.user && team.snapshot && team.status === 'online' && !team.error) {
+            for (const confirm of waiting) if (confirmations.delete(confirm)) confirm()
+          }
         } catch (error) {
           if (stop.signal.aborted) return
           if (error instanceof LoginRequired) return expired()
@@ -234,12 +294,34 @@ export function createTeam() {
   }
 
   return {
-    connect, subscribe,
+    connect, subscribe, requestAccess,
     snapshot: () => view,
     useView() { return useSyncExternalStore(subscribe, () => view) },
     useValue<T>(select: (view: View) => T) { return useSyncExternalStore(subscribe, () => select(view)) },
+    // A fresh read may reuse the entire View. Notify only the panel awaiting it.
+    useAfterSync() {
+      const mounted = useRef(false)
+      useLayoutEffect(() => {
+        mounted.current = true
+        return () => {
+          mounted.current = false
+          for (const [confirm, owner] of confirmations) if (owner === mounted) confirmations.delete(confirm)
+        }
+      }, [])
+      return (confirm: () => void) => {
+        if (mounted.current) confirmations.set(confirm, mounted)
+      }
+    },
     alert(message?: string) { publish({ alert: message }) },
-    open(friend?: Friend) { publish({ selected: friend?.friendshipId }) },
+    open(friend?: Friend) {
+      let { requestedGrants } = view
+      if (friend && !friend.accessRequest?.outgoing && requestedGrants?.has(friend.friendshipId)) {
+        const remaining = new Map(requestedGrants)
+        remaining.delete(friend.friendshipId)
+        requestedGrants = remaining.size ? remaining : undefined
+      }
+      publish({ selected: friend?.friendshipId, requestedGrants })
+    },
     drafts,
   }
 }

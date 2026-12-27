@@ -3,6 +3,7 @@ import {
   Button, IconAgentPresetOutlineRegular, IconCheckOutlineRegular, IconCopyOutlineRegular, Toast, UserMessageBubble,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Message } from '../../../src/shared/team.ts'
+import { AgentAnswer } from './AgentAnswer.tsx'
 import type { HistoryHit } from './HistorySearch.tsx'
 import { messageAuthor, messageStamp } from './MessageParts.tsx'
 import { useCopy } from './useCopy.ts'
@@ -86,7 +87,7 @@ export const HistoryEntry = memo(function HistoryEntry({ message, previous, peer
         }}>
         <div className={own ? undefined : 'spark-message'} dir="auto">{hit ? <>
           {text.slice(0, hit.start)}<mark>{text.slice(hit.start, hit.end)}</mark>{text.slice(hit.end)}
-        </> : text}</div>
+        </> : kind === 'reply' ? <AgentAnswer text={text} /> : text}</div>
       </UserMessageBubble>
       <Button size="sm" className="spark-copy-message" tabIndex={-1} aria-label="复制消息" title="复制消息"
         aria-busy={copying} onClick={({ currentTarget }) => {

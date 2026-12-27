@@ -1,14 +1,36 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-general/client'
-import type { SettingsMirrorSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { SettingsMirrorSnapshot, SettingsNoticeOwnerProps } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-models/client'
-import { Button, IconFolderOpenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, IconFolderOpenOutlineRegular, modalSelector } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ClientContext } from '../plugin.tsx'
 import { ModelApiSettings } from './ModelApiSettings.tsx'
 
 export const modelsSection = 'models'
+type OpenSettings = SettingsNoticeOwnerProps['openSettings']
+
+// rc.5 closes Settings when a step mounts, even while it is still deciding.
+// Its two built-in steps take the foreground only when they render a modal
+// and mark #root inert. Do not guess their decision from the profile.
+function retainOpenSettings(ctx: ClientContext, openSettings: OpenSettings) {
+  const dialog = [...document.querySelectorAll(modalSelector)].at(-1)
+  if (!dialog?.matches('[data-shortcut-modal="settings"]') || document.querySelector('#root[inert]')) return
+  if (!document.querySelector('[data-slot="settings.onboarding"]')) return
+  if (ctx.slots.entries('settings.onboarding').some(({ options }) =>
+    options.id !== 'welcome-notice' && options.id !== 'deepseek-official')) return
+
+  // The native nav exposes the selected row, not its id. Match its order
+  // against the section ledger without relying on translated button labels.
+  const rows = dialog.querySelectorAll(':scope > nav > div > button')
+  const selected = [...rows].findIndex(row => row.getAttribute('aria-current') === 'true')
+  if (selected === 0) return openSettings()
+  const sections = ctx.slots.entries('settings.section').toSorted((a, b) => (a.options.order ?? 0) - (b.options.order ?? 0))
+  const id = sections[selected]?.options.id
+  if (id && rows.length === sections.length) openSettings(id)
+}
 
 // The native section owns the heading, provider editors, discovery and add flow.
 // Place our defaults before the editors so focus follows the visual order.
@@ -41,7 +63,21 @@ function ModelRoutes() {
   </>
 }
 
-export function registerSettings(ctx: ClientContext) {
+export function registerSettings(ctx: ClientContext, openSettings: OpenSettings) {
+  // AppFrame renders this slot after the sidebar. Its effect runs after the
+  // shell's startup close, in the same commit, before the form can unmount.
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay', id: 'spark-settings-startup',
+  }, function SettingsStartup({ useSessions }) {
+    const ready = useSessions((state: SessionListState) => state.phase === 'ready')
+    const pending = useRef(!ready)
+    useEffect(() => {
+      if (!ready || !pending.current) return
+      pending.current = false
+      retainOpenSettings(ctx, openSettings)
+    }, [ready])
+    return null
+  }))
   ctx.slots.inject('settings.models.footer', () => ctx.slots.register({
     name: 'settings.models.footer', id: 'spark-models',
   }, ModelRoutes))

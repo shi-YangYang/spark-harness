@@ -16,6 +16,33 @@ test('draft hints follow a single plain @handle and disappear on conflicts or re
   assert.equal(friendDraftAddress({ ...input, draft: '@beta ' }, friends.slice(1)), undefined)
 })
 
+test('Chinese salutations and line breaks leave the separator and task outside a recipient change', () => {
+  const people = [...friends, { handle: 'beta2', displayName: '林夏' }]
+  for (const separator of ['，', '：', '\n', '\r\n', '\t', '　']) {
+    const body = separator + '核对一下会议安排。\n保留这行。'
+    const draft = ' @BETA' + body
+    const span = friendAddressSpan({ ...input, draft }, people)
+    assert.deepEqual(span, { start: 1, end: 6, draftRev: 7, keepSeparator: true })
+    assert.equal(draft.slice(span.end), body)
+    assert.deepEqual(friendDraftAddress({ ...input, draft }, people), { friend: people[0], hasBody: true })
+    assert.equal(keptAddressSpan({ ...input, draft, attachmentIds: [] }, people), undefined)
+  }
+  assert.deepEqual(friendDraftAddress({ ...input, draft: '@beta2\n' }, people), { friend: people[2], hasBody: false })
+})
+
+test('new address boundaries do not turn partial handles, conflicting greetings or references into recipients', () => {
+  const people = [...friends, { handle: 'kid', displayName: '小夏' }]
+  for (const draft of [
+    '@bet，核对', '@beta2：核对', '@beta.abc 核对', '@Kid，核对', '@beta，English', '@beta：', '@beta，/help',
+    '@beta，@coco 核对', '@beta：请联系林夏', '@beta，和小夏核对', '@beta\n/help', '@beta　交给 coco', '> @beta，核对',
+  ]) {
+    assert.equal(friendAddressSpan({ ...input, draft }, people), undefined, draft)
+    assert.equal(friendDraftAddress({ ...input, draft }, people), undefined, draft)
+  }
+  const quoted = { ...input, draft: '@beta，核对', occurrences: [{ offset: 0, length: 5 }] }
+  assert.equal(friendDraftAddress(quoted, people), undefined)
+})
+
 test('friend address only targets a plain opening, never a reference or the body', () => {
   const span = (draft: string, occurrences: { offset: number; length: number }[] = []) =>
     friendAddressSpan({ ...input, draft, occurrences }, friends)

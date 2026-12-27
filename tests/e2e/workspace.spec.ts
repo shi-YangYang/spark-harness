@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { Page } from '@playwright/test'
+import type { Page, Request } from '@playwright/test'
 import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { StudioApi } from '../../src/shared/studio.ts'
-import { ownerUsageReport } from '../../src/plugins/usage-report.ts'
+import { ownerUsageSummary } from '../../src/plugins/usage-report.ts'
 import { programRule } from '../../src/sdk/program-files.ts'
 import { assertProgramRule } from '../provider.ts'
 import { createAccount } from '../team-account.ts'
@@ -27,7 +27,7 @@ async function navigate(page: Page, label: string) {
 }
 
 async function signIn(relay: string, page: Page, handle: string, displayName: string) {
-  await navigate(page, '团队/好友')
+  await navigate(page, '好友')
   await finishSignIn(relay, page, handle, displayName)
 }
 
@@ -101,26 +101,26 @@ async function openModels(page: Page) {
 const privateContent = /SPARK_TEST_PERSONAL|请帮我确认地点|书店|确认地点与安排|周五下午见|写会议摘要|帮我整理|spark-ui-/
 
 async function openUsage(page: Page, requests = 2, sessions = 1) {
-  const report = page.waitForResponse(r => new URL(r.url()).pathname === '/spark/usage'
-    && r.request().postDataJSON().channel === 'owner')
+  let fullReads = 0
+  const onRequest = (r: Request) => { if (new URL(r.url()).pathname === '/spark/usage') fullReads++ }
+  page.on('request', onRequest)
+  const report = page.waitForResponse(r => new URL(r.url()).pathname === '/spark/usageSummary')
   await navigate(page, 'Token 用量')
   const region = page.getByRole('region', { name: 'Token 用量' })
   await expect(region.getByRole('tab', { name: /个人会话|好友任务/ })).toHaveCount(0)
   const response = await report
   expect(response.status()).toBe(200)
+  expect(response.request().postDataJSON()).toEqual({ days: 0 })
   const stats = await response.json()
   expect(stats.totals).toMatchObject({
     requests, uncachedInputTokens: 20 * requests, outputTokens: 7 * requests, cacheReadTokens: 3 * requests, cacheWriteTokens: 0,
   })
-  expect(stats.sessions).toHaveLength(sessions)
   expect(stats.activity.total).toBe(30 * requests)
   expect(stats.activity.longestTaskMs).toEqual(expect.any(Number))
   expect(stats.models).toHaveLength(1)
   expect(stats.models[0].requests).toBe(requests)
-  expect(stats.recent).toHaveLength(requests)
   expect(JSON.stringify(stats)).not.toMatch(privateContent)
   await expect(region.getByText(String(30 * requests), { exact: true }).first()).toBeVisible()
-  expect(response.request().postDataJSON()).toEqual({ channel: 'owner', days: 0 })
   await expect(region.getByRole('button', { name: '全部', exact: true })).toHaveAttribute('aria-pressed', 'true')
   const summary = region.getByRole('region', { name: '用量汇总' })
   await expect(summary.locator('dd')).toHaveText([String(requests), String(30 * requests), '13.0%'])
@@ -129,6 +129,21 @@ async function openUsage(page: Page, requests = 2, sessions = 1) {
   await expect(region).not.toContainText(/spark-demo|用量明细|按模型|请求明细|未缓存输入|缓存读取|缓存写入|预估费用|导出|CSV/)
   await expect(region.getByRole('textbox')).toHaveCount(0)
   await expect(region.getByRole('listitem')).toHaveCount(0)
+  page.off('request', onRequest)
+  expect(fullReads).toBe(0)
+
+  // Explicit legacy reads still return the full owner report for the same native logs.
+  const origin = new URL(page.url()).origin
+  const legacy = await page.request.post(origin + '/spark/usage', {
+    data: { channel: 'owner', days: 0 }, headers: { origin, 'x-spark-client': '1' },
+  })
+  expect(legacy.status()).toBe(200)
+  const full = await legacy.json()
+  expect(full.sessions).toHaveLength(sessions)
+  expect(full.recent).toHaveLength(requests)
+  expect(JSON.stringify(full)).not.toMatch(privateContent)
+  const { activity, totals, models, partial } = full
+  expect(stats).toEqual({ activity, totals, models, partial })
   return region
 }
 
@@ -220,7 +235,7 @@ test('two devices: official shell, direct Agent chat, native tools, sharing and 
   await capture(alice, 'home')
   await button(bob, '打开侧边栏').click()
   await expect(button(bob, '收起侧边栏')).toBeVisible()
-  await navigate(bob, '团队/好友')
+  await navigate(bob, '好友')
   await field(bob, '账号').fill('bob')
   await field(bob, '密码').fill('login-only')
   const login = bob.getByRole('dialog', { name: '登录 Spark' })
@@ -244,11 +259,11 @@ test('two devices: official shell, direct Agent chat, native tools, sharing and 
   await agentEntry(bob, 'alice').click()
   await expect(alice.locator('.spark-chat').getByRole('tab')).toHaveCount(0)
   await expect(bob.locator('.spark-chat').getByRole('tab')).toHaveCount(0)
-  await expect(field(alice, '消息')).toBeDisabled()
-  await expect(field(bob, '消息')).toBeDisabled()
+  await expect(field(alice, '消息')).toHaveCount(0)
+  await expect(field(bob, '消息')).toHaveCount(0)
   await grant(bob)
   await expect(field(alice, '消息')).toBeEnabled()
-  await expect(field(bob, '消息')).toBeDisabled()
+  await expect(field(bob, '消息')).toHaveCount(0)
   expect(calls).toHaveLength(0)
   const prompt = '帮我读取 brief.txt。'
   const note = 'BOB_WORKSPACE_NOTE'
@@ -266,7 +281,7 @@ test('two devices: official shell, direct Agent chat, native tools, sharing and 
     await send(alice, prompt)
     await expect(chat(alice, '已读取便签。')).toBeVisible()
     await expect(alice.getByRole('log')).not.toContainText(note)
-    await expect(field(bob, '消息')).toBeDisabled()
+    await expect(field(bob, '消息')).toHaveCount(0)
     await expect(chat(bob, '已读取便签。')).toBeVisible()
     const authors = (page: Page) => page.getByRole('log').getByRole('article').evaluateAll(
       rows => rows.map(row => row.getAttribute('aria-label')))
@@ -310,13 +325,16 @@ test('two devices: official shell, direct Agent chat, native tools, sharing and 
   // The recipient's launch style belongs to its session, never to the sender.
   expect(JSON.stringify(calls[3].messages)).toContain(privateStyle)
   expect(JSON.stringify(calls[3].messages)).not.toContain('replaces the earlier instructions from spark-harness:persona')
+  await expect(button(bob, '申请访问')).toBeEnabled()
+  await expect(button(bob, '发送消息')).toHaveCount(0)
+  await grant(alice)
+  await expect(field(bob, '消息')).toBeEnabled()
   const editor = await field(bob, '消息').boundingBox()
   const submit = await button(bob, '发送消息').boundingBox()
   expect(editor!.x).toBeGreaterThanOrEqual(12)
   expect(submit!.x + submit!.width).toBeLessThanOrEqual(bob.viewportSize()!.width - 12)
   await capture(alice, 'friends')
   await capture(bob, 'mobile')
-  await grant(alice)
   await send(bob, '反向交办任务。')
   await expect(chat(bob, '已收到好友任务。')).toBeVisible()
   expect(calls).toHaveLength(5)
@@ -355,7 +373,8 @@ test('friend access changes in another tab cannot revive a task, rebind a draft 
   alice.on('request', r => {
     if (new URL(r.url()).pathname === '/spark/send') sent.push(r.postDataJSON())
   })
-  await expect(editor).toBeDisabled()
+  await expect(editor).toHaveCount(0)
+  await expect(button(alice, '申请访问')).toBeEnabled()
   await button(bob, '聊天设置').click()
   const settings = bob.getByRole('dialog', { name: '聊天设置' })
   await expect(access(bob)).not.toBeChecked()
@@ -366,7 +385,7 @@ test('friend access changes in another tab cannot revive a task, rebind a draft 
   await expect(settings).toContainText('已在本机开启')
   await expect(editor).toBeEnabled()
   await settings.getByRole('button', { name: '关闭' }).click()
-  await expect(field(bob, '消息')).toBeDisabled()
+  await expect(field(bob, '消息')).toHaveCount(0)
   const draft = '保留这条草稿'
   const release = pair.holdReply()
   try {
@@ -382,7 +401,8 @@ test('friend access changes in another tab cannot revive a task, rebind a draft 
     await expect(editor).toBeDisabled()
     await expect(alice.getByRole('log')).not.toContainText('等待回复')
     await expect(editor).toHaveValue(draft)
-    await expect(sendTask).toBeDisabled()
+    await expect(sendTask).toHaveCount(0)
+    await expect(button(alice, '复制草稿')).toBeEnabled()
   } finally { release() }
   await access(bob).click()
   await expect(editor).toBeEnabled()
@@ -399,7 +419,7 @@ test('friend access changes in another tab cannot revive a task, rebind a draft 
   const other = await browser.newPage({ storageState: await bob.context().storageState() })
   try {
     await other.goto(new URL(bob.url()).origin)
-    await navigate(other, '团队/好友')
+    await navigate(other, '好友')
     await agentEntry(other, 'alice').click()
     await button(other, '聊天设置').click()
     await access(other).click()
@@ -411,13 +431,15 @@ test('friend access changes in another tab cannot revive a task, rebind a draft 
     await access(other).click()
     await expect(access(bob)).not.toBeChecked()
     await button(alice, '取消').click()
-    await expect(button(alice, '选择 @bob')).toBeDisabled()
+    await expect(button(alice, '选择 @bob')).toHaveCount(0)
+    await expect(button(alice, '申请访问')).toHaveAccessibleDescription('@bob 的 Agent')
     await alice.keyboard.press('Escape')
   } finally { await other.close() }
-  await navigate(alice, '团队/好友')
+  await navigate(alice, '好友')
   await expect(editor).toHaveValue(draft)
   await expect(editor).toBeDisabled()
-  await expect(sendTask).toBeDisabled()
+  await expect(sendTask).toHaveCount(0)
+  await expect(button(alice, '申请访问')).toBeVisible()
   expect(sent).toHaveLength(1)
   await access(bob).click()
   await expect(settings).toContainText('已在本机开启')
@@ -583,8 +605,8 @@ test('Token usage summary: skip empty data, weight cache hits and distinguish pa
   ]
   let ready = false
   let costs = 0
-  await alice.route('**/spark/usage', route => route.fulfill({
-    json: ownerUsageReport(ready ? data : [], 0, 0, now),
+  await alice.route('**/spark/usageSummary', route => route.fulfill({
+    json: ownerUsageSummary(ready ? data : [], 0, 0, now),
   }))
   await alice.route('**/spark/usagePricing', route => {
     costs++
@@ -630,8 +652,8 @@ test('Token usage: zero-token requests retain their prices, partial results and 
   const history = { ...zero, time: new Date('2024-12-31T12:00:00').getTime(), model: 'free', outputTokens: 120 }
   let partial = 0
   let catalogs = 0
-  await alice.route('**/spark/usage', route => route.fulfill({
-    json: ownerUsageReport([history, zero], route.request().postDataJSON().days, partial, now),
+  await alice.route('**/spark/usageSummary', route => route.fulfill({
+    json: ownerUsageSummary([history, zero], route.request().postDataJSON().days, partial, now),
   }))
   await alice.route('**/spark/usagePricing', route => {
     catalogs++
@@ -696,7 +718,7 @@ test('Token usage: ranges update all five metrics and the visible dates, even ac
     sample('2024-12-30', 100, 2), sample('2024-12-31', 110, 1), sample('2025-01-01', 10, 1),
     sample('2025-01-02', 20, 1),
   ]
-  const queries: StudioApi['usage'][0][] = []
+  const queries: StudioApi['usageSummary'][0][] = []
   const prices = Promise.withResolvers<void>()
   let catalogs = 0
   await alice.route('**/spark/usagePricing', async route => {
@@ -708,7 +730,7 @@ test('Token usage: ranges update all five metrics and the visible dates, even ac
   const delayed = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   const settled = Promise.withResolvers<void>()
-  await alice.route('**/spark/usage', async route => {
+  await alice.route('**/spark/usageSummary', async route => {
     const query = route.request().postDataJSON()
     queries.push(query)
     const pause = query.days === 30 && queries.length === 2
@@ -716,7 +738,7 @@ test('Token usage: ranges update all five metrics and the visible dates, even ac
       delayed.resolve()
       await release.promise
     }
-    await route.fulfill({ json: ownerUsageReport(data, query.days, 0, now) })
+    await route.fulfill({ json: ownerUsageSummary(data, query.days, 0, now) })
     if (pause) settled.resolve()
   })
   await navigate(alice, 'Token 用量')
@@ -787,8 +809,7 @@ test('Token usage: ranges update all five metrics and the visible dates, even ac
   await expect(years).toBeVisible()
   await expect(summary.locator('strong')).toHaveText('$1.85')
   expect(catalogs).toBe(1)
-  expect(queries.map(query => query.days)).toEqual([0, 30, 7, 1, 30, 0])
-  expect(queries.every(query => query.channel === 'owner')).toBe(true)
+  expect(queries).toEqual([0, 30, 7, 1, 30, 0].map(days => ({ days })))
   expect(calls).toHaveLength(0)
   expect(errors).toEqual([])
 })
@@ -881,12 +902,12 @@ test('Token usage activity: calendar, weekly and cumulative views, narrow layout
   const total = data.reduce((sum, row) => sum + row.outputTokens, 0).toLocaleString('zh-CN')
   let state = 'ready'
   let reads = 0
-  await alice.route('**/spark/usage', route => {
+  await alice.route('**/spark/usageSummary', route => {
     reads++
     const query = route.request().postDataJSON()
-    expect(query.channel).toBe('owner')
+    expect(query).toEqual({ days: 0 })
     if (state === 'error') return route.fulfill({ status: 503, json: { message: '无法读取用量' } })
-    return route.fulfill({ json: ownerUsageReport(state === 'ready' ? data : [], query.days, Number(state === 'partial'), now) })
+    return route.fulfill({ json: ownerUsageSummary(state === 'ready' ? data : [], query.days, Number(state === 'partial'), now) })
   })
   await navigate(alice, 'Token 用量')
   const usage = alice.getByRole('region', { name: 'Token 用量' })
@@ -962,5 +983,126 @@ test('Token usage activity: calendar, weekly and cumulative views, narrow layout
     await expect(usage.getByRole('button', { name: '导出 CSV' })).toHaveCount(0)
   }
   expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
+
+test('access requests: decide on desktop without opening a conversation, then grant only the reverse direction', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  const bob = await pair.openBob()
+  await Promise.all([signIn(pair.relay, alice, 'alice', '小栀'), signIn(pair.relay, bob, 'bob', '林屿')])
+  await connect(alice, bob, 'bob')
+  const requests: StudioApi['accessRequest'][0][] = []
+  const grants: StudioApi['taskAccess'][0][] = []
+  const sends: StudioApi['send'][0][] = []
+  const reads: string[] = []
+  for (const page of [alice, bob]) {
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname
+      if (path === '/spark/accessRequest') requests.push(request.postDataJSON())
+      if (path === '/spark/taskAccess') grants.push(request.postDataJSON())
+      if (path === '/spark/send') sends.push(request.postDataJSON())
+      if (path === '/spark/read' || (page === bob && path === '/spark/history')) reads.push(path)
+    })
+  }
+  async function situation(page: Page) {
+    const origin = new URL(page.url()).origin
+    const state = await page.request.post(origin + '/spark/state', {
+      data: {}, headers: { origin, 'x-spark-client': '1' },
+    })
+    expect(state.ok()).toBe(true)
+    const { team }: StudioApi['state'][1] = await state.json()
+    const friend = team.snapshot!.friends[0]
+    expect(team.pending).toEqual([])
+    expect(friend).toMatchObject({ last: null, unread: 0 })
+    return friend
+  }
+  await agentEntry(alice, 'bob').press('Enter')
+  const apply = button(alice, '申请访问')
+  await expect(apply).toBeFocused()
+  await expect(field(alice, '消息')).toHaveCount(0)
+  await expect(button(alice, '发送消息')).toHaveCount(0)
+  await capture(alice, 'request-start')
+  await apply.press('Enter')
+  await expect(alice.getByText('已申请，等待对方同意', { exact: true })).toHaveCount(1)
+  await expect(apply).toHaveCount(0)
+  const received = button(bob, '好友申请')
+  await expect(received).toHaveAccessibleDescription('1 条收到的申请')
+  await expect(bob.getByRole('dialog')).toHaveCount(0)
+  await expect(bob.getByRole('log')).toHaveCount(0)
+  await expect(button(bob, '未读')).toHaveCount(0)
+  const first = await situation(bob)
+  const { friendshipId } = first
+  expect(first.agentAccess).toMatchObject({ allowed: false, canAsk: false })
+  expect(requests).toEqual([{ action: 'request', peer: 'bob', revision: 0, friendshipId }])
+  expect(grants).toEqual([])
+  await received.click()
+  const list = bob.getByRole('dialog', { name: '好友申请' })
+  await expect(list.getByRole('tab', { name: '收到的' })).toHaveAttribute('aria-selected', 'true')
+  const row = list.getByRole('group', { name: '@alice' })
+  await expect(row).toContainText('小栀')
+  await expect(row.getByRole('button', { name: '同意' })).toHaveCount(0)
+  await capture(bob, 'request-inbox')
+  await row.getByRole('button', { name: '查看申请' }).press('Enter')
+  const review = bob.getByRole('dialog', { name: '访问申请' })
+  await expect(review).toBeVisible()
+  await expect(bob.getByRole('dialog')).toHaveCount(1)
+  await expect(review).toContainText('小栀')
+  await expect(review.getByRole('switch')).toHaveCount(0)
+  await expect(button(bob, '允许访问')).toHaveAccessibleDescription(/信任.*完全访问.*单向.*@alice.*无需逐次确认.*模型.*工具.*读写本机工作区.*费用由我承担.*资料.*随时撤销.*无法撤销/)
+  await expect(button(bob, '允许访问')).not.toBeFocused()
+  await bob.keyboard.press('Enter')
+  await capture(bob, 'request-decision')
+  expect(grants).toEqual([])
+  await button(bob, '拒绝').click()
+  await expect(review).toHaveCount(0)
+  await expect(alice.getByText('对方已拒绝访问申请')).toBeVisible()
+  await expect(apply).toHaveCount(0)
+  await expect(received.locator('.spark-count')).toHaveCount(0)
+  expect(first.accessRequest?.incoming).toBeTruthy()
+  expect(requests[1]).toEqual({ action: 'decline', peer: 'alice', revision: 0, friendshipId, requestId: first.accessRequest!.incoming })
+  expect(grants).toEqual([])
+  expect(reads).toEqual([])
+  expect(sends).toEqual([])
+  expect(calls).toEqual([])
+
+  await agentEntry(bob, 'alice').click()
+  await button(bob, '申请访问').click()
+  await expect(button(alice, '查看申请')).toBeVisible()
+  await expect(alice.getByRole('dialog')).toHaveCount(0)
+  const reverse = await situation(alice)
+  expect(reverse.accessRequest).toEqual({ outgoing: 'declined', incoming: expect.any(String) })
+  await button(alice, '查看申请').click()
+  await expect(button(alice, '允许访问')).toHaveAccessibleDescription(/@bob/)
+  await button(alice, '允许访问').click()
+  await expect(alice.getByRole('dialog')).toHaveCount(0)
+  await expect(field(bob, '消息')).toBeEditable()
+  await expect(field(alice, '消息')).toHaveCount(0)
+  expect(grants).toEqual([{ peer: 'bob', revision: 0, friendshipId, allowed: true, requestId: reverse.accessRequest!.incoming }])
+  expect((await situation(bob)).agentAccess).toMatchObject({ allowed: false, canAsk: true })
+  expect((await situation(alice)).agentAccess).toMatchObject({ allowed: true, canAsk: false })
+  expect(sends).toEqual([])
+  expect(calls).toEqual([])
+  await send(bob, '帮我确认会议日期。')
+  await expect(chat(bob, '周五下午见。')).toBeVisible()
+  await field(bob, '消息').fill('保留不发送')
+  await button(alice, '聊天设置').click()
+  await access(alice).click()
+  await expect(access(alice)).not.toBeChecked()
+  await expect(field(bob, '消息')).toBeDisabled()
+  await expect(field(bob, '消息')).toHaveValue('保留不发送')
+  await expect(button(bob, '发送消息')).toHaveCount(0)
+  await button(bob, '申请访问').click()
+  await expect(bob.getByText('已申请，等待对方同意')).toBeVisible()
+  expect(requests.slice(2)).toEqual([0, 2].map(revision => ({ action: 'request', peer: 'alice', friendshipId, revision })))
+  await expect(access(alice)).toHaveCount(0)
+  await alice.keyboard.press('Escape')
+  await button(alice, '查看申请').click()
+  await button(alice, '允许访问').click()
+  await expect(field(bob, '消息')).toBeEditable()
+  await expect(button(bob, '发送消息')).toBeDisabled()
+  await field(bob, '消息').press('Enter')
+  await expect(field(bob, '消息')).toHaveValue('保留不发送')
+  expect(sends).toHaveLength(1)
+  expect(calls).toHaveLength(1)
   expect(errors).toEqual([])
 })

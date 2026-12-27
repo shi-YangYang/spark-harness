@@ -322,7 +322,7 @@ internal class Hub(
     }
 
     private fun interest() = if (!foreground) Interest(background = true)
-        else Interest(seat.session.takeIf { seat.page == Page.CHAT })
+        else Interest(seat.session.takeIf { seat.page == Page.CHAT }, friends = seat.page.watchesFriends)
 
     /** Only the visible view owns history, list, pending and file requests.
      * Cancelling that child leaves the selected link and status stream intact. */
@@ -340,16 +340,16 @@ internal class Hub(
         }
 
         fun show() {
-            if (!foreground || view?.isActive == true) return
             stream?.follow(interest())
+            if (!foreground || view?.isActive == true) return
             val previous = view
             view = lifetime.launch {
                 previous?.join()
                 val overview = link.overview()
                 ensureActive()
-                val live = Desktop(link, seat, overview, this, stream != null, { target ->
+                val live = Desktop(link, seat, overview, this, stream, { target ->
                     target?.let(reminders::viewed)
-                    stream?.follow(Interest(target))
+                    stream?.follow(interest())
                 }, ::failed)
                 desk = live
                 checking = false
@@ -366,7 +366,7 @@ internal class Hub(
         try {
             coroutineScope {
                 val link = team.connect(computer.id)
-                val stream = EventStream(link, interest(), ::active) { batch ->
+                val stream = EventStream(link, interest(), ::active, { desk?.legacyFriends() }) { batch ->
                     reminders.update(batch, desk?.chat?.target.takeIf { foreground })
                     if (foreground) desk?.changed(batch)
                 }

@@ -5,14 +5,18 @@ import {
   IconUserOutlineRegular, IconUsersOutlineRegular, isBehindModal, Modal,
   SegmentedControl, StateDot, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { friendQuery } from '../../../src/shared/friend-query.ts'
 import type { TeamState } from '../../../src/shared/studio.ts'
 import type { Friend, User } from '../../../src/shared/team.ts'
 import { accountHandle, handleFormat, HandleInput } from './AccountFields.tsx'
 import { AccountAccess, DraftLossWarning, FriendSummaries, reasons, useAccessConnection } from './AgentAccess.tsx'
+import { answerPreview } from './AgentAnswer.tsx'
+import { AccessDecision } from './AccessDecision.tsx'
+import { incomingCount, incomingId, reviewOf, type RequestedGrants, type Review } from './access.ts'
 import { taskRevision, type DraftStatus } from './drafts.ts'
 import { CompanyDirectory } from './CompanyDirectory.tsx'
-import { DirectoryRows, DirectorySearch } from './DirectoryControls.tsx'
-import { friendQuery } from './FriendChoices.tsx'
+import { ContactRows } from './ContactRows.tsx'
+import { DirectorySearch } from './DirectoryControls.tsx'
 import { isPanelFind } from './panelFind.ts'
 import { FriendAvatar, Identity } from './FriendIdentity.tsx'
 import { useCopy } from './useCopy.ts'
@@ -36,31 +40,51 @@ function MyHandle({ handle }: { handle: string }) {
 
 const directions = [{ value: 'incoming', label: '收到的' }, { value: 'outgoing', label: '已发送' }] as const
 type Direction = typeof directions[number]['value']
+type Decision = { direction: Direction }
 type RequestPage = 'add' | Direction
-type RequestView = { page: RequestPage; handle?: string }
+type RequestView = { page: RequestPage; handle?: string; requestId?: string }
 type TrackedRequest = { handle: string; stage: 'unobserved' | Direction | 'resolved'; friendshipId?: string }
 const actions = { add: '添加为好友', incoming: '查看收到的申请', outgoing: '查看已发送的申请' }
 const receipts = { request: '已发送好友申请', accept: '已添加好友', reject: '已拒绝申请', cancel: '已撤回申请' }
 
-function requestHint({ snapshot, status, user }: TeamState, handle: string): { text: string; page?: Direction } | undefined {
+function requestHint({ snapshot, status, user }: TeamState, handle: string): { text: string; page?: Direction; friend?: Friend } | undefined {
   if (user?.handle === handle) return { text: '这是你的账号' }
   if (!snapshot) return { text: '正在同步通讯录' }
   const matches = (peer: User) => peer.handle === handle
-  if (snapshot.friends.some(matches)) return { text: '你们已经是好友' }
+  const friend = snapshot.friends.find(matches)
+  if (friend) return { text: '你们已经是好友', friend }
   if (snapshot.incoming.some(matches)) return { page: 'incoming', text: '对方已发来好友申请' }
   if (snapshot.outgoing.some(matches)) return { page: 'outgoing', text: '已发送好友申请，等待对方同意' }
   if (status !== 'online') return { text: '重新连接后可添加好友' }
 }
 
-function Requests({ initial, team, close, onOpen }: {
-  initial: RequestView; team: TeamState; close: () => void; onOpen: Navigation['onOpen']
+function incomingAccessRequests({ snapshot, taskAccessSupported }: TeamState, handled: ReadonlySet<string>) {
+  if (!snapshot || !taskAccessSupported) return []
+  return snapshot.friends.filter(friend => {
+    const id = incomingId(friend)
+    return id && !handled.has(id)
+  })
+}
+
+function outgoingAccessRequests({ snapshot, taskAccessSupported }: TeamState, online: boolean, grants?: RequestedGrants) {
+  if (!snapshot || !taskAccessSupported) return []
+  return snapshot.friends.filter(friend => friend.accessRequest?.outgoing || (online && grants?.has(friend.friendshipId)))
+}
+
+function Requests({ client, initial, team, close, onOpen }: {
+  client: Team; initial: RequestView; team: TeamState; close: () => void; onOpen: Navigation['onOpen']
 }) {
   const prefilled = initial.page === 'add' && !!initial.handle
   const [view, setView] = useState(initial)
   const { page } = view
   const [input, setInput] = useState(prefilled ? '@' + initial.handle : '')
-  const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState<{ text: string; error?: boolean; anchor?: string }>()
+  const [submitting, setSubmitting] = useState<string>()
+  const busy = !!submitting
+  const [decisions, setDecisions] = useState(() => new Map<string, Decision>())
+  const afterSync = client.useAfterSync()
+  const [notice, setNotice] = useState<{ text: string; error?: boolean; order?: string[]; rejectedHandle?: string }>()
+  const [review, setReview] = useState<{ item: Review; returnOrder: string[] }>()
+  const [handledIds, setHandledIds] = useState(() => new Set<string>())
   const [tracked, setTracked] = useState<TrackedRequest>()
   const account = useRef<HTMLInputElement>(null)
   const receipt = useRef<HTMLDivElement>(null)
@@ -69,13 +93,25 @@ function Requests({ initial, team, close, onOpen }: {
   const handle = accountHandle(input)
   const hint = handle ? requestHint(team, handle) : undefined
   const hintText = handle ? hint?.text : input.trim() && handleFormat
+  const existing = !busy && hint?.friend
   const direction = hint?.page
   const canSend = !!handle && !hint && !busy
   const adding = page === 'add'
   const incoming = page === 'incoming'
   const { snapshot } = team
-  const users = !adding && snapshot?.[page]
-  const anchor = notice ? notice.anchor : view.handle
+  function invitations(state: TeamState, direction: Direction) {
+    return state.snapshot?.[direction].filter(({ handle }) => handle === submitting || decisions.get(handle)?.direction !== direction)
+  }
+  const users = adding ? undefined : invitations(team, page)
+  const { online } = useAccessConnection(client, team)
+  const requestedGrants = client.useValue(view => view.requestedGrants)
+  const requests = adding ? [] : incoming ? incomingAccessRequests(team, handledIds)
+    : outgoingAccessRequests(team, online, requestedGrants)
+  let anchor = notice ? undefined : view.handle
+  if (notice?.order && users) {
+    const visible = new Set(users.map(user => user.handle))
+    anchor = notice.order.find(handle => visible.has(handle)) ?? (notice.error ? undefined : users[0]?.handle)
+  }
   const added = tracked?.friendshipId
     ? snapshot?.friends.find(f => f.friendshipId === tracked.friendshipId && f.handle === tracked.handle) : undefined
 
@@ -83,6 +119,19 @@ function Requests({ initial, team, close, onOpen }: {
   // Only an observed pending row can disappear; bind the first friendship once.
   useLayoutEffect(() => {
     if (!snapshot) return
+    // Ordinary invitations have no request ID. Forget a decision as soon as that
+    // direction disappears, even if the same account reapplies before the RPC returns.
+    setDecisions(current => {
+      if (!online || !current.size) return current
+      const remaining = new Map<string, Decision>()
+      for (const { value } of directions) {
+        for (const { handle } of snapshot[value]) {
+          const decision = current.get(handle)
+          if (decision?.direction === value) remaining.set(handle, decision)
+        }
+      }
+      return remaining.size === current.size ? current : remaining
+    })
     setTracked(current => {
       if (!current || current.stage === 'resolved') return current
       const matches = (peer: User) => peer.handle === current.handle
@@ -94,52 +143,87 @@ function Requests({ initial, team, close, onOpen }: {
       }
       return { ...current, stage: 'resolved', friendshipId }
     })
-  }, [snapshot])
+  }, [snapshot, online])
 
   useLayoutEffect(() => {
-    if (busy || (!notice && (adding || !anchor))) return
-    // Keep the next Tab near the handled request, without arming a button for Enter.
+    if (busy || (!notice && (adding || !view.handle))) return
+    // Focus once per receipt, not again when a later snapshot changes the nearest row.
     const target = adding ? account.current : nearby.current ?? receipt.current
     target?.focus({ preventScroll: true })
     const reveal = adding ? receipt.current : nearby.current
     reveal?.scrollIntoView({ block: 'nearest' })
-  }, [notice, adding, anchor, busy])
+  }, [notice, adding, view.handle, busy])
 
-  async function change(action: keyof typeof receipts, peer: string, anchor?: string) {
+  async function change(action: keyof typeof receipts, peer: string) {
     if (busy) return
-    setBusy(true)
+    // While submitting, keep the row visible but disabled. Success retires it; failure unlocks it.
+    setSubmitting(peer)
+    const decision: Decision | undefined = action === 'request' ? undefined
+      : { direction: action === 'cancel' ? 'outgoing' : 'incoming' }
+    if (decision) setDecisions(current => new Map(current).set(peer, decision))
+    const release = () => setDecisions(current => {
+      if (current.get(peer) !== decision) return current
+      const next = new Map(current)
+      next.delete(peer)
+      return next
+    })
     setNotice(undefined)
     setTracked(action === 'accept' ? { handle: peer, stage: 'incoming' }
       : action === 'request' ? { handle: peer, stage: 'unobserved' } : undefined)
     try {
       await api('friend', { action, handle: peer })
+      // The host refreshed before replying. A later live read may already
+      // contain a new, identical invitation without an intervening empty list.
+      if (decision) afterSync(release)
       if (action === 'request') {
         setInput('')
         setView({ page: 'outgoing' })
       }
-      setNotice({ text: receipts[action] + ' · @' + peer, anchor })
+      const index = users?.findIndex(user => user.handle === peer) ?? -1
+      const order = users && [...users.slice(index + 1), ...users.slice(0, index).reverse()].map(user => user.handle)
+      setNotice({ text: receipts[action] + ' · @' + peer, order, rejectedHandle: action === 'reject' ? peer : undefined })
     } catch (error) {
+      if (decision) release()
       setTracked(undefined)
-      setNotice({ text: describe(error), error: true, anchor: peer })
-    } finally { setBusy(false) }
+      setNotice({ text: describe(error), error: true, order: [peer] })
+    } finally { setSubmitting(undefined) }
   }
 
   function send() {
     if (canSend) void change('request', handle)
   }
 
+  function openChat(friend: Friend) {
+    return <Button type="button" variant={adding ? 'primary' : 'outline'} disabled={busy}
+      aria-description={'打开 @' + friend.handle + ' 的 Agent 聊天'}
+      onClick={() => { close(); onOpen(friend) }}>打开 Agent 聊天</Button>
+  }
+
   const changed = tracked?.stage === 'resolved' && !added
+  const renewed = incoming && notice?.rejectedHandle && users?.some(user => user.handle === notice.rejectedHandle)
   const result = changed ? (tracked.friendshipId ? '好友关系已变化' : '申请状态已变化')
-    : added ? receipts.accept + ' · @' + added.handle : notice?.text
+    : renewed ? '@' + notice.rejectedHandle + ' 再次发来好友申请'
+      : added ? receipts.accept + ' · @' + added.handle : notice?.text
   const feedback = notice && <div className="spark-row spark-request-result">
     <div ref={receipt} tabIndex={0} role={notice.error ? 'alert' : 'status'}
       className={notice.error ? 'spark-error' : added ? undefined : 'spark-subtle'}>
-      {!changed && !notice.error && <IconCheckCircleOutlineRegular size={18} aria-hidden="true" />}
+      {!changed && !renewed && !notice.error && <IconCheckCircleOutlineRegular size={18} aria-hidden="true" />}
       {result}
     </div>
-    {added && <Button variant="outline" aria-description={'打开 @' + added.handle + ' 的 Agent 聊天'}
-      onClick={() => { close(); onOpen(added) }}>打开 Agent 聊天</Button>}
+    {added && openChat(added)}
   </div>
+  if (review) return <AccessDecision client={client} team={team} review={review.item} onClose={handled => {
+    // Several decisions can finish before the next snapshot. Exclude only those IDs in this dialog.
+    const latest = client.snapshot().state?.team ?? team
+    const resolved = handled ? new Set(handledIds).add(review.item.requestId) : handledIds
+    const pending = new Set(incomingAccessRequests(latest, resolved).map(incomingId))
+    const requestId = review.returnOrder.find(id => pending.has(id)) ?? pending.values().next().value
+    const handle = requestId ? undefined : invitations(latest, 'incoming')?.[0]?.handle
+    if (handled && !requestId && !handle) return close()
+    if (handled) setHandledIds(resolved)
+    setView({ page, requestId, handle })
+    setReview(undefined)
+  }} />
   const title = adding ? '添加好友' : '好友申请'
   return <Modal open headless title={title} onClose={() => { if (!busy) close() }}
     className="spark-modal spark-people-dialog spark-requests">
@@ -163,34 +247,55 @@ function Requests({ initial, team, close, onOpen }: {
           setView({ page: direction, handle })
         }}>{actions[direction]}</Button>}
       </div>}
-      <Button type={prefilled ? 'button' : 'submit'} onClick={prefilled ? send : undefined}
+      {existing ? <div className="spark-row spark-request" role="group" aria-label={'@' + existing.handle}>
+        <FriendAvatar user={existing} />
+        <Identity user={existing} />
+        {openChat(existing)}
+      </div> : <Button type={prefilled ? 'button' : 'submit'} onClick={prefilled ? send : undefined}
         variant="primary" disabled={!canSend} aria-busy={busy}>
         {busy && <StateDot state="ongoing" />}发送申请
-      </Button>
+      </Button>}
     </form> : <>
       <SegmentedControl id={id} options={directions} label="申请方向" value={page} disabled={busy}
         onChange={next => { setNotice(undefined); setTracked(undefined); setView({ page: next }) }} />
       {feedback}
       <div key={page} className="spark-stack spark-scroll" role="tabpanel" id={id + '-' + page + '-panel'}
         aria-labelledby={id + '-' + page} aria-busy={busy}>
+        {requests.length > 0 && <h3>{incoming ? '申请访问我的 Agent' : '访问好友的 Agent'}</h3>}
+        {requests.map((friend, index) => {
+          const decision = incoming && reviewOf(friend)
+          const target = view.requestId ? decision && decision.requestId === view.requestId : friend.handle === view.handle
+          return <div key={friend.friendshipId} className="spark-row spark-request" role="group" aria-label={'@' + friend.handle}
+            data-modal-autofocus={target || undefined} tabIndex={-1}>
+            <FriendAvatar user={friend} />
+            <Identity user={friend} />
+            {decision ? <Button variant="outline" disabled={busy} onClick={() => {
+              // Return to the same request on cancel, otherwise look forward, then back.
+              const ids = requests.map(item => incomingId(item)!)
+              setNotice(undefined)
+              setTracked(undefined)
+              setReview({ item: decision, returnOrder: [...ids.slice(index), ...ids.slice(0, index).reverse()] })
+            }}>查看申请</Button> : friend.accessRequest?.outgoing ? <span className="spark-subtle">
+              {friend.accessRequest.outgoing === 'declined' ? '对方已拒绝' : '等待对方同意'}
+            </span> : openChat(friend)}
+          </div>
+        })}
+        {requests.length > 0 && users && users.length > 0 && <h3>添加好友</h3>}
         {!users ? <StateDot state="ongoing" /> : !users.length
-          ? <span className="spark-subtle spark-requests-empty">{incoming ? '暂无收到的申请' : '暂无已发送的申请'}</span>
-          : users.map((user, index) => {
-            const next = (users[index + 1] ?? users[index - 1])?.handle
-            return <div key={user.handle} className="spark-row spark-request" role="group" aria-label={'@' + user.handle}
-              data-modal-autofocus={user.handle === view.handle || undefined}
-              ref={user.handle === anchor ? nearby : undefined} tabIndex={-1}>
-              <FriendAvatar user={user} />
-              <Identity user={user} />
-              <div className="spark-row">
-                {incoming && <Button disabled={busy} onClick={() => void change('reject', user.handle, next)}>拒绝</Button>}
-                <Button variant={incoming ? 'primary' : 'outline'} disabled={busy}
-                  onClick={() => void change(incoming ? 'accept' : 'cancel', user.handle, next)}>
-                  {incoming ? '同意' : '撤回'}
-                </Button>
-              </div>
+          ? !requests.length && !(notice && added) && <span className="spark-subtle spark-requests-empty">{incoming ? '暂无收到的申请' : '暂无已发送的申请'}</span>
+          : users.map(user => <div key={user.handle} className="spark-row spark-request" role="group" aria-label={'@' + user.handle}
+            data-modal-autofocus={user.handle === view.handle || undefined}
+            ref={user.handle === anchor ? nearby : undefined} tabIndex={-1}>
+            <FriendAvatar user={user} />
+            <Identity user={user} />
+            <div className="spark-row">
+              {incoming && <Button disabled={busy} onClick={() => void change('reject', user.handle)}>拒绝</Button>}
+              <Button variant={incoming ? 'primary' : 'outline'} disabled={busy}
+                onClick={() => void change(incoming ? 'accept' : 'cancel', user.handle)}>
+                {incoming ? '同意' : '撤回'}
+              </Button>
             </div>
-          })}
+          </div>)}
       </div>
     </>}
   </Modal>
@@ -271,7 +376,9 @@ const Contact = memo(function Contact({ friend, pending, status, current, onOpen
       </span>
       {last && <span className="spark-row">
         {marker}
-        <span className="spark-grow spark-preview"><span>{messageAuthor(last, handle)}：</span><bdi>{last.text}</bdi></span>
+        <span className="spark-grow spark-preview">
+          <span>{messageAuthor(last, handle)}：</span><bdi>{last.kind === 'reply' ? answerPreview(last.text) : last.text}</bdi>
+        </span>
         {pending > 0 && <span className="spark-queued" title={taskLabel}>
           <IconQueueOutlineRegular size={14} />{shortCount(pending)}
         </span>}
@@ -302,7 +409,8 @@ function useDirectoryFilter(client: Team, team: TeamState) {
     const pressed = mode === value
     function onClick() {
       // After a disconnect or a grant change, leaving this filter can remove the button itself.
-      if (pressed && value === 'available' && !mixed) search.current?.focus()
+      if (pressed && ((value === 'available' && !mixed) ||
+          (value === 'unread' && !friends?.some(friend => friend.unread)))) search.current?.focus()
       setMode(pressed ? undefined : value)
     }
     return { ref: pressed ? activeFilter : undefined, 'aria-pressed': pressed, onClick }
@@ -331,6 +439,8 @@ function Directory({ client, team, selected, onOpen, friends, filter, onRequest 
   const candidate = proposed && !matches.some(friend => friend.handle === proposed) ? proposed : ''
   const filtered = mode && !matches.length && !(availableOnly && unavailable) ? exact : undefined
   const result = filtered?.handle ?? candidate
+  // An account action alongside a similar friend is still an ambiguous result.
+  const onlyFriend = term && term !== '@' && !result && matches.length === 1 ? matches[0] : undefined
   const hint = candidate ? requestHint(team, candidate) : undefined
   const page = hint ? hint.page : 'add'
   const empty = availableOnly ? unavailable ?? (term ? '没有匹配的可委托好友' : '暂无可委托的好友')
@@ -344,6 +454,8 @@ function Directory({ client, team, selected, onOpen, friends, filter, onRequest 
     if (!id || selected) return
     const friend = friends.find(f => f.friendshipId === id)
     if (!friend) {
+      // The chat disappeared, but the user may already be working in the directory.
+      if (search.current?.closest('.spark-contacts:focus-within')) return
       setQuery('')
       setMode(undefined)
     }
@@ -360,19 +472,20 @@ function Directory({ client, team, selected, onOpen, friends, filter, onRequest 
 
   return <section aria-label="通讯录" className="spark-stack spark-directory">
     <div className="spark-row spark-contact-controls">
-      <DirectorySearch search={search} rows={rows} label="搜索好友" placeholder="昵称或账号" query={query} onQuery={setQuery} />
+      <DirectorySearch search={search} rows={rows} label="搜索好友" placeholder="昵称或账号" query={query} onQuery={setQuery}
+        onEnter={onlyFriend ? () => onOpen(onlyFriend) : undefined} />
       {statuses.size > 0 && <Button {...toggle('drafts')} aria-description={statuses.size + ' 个会话，含发送中和发送未确认'}
         title={draftsOnly ? '显示全部好友' : '只看草稿、发送中和发送未确认的会话'}
         className="spark-contact-filter spark-draft-filter">
         草稿
       </Button>}
-      <Button {...toggle('unread')} aria-label="未读"
+      {(unread > 0 || unreadOnly) && <Button {...toggle('unread')} aria-label="未读"
         aria-description={unread + ' 条未读'} title={unreadOnly ? '显示全部好友' : '只看未读'}
         className="spark-contact-filter spark-unread-filter">
         未读{unread > 0 && <span>{shortCount(unread)}</span>}
-      </Button>
+      </Button>}
     </div>
-    <DirectoryRows rows={rows} search={search}>
+    <ContactRows rows={rows} search={search} matches={matches} query={query} mode={mode} selected={selected}>
       {result ? <div className="spark-stack spark-search-result">
         <div role="status">
           <bdi>@{result}</bdi>
@@ -392,7 +505,7 @@ function Directory({ client, team, selected, onOpen, friends, filter, onRequest 
       {matches.map(friend => <Contact key={friend.friendshipId} friend={friend}
         current={selected === friend.friendshipId} status={statuses.get(friend.friendshipId)}
         pending={team.pendingByFriend[friend.friendshipId]?.length ?? 0} onOpen={onOpen} />)}
-    </DirectoryRows>
+    </ContactRows>
   </section>
 }
 
@@ -406,20 +519,51 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
   const revision = snapshot?.teamRevision
   const [section, setSection] = useState<Section>(navigation.selected || snapshot?.friends.length ? 'friends' : 'members')
   const members = revision && section === 'members'
-  const count = snapshot?.incoming.length ?? 0
+  const count = incomingCount(team)
   const filter = useDirectoryFilter(client, team)
   const total = snapshot?.friends.length ?? 0
   const Mail = count ? IconMailUnreadOutlineRegular : IconMailReadOutlineRegular
   const close = () => setView(undefined)
   const empty = !members && snapshot?.friends.length === 0
-  const add = <Button aria-label="添加好友" title="添加好友" aria-haspopup="dialog" className="spark-add"
-    variant={empty ? 'primary' : 'ghost'} onClick={() => setView({ page: 'add' })}>
-    <IconPlusOutlineRegular size={20} />{empty && '添加好友'}
+  const inviteFirst = empty && count > 0
+  const addFirst = empty && !inviteFirst
+  const EmptyIcon = inviteFirst ? IconMailUnreadOutlineRegular : IconUsersOutlineRegular
+  const addButton = useRef<HTMLButtonElement>(null)
+  const requestsButton = useRef<HTMLButtonElement>(null)
+  const previousView = useRef(view)
+
+  useLayoutEffect(() => {
+    // Modal restores its trigger unless it moved between the header and the empty state.
+    const from = previousView.current
+    previousView.current = view
+    if (view || !from || from === 'account' || from.handle) return
+    const trigger = from.page === 'add' ? addButton.current : requestsButton.current
+    if (trigger && trigger.ownerDocument.activeElement === trigger.ownerDocument.body && !isBehindModal(trigger)) trigger.focus()
+  }, [view])
+
+  // Never reuse a focused button for the other action when an invitation arrives or disappears.
+  const add = <Button key="add" ref={addButton} aria-label="添加好友" title="添加好友" aria-haspopup="dialog"
+    className="spark-add" variant={addFirst ? 'primary' : 'ghost'} onClick={() => setView({ page: 'add' })}>
+    <IconPlusOutlineRegular size={20} />{addFirst && '添加好友'}
+  </Button>
+  const requests = <Button key="requests" ref={requestsButton} aria-label="好友申请" title="好友申请"
+    aria-description={count ? count + ' 条收到的申请' : undefined} aria-haspopup="dialog"
+    variant={inviteFirst ? 'primary' : 'ghost'} onClick={openRequests}>
+    {inviteFirst ? '查看申请' : <>
+      <Mail size={20} />
+      {count > 0 && <span className="spark-count">{shortCount(count)}</span>}
+    </>}
   </Button>
 
   function open(friend: Friend) {
     setSection('friends')
     navigation.onOpen(friend)
+  }
+
+  function openRequests() {
+    const showSent = count === 0 && (snapshot?.outgoing.length ||
+      outgoingAccessRequests(team, filter.online, client.snapshot().requestedGrants).length)
+    setView({ page: showSent ? 'outgoing' : 'incoming' })
   }
 
   function memberAction({ handle }: User) {
@@ -435,11 +579,10 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
   const content = !snapshot ? <div className="spark-row spark-contacts-empty"><StateDot state="ongoing" />正在同步通讯录</div>
     : members ? <CompanyDirectory revision={revision} online={filter.online} action={memberAction} />
       : empty ? <div className="spark-stack spark-scroll spark-contacts-empty">
-        <IconUsersOutlineRegular size={36} />
-        <h2>暂无好友</h2>
-        <span>{revision ? '从团队中添加同事，或输入对方的账号。' : '把你的账号发给朋友，或输入对方的账号。'}</span>
+        <EmptyIcon size={36} />
+        <h2>{inviteFirst ? '收到 ' + count + ' 条好友申请' : '暂无好友'}</h2>
+        {inviteFirst ? requests : add}
         <MyHandle handle={user.handle} />
-        {add}
       </div> : <Directory {...navigation} client={client} team={team} friends={snapshot.friends} filter={filter} onRequest={setView} />
   return <div className="spark-contacts" onKeyDownCapture={event => {
     if (!isPanelFind(event)) return
@@ -465,12 +608,8 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
       <Button aria-label="我的账号" title="我的账号" aria-haspopup="dialog" onClick={() => setView('account')}>
         <IconUserOutlineRegular size={20} />
       </Button>
-      <Button aria-label="好友申请" title="好友申请" aria-description={count ? count + ' 条收到的申请' : undefined}
-        aria-haspopup="dialog" className={empty && count ? 'spark-incoming' : undefined} onClick={() => setView({ page: 'incoming' })}>
-        <Mail size={20} />{empty && count > 0 && '好友申请'}
-        {count > 0 && <span className="spark-count">{shortCount(count)}</span>}
-      </Button>
-      {!empty && add}
+      {!inviteFirst && requests}
+      {!addFirst && add}
     </header>
     {revision ? <>
       <SegmentedControl id={id} options={sections} label="通讯录" value={section} onChange={setSection} />
@@ -478,6 +617,6 @@ export function Contacts({ client, team, user, ...navigation }: Props & Navigati
         aria-labelledby={id + '-' + section}>{content}</div>
     </> : content}
     {view === 'account' ? <Account client={client} team={team} user={user} close={close} />
-      : view && <Requests team={team} initial={view} close={close} onOpen={open} />}
+      : view && <Requests client={client} team={team} initial={view} close={close} onOpen={open} />}
   </div>
 }

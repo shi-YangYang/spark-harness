@@ -1,15 +1,53 @@
 package com.sparkharness.android.workbench
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.sparkharness.android.team.*
+import com.sparkharness.android.ui.Block
 import com.sparkharness.android.ui.EditorLayout
+import com.sparkharness.android.ui.FriendCaret
 import com.sparkharness.android.ui.SheetLayout
 import com.sparkharness.android.ui.markdownBlocks
+import com.sparkharness.android.ui.renderMarkdown
+import com.sparkharness.android.ui.shouldFollowFirst
+import com.sparkharness.android.ui.windowTextScale
+import com.sparkharness.android.ui.windowTypography
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class WindowTest {
+    @Test fun narrowWindowsScaleTypeAndLineHeightFromTheOriginalStyles() {
+        fun fonts(width: Int) = windowTypography(windowTextScale(width.dp))
+        val original = fonts(400)
+        assertEquals(16.sp, original.bodyLarge.fontSize)
+        assertEquals(14.4.sp, fonts(360).bodyLarge.fontSize)
+        assertEquals(14.92f, fonts(373).bodyLarge.fontSize.value, 0.001f)
+
+        val small = fonts(320)
+        assertEquals(12.8.sp, small.bodyLarge.fontSize)
+        assertEquals(20.sp, small.bodyLarge.lineHeight)
+        assertEquals(16.sp, small.titleLarge.fontSize)
+        assertEquals(original.titleLarge.fontWeight, small.titleLarge.fontWeight)
+        assertEquals(9.6.sp, small.labelSmall.fontSize)
+        assertEquals(32.sp, small.headlineLarge.lineHeight)
+        assertEquals(original, fonts(600))
+    }
+
+    @Test fun markdownHeadingScalesFromTheOriginalSpAndRestoresOnWideWindows() {
+        val source = "## 小结\n正文"
+        for ((width, expected) in listOf(400 to 18f, 360 to 16.2f, 320 to 14.4f, 480 to 18f)) {
+            val text = renderMarkdown(source, windowTextScale(width.dp))
+            val heading = text.spanStyles.single()
+            assertEquals("小结", text.text.substring(heading.start, heading.end))
+            assertEquals(FontWeight.Bold, heading.item.fontWeight)
+            assertTrue(heading.item.fontSize.isSp)
+            assertEquals(expected, heading.item.fontSize.value, 0.001f)
+        }
+    }
+
     @Test fun shortSheetYieldsToTheImeAndRestoresControlsWithoutDependingOnFocus() {
         for (footer in listOf(false, true)) {
             val typing = SheetLayout(86.dp, 1.3f, keyboard = true, footer = footer)
@@ -42,6 +80,82 @@ class WindowTest {
             assertFalse(portrait.singleRow)
             assertEquals(if (page == Page.DRAFT) 3..10 else 1..5, portrait.lines)
         }
+    }
+
+    @Test fun friendNoticeUsesMeasuredLinesAndProtectsTheEditorWhenTheHeaderWraps() {
+        val layout = EditorLayout(199.dp, 1.5f, Page.AGENT, keyboard = true, attachment = false, pending = false)
+        assertTrue(layout.friend)
+        assertFalse(layout.inlineRecipient)
+        // At 320dp width a storage line fits, but a wrapped warning above it can squeeze out the text.
+        assertTrue(layout.noticeFits(129.dp, 29.dp))
+        assertTrue(layout.noticeFits(129.dp, 58.dp))
+        assertFalse(layout.noticeFits(129.dp, 87.dp))
+        assertFalse(layout.noticeFits(100.dp, 58.dp))
+        assertTrue(layout.friendHeaderLimit + 1.dp + 69.dp <= 199.dp)
+    }
+
+    @Test fun restrictedFriendKeepsTheWrappedReplyAboveDraftRecoveryAfterMeasuringTheHeader() {
+        fun screen(height: Int) =
+            EditorLayout(height.dp, 1.5f, Page.AGENT, keyboard = false, attachment = false, pending = false)
+        // At 150% the short split has 223dp after system bars and 154dp after the header.
+        val split = screen(223)
+        val limit = split.accessLimit(154.dp)
+        assertTrue(split.compactAccess(limit, hasDraft = true))
+        assertTrue(limit >= 52.dp + 16.dp)
+        assertTrue(154.dp - limit >= 8.dp + 25.dp * 1.5f * 2)
+        assertTrue(split.accessHeaderLimit + 1.dp + 68.dp + 83.dp <= 223.dp)
+
+        val wide = screen(272)
+        val room = wide.accessLimit(203.dp)
+        assertTrue(wide.compactAccess(room, hasDraft = true))
+        assertFalse(wide.compactAccess(room, hasDraft = false))
+        val portrait = screen(549)
+        val restored = portrait.accessLimit(480.dp)
+        assertFalse(portrait.compactAccess(restored, hasDraft = true))
+        assertTrue(restored >= 52.dp + 36.dp + 96.dp)
+    }
+
+    @Test fun shortFriendWindowKeepsRecipientAlongsideWithOrWithoutTheIme() {
+        for (ime in listOf(false, true)) {
+            val short = EditorLayout(112.dp, 1.5f, Page.AGENT, ime, attachment = false, pending = false)
+            assertTrue(short.inlineRecipient)
+            assertTrue(short.singleRow)
+            assertEquals(ime, short.editingOnly)
+            assertEquals(1..2, short.lines)
+            val restored = EditorLayout(480.dp, 1.5f, Page.AGENT, ime, attachment = false, pending = false)
+            assertFalse(restored.inlineRecipient)
+            assertFalse(restored.singleRow)
+            assertEquals(1..5, restored.lines)
+            for (page in listOf(Page.CHAT, Page.DRAFT)) {
+                val other = EditorLayout(112.dp, 1.5f, page, ime, attachment = true, pending = page == Page.CHAT)
+                assertFalse(other.friend)
+                assertFalse(other.inlineRecipient)
+            }
+        }
+    }
+
+    @Test fun friendCursorFollowsTheSameLineWhenOnlyTheViewportShrinksAndReflowMovesItBack() {
+        val caret = FriendCaret()
+        // The last 80px line was visible before the IME removed 52px, with no selection change.
+        assertEquals(178, caret.scroll(178, 142, 240, 320))
+        assertEquals(230, caret.scroll(178, 90, 240, 320))
+        // Narrow wrapping followed by wider text and a taller viewport.
+        assertEquals(800, caret.scroll(230, 80, 800, 880))
+        assertEquals(320, caret.scroll(800, 160, 320, 400))
+        assertEquals(240, caret.scroll(0, 160, 320, 400))
+        assertEquals(270, caret.scroll(270, 160, 320, 400))
+        assertEquals(330, caret.scroll(0, 60, 320, 400))
+    }
+
+    @Test fun friendCursorPreservesTheActiveSelectionEdgeAndLeavesUnfocusedReadingAlone() {
+        val caret = FriendCaret()
+        assertEquals(77, caret.offset(TextRange(77), focused = false))
+        assertNull(caret.offset(TextRange(77), focused = false))
+        assertEquals(77, caret.offset(TextRange(77), focused = true))
+        assertEquals(52, caret.offset(TextRange(52, 77), focused = true))
+        assertEquals(52, caret.offset(TextRange(52, 77), focused = true))
+        assertEquals(38, caret.offset(TextRange(52, 38), focused = true))
+        assertNull(caret.offset(TextRange(52, 38), focused = false))
     }
 
     @Test fun attachmentsAndApprovalsMoveAlongsideWithoutHidingTheTitleWhenThereIsRoom() {
@@ -98,6 +212,35 @@ class WindowTest {
         assertTrue(log.hasEarlier)
     }
 
+    @Test fun readingDefersOnlyDisconnectedTailsAndKeepsEarlierPagesInTheVisibleWindow() {
+        val log = FriendLog()
+        fun page(vararg ids: Long, more: Boolean = true) = FriendHistory(
+            "f", ids.map { FriendMessage(it, FriendKind.REPLY, false, 1, "答") }, more,
+        )
+        log.accept(page(30, 39), earlier = false, reading = true)
+        log.accept(page(39, 51), earlier = false, reading = true)
+        assertEquals(listOf(30L, 39L, 51L), log.rows.map { it.id })
+        log.accept(page(301, 350), earlier = false, reading = true)
+        log.accept(page(5, 20, more = false), earlier = true)
+        assertEquals(listOf(5L, 20L, 30L, 39L, 51L), log.rows.map { it.id })
+        assertFalse(log.hasEarlier)
+        assertEquals(350L, log.loadedTail)
+        log.showLatest()
+        assertTrue(log.hasEarlier)
+        assertEquals(listOf(301L, 350L), log.rows.map { it.id })
+
+        log.accept(page(402), earlier = false, reading = true)
+        log.accept(page(more = false), earlier = false, reading = true)
+        assertFalse(log.hasPending)
+        assertTrue(log.rows.isEmpty())
+        assertNull(log.loadedTail)
+        log.accept(page(502), earlier = false)
+        log.accept(page(603), earlier = false, reading = true)
+        log.clear()
+        assertFalse(log.hasPending)
+        assertNull(log.loadedTail)
+    }
+
     @Test fun workspaceNamesRemainDistinctAcrossReorderingWithoutShowingOrSearchingIds() {
         val items = listOf(Item("abcdefghb", "资料"), Item("abcdefgha", "资料"), Item("other", "资料（2）"))
         val choices = workspaceChoices(items)
@@ -107,6 +250,24 @@ class WindowTest {
         val selected = choices.first()
         assertEquals(items.first().id, selected.id)
         assertEquals(selected, workspaceChoices(items.reversed()).last())
+    }
+
+    @Test fun changedFirstContactFollowsOnlyAtTheRestingTopOfAnExistingList() {
+        val list = Pages<Item> { it.id }
+        val first = Item("peer24", "林夏")
+        val latest = Item("peer01", "林夏")
+        list.accept(listOf(first, latest), 2, false)
+        val visible = list.rows.first().id
+        val position = list.position
+        list.accept(listOf(latest, first), 2, false)
+        assertSame(position, list.position)
+        val incoming = list.rows.first().id
+        assertTrue(shouldFollowFirst(visible, incoming, 0, 0, scrolling = false))
+        assertFalse(shouldFollowFirst(visible, incoming, 0, 1, scrolling = false))
+        assertFalse(shouldFollowFirst(visible, incoming, 1, 0, scrolling = false))
+        assertFalse(shouldFollowFirst(visible, incoming, 0, 0, scrolling = true))
+        assertFalse(shouldFollowFirst(incoming, incoming, 0, 0, scrolling = false))
+        assertFalse(shouldFollowFirst(null, incoming, 0, 0, scrolling = false))
     }
 
     @Test fun pageOffsetsFollowServedWindowsAndReorderedItemsAreNotDuplicated() {
@@ -148,6 +309,23 @@ class WindowTest {
         assertTrue(importText(byteArrayOf(0x80.toByte())) is LocalInput.Error)
         assertTrue(importText("a\u0000b".toByteArray()) is LocalInput.Error)
         assertTrue(importText("x".repeat(Workbench.MAX_TEXT + 1).toByteArray()) is LocalInput.Error)
+    }
+
+    @Test fun inlineAnswersAndEmptyFencesStayInTheTextInsteadOfBecomingLanguageNames() {
+        for (text in listOf(
+            "```本周清单已核对```", "```ok``` 后文", "```尚未完成\n下一行",
+            "```", "```kt\n", "```kt\n  \n```",
+        )) {
+            assertEquals(listOf(Block(text)), markdownBlocks(text))
+        }
+    }
+
+    @Test fun examplesKeepShorterFencesAndTrailingTextUntilAStandaloneClosingLine() {
+        val body = "  ```kt\n    val x = 2\n\n  ```\n````kt\n```` 后文"
+        val live = "说明\n```` markdown\n$body"
+        val blocks = listOf(Block("说明"), Block(body, "markdown"))
+        assertEquals(blocks, markdownBlocks(live))
+        assertEquals(blocks + Block("结果"), markdownBlocks("$live\n  `````  \n结果"))
     }
 
     @Test fun incompleteCodeFencesStayReadableAsTheReplyGrows() {

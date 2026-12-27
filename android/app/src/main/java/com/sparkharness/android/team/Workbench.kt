@@ -11,6 +11,10 @@ class Workbench internal constructor(private val link: MobileChannel) {
     internal suspend fun watch(cursor: String?, interest: Interest): Updates =
         link.call(action("watch").apply {
             input(!interest.background || interest.focus == null)
+            if (interest.friends) {
+                input(!interest.background && interest.focus == null)
+                addProperty("friends", true)
+            }
             putId("cursor", cursor)
             if (interest.background) addProperty("background", true)
             interest.focus?.let { target ->
@@ -147,9 +151,37 @@ class Workbench internal constructor(private val link: MobileChannel) {
             obj("session") { session() }
         }
 
-    suspend fun friends(offset: Int = 0, limit: Int = 30): Friends =
-        link.call(action("friends").apply { page(offset, limit) }, false) {
-            Friends(list("friends") { friend() }, count("total"))
+    private var supportsAccessRequests: Boolean? = null
+
+    suspend fun friends(offset: Int = 0, limit: Int = 30, query: String? = null): Friends {
+        supportsAccessRequests?.let { return readFriends(offset, limit, it, query) }
+        return try {
+            readFriends(offset, limit, true, query).also { supportsAccessRequests = true }
+        } catch (error: SparkException) {
+            // A rejected search says nothing about access requests. Negotiate them on the plain list.
+            if (query != null || !error.rejectedFriendOption) throw error
+            supportsAccessRequests = false
+            readFriends(offset, limit, false, null)
+        }
+    }
+
+    private suspend fun readFriends(offset: Int, limit: Int, accessRequests: Boolean, query: String?): Friends =
+        link.call(action("friends").apply {
+            page(offset, limit, query)
+            if (accessRequests) addProperty("accessRequests", true)
+        }, false) {
+            Friends(list("friends") { friend(accessRequests) }, count("total"))
+        }
+
+    suspend fun friendAccessRequest(friend: Friend): Unit =
+        link.call(action("friendAccessRequest").apply {
+            if (supportsAccessRequests != true || friend.canAsk || friend.accessRequest != null) fail(Problem.DENIED)
+            putId("friendId", friend.id)
+            cursor("requestRevision", friend.requestRevision ?: fail(Problem.DENIED))
+        }, true) {
+            id("friendId")
+            long("requestRevision")
+            Unit
         }
 
     suspend fun friendHistory(friendId: String, before: Long? = null, limit: Int = 30): FriendHistory =
@@ -208,6 +240,9 @@ class Workbench internal constructor(private val link: MobileChannel) {
         const val MAX_JPEG_BYTES = 40 * 1024
     }
 }
+
+internal val SparkException.rejectedFriendOption
+    get() = rejectedByDesktop && (problem == Problem.INVALID_INPUT || problem == Problem.UNSUPPORTED)
 
 private fun action(name: String, workspaceId: String? = null) = json {
     addProperty("action", name)

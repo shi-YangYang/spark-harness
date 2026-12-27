@@ -10,11 +10,11 @@ export const easySearchPackage = '@shi-yangyang/dsh-easy-search'
 // The source digest pins the vendored kernel runtime, its bundled prompt and
 // host patch core. The launcher rejects any manifest from another build.
 export const kernelIdentity = {
-  dsh: '0.3.0-rc.4', unregulated: '1.5.1', unregulatedScope: 'kernel-runtime',
+  dsh: '0.3.0-rc.5', unregulated: '1.5.5', unregulatedScope: 'kernel-runtime',
   easySearch: '0.1.0',
   easySearchSha256: '99bfcac0796f691463a345cd2b7dd86daa8c84f68228f01982e0b2c37f04fa8a',
-  unregulatedCommit: 'e881106afda1a74cd620f0279da2ca19d47be636',
-  sourceSha256: '442f56175622b1ae0f3c980b9bcdcbe78084939891b638f0438afdb831cf0183',
+  unregulatedCommit: '44cf2a8369e6d8ae9ac4f461411f4004cb86fd4f',
+  sourceSha256: '2ed1122e5049a6ad3861c55fc6c68a5874eb0e3d45a9cb467046b0d33408494a',
   promptSha256: 'ea97d8d2bf1fbfe9b019267157b3f7d07567523b02a069945789fdac3042ddb9',
   patches: 82,
 } as const

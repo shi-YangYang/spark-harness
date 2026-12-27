@@ -1,18 +1,34 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import {
-  TeamError, accessChanged, askDenied, type TaskAccessInput, type Friend, type FriendAction, type Message, type Snapshot,
-  type User,
+  TeamError, accessChanged, askDenied, type AccessRequestInput, type TaskAccessInput,
+  type Friend, type FriendAction, type Message, type Snapshot, type User,
 } from '../shared/team.ts'
 import { transaction } from '../shared/database.ts'
 import type { Principal } from './accounts.ts'
 
 type Link = { id: string; requester: string; state: 'pending' | 'accepted' }
 type Grant = { revision: number; through: number }
+type AccessRequest = { requestId: string; state: 'pending' | 'declined' }
 type SummaryRow = User & Omit<Link, 'id'> & Grant & {
   friendshipId: string; unread: number; canAsk: number; canAskRevision: number
-  allowed: number; onThisDevice: number
+  allowed: number; onThisDevice: number; incoming: string | null; outgoing: AccessRequest['state'] | null
 } & (Message | { id: null })
+
+// Account revisions follow the stable pair, independent of who requested access.
+const requestAccounts = `
+  FROM friendships f
+  JOIN account_summary lo ON lo.handle = f.lo
+  JOIN account_summary hi ON hi.handle = f.hi
+`
+
+// A manual toggle can resolve a request too. Omitting the ID must not let a phone decide it.
+function requireDecision(session: Principal, request: AccessRequest | undefined, requestId?: string) {
+  if (session.platform === 'Android' && (requestId !== undefined || request)) {
+    throw new TeamError(403, 'desktop_only', '请在电脑上处理访问申请')
+  }
+  if (requestId !== undefined && (request?.state !== 'pending' || request.requestId !== requestId)) throw accessChanged()
+}
 
 // Called inside an account revocation. Close both directions without removing
 // the friendship or its history; task_permissions advances each closed revision.
@@ -22,7 +38,11 @@ export function revokeTaskAccess(db: DatabaseSync, handle: string) {
     WHERE state = 'accepted' AND (lo = ? OR hi = ?)
   `).all(handle, handle, handle)
   const revoke = db.prepare('UPDATE task_access SET sessionHash = NULL WHERE friendshipId = ? AND sessionHash IS NOT NULL')
-  return links.filter(link => revoke.run(link.id).changes).map(link => String(link.peer))
+  const clear = db.prepare('DELETE FROM task_access_requests WHERE friendshipId = ?')
+  return links.filter(link => {
+    const removed = clear.run(link.id).changes
+    return revoke.run(link.id).changes || removed
+  }).map(link => String(link.peer))
 }
 
 export function grantPeers(db: DatabaseSync, session: Principal) {
@@ -57,6 +77,18 @@ export class Contacts {
         PRIMARY KEY (friendshipId, recipient)
       ) STRICT;
       CREATE INDEX IF NOT EXISTS task_session ON task_access(sessionHash) WHERE sessionHash IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS task_access_requests (
+        friendshipId TEXT NOT NULL REFERENCES friendships, recipient TEXT NOT NULL REFERENCES users,
+        loRevision TEXT NOT NULL, hiRevision TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK(revision >= 0), requestId TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending', 'declined')),
+        PRIMARY KEY (friendshipId, recipient)
+      ) STRICT;
+      -- A previous relay can reset or disable accounts without knowing about requests.
+      DELETE FROM task_access_requests AS r WHERE NOT EXISTS (
+        SELECT 1 ${requestAccounts}
+        WHERE f.id = r.friendshipId AND lo.revision = r.loRevision AND hi.revision = r.hiRevision
+      );
       -- A grant closes exactly once, whether disabled, expired or logged out. Session
       -- cleanup cannot roll the version back or restore an expired login's tasks.
       CREATE VIEW IF NOT EXISTS task_permissions AS
@@ -97,13 +129,57 @@ export class Contacts {
     if (rule.revision !== revision) throw accessChanged()
   }
 
-  taskAccess(session: Principal, { peer, friendshipId, allowed, revision }: TaskAccessInput): Grant {
+  #requireEnabled(peer: string) {
+    if (!this.#db.prepare('SELECT 1 FROM account_summary WHERE handle = ? AND enabled').get(peer)) {
+      throw new TeamError(409, 'account_disabled', '对方账号已停用')
+    }
+  }
+
+  #request(friendshipId: string, recipient: string, revision: number) {
+    return this.#db.prepare(`
+      SELECT requestId, state FROM task_access_requests WHERE friendshipId = ? AND recipient = ? AND revision = ?
+    `).get(friendshipId, recipient, revision) as AccessRequest | undefined
+  }
+
+  accessRequest(session: Principal, input: AccessRequestInput) {
+    const db = this.#db
+    const { peer, friendshipId, revision } = input
+    const recipient = input.action === 'request' ? peer : session.handle
+    return transaction(db, () => {
+      this.requireFriend(session.handle, peer, friendshipId)
+      this.#requireEnabled(peer)
+      const access = this.#access(friendshipId, recipient)
+      if (access?.sessionHash || revision !== (access?.revision ?? 0)) throw accessChanged()
+      const request = this.#request(friendshipId, recipient, revision)
+      if (input.action === 'decline') {
+        requireDecision(session, request, input.requestId)
+        db.prepare("UPDATE task_access_requests SET state = 'declined' WHERE friendshipId = ? AND recipient = ?")
+          .run(friendshipId, recipient)
+        return true
+      }
+      if (request?.state === 'declined') {
+        throw new TeamError(409, 'access_request_declined', '对方已拒绝访问申请')
+      }
+      if (request) return false
+      db.prepare(`
+        INSERT INTO task_access_requests (friendshipId, recipient, revision, requestId, state, loRevision, hiRevision)
+        SELECT f.id, ?, ?, ?, 'pending', lo.revision, hi.revision ${requestAccounts} WHERE f.id = ?
+        ON CONFLICT (friendshipId, recipient) DO UPDATE SET
+          loRevision = excluded.loRevision, hiRevision = excluded.hiRevision,
+          revision = excluded.revision, requestId = excluded.requestId, state = 'pending'
+      `).run(recipient, revision, randomUUID(), friendshipId)
+      return true
+    })
+  }
+
+  taskAccess(session: Principal, { peer, friendshipId, allowed, revision, requestId }: TaskAccessInput): Grant {
     const db = this.#db
     const me = session.handle
     return transaction(db, () => {
       this.requireFriend(me, peer, friendshipId)
-      if (allowed && !db.prepare('SELECT 1 FROM account_summary WHERE handle = ? AND enabled').get(peer)) {
-        throw new TeamError(409, 'account_disabled', '对方账号已停用')
+      if (allowed) {
+        this.#requireEnabled(peer)
+        requireDecision(session, this.#request(friendshipId, me, revision), requestId)
       }
       const current = this.#access(friendshipId, me) ?? { sessionHash: null, revision: 0, through: 0 }
       if (revision !== current.revision) throw accessChanged()
@@ -116,6 +192,7 @@ export class Contacts {
         WHERE friendshipId = ? AND recipient = ? AND channel = 'agent'
       `).get(friendshipId, me)!.last)
       if (allowed) {
+        db.prepare('DELETE FROM task_access_requests WHERE friendshipId = ? AND recipient = ?').run(friendshipId, me)
         db.prepare(`
           INSERT INTO task_access (friendshipId, recipient, sessionHash, grantRevision, through) VALUES (?, ?, ?, ?, ?)
           ON CONFLICT (friendshipId, recipient) DO UPDATE SET
@@ -135,6 +212,7 @@ export class Contacts {
     transaction(db, () => {
       if (action === 'remove') {
         const id = this.requireFriend(me, peer, expectedId)
+        db.prepare('DELETE FROM task_access_requests WHERE friendshipId = ?').run(id)
         db.prepare("UPDATE friendships SET state = 'closed' WHERE id = ?").run(id)
         return
       }
@@ -163,7 +241,7 @@ export class Contacts {
   }
 
   snapshot(session: Principal, include: {
-    agentAccess: boolean; taskAccess: boolean; askRevision: boolean; channels: boolean
+    agentAccess: boolean; taskAccess: boolean; askRevision: boolean; channels: boolean; accessRequest: boolean
   }): Snapshot {
     const me = session.handle
     const profile = this.#db.prepare('SELECT handle, displayName FROM users WHERE handle = ?').get(me) as User
@@ -173,6 +251,7 @@ export class Contacts {
         mine.sessionHash IS NOT NULL AS allowed, mine.sessionHash IS $login AS onThisDevice,
         theirs.sessionHash IS NOT NULL AS canAsk,
         COALESCE(theirs.revision, 0) AS canAskRevision,
+        received.requestId AS incoming, sent.state AS outgoing,
         COALESCE(mine.revision, 0) AS revision, COALESCE(mine.through, 0) AS through,
         (SELECT COUNT(*) FROM channel_messages t WHERE t.friendshipId = f.id AND t.recipient = $me
            AND t.channel = 'agent'
@@ -183,6 +262,10 @@ export class Contacts {
       LEFT JOIN channel_reads r ON r.friendshipId = f.id AND r.recipient = $me AND r.channel = 'agent'
       LEFT JOIN task_permissions mine ON mine.friendshipId = f.id AND mine.recipient = $me
       LEFT JOIN task_permissions theirs ON theirs.friendshipId = f.id AND theirs.recipient = u.handle
+      LEFT JOIN task_access_requests received ON received.friendshipId = f.id AND received.recipient = $me
+        AND received.revision = COALESCE(mine.revision, 0) AND received.state = 'pending'
+      LEFT JOIN task_access_requests sent ON sent.friendshipId = f.id AND sent.recipient = u.handle
+        AND sent.revision = COALESCE(theirs.revision, 0)
       LEFT JOIN messages m ON m.id = (
         SELECT MAX(t.id) FROM channel_messages t WHERE t.friendshipId = f.id AND t.channel = 'agent'
       )
@@ -191,7 +274,7 @@ export class Contacts {
     `).all({ me, login: session.hash }) as SummaryRow[]
     for (const row of rows) {
       const { friendshipId, state, requester, handle, displayName, unread, allowed, onThisDevice, canAsk,
-        revision, canAskRevision, through, ...last } = row
+        revision, canAskRevision, through, incoming, outgoing, ...last } = row
       const user = { handle, displayName }
       if (state !== 'accepted') {
         const requests = requester === me ? result.outgoing : result.incoming
@@ -204,6 +287,11 @@ export class Contacts {
       if (include.taskAccess) {
         friend.agentAccess = { allowed: !!allowed, onThisDevice: !!onThisDevice, canAsk: !!canAsk,
           revision, through, canAskRevision }
+        if (include.accessRequest) {
+          friend.accessRequest = {}
+          if (incoming && session.platform !== 'Android') friend.accessRequest.incoming = incoming
+          if (outgoing) friend.accessRequest.outgoing = outgoing
+        }
       } else if (include.agentAccess) {
         friend.agentAccess = { allowed: false, canAsk: false, revision: 0, through: 0,
           ...(include.askRevision && { canAskRevision: 0 }) }

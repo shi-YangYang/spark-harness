@@ -9,6 +9,7 @@ import sharp from 'sharp'
 import { ownerUsageReport, usageReport } from '../src/plugins/usage-report.ts'
 import { mobileAction, mobileOutput } from '../src/shared/mobile.ts'
 import { MOBILE_BYTES } from '../src/shared/mobile-wire.ts'
+import { TeamError, type AccessRequestInput, type Friend } from '../src/shared/team.ts'
 import type { MobileScope } from '../src/studio/mobile-access.ts'
 import { safeQuestion } from '../src/studio/mobile-approval.ts'
 import { mobileFiles } from '../src/studio/mobile-files.ts'
@@ -164,7 +165,7 @@ test('mobile protocol: only explicit one-shot answers and existing Agent grants;
 })
 
 test('mobile Agent directory projects only the live grant and Agent messages, not private channels or raw IDs', async () => {
-  const scope = { check() {} } as MobileScope
+  const scope = { owner: 'me', check() {} } as MobileScope
   const signal = new AbortController().signal
   const friendshipId = randomUUID()
   const message = { id: 8, from: 'alex', kind: 'reply', text: '收到。', createdAt: 11, replyTo: 7 }
@@ -197,6 +198,155 @@ test('mobile Agent directory projects only the live grant and Agent messages, no
   assert.equal(revoked.action, 'friends')
   assert.equal(revoked.friends[0].canAsk, false)
   assert.ok(!('taskRevision' in revoked.friends[0]))
+})
+
+test('mobile friend search resolves @accounts across the visible directory before paging, not message text', async () => {
+  const scope = { owner: 'owner', check() {} } as MobileScope
+  const signal = new AbortController().signal
+  const friends: Friend[] = Array.from({ length: 34 }, (_, index) => ({
+    friendshipId: randomUUID(), handle: 'member_' + index, displayName: 'Team ' + index, unread: 0, last: null,
+  }))
+  friends[0] = { ...friends[0], handle: 'lin_art', displayName: '林夏' }
+  friends[1] = {
+    ...friends[1], displayName: '林夏', unread: 1,
+    last: { id: 1, from: 'member_1', to: 'owner', kind: 'reply', text: '只在消息里', createdAt: 2, clientId: 'reply', replyTo: null },
+  }
+  friends[2].displayName = 'Team LIN'
+  friends[32] = { ...friends[32], handle: 'lin', displayName: '林夏' }
+  const social = {
+    agentDirectory: () => ({ owner: scope.owner, friends, taskAccessSupported: true, check() {} }),
+  } as unknown as Social
+  const read = async (query?: string, offset = 0) => {
+    const input = { action: 'friends', offset, ...(query !== undefined && { query }) } as const
+    assert.deepEqual(mobileAction.parse(input), input)
+    const page = mobileOutput(input, await mobileFriends(social, scope, input, signal))
+    assert.equal(page.action, 'friends')
+    return page
+  }
+  const initial = await read()
+  assert.equal(initial.total, 34)
+  assert.equal(initial.friends.length, 30)
+  assert.deepEqual(await read('  '), initial)
+  const target = (await read(undefined, 30)).friends[2]
+  assert.equal(target.handle, 'lin')
+  assert.deepEqual(await read('  @LiN '), { action: 'friends', friends: [target], total: 1 })
+  assert.deepEqual((await read(' 林夏 ')).friends.map(row => row.handle), ['lin_art', 'member_1', 'lin'])
+  assert.deepEqual((await read('liN')).friends.map(row => row.handle), ['lin_art', 'member_2', 'lin'])
+  assert.deepEqual((await read('@li')).friends.map(row => row.handle), ['lin_art', 'lin'])
+  assert.deepEqual(await read('只在消息里'), { action: 'friends', friends: [], total: 0 })
+  const matches = await read('TEAM')
+  assert.equal(matches.total, 31)
+  assert.equal(matches.friends.length, 30)
+  assert.deepEqual((await read('team', 30)).friends.map(row => row.handle), ['member_33'])
+  assert.equal((await read('😀'.repeat(80))).total, 0)
+  for (const query of ['😀'.repeat(80) + 'x', null, 1, {}]) {
+    assert.equal(mobileAction.safeParse({ action: 'friends', query }).success, false)
+  }
+  assert.equal(mobileAction.safeParse({ action: 'friendRead', friendId: target.id, through: 1, query: 'lin' }).success, false)
+  friends[32].friendshipId = randomUUID()
+  assert.notEqual((await read('@lin')).friends[0].id, target.id)
+  await assert.rejects(mobileFriends(social, scope, { action: 'friendHistory', friendId: target.id }, signal), { code: 'not_found' })
+})
+
+test('mobile access requests: strict opt-in, no decisions, and receipts bound to both friend and version', () => {
+  const query = { action: 'friends', accessRequests: true } as const
+  const request = { action: 'friendAccessRequest', friendId: 'friend', requestRevision: 0 } as const
+  assert.deepEqual(mobileAction.parse(query), query)
+  assert.deepEqual(mobileAction.parse(request), request)
+  for (const invalid of [
+    { ...query, accessRequests: 1 }, { ...query, accessRequests: false },
+    { ...request, requestRevision: undefined }, { ...request, requestRevision: -1 }, { ...request, requestRevision: '0' },
+    { ...request, peer: 'alex' }, { ...request, owner: 'other' }, { ...request, friendshipId: randomUUID() },
+    { ...request, text: 'hello' }, { ...request, allowed: true }, { ...request, taskRevision: 1 },
+    { ...request, requestId: randomUUID() }, { ...request, action: 'decline' }, { ...request, action: 'taskAccess' },
+  ]) assert.equal(mobileAction.safeParse(invalid).success, false)
+  const failed = { action: 'error', code: 'failed' }
+  assert.deepEqual(mobileOutput(request, request), request)
+  for (const wrong of [
+    { ...request, friendId: 'other' }, { ...request, requestRevision: 2 }, { ...request, requestId: randomUUID() },
+  ]) assert.deepEqual(mobileOutput(request, wrong), failed)
+  const page = (fields: object) => ({
+    action: 'friends', total: 1,
+    friends: [{ id: 'friend', handle: 'alex', name: '好友', unread: 0, canAsk: false, ...fields }],
+  })
+  for (const fields of [{ requestRevision: 0 }, { accessRequest: 'pending' }, { accessRequest: 'declined' }]) {
+    assert.deepEqual(mobileOutput(query, page(fields)), page(fields))
+    assert.deepEqual(mobileOutput({ action: 'friends' }, page(fields)), failed)
+  }
+  for (const invalid of [
+    { accessRequest: 'approved' }, { accessRequest: { incoming: randomUUID() } }, { requestId: randomUUID() },
+    { requestRevision: 0, accessRequest: 'pending' }, { canAsk: true, requestRevision: 0 },
+    { taskRevision: 1, accessRequest: 'declined' }, { friendshipId: randomUUID() },
+  ]) assert.deepEqual(mobileOutput(query, page(invalid)), failed)
+})
+
+test('mobile access requests: project only outgoing state and resolve the current owner, friendship and generation', async () => {
+  const scope = { owner: 'owner', check() {} } as MobileScope
+  const signal = new AbortController().signal
+  const friendshipId = randomUUID()
+  const access = { canAsk: false, canAskRevision: 0, allowed: false, onThisDevice: false, revision: 4, through: 8 }
+  const contact: Friend = {
+    friendshipId, handle: 'alex', displayName: '好友', unread: 0, last: null,
+    agentAccess: access, accessRequest: { incoming: randomUUID() },
+  }
+  const directory = { owner: scope.owner, friends: [contact], taskAccessSupported: true, check() {} }
+  const calls: AccessRequestInput[] = []
+  const social = {
+    agentDirectory: () => directory,
+    async accessRequest(input: AccessRequestInput, abort: AbortSignal) {
+      assert.equal(abort, signal)
+      calls.push(input)
+    },
+  } as unknown as Social
+  const read = async (negotiate = true) => {
+    const result = await mobileFriends(social, scope, { action: 'friends', ...(negotiate && { accessRequests: true }) }, signal)
+    assert.equal(result.action, 'friends')
+    return result.friends[0]
+  }
+  const legacy = await read(false)
+  assert.notEqual(legacy.id, friendshipId)
+  assert.deepEqual(legacy, { id: legacy.id, handle: 'alex', name: '好友', canAsk: false, unread: 0 })
+  assert.deepEqual(await read(), { ...legacy, requestRevision: 0 })
+  const request = { action: 'friendAccessRequest', friendId: legacy.id, requestRevision: 0 } as const
+  const send = (requestRevision = 0, friendId = legacy.id) =>
+    mobileFriends(social, scope, { ...request, requestRevision, friendId }, signal)
+  assert.deepEqual(await send(), request)
+  assert.deepEqual(calls, [{ action: 'request', peer: 'alex', friendshipId, revision: 0 }])
+  for (const outgoing of ['pending', 'declined'] as const) {
+    contact.accessRequest = { incoming: randomUUID(), outgoing }
+    assert.deepEqual(await read(), { ...legacy, accessRequest: outgoing })
+    assert.deepEqual(await read(false), legacy)
+    await assert.rejects(send(), { code: 'denied' })
+  }
+  contact.accessRequest = {}
+  access.canAsk = true
+  access.canAskRevision = 1
+  assert.deepEqual(await read(), { ...legacy, canAsk: true, taskRevision: 1 })
+  await assert.rejects(send(1), { code: 'denied' })
+  access.canAsk = false
+  access.canAskRevision = 2
+  assert.deepEqual(await read(), { ...legacy, requestRevision: 2 })
+  await assert.rejects(send(), { code: 'denied' })
+  await assert.rejects(send(2, friendshipId), { code: 'not_found' })
+  directory.owner = 'other'
+  await assert.rejects(send(2), { code: 'denied' })
+  directory.owner = scope.owner
+  directory.taskAccessSupported = false
+  assert.deepEqual(await read(), legacy)
+  await assert.rejects(send(2), { code: 'unsupported' })
+  directory.taskAccessSupported = true
+  delete contact.accessRequest
+  assert.deepEqual(await read(), legacy)
+  await assert.rejects(send(2), { code: 'unsupported' })
+  contact.accessRequest = {}
+  contact.friendshipId = randomUUID()
+  const readded = await read()
+  assert.notEqual(readded.id, legacy.id)
+  await assert.rejects(send(2), { code: 'not_found' })
+  assert.equal(calls.length, 1)
+  directory.check = () => { throw new TeamError(401, 'signed_out', 'session replaced') }
+  await assert.rejects(send(2, readded.id), { code: 'denied' })
+  assert.deepEqual(calls[1], { action: 'request', peer: 'alex', friendshipId: contact.friendshipId, revision: 2 })
 })
 
 test('mobile usage keeps the computer source, token buckets and model page, but no session or cost records', async () => {

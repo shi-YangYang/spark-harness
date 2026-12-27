@@ -1,10 +1,21 @@
+import { friendQuery } from '../shared/friend-query.ts'
 import type { MobileAction, MobileResult } from '../shared/mobile.ts'
 import type { UsageQuery, UsageReport, UsageRow } from '../shared/studio.ts'
-import { TeamError, type Message } from '../shared/team.ts'
+import { TeamError, type Friend, type Message } from '../shared/team.ts'
 import { label, MobileFailure, reference, type MobileScope } from './mobile-access.ts'
 import type { Social } from './social.ts'
 
-type FriendAction = Extract<MobileAction, { action: 'friends' | 'friendHistory' | 'friendSend' | 'friendRead' }>
+type FriendAction = Extract<MobileAction, { action: 'friends' | 'friendAccessRequest' | 'friendHistory' | 'friendSend' | 'friendRead' }>
+
+// Only the outgoing side belongs on a phone. Zero is a real initial version;
+// a missing version or missing request capability is not an invitation.
+function requestState({ agentAccess: access, accessRequest }: Friend) {
+  if (!accessRequest || access?.canAsk !== false || access.onThisDevice === undefined ||
+      access.canAskRevision === undefined) return
+  return accessRequest.outgoing
+    ? { accessRequest: accessRequest.outgoing }
+    : { requestRevision: access.canAskRevision }
+}
 
 function entry({ from, id, kind, text, createdAt, replyTo }: Message, owner: string, preview = false) {
   const excerpt = preview && text.length > 128
@@ -22,25 +33,37 @@ export async function mobileFriends(
   scope.check()
   try {
     const { owner, friends, taskAccessSupported, check } = social.agentDirectory()
+    if (scope.owner !== owner) throw new MobileFailure('denied')
     const id = (friendshipId: string) => reference('friend', owner, friendshipId)
     if (input.action === 'friends') {
       const { offset = 0, limit = 30 } = input
-      const page = friends.slice(offset, offset + limit).map(friend => {
+      const visible = input.query ? friends.filter(friendQuery(friends, input.query).matches) : friends
+      const page = visible.slice(offset, offset + limit).map(friend => {
         const { handle, displayName, friendshipId, agentAccess, unread, last } = friend
         const canAsk = !!(taskAccessSupported && agentAccess?.canAsk && agentAccess.canAskRevision)
         return {
           id: id(friendshipId), handle, name: label(displayName, handle), unread, canAsk,
           ...(canAsk && { taskRevision: agentAccess!.canAskRevision }),
+          ...(input.accessRequests && taskAccessSupported && requestState(friend)),
           ...(last && { last: entry(last, owner, true) }),
         }
       })
-      return { action: 'friends', friends: page, total: friends.length }
+      return { action: 'friends', friends: page, total: visible.length }
     }
     const { friendId, action } = input
     const row = friends.find(friend => id(friend.friendshipId) === friendId)
     if (!row) throw new MobileFailure('not_found')
     const peer = { peer: row.handle, friendshipId: row.friendshipId }
     switch (action) {
+      case 'friendAccessRequest': {
+        const { requestRevision } = input
+        if (!taskAccessSupported || !row.accessRequest) throw new MobileFailure('unsupported')
+        if (requestState(row)?.requestRevision !== requestRevision) throw new MobileFailure('denied')
+        await social.accessRequest({ ...peer, action: 'request', revision: requestRevision }, signal)
+        scope.check()
+        check()
+        return { action, friendId, requestRevision }
+      }
       case 'friendHistory': {
         const { messages, hasMore } = await social.history({ ...peer, before: input.before, channel: 'agent' })
         scope.check()
@@ -66,7 +89,9 @@ export async function mobileFriends(
     if (!(error instanceof TeamError)) throw error
     if (['not_friends', 'friendship_changed', 'unknown_message'].includes(error.code)) throw new MobileFailure('not_found')
     if (error.code === 'id_conflict') throw new MobileFailure('invalid_input')
-    if (error.status === 401 || error.status === 403 || error.code === 'agent_access_changed') throw new MobileFailure('denied')
+    if (error.code === 'access_request_unsupported') throw new MobileFailure('unsupported')
+    if (error.status === 401 || error.status === 403 ||
+        ['agent_access_changed', 'access_request_declined'].includes(error.code)) throw new MobileFailure('denied')
     if (error.status === 429) throw new MobileFailure('busy')
     throw new MobileFailure('unavailable')
   }

@@ -1,15 +1,16 @@
 import { z } from 'zod'
 import {
-  TeamError, channelSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
+  TeamError, accessRequestInput, channelSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
   loginSchema, messageText, taskAccessInput, taskUpgradeRequired, teamMemberQuery,
 } from '../shared/team.ts'
 import { finishMobileCard, presentMobileCard } from '../shared/mobile-prompts.ts'
 import { modelId } from '../shared/model-endpoint.ts'
 import { mobileOpen } from '../shared/mobile-wire.ts'
-import { usageQuery, type FriendRecipient, type StudioApi, type UsageQuery, type UsageReport } from '../shared/studio.ts'
+import { usageQuery, usageSummaryQuery, type FriendRecipient, type StudioApi, type UsageSummary } from '../shared/studio.ts'
 import type { createUpdates } from '../updates/client.ts'
 import type { createRuntimeInspector } from './inspection.ts'
 import type { MobilePrompts } from './mobile-prompts.ts'
+import type { DesktopUsage } from './mobile-team.ts'
 import type { ModelApi } from './model-api.ts'
 import type { Social } from './social.ts'
 import { createUsagePricing } from './usage-pricing.ts'
@@ -75,7 +76,8 @@ export function updateRoutes(updates: ReturnType<typeof createUpdates> | undefin
 export function studioRoutes(social: Social, friendRecipient: (sessionId: string) => FriendRecipient,
   model: () => string, api: ModelApi,
   inspect: ReturnType<typeof createRuntimeInspector>, updates: ReturnType<typeof createUpdates> | undefined,
-  usage: (query: UsageQuery) => UsageReport | Promise<UsageReport>, prompts: MobilePrompts, developmentHandle?: string) {
+  usage: { report: DesktopUsage; summary: (days: number) => Promise<UsageSummary> },
+  prompts: MobilePrompts, developmentHandle?: string) {
   const login = loginSchema(developmentHandle)
   const usagePricing = createUsagePricing()
   const methods: Methods = {
@@ -103,7 +105,8 @@ export function studioRoutes(social: Social, friendRecipient: (sessionId: string
     checkModel: (input, signal) => api.checkModel(checkModel.parse(input), signal),
     saveModelApi: input => api.save(saveModelApi.parse(input)),
     clearModelKey: input => api.clear(clearModelKey.parse(input)),
-    usage: input => usage(usageQuery.parse(input)),
+    usage: input => usage.report(usageQuery.parse(input)),
+    usageSummary: input => usage.summary(usageSummaryQuery.parse(input).days),
     usagePricing(input) {
       empty.parse(input)
       return usagePricing()
@@ -126,6 +129,7 @@ export function studioRoutes(social: Social, friendRecipient: (sessionId: string
     friend: input => social.friend(friend.parse(input)),
     history: input => social.history(history.parse(input)),
     read: input => social.read(read.parse(input)),
+    accessRequest: (input, signal) => social.accessRequest(accessRequestInput.parse(input), signal),
     taskAccess: input => social.taskAccess(taskAccessInput.parse(input)),
     agentAccess: () => { throw taskUpgradeRequired() },
     auto: () => { throw taskUpgradeRequired() },

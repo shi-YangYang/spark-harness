@@ -65,6 +65,59 @@ class TeamClientTest {
         }
     }
 
+    @Test fun onlyAnExplicitLegacyDesktopRejectionDowngradesFriendReadsForThatLink() = runBlocking {
+        TestRelay().use { relay ->
+            val desktop = DesktopFixture(relay)
+            val original = desktop.answer
+            relay.signIn()
+            val link = relay.client.connect(desktop.first)
+            relay.reply = { if (it.route == "mobile/call") Reply("{}", 400) else desktop.route(it) }
+            expectProblem(Problem.INVALID_INPUT) { link.friends() }
+            assertEquals(1, relay.ledger.count { it.route == "mobile/call" })
+            relay.reply = desktop::route
+            desktop.answer = { """{"action":"error","code":"denied"}""" }
+            expectProblem(Problem.DENIED) { link.friends() }
+            desktop.answer = {
+                if (it.has("accessRequests")) """{"action":"error","code":"invalid_input"}""" else original(it)
+            }
+            assertTrue(link.friends().friends.single().canAsk)
+            link.friends(30)
+            assertEquals(listOf(true, true, false, false), desktop.inputs.map { it.has("accessRequests") })
+            assertEquals(30, desktop.inputs.last()["offset"].asInt)
+            val next = relay.client.connect(desktop.second)
+            desktop.answer = original
+            next.friends()
+            assertTrue(desktop.inputs.last()["accessRequests"].asBoolean)
+        }
+    }
+
+    @Test fun accessRequestOnlyAcceptsOutgoingStateAndAnExactReceiptWithoutWriteFallback() = runBlocking {
+        TestRelay().use { relay ->
+            val desktop = DesktopFixture(relay)
+            relay.signIn()
+            val link = relay.client.connect(desktop.first)
+            fun row(extra: String) =
+                """{"action":"friends","friends":[{"id":"friend","name":"好友","handle":"alex","canAsk":false,"unread":0,$extra}],"total":1}"""
+            for (invalid in listOf(
+                """"requestRevision":0,"accessRequest":"pending"""", """"accessRequest":"approved"""",
+                """"requestRevision":0,"taskRevision":2""", """"accessRequest":"pending","incoming":"id"""",
+            )) {
+                desktop.answer = { row(invalid) }
+                expectProblem(Problem.PROTOCOL) { link.friends() }
+            }
+            desktop.answer = { row(""""requestRevision":0""") }
+            val friend = link.friends().friends.single()
+            assertEquals(0L, friend.requestRevision)
+            expectProblem(Problem.DENIED) { link.friendSend(friend, "未允许") }
+            desktop.answer = { """{"action":"error","code":"unsupported"}""" }
+            expectProblem(Problem.UNSUPPORTED) { link.friendAccessRequest(friend) }
+            assertEquals(1, desktop.inputs.count { it["action"].asString == "friendAccessRequest" })
+            desktop.answer = { it.deepCopy().apply { addProperty("requestRevision", 1) }.toString() }
+            assertTrue(expectProblem(Problem.PROTOCOL) { link.friendAccessRequest(friend) }.mayHaveCommitted)
+            assertEquals(2, desktop.inputs.count { it["action"].asString == "friendAccessRequest" })
+        }
+    }
+
     @Test fun multipleComputersArePinnedByIdAndLateRepliesCannotCrossALogin() = runBlocking {
         TestRelay().use { relay ->
             val desktop = DesktopFixture(relay)

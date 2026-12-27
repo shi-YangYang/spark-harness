@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { finishMobileCard, MobileAnswer, MobileTicket, presentMobileCard } from './mobile-prompts.ts'
 import type {
-  AgentAccessInput, ConnectionState, Credentials, FriendAction, HistoryPage, LoginMethods, Message, Snapshot,
+  AccessRequestInput, AgentAccessInput, ConnectionState, Credentials, FriendAction, HistoryPage, LoginMethods, Message, Snapshot,
   SignedDevice, TaskAccessInput, TeamChannel, TeamMemberPage, TeamMemberQuery, User,
 } from './team.ts'
 
@@ -147,6 +147,7 @@ export const usageQuery = z.strictObject({
   days: z.literal([0, 1, 7, 30]),
 })
 export type UsageQuery = z.infer<typeof usageQuery>
+export const usageSummaryQuery = usageQuery.pick({ days: true })
 export type UsageRow = Counts & {
   label: string
   requests: number
@@ -190,6 +191,7 @@ export type UsageReport = {
   partial: number
   pricingDate: string
 }
+export type UsageSummary = Required<Pick<UsageReport, 'activity' | 'totals' | 'models' | 'partial'>>
 type Result = { ok: true }
 type Peer = { peer: string; friendshipId: string }
 type FriendChange =
@@ -215,6 +217,7 @@ export type StudioApi = {
   saveModelApi: [ModelApiChange, ModelApiState]
   clearModelKey: [{ provider: string; ifMatch: string }, ModelApiState]
   usage: [UsageQuery, UsageReport]
+  usageSummary: [z.infer<typeof usageSummaryQuery>, UsageSummary]
   usagePricing: [Empty, UsagePricing]
   setFriendSummaries: [{ enabled: boolean; ifMatch: string }, Result]
   friendRecipient: [{ sessionId: string }, FriendRecipient]
@@ -228,6 +231,7 @@ export type StudioApi = {
   history: [Peer & { before?: number; channel?: TeamChannel }, HistoryPage]
   read: [Peer & { through: number; channel?: TeamChannel }, Result]
   send: [Peer & { text: string; kind: 'ask'; clientId: string; taskRevision?: number }, Message]
+  accessRequest: [AccessRequestInput, Result]
   taskAccess: [TaskAccessInput, Result]
   /** @deprecated Returns task_upgrade_required. */
   agentAccess: [AgentAccessInput, Result]

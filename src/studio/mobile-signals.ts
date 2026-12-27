@@ -104,7 +104,7 @@ export function mobileSignals(ctx: Context) {
   }
 
   return {
-    clear: events.clear, needsText: events.needsText, stream,
+    clear: events.clear, friendsChanged: events.friendsChanged, needsText: events.needsText, stream,
     watch(...args: Parameters<typeof events.watch>) {
       changes()
       return events.watch(...args)

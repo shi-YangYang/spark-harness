@@ -177,9 +177,10 @@ export async function apply(ctx: Context, config: HostOptions) {
     url: process.env.SPARK_ROUTE_URL!, id: process.env.SPARK_ROUTE_ID!,
   })
   modelHeaders(ctx, { goGateway: config.goGateway, manualGoGateway: api.manualGoGateway })
+  const peers = () => ledger.peerSamples()
   const usage: DesktopUsage = ({ channel, days }) => channel === 'peer'
     ? ledger.report(days, channel)
-    : sessionUsage(days, channel === 'owner' ? () => ledger.peerSamples() : undefined)
+    : sessionUsage(days, channel === 'owner' ? peers : undefined)
   const files = mobileFiles(config.home)
   const prompts = mobilePrompts(ctx, files, () => social.mobileState, () => http.notify())
   social.installMobile(mobileWorkbench(ctx, {
@@ -189,7 +190,7 @@ export async function apply(ctx: Context, config: HostOptions) {
   const updates = config.updates && createUpdates(config.home, config.relay, config.updates, () => http.notify(), undefined, authority)
   ctx.effect(() => () => updates?.close())
   const handler = http.handler(studioRoutes(social, friends.friendRecipient, currentModel, api, inspect, updates,
-    usage, prompts, config.developmentHandle))
+    { report: usage, summary: days => sessionUsage(days, peers, 'summary') }, prompts, config.developmentHandle))
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))
   // Check once per host, independent of pages, team logins, and account refreshes.
   if (config.updates?.source) void updates?.check()

@@ -162,7 +162,7 @@ private fun WorkbenchNotice(desk: Desktop) {
             button = "已核对",
             action = { desk.seat.uncertain = false; desk.refresh(catalog = true) },
         )
-    } else if (desk.error != null) {
+    } else if (desk.error != null && desk.agent?.unavailable != true) {
         val retry = desk.retryPage
         Banner(
             desk.error.orEmpty(), button = if (retry != null) "重试" else "刷新",
