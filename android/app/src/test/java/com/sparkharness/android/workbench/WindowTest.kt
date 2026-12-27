@@ -1,19 +1,53 @@
 package com.sparkharness.android.workbench
 
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.sparkharness.android.team.*
 import com.sparkharness.android.ui.Block
 import com.sparkharness.android.ui.EditorLayout
 import com.sparkharness.android.ui.FriendCaret
 import com.sparkharness.android.ui.SheetLayout
 import com.sparkharness.android.ui.markdownBlocks
+import com.sparkharness.android.ui.renderMarkdown
 import com.sparkharness.android.ui.shouldFollowFirst
+import com.sparkharness.android.ui.windowTextScale
+import com.sparkharness.android.ui.windowTypography
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class WindowTest {
+    @Test fun narrowWindowsScaleTypeAndLineHeightFromTheOriginalStyles() {
+        fun fonts(width: Int) = windowTypography(windowTextScale(width.dp))
+        val original = fonts(400)
+        assertEquals(16.sp, original.bodyLarge.fontSize)
+        assertEquals(14.4.sp, fonts(360).bodyLarge.fontSize)
+        assertEquals(14.92f, fonts(373).bodyLarge.fontSize.value, 0.001f)
+
+        val small = fonts(320)
+        assertEquals(12.8.sp, small.bodyLarge.fontSize)
+        assertEquals(20.sp, small.bodyLarge.lineHeight)
+        assertEquals(16.sp, small.titleLarge.fontSize)
+        assertEquals(original.titleLarge.fontWeight, small.titleLarge.fontWeight)
+        assertEquals(9.6.sp, small.labelSmall.fontSize)
+        assertEquals(32.sp, small.headlineLarge.lineHeight)
+        assertEquals(original, fonts(600))
+    }
+
+    @Test fun markdownHeadingScalesFromTheOriginalSpAndRestoresOnWideWindows() {
+        val source = "## 小结\n正文"
+        for ((width, expected) in listOf(400 to 18f, 360 to 16.2f, 320 to 14.4f, 480 to 18f)) {
+            val text = renderMarkdown(source, windowTextScale(width.dp))
+            val heading = text.spanStyles.single()
+            assertEquals("小结", text.text.substring(heading.start, heading.end))
+            assertEquals(FontWeight.Bold, heading.item.fontWeight)
+            assertTrue(heading.item.fontSize.isSp)
+            assertEquals(expected, heading.item.fontSize.value, 0.001f)
+        }
+    }
+
     @Test fun shortSheetYieldsToTheImeAndRestoresControlsWithoutDependingOnFocus() {
         for (footer in listOf(false, true)) {
             val typing = SheetLayout(86.dp, 1.3f, keyboard = true, footer = footer)

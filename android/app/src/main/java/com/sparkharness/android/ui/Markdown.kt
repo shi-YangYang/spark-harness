@@ -117,7 +117,7 @@ private fun AnnotatedString.Builder.appendInline(line: String, cell: Boolean = f
 
 internal fun renderCell(text: String) = buildAnnotatedString { appendInline(text, cell = true) }
 
-private fun render(source: String) = buildAnnotatedString {
+internal fun renderMarkdown(source: String, scale: Float) = buildAnnotatedString {
     source.lineSequence().forEachIndexed { index, raw ->
         if (index > 0) append('\n')
         val header = heading.find(raw)
@@ -127,7 +127,7 @@ private fun render(source: String) = buildAnnotatedString {
             raw.startsWith("> ") -> "┃ " + raw.drop(2)
             else -> raw
         }
-        if (header != null) pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = 18.sp))
+        if (header != null) pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = 18.sp * scale))
         appendInline(line)
         if (header != null) pop()
     }
@@ -136,12 +136,13 @@ private fun render(source: String) = buildAnnotatedString {
 @Composable
 internal fun Markdown(source: String) {
     val blocks = remember(source) { markdownBlocks(source) }
+    val scale = textScale
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (block in blocks) {
             if (block.table != null) {
                 MarkdownTable(block.table)
             } else if (block.language == null) {
-                Text(remember(block.text) { render(block.text) }, style = type.bodyLarge)
+                Text(remember(block.text, scale) { renderMarkdown(block.text, scale) }, style = type.bodyLarge)
             } else {
                 Surface(Modifier.fillMaxWidth(), shape = shape.medium, color = ink.surfaceContainerLow) {
                     Column(Modifier.padding(start = 14.dp, end = 6.dp, bottom = space)) {

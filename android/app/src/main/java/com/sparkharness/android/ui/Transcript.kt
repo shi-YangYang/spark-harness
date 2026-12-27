@@ -109,10 +109,13 @@ internal fun ColumnScope.TranscriptView(
             }
         }
     }
+    val scale = textScale
+    // Tighten the outside gutter a little more to absorb rounding across a line of glyphs.
+    val side = 16.dp * scale * scale
     Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(), state = state, reverseLayout = true,
-            contentPadding = PaddingValues(start = 16.dp, top = if (agent == null) 16.dp else 8.dp, end = 16.dp, bottom = 8.dp),
+            contentPadding = PaddingValues(start = side, top = if (agent == null) 16.dp else 8.dp, end = side, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(if (agent == null) 8.dp else 4.dp, Alignment.Top),
         ) {
             if (tail != null) item(key = "state") { tail() }
@@ -123,7 +126,7 @@ internal fun ColumnScope.TranscriptView(
                 val body = if (agent != null && visible != null && row.id in agent.unread.ids) {
                     visibleBody(row.id, visible)
                 } else Modifier
-                Message(row, body)
+                Message(row, body, scale)
             }
             if (hasEarlier) item { More(desk, "加载更早的消息") }
         }
@@ -198,7 +201,7 @@ private fun visibleBody(id: Long, visible: MutableMap<Long, Boolean>): Modifier 
 }
 
 @Composable
-private fun Message(row: Line, body: Modifier) {
+private fun Message(row: Line, body: Modifier, scale: Float) {
     Column(
         Modifier.fillMaxWidth(),
         horizontalAlignment = if (row.human) Alignment.End else Alignment.Start,
@@ -221,11 +224,11 @@ private fun Message(row: Line, body: Modifier) {
         }
         if (row.human) {
             Surface(
-                modifier = Modifier.widthIn(max = 580.dp).padding(start = 28.dp),
+                modifier = Modifier.widthIn(max = 580.dp).padding(start = 28.dp * scale),
                 color = ink.secondaryContainer, contentColor = ink.onSurface, shape = shape.medium,
             ) {
                 SelectionContainer {
-                    Text(row.text, Modifier.padding(horizontal = 15.dp, vertical = 10.dp).then(body), style = type.bodyLarge)
+                    Text(row.text, Modifier.padding(horizontal = 15.dp * scale, vertical = 10.dp).then(body), style = type.bodyLarge)
                 }
             }
         } else {

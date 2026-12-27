@@ -1,3 +1,6 @@
+# 当前 · Spec 113 / Android 窄屏字号随窗口等比缩小
+EXISTING，dev。400dp 及以上维持原字号，窄屏按窗口宽度等比缩小，保留系统字体设置和触控范围。 见 spec-113-android-window-typography 的规格与计划，依据 Decision 059，Spec 045、047、089、093、105、108，Decision 127。S2，按模块独立验收后仅本地提交；不推送、不部署、不替换安装版。独立验收已通过，见对应 acceptance.md。以下为历史记录。
+
 # 当前 · Spec 112 / 明确区分刚收到的新邀请和上一条拒绝回执
 EXISTING，dev。让同一账号的新邀请替换旧拒绝提示，维持原位置和焦点。 见 spec-112-desktop-renewed-invitation-label 的规格与计划，依据 Decision 080，Spec 017、094、106、111。S1，按模块独立验收后仅本地提交；不推送、不部署、不替换安装版。独立验收已通过，见对应 acceptance.md。以下为历史记录。
 

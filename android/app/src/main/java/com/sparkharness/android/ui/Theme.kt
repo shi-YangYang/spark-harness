@@ -10,8 +10,11 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -74,9 +77,35 @@ private val corners = Shapes(
     medium = RoundedCornerShape(15.dp), large = RoundedCornerShape(21.dp), extraLarge = RoundedCornerShape(28.dp),
 )
 
+internal fun windowTextScale(width: Dp) = if (width > 0.dp) (width / 400.dp).coerceAtMost(1f) else 1f
+
+internal val textScale @Composable get() = with(LocalDensity.current) {
+    windowTextScale(LocalWindowInfo.current.containerSize.width.toDp())
+}
+
+internal fun windowTypography(scale: Float): Typography {
+    if (scale == 1f) return fonts
+    // Scale sp, not Density: Android still applies the user's font preferences.
+    fun TextStyle.scaled() = copy(
+        fontSize = fontSize * scale, lineHeight = lineHeight * scale,
+        letterSpacing = if (letterSpacing.isSp) letterSpacing * scale else letterSpacing,
+    )
+    return with(fonts) {
+        copy(
+            displayLarge = displayLarge.scaled(), displayMedium = displayMedium.scaled(), displaySmall = displaySmall.scaled(),
+            headlineLarge = headlineLarge.scaled(), headlineMedium = headlineMedium.scaled(), headlineSmall = headlineSmall.scaled(),
+            titleLarge = titleLarge.scaled(), titleMedium = titleMedium.scaled(), titleSmall = titleSmall.scaled(),
+            bodyLarge = bodyLarge.scaled(), bodyMedium = bodyMedium.scaled(), bodySmall = bodySmall.scaled(),
+            labelLarge = labelLarge.scaled(), labelMedium = labelMedium.scaled(), labelSmall = labelSmall.scaled(),
+        )
+    }
+}
+
 @Composable
 internal fun SparkTheme(content: @Composable () -> Unit) {
-    MaterialTheme(if (isSystemInDarkTheme()) night else day, corners, fonts, content)
+    val scale = textScale
+    val typography = remember(scale) { windowTypography(scale) }
+    MaterialTheme(if (isSystemInDarkTheme()) night else day, corners, typography, content)
 }
 
 @Composable
