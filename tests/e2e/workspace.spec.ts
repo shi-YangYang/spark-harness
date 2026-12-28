@@ -908,14 +908,20 @@ test('Token usage activity: calendar, weekly and cumulative views, narrow layout
     ...Array.from({ length: 99 }, (_, i) => sample(new Date(2024, 8, i + 1, 12).getTime(), (i * 79 % 140) ** 2)),
     sample(new Date('2024-12-17T12:00:00').getTime(), 20000), sample(now, 10000),
   ]
-  const total = data.reduce((sum, row) => sum + row.outputTokens, 0).toLocaleString('zh-CN')
+  const totalTokens = data.reduce((sum, row) => sum + row.outputTokens, 0)
+  const total = totalTokens.toLocaleString('zh-CN')
+  const release = Promise.withResolvers<void>()
   let state = 'ready'
   let reads = 0
-  await alice.route('**/spark/usageSummary', route => {
+  await alice.route('**/spark/usageSummary', async route => {
     reads++
     const query = route.request().postDataJSON()
     expect(query).toEqual({ days: 0 })
-    if (state === 'error') return route.fulfill({ status: 503, json: { message: '无法读取用量' } })
+    if (state === 'error') {
+      await release.promise
+      return route.fulfill({ status: 503, json: { message: '无法读取用量' } })
+    }
+    if (state === 'locked') return route.fulfill({ status: 403, body: 'Forbidden' })
     return route.fulfill({ json: ownerUsageSummary(state === 'ready' ? data : [], query.days, Number(state === 'partial'), now) })
   })
   await navigate(alice, 'Token 用量')
@@ -975,14 +981,44 @@ test('Token usage activity: calendar, weekly and cumulative views, narrow layout
     await expect(usage.getByRole('tooltip')).toHaveText('2024-01-01 · 0 Token')
     await graph.press('Escape')
   }
-  for (state of ['error', 'partial', 'empty']) {
-    await usage.getByRole('button', { name: '刷新' }).click()
+  const refresh = usage.getByRole('button', { name: '刷新', exact: true })
+  const body = usage.locator('.spark-usage-body')
+  const height = await body.evaluate(node => node.clientHeight)
+  const previous = await body.evaluateHandle(node => node.querySelectorAll('.spark-usage-metrics, [role="slider"], .spark-usage-summary'))
+  state = 'error'
+  const pending = alice.waitForRequest('**/spark/usageSummary')
+  await refresh.click()
+  await pending
+  await expect(usage).toHaveAttribute('aria-busy', 'true')
+  await expect(refresh).toBeDisabled()
+  await expect(usage.getByRole('status')).toHaveCount(0)
+  await expect(metrics.locator('strong')).toHaveCount(5)
+  await expect(graph).toBeVisible()
+  await expect(summary.locator('dd')).toHaveText([String(data.length), total, '—'])
+  expect(await body.evaluate(node => node.clientHeight)).toBe(height)
+  release.resolve()
+  await expect(usage.getByRole('alert')).toHaveText('无法读取用量（仍显示上次数据）')
+  await expect(usage).toHaveAttribute('aria-busy', 'false')
+  await expect(refresh).toBeEnabled()
+  expect(await previous.evaluate(nodes => Array.from(nodes, node => node.isConnected))).toEqual([true, true, true])
+  await expect(summary.locator('dd')).toHaveText([String(data.length), total, '—'])
+  await expect(usage.getByText('此期间暂无用量')).toHaveCount(0)
+
+  state = 'ready'
+  data.push(sample(now, 1))
+  await refresh.click()
+  await expect(summary.locator('dd')).toHaveText([String(data.length), (totalTokens + 1).toLocaleString('zh-CN'), '—'])
+  await expect(usage.getByRole('alert')).toHaveCount(0)
+  expect(reads).toBe(initialReads + 2)
+
+  for (state of ['locked', 'partial', 'empty']) {
+    await refresh.click()
     if (state === 'empty') {
       await expect(usage.getByRole('status')).toHaveText('此期间暂无用量')
       await expect(usage.getByRole('alert')).toHaveCount(0)
       expect(await usage.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
     } else {
-      await expect(usage.getByRole('alert')).toContainText(state === 'error' ? '无法读取用量' : '统计可能不完整')
+      await expect(usage.getByRole('alert')).toContainText(state === 'locked' ? '请重新启动 Spark Harness 桌面' : '统计可能不完整')
       await expect(usage.getByText('此期间暂无用量')).toHaveCount(0)
     }
     await expect(metrics).toHaveCount(0)

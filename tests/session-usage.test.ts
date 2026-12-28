@@ -148,7 +148,7 @@ test('owner usage counts native 30 plus ledger 10 once, with measured local turn
       },
     }],
   }, id => ledger.isPeerSession(id))
-  const peers = () => ledger.peerSamples()
+  const peers = (since: number) => ledger.peerSamples(since)
   const [owner, personal] = await Promise.all([report(7, peers), report(7)])
   assert.equal(totalTokens(personal.totals), 30)
   assert.equal(totalTokens(ledger.report(7, 'peer').totals), 10)
@@ -173,6 +173,44 @@ test('owner usage counts native 30 plus ledger 10 once, with measured local turn
   assert.equal(partial.activity?.total, 40)
   assert.equal(unaffected.partial, 0)
   assert.deepEqual(summary, { activity: partial.activity, models: partial.models, totals: partial.totals, partial: 1 })
+})
+
+test('owner projections push the post-scan local day boundary into the peer ledger', async t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const ledger = new UsageLedger(db)
+  const emit = ledger.observe('demo', 'peer')
+  const midnight = new Date(2025, 0, 2).getTime()
+  const week = new Date(2024, 11, 27).getTime()
+  const month = new Date(2024, 11, 4).getTime()
+  const now = midnight + 1000
+  const times = [now + 1, now, midnight, midnight - 1, week, week - 1, month, month - 1]
+  times.toReversed().forEach((time, seq) => {
+    emit({ method: 'session.event', params: { sessionId: 'peer', event: {
+      seq, time, type: 'assistant/message', data: { turn: 0, step: seq, usage: { outputTokens: 1 } },
+    } } })
+  })
+  assert.deepEqual([...ledger.peerSamples()].map(row => row.time), times)
+  const report = createSessionUsage({
+    async list() { return [] },
+    async open() { throw new Error('unexpected session') },
+  }, { list: () => [] })
+  let clock = midnight - 1
+  t.mock.method(Date, 'now', () => clock)
+  for (const [days, start] of [[1, midnight], [7, week], [30, month], [0, 0]]) {
+    const peers = (since: number) => {
+      assert.equal(since, start)
+      const rows = [...ledger.peerSamples(since)]
+      assert.deepEqual(rows.map(row => row.time), times.filter(time => time >= start))
+      return rows
+    }
+    clock = midnight - 1
+    const pending = Promise.all([report(days, peers), report(days, peers, 'summary')])
+    clock = now
+    const [{ recent, activity, totals, models, partial }, summary] = await pending
+    assert.deepEqual(recent.map(row => row.time), times.filter(time => time >= start && time <= now))
+    assert.deepEqual(summary, { activity, totals, models, partial })
+  }
 })
 
 test('owner summary matches all reporting windows without reading session or request details', () => {

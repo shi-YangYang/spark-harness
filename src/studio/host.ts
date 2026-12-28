@@ -191,20 +191,22 @@ export async function apply(ctx: Context, config: HostOptions) {
     url: process.env.SPARK_ROUTE_URL!, id: process.env.SPARK_ROUTE_ID!,
   })
   modelHeaders(ctx, { goGateway: config.goGateway, manualGoGateway: api.manualGoGateway })
-  const peers = () => ledger.peerSamples()
-  const usage: DesktopUsage = ({ channel, days }) => channel === 'peer'
+  const peers = (since: number) => ledger.peerSamples(since)
+  const report: DesktopUsage = ({ channel, days }) => channel === 'peer'
     ? ledger.report(days, channel)
     : sessionUsage(days, channel === 'owner' ? peers : undefined)
+  const summary = (days: number) => sessionUsage(days, peers, 'summary')
   const files = mobileFiles(config.home)
   const prompts = mobilePrompts(ctx, files, () => social.mobileState, () => http.notify())
   social.installMobile(mobileWorkbench(ctx, {
-    api, db, ledger, files, prompts, social, usage, relay: social.relay, notify: () => http.notify(), developmentHandle: config.developmentHandle,
+    api, db, ledger, files, prompts, social, relay: social.relay, notify: () => http.notify(), developmentHandle: config.developmentHandle,
+    usage: query => query.channel === 'owner' ? summary(query.days) : report(query),
   }))
   const inspect = createRuntimeInspector(db, social, api.configuredModel, authority)
   const updates = config.updates && createUpdates(config.home, config.relay, config.updates, () => http.notify(), undefined, authority)
   ctx.effect(() => () => updates?.close())
   const handler = http.handler(studioRoutes(social, friends.friendRecipient, currentModel, api, inspect, updates,
-    { report: usage, summary: days => sessionUsage(days, peers, 'summary') }, prompts, config.developmentHandle, wechat))
+    { report, summary }, prompts, config.developmentHandle, wechat))
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))
   // Check once per host, independent of pages, team logins, and account refreshes.
   if (config.updates?.source) void updates?.check()

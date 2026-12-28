@@ -91,8 +91,8 @@ export class UsageLedger {
       .iterate(since, pattern) as Iterable<Sample & { key: string }>
   }
 
-  peerSamples() {
-    return this.#samples(0, 'peer')
+  peerSamples(since = 0) {
+    return this.#samples(since, 'peer')
   }
 
   report(days: number, channel?: keyof typeof prefix): UsageReport {

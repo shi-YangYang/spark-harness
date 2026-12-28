@@ -98,6 +98,8 @@ export async function mobileFriends(
 }
 
 export type DesktopUsage = (query: UsageQuery) => UsageReport | Promise<UsageReport>
+type MobileUsageData = Pick<UsageReport, 'totals' | 'models' | 'partial'>
+export type MobileUsage = (query: UsageQuery) => MobileUsageData | Promise<MobileUsageData>
 
 function counts(row: UsageRow) {
   const { requests, uncachedInputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = row
@@ -107,7 +109,7 @@ function counts(row: UsageRow) {
 /** Same computer, source and local calendar boundaries as the desktop.
  * No individual samples, session aliases, timestamps, prices or prompts. */
 export async function mobileUsage(
-  report: DesktopUsage, scope: MobileScope, input: Extract<MobileAction, { action: 'usage' }>,
+  report: MobileUsage, scope: MobileScope, input: Extract<MobileAction, { action: 'usage' }>,
 ): Promise<MobileResult> {
   const { action, channel, days, offset = 0, limit = 30 } = input
   const { totals, models, partial } = await report({ channel, days })

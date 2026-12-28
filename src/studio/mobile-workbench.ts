@@ -10,7 +10,7 @@ import { label, mobileAccess, MobileFailure, reference, type MobileScope, type M
 import type { mobileFiles } from './mobile-files.ts'
 import { mobileImage } from './mobile-image.ts'
 import type { MobilePrompts } from './mobile-prompts.ts'
-import { mobileFriends, mobileUsage, type DesktopUsage } from './mobile-team.ts'
+import { mobileFriends, mobileUsage, type MobileUsage } from './mobile-team.ts'
 import type { Social } from './social.ts'
 import { mobileSignals } from './mobile-signals.ts'
 import { mobileHistory } from './mobile-history.ts'
@@ -26,7 +26,7 @@ type Options = {
   files: ReturnType<typeof mobileFiles>
   prompts: MobilePrompts
   social: Social
-  usage: DesktopUsage
+  usage: MobileUsage
   relay: string
   developmentHandle?: string
   notify(): void

@@ -9,7 +9,7 @@ import { serviceMessage } from './service-message.ts'
 const reopen = '请重新启动 Spark Harness 桌面'
 const disconnected = '实时更新中断，正在重连'
 const upgrade = '请升级工作台后再使用 Agent 聊天'
-class LoginRequired extends Error {}
+export class LoginRequired extends Error {}
 
 function agentMessage(message: Message) {
   return message.kind === 'ask' || message.kind === 'reply'
@@ -40,7 +40,8 @@ export async function api<K extends keyof StudioApi>(
     body: JSON.stringify(body), signal,
   })
   const json = response.headers.get('content-type')?.startsWith('application/json')
-  if (method === 'state' && (response.status === 401 || response.status === 403 || (response.ok && !json))) {
+  if ((method === 'state' || method === 'usageSummary') &&
+      (response.status === 401 || response.status === 403 || (response.ok && !json))) {
     throw new LoginRequired(reopen)
   }
   if (!json) throw new Error(reopen)
