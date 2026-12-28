@@ -13,6 +13,7 @@ import { runtimeIntegrity } from './desktop/integrity.cjs'
 import { installNode } from './distribution-inputs.mjs'
 import { installerSettings } from './installer-files.mjs'
 import { readSource, stageSdkPolicy } from './publish.mjs'
+import { stageWechat } from './wechat.mjs'
 
 const desktopModules = [
   'access', 'desktop', 'geometry', 'integrity', 'main', 'menu', 'packaged', 'preload', 'renderer', 'upgrade', 'workbench',
@@ -112,5 +113,6 @@ export async function stageRuntime(work, project, target) {
   stageSdkPolicy(dist)
   await buildExtension(dist)
   await buildAdmin(dist)
+  await stageWechat(dist, target)
   return runtime
 }

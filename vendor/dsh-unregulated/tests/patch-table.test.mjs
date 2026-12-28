@@ -137,3 +137,38 @@ test("装了 0.3.0 桌面树时，搬迁后的新键能解析到文件", (t) => 
     assert.match(fp, /\/lib\/shared-[\w-]+\.js$/);
   }
 });
+
+test("0.4.0-rc.1 的两处漂移都有新锚点，旧锚点并存", () => {
+  const pruner = byId(19);
+  assert.ok(
+    pruner.replacements.some((entry) => String(entry.pattern).includes("pruneContent(blocks, limits) {")),
+    "#19 带 0.4.0 的 (blocks, limits) 签名",
+  );
+  assert.ok(
+    pruner.replacements.some((entry) => String(entry.pattern).includes("pruneContent(blocks) {")),
+    "#19 的 0.3.0 锚点仍保留",
+  );
+
+  const runCode = byId(60);
+  for (const key of ["ptc-registry", "escalation", "exec-host-daemon"]) {
+    assert.ok(runCode.file.includes(key), `#60 缺 0.4.0 目标键 ${key}`);
+  }
+  assert.ok(
+    runCode.replacements.some((entry) => String(entry.pattern).includes("and its nested tool calls for one execution only")),
+    "#60 带 0.4.0 的 nested-tool-calls 审批句",
+  );
+});
+
+test("0.4.0-rc.1 桌面树上新键都能解析到文件", (t) => {
+  if (!existsSync(DESKTOP_AI_BASE)) {
+    t.skip("本机没有桌面安装树");
+    return;
+  }
+  const files = targetFiles(DESKTOP_AI_BASE, undefined);
+  for (const key of ["exec-host-daemon", "escalation"]) {
+    const value = files[key];
+    const list = Array.isArray(value) ? value : value ? [value] : [];
+    assert.ok(list.length > 0, `${key} 应解析到至少一个文件`);
+    for (const fp of list) assert.ok(existsSync(fp), `${key} → ${fp} 存在`);
+  }
+});

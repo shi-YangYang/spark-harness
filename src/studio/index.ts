@@ -92,7 +92,8 @@ export async function startNativeStudio({ home, relay, port, env = process.env, 
   let gateway: Awaited<ReturnType<typeof modelGateway>> | undefined
   const cleanup = () => {
     gateway?.close()
-    if (temp) rmSync(temp, { force: true, recursive: true })
+    // On Windows a parent-bound helper can briefly hold its private store after the host exits.
+    if (temp) rmSync(temp, { force: true, recursive: true, maxRetries: 5 })
   }
   try {
     const route = studioModel(env)
@@ -134,7 +135,7 @@ export async function startNativeStudio({ home, relay, port, env = process.env, 
     }
     const start = async (workbench: Workbench) => {
       const overlay = profile(home, relay, settings, model.url, runtimeRequire.resolve, route.source, workbench, !!desktop,
-        developmentHandle)
+        developmentHandle, temp)
       writeFileSync(patch, JSON.stringify(overlay), { mode: 0o600 })
       if (typeof port === 'number') return startWeb(port)
       try {

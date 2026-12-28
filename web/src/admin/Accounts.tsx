@@ -1,8 +1,8 @@
-import { useCallback, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import type { Account } from '../../../src/relay/accounts.ts'
 import { type AccountQuery, type AdminAPI, firstPage } from './api.ts'
 import {
-  Badge, Empty, FailureNotice, Feedback, Filter, type Filters, ListPanel, PageHeader, Search, useAction, useData,
+  Badge, Empty, FailureNotice, Feedback, Filter, type Filters, ListPanel, PageHeader, Search, useAction, useSearchList,
 } from './controls.tsx'
 import { Confirm, Drawer } from './dialogs.tsx'
 import { Icon } from './icons.tsx'
@@ -112,10 +112,7 @@ function AccountForm({ api, member, close, finish }: {
 export function Accounts({ api, filters, writing }: {
   api: AdminAPI; filters: Filters<AccountQuery>; writing(active: boolean): void
 }) {
-  const load = useCallback((query: AccountQuery) => api.accounts({
-    ...query, q: query.q.trim().replace(/^@([a-z0-9_-]+)$/i, '$1'),
-  }), [api])
-  const list = useData(load, accountDefaults, { filters })
+  const list = useSearchList(api.accounts, accountDefaults, filters, text => text.trim().replace(/^@([a-z0-9_-]+)$/i, '$1'))
   const { query, refresh, loading, error, notice } = list
   const [form, setForm] = useState<{ member?: Account }>()
   const [target, setTarget] = useState<Account>()
@@ -142,8 +139,8 @@ export function Accounts({ api, filters, writing }: {
     </PageHeader>
     <Feedback error={action.error} notice={notice} reload={reload} />
     <ListPanel title="成员账号" list={list} blocked={action.blocked}
-      reset={filtered ? () => refresh(accountDefaults) : undefined} filters={<>
-        <Search label="搜索账号或昵称" value={query.q} change={q => refresh({ page: 1, q })} />
+      reset={filtered ? list.reset : undefined} filters={<>
+        <Search label="搜索账号或昵称" {...list.search} />
         <Filter label="账号来源" options={sources} value={query.source} change={source => refresh({ page: 1, source })} />
         <Filter label="账号状态" options={{ all: '全部状态', enabled: '已启用', disabled: '已停用' }}
           value={query.status} change={status => refresh({ page: 1, status })} />
@@ -172,7 +169,11 @@ export function Accounts({ api, filters, writing }: {
         : <Empty name="users" title="还没有成员账号" />}
     </ListPanel>
     {form && <AccountForm api={api} member={form.member} close={() => setForm(undefined)}
-      finish={message => { setForm(undefined); refresh(form.member ? undefined : accountDefaults, message) }} />}
+      finish={message => {
+        setForm(undefined)
+        if (form.member) refresh(undefined, message)
+        else list.reset(message)
+      }} />}
     {target && <Confirm title={(target.enabled ? '停用' : '恢复') + ' @' + target.handle + '？'}
       description={target.enabled ? revoke : '账号恢复后，成员需要重新登录并重新授权。'}
       label={target.enabled ? '确认停用' : '确认恢复'} danger={target.enabled}

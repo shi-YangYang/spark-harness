@@ -5,10 +5,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -16,11 +20,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -115,6 +121,33 @@ internal fun RowAction(
     }
 }
 
+@Composable
+internal fun PickerSearch(
+    subject: String, query: String, edit: (String) -> Unit,
+    compact: Boolean, enabled: Boolean, refresh: () -> Unit,
+) {
+    val focus = LocalFocusManager.current
+    Row(
+        Modifier.fillMaxWidth().padding(
+            start = gutter, end = 6.dp, top = 4.dp, bottom = if (compact) 4.dp else space,
+        ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedTextField(
+            value = query, onValueChange = edit, singleLine = true,
+            modifier = Modifier.weight(1f), shape = shape.medium,
+            placeholder = { Text("搜索${subject}名称") },
+            leadingIcon = { Icon(Icons.Outlined.Search, null) },
+            trailingIcon = if (query.isEmpty()) null else {
+                { Tool(Icons.Outlined.Close, "清空搜索") { edit("") } }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+        )
+        Tool(Icons.Outlined.Refresh, "刷新$subject", enabled, action = refresh)
+    }
+}
+
 /** The sheet window already reserves space for the keyboard and system bars. */
 internal class SheetLayout(height: Dp, fontScale: Float, keyboard: Boolean, footer: Boolean) {
     private val scale = fontScale.coerceAtLeast(1f)
@@ -203,7 +236,7 @@ internal fun Banner(
 @Composable
 internal fun Empty(
     title: String, detail: String? = null, icon: ImageVector? = null, loading: Boolean = false,
-    button: String? = null, action: (() -> Unit)? = null,
+    button: String? = null, buttonEnabled: Boolean = true, action: (() -> Unit)? = null,
 ) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 24.dp),
@@ -213,7 +246,7 @@ internal fun Empty(
         else if (icon == null) Flame(46.dp) else Icon(icon, null, Modifier.size(34.dp), tint = ink.primary)
         Text(title, style = type.titleMedium, textAlign = TextAlign.Center)
         if (detail != null) Text(detail, style = type.bodyMedium, color = ink.onSurfaceVariant, textAlign = TextAlign.Center)
-        if (button != null && action != null) TextButton(onClick = action) { Text(button) }
+        if (button != null && action != null) TextButton(onClick = action, enabled = buttonEnabled) { Text(button) }
     }
 }
 

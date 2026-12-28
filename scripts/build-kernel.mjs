@@ -6,7 +6,8 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
-  assertKernelLock, builtinKernelPackage, easySearchPackage, kernelFileHashes, kernelIdentity, verifiedKernelRequire,
+  assertKernelLock, builtinKernelPackage, easySearchPackage, kernelFileHashes, kernelIdentity,
+  scholarCitationsFile, verifiedKernelRequire,
 } from '../src/kernel-contract.ts'
 import { kernelBuildKey, reusableKernel, runtimeDigest, validPatchReport } from './kernel-cache.mjs'
 import { preflightKernel } from './kernel-preflight.mjs'
@@ -106,6 +107,23 @@ async function stageEasySearch(stage) {
   // Use Web bundle defaults, not --patch: the user can override or disable them.
   await bindPlugin(stage, 'dsh-web-app', easySearchPackage, kernelIdentity.easySearch, patch)
   return runtimeFiles(stage, easySearchPackage)
+}
+
+// Easy-Search 0.1.1: missing counts must be absent, not undefined, in DSH's
+// lossless JSON. Adapt only the verified staged module shared by both tools.
+async function adaptScholarCitations(stage) {
+  const path = join(stage, scholarCitationsFile)
+  const source = await readFile(path, 'utf8')
+  const adapted = source
+    .replace('citations: Number.isFinite(work?.cited_by_count) ? work.cited_by_count : undefined',
+      '...citationCount(work?.cited_by_count)')
+    .replace('citations: Number.isFinite(entry?.citationCount) ? entry.citationCount : undefined',
+      '...citationCount(entry?.citationCount)')
+    .replace(', citations: undefined }', ' }')
+    .replace('citations: paper.citations', '...citationCount(paper.citations)')
+    .concat('\nfunction citationCount(citations) { return Number.isFinite(citations) ? { citations } : {}; }\n')
+  await writeFile(path, adapted)
+  return createHash('sha256').update(adapted).digest('hex')
 }
 
 function runKernelPatch(stage) {
@@ -209,6 +227,7 @@ export async function prepareKernel({ root: dependencies = root, stage, platform
   stagedRuntimeFiles.push(...await stageEasySearch(stage))
   const patched = runKernelPatch(stage)
   const files = manifestFiles(stage, patched.targets, stagedRuntimeFiles)
+  files[scholarCitationsFile] = await adaptScholarCitations(stage)
   const info = { ...kernelIdentity, files }
   await writeFile(join(stage, 'kernel.json'), JSON.stringify(info, null, 2) + '\n', { flag: 'wx' })
   await writeFile(join(stage, 'patch-report.json'), JSON.stringify(patched.report, null, 2) + '\n', { flag: 'wx' })

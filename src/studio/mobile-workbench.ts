@@ -10,7 +10,7 @@ import { label, mobileAccess, MobileFailure, reference, type MobileScope, type M
 import type { mobileFiles } from './mobile-files.ts'
 import { mobileImage } from './mobile-image.ts'
 import type { MobilePrompts } from './mobile-prompts.ts'
-import { mobileFriends, mobileUsage, type DesktopUsage } from './mobile-team.ts'
+import { mobileFriends, mobileUsage, type MobileUsage } from './mobile-team.ts'
 import type { Social } from './social.ts'
 import { mobileSignals } from './mobile-signals.ts'
 import { mobileHistory } from './mobile-history.ts'
@@ -18,6 +18,7 @@ import { mobileModels, mobilePresets, modelId } from './mobile-models.ts'
 import type { ModelApi } from './model-api.ts'
 
 type Values = Partial<Pick<SessionProjectionMap, 'title' | 'modelSelection' | 'sessionListMetadata'>>
+type WorkbenchScope = MobileScope & { awaitingFirstTurn: Set<string> }
 type Options = {
   db: DatabaseSync
   api: ModelApi
@@ -25,7 +26,7 @@ type Options = {
   files: ReturnType<typeof mobileFiles>
   prompts: MobilePrompts
   social: Social
-  usage: DesktopUsage
+  usage: MobileUsage
   relay: string
   developmentHandle?: string
   notify(): void
@@ -35,6 +36,10 @@ function occupied(agent: Agent | undefined) {
   return !!agent && (agent.status !== 'idle' || !!agent.inbox.nextTurn.length ||
     agent.inbox.nextStep.some(m => m.source.kind === 'user'))
 }
+
+const sessionTitle = (values?: Values) => label(values?.title || '', '新会话')
+const sessionUpdatedAt = (header: SessionHeader, values?: Values) =>
+  Math.max(header.createdAt, values?.sessionListMetadata?.lastPromptAt ?? 0)
 
 function failure(error: unknown): MobileResult {
   if (error instanceof MobileFailure) return { action: 'error', code: error.code }
@@ -64,40 +69,58 @@ export function mobileWorkbench(ctx: Context, options: Options) {
   const registry = ctx.workspaceRegistry
   const writing = new Set<string>()
 
-  function summary(header: SessionHeader, values?: Values): MobileSession {
+  function summary(header: SessionHeader, values?: Values, flags = {
+    pinned: registry.pinnedSessionIds.includes(header.id),
+    archived: registry.archivedSessionIds.includes(header.id),
+  }): MobileSession {
     const agent = ctx.agents.get(header.id)
     const selection = agent?.model.current() ?? values?.modelSelection?.next ?? ctx.agentDefaultModel.currentSelection()
     return {
       id: reference('session', header.id),
-      title: label(values?.title || '', '新会话'),
-      updatedAt: Math.max(header.createdAt, values?.sessionListMetadata?.lastPromptAt ?? 0),
+      title: sessionTitle(values),
+      updatedAt: sessionUpdatedAt(header, values),
       running: occupied(agent), modelId: modelId(selection),
-      pinned: registry.pinnedSessionIds.includes(header.id),
-      archived: registry.archivedSessionIds.includes(header.id),
+      pinned: flags.pinned, archived: flags.archived,
     }
   }
 
-  async function sessions(scope: MobileScope, input: Extract<MobileAction, { action: 'sessions' }>, signal: AbortSignal) {
+  async function sessions(scope: WorkbenchScope, input: Extract<MobileAction, { action: 'sessions' }>, signal: AbortSignal) {
     const { workspaceId, query, offset = 0, limit = 30, archived = false } = input
     scope.workspace(workspaceId)
     const { items } = await ctx.sessionController.list({}, signal)
     const w = scope.workspace(workspaceId)
-    const headers = new Map(w.getSessionHeaders().map(header => [header.id, header]))
+    const headers = new Map(w.workspace.getSessionHeaders().map(header => [header.id, header]))
+    const archivedIds = new Set(registry.archivedSessionIds)
+    const pinOrder = new Map(registry.pinnedSessionIds.map((id, index) => [id, index]))
     const needle = query?.trim().toLowerCase()
-    const rows: MobileSession[] = []
+    const rows: { header: SessionHeader; values?: Values; rank: number; updatedAt: number }[] = []
     for (const item of items) {
       const header = headers.get(item.sessionId)
-      if (!header || !scope.owns(w, header) || registry.archivedSessionIds.includes(header.id) !== archived) continue
-      const row = summary(header, item.projections?.values)
-      if (needle && !row.title.toLowerCase().includes(needle) && !await history.matches(header, needle, signal)) continue
-      rows.push(row)
+      if (!header || archivedIds.has(header.id) !== archived || !scope.owns(w, header)) continue
+      const values = item.projections?.values
+      const pin = pinOrder.get(header.id)
+      if (values?.sessionListMetadata?.blank === false) scope.awaitingFirstTurn.delete(header.id)
+      if (item.blank && !values?.title && !item.running && pin === undefined && !archived &&
+          !scope.awaitingFirstTurn.has(header.id) && !occupied(ctx.agents.get(header.id))) continue
+      if (needle && !sessionTitle(values).toLowerCase().includes(needle) && !await history.matches(header, needle, signal)) continue
+      rows.push({ header, values, rank: pin ?? pinOrder.size, updatedAt: sessionUpdatedAt(header, values) })
     }
-    const pinned = registry.pinnedSessionIds.map(id => reference('session', id))
-    rows.sort((a, b) => a.pinned && b.pinned ? pinned.indexOf(a.id) - pinned.indexOf(b.id)
-      : Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
-    const page = rows.slice(offset, offset + limit)
-    scope.workspace(workspaceId)
-    for (const row of page) scope.session({ workspaceId, sessionId: row.id })
+
+    // History may have yielded. Recheck every returned session against one
+    // fresh workspace snapshot before projecting its opaque IDs and model.
+    const current = scope.workspace(workspaceId)
+    const page: MobileSession[] = []
+    if (offset < rows.length) {
+      rows.sort((a, b) => a.rank - b.rank || b.updatedAt - a.updatedAt)
+      const latest = new Map(current.workspace.getSessionHeaders().map(header => [header.id, header]))
+      const currentArchived = needle ? new Set(registry.archivedSessionIds) : archivedIds
+      for (const { header, values } of rows.slice(offset, offset + limit)) {
+        const live = latest.get(header.id)
+        if (!live || live.createdAt !== header.createdAt || live.cwd !== header.cwd ||
+            currentArchived.has(live.id) !== archived || !scope.owns(current, live)) throw new MobileFailure('not_found')
+        page.push(summary(live, values, { pinned: pinOrder.has(live.id), archived }))
+      }
+    }
     return { action: 'sessions', sessions: page, total: rows.length } as const
   }
 
@@ -141,7 +164,7 @@ export function mobileWorkbench(ctx: Context, options: Options) {
     return selected
   }
 
-  async function dispatch(scope: MobileScope, input: MobileAction, signal: AbortSignal, channel: string): Promise<MobileResult> {
+  async function dispatch(scope: WorkbenchScope, input: MobileAction, signal: AbortSignal, channel: string): Promise<MobileResult> {
     scope.check()
     switch (input.action) {
       case 'watch': return signals.watch(scope, input, signal, channel)
@@ -195,8 +218,10 @@ export function mobileWorkbench(ctx: Context, options: Options) {
       const agentPreset = (await mobilePresets(ctx)).resolve(input.presetId)
       if (!agentPreset) throw new MobileFailure('unavailable')
       if (input.modelId && !(await mobileModels(ctx, api)).resolve(input.modelId)) throw new MobileFailure('unavailable')
-      const workspace = scope.workspace(workspaceId)
+      const { workspace } = scope.workspace(workspaceId)
       const created = await ctx.sessionController.create({ workspaceId: workspace.id, agentPreset })
+      // The phone must be able to find this target even if model selection or the reply fails.
+      scope.awaitingFirstTurn.add(created.sessionId)
       const target = { workspaceId, sessionId: reference('session', created.sessionId) }
       if (input.modelId) await choose(scope, target, input.modelId, signal)
       return { action: 'create', session: await details(scope, target, signal) }
@@ -266,8 +291,9 @@ export function mobileWorkbench(ctx: Context, options: Options) {
     unbind() { signals.clear(); files.clear(); access.unbind() },
     bind(owner) {
       access.bind(owner)
+      const awaitingFirstTurn = new Set<string>()
       return async (input, signal, channel) => {
-        try { return await dispatch(access.scope(owner, signal), input, signal, channel) }
+        try { return await dispatch({ ...access.scope(owner, signal), awaitingFirstTurn }, input, signal, channel) }
         catch (error) { return failure(error) }
       }
     },

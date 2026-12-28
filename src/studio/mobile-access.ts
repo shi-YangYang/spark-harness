@@ -28,6 +28,7 @@ function localRoot(header: SessionHeader) {
 }
 
 export type MobileTarget = { workspaceId: string; sessionId: string }
+type LocalWorkspace = { workspace: Workspace; path: string }
 
 /** Keep owner tags separate from the desktop's registry and session logs.
  * Never adopt an unknown session on a phone request, or overwrite a prior
@@ -66,11 +67,15 @@ export function mobileAccess(ctx: Context, db: DatabaseSync, relay: string, isPe
     owner = user
   }
 
-  function usable(workspace: Workspace) {
+  // A workspace is a session group in DSH 0.4. Only its current main
+  // directory is a mobile root, never one of the additional resources.
+  function local(workspace: Workspace): LocalWorkspace | undefined {
     try {
-      return realpathSync.native(workspace.path) === workspace.path &&
-        statSync(workspace.path).isDirectory() && !protectedPath(workspace.path, process.cwd())
-    } catch { return false }
+      const path = ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)
+      if (realpathSync.native(path) === path && statSync(path).isDirectory() && !protectedPath(path, process.cwd())) {
+        return { workspace, path }
+      }
+    } catch { return }
   }
 
   function scope(user: string, signal: AbortSignal) {
@@ -81,12 +86,13 @@ export function mobileAccess(ctx: Context, db: DatabaseSync, relay: string, isPe
 
     function workspace(workspaceId: string) {
       check()
-      const result = ctx.workspaceRegistry.list().find(w => reference('workspace', w.id) === workspaceId)
-      if (!result || !usable(result)) throw new MobileFailure('not_found')
+      const found = ctx.workspaceRegistry.list().find(w => reference('workspace', w.id) === workspaceId)
+      const result = found && local(found)
+      if (!result) throw new MobileFailure('not_found')
       return result
     }
 
-    function owns(w: Workspace, header: SessionHeader) {
+    function owns(w: LocalWorkspace, header: SessionHeader) {
       if (!localRoot(header) || header.cwd !== w.path || isPeer(header.id) ||
           !mine.get(header.id, header.createdAt, relay, user)) return false
       const live = ctx.sessions.get(header.id)
@@ -96,7 +102,7 @@ export function mobileAccess(ctx: Context, db: DatabaseSync, relay: string, isPe
 
     function session(target: MobileTarget) {
       const w = workspace(target.workspaceId)
-      const header = w.getSessionHeaders().find(h => reference('session', h.id) === target.sessionId)
+      const header = w.workspace.getSessionHeaders().find(h => reference('session', h.id) === target.sessionId)
       if (!header || !owns(w, header)) throw new MobileFailure('not_found')
       return header
     }
@@ -106,22 +112,25 @@ export function mobileAccess(ctx: Context, db: DatabaseSync, relay: string, isPe
     function target(id: SessionId): MobileTarget | undefined {
       check()
       const live = ctx.sessions.get(id)
-      for (const w of ctx.workspaceRegistry.list()) {
-        if (live && live.header.cwd !== w.path) continue
-        const header = w.getSessionHeaders().find(h => h.id === id)
-        if (header && owns(w, header) && usable(w)) {
-          return { workspaceId: reference('workspace', w.id), sessionId: reference('session', id) }
-        }
+      const w = ctx.workspaceRegistry.resolveBySession(id)
+      const result = w && local(w)
+      if (!result || (live && live.header.cwd !== result.path)) return
+      const header = result.workspace.getSessionHeaders().find(h => h.id === id)
+      if (header && owns(result, header)) {
+        return { workspaceId: reference('workspace', result.workspace.id), sessionId: reference('session', id) }
       }
     }
 
     function workspaces() {
       check()
-      return ctx.workspaceRegistry.list().filter(usable).map(w => ({
-        id: reference('workspace', w.id),
-        name: label(basename(w.title || w.path), '工作区'),
-        current: w.path === process.cwd(),
-      }))
+      return ctx.workspaceRegistry.list().flatMap(w => {
+        const result = local(w)
+        return result ? [{
+          id: reference('workspace', w.id),
+          name: label(basename(w.title || result.path), '工作区'),
+          current: result.path === process.cwd(),
+        }] : []
+      })
     }
 
     return { owner: user, check, workspace, session, owns, workspaces, target }

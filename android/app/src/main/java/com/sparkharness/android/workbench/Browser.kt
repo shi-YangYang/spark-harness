@@ -14,6 +14,7 @@ internal class Browser(private val desk: Desktop) {
         val list = Pages<Entry> { it.id }
         var incomplete by mutableStateOf(false)
         var query by mutableStateOf("")
+        val term: String? get() = query.trim().ifEmpty { null }
         var searching by mutableStateOf(false)
     }
 
@@ -22,6 +23,8 @@ internal class Browser(private val desk: Desktop) {
     val list get() = folder.list
     val incomplete get() = folder.incomplete
     val query get() = folder.query
+    val term get() = folder.term
+    val rootQuery get() = query.takeIf { directory == null && searching && term != null }
     var searching: Boolean
         get() = folder.searching
         set(value) { folder.searching = value }
@@ -36,11 +39,17 @@ internal class Browser(private val desk: Desktop) {
         preview = null
     }
 
+    // The new link's opening read will fetch the first page without another search request.
+    fun resumeSearch(text: String) {
+        folder.query = text
+        searching = true
+    }
+
     suspend fun load(more: Boolean) {
         val workspace = desk.workspace ?: return
         val current = folder
         val page = desk.api.files(
-            workspace.id, current.entry?.id, current.query.trim().ifEmpty { null }, if (more) current.list.offset else 0,
+            workspace.id, current.entry?.id, current.term, if (more) current.list.offset else 0,
         )
         current.list.accept(page.entries, page.total, more)
         current.incomplete = page.incomplete
@@ -48,9 +57,12 @@ internal class Browser(private val desk: Desktop) {
 
     fun search(text: String) {
         if (desk.page != Page.FILES || desk.locked || text.length > 160 || query == text) return
+        val previous = term
         folder.query = text
+        val next = term
+        if (previous == next) return
         list.clear()
-        desk.refresh(Work.SEARCH)
+        desk.refresh(if (next == null) Work.OPEN else Work.SEARCH)
     }
 
     fun open(entry: Entry, source: ListPosition = list.position) {

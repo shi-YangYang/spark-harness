@@ -192,6 +192,7 @@ test('native presets honor the launch style without changing tools or unrelated 
       const request = calls[index]
       expect(request.model).toBe('spark-demo')
       assertProgramRule(request.messages)
+      expect(JSON.stringify(request.messages)).toContain('新建「好友模式」')
       const system = request.messages.filter(m => m.role === 'system').map(m => m.content)
       expect(system).toHaveLength(1)
       const expected = [enabled ? prefix + '\nSPARK_TEST_PERSONAL' : prefix, programRule].join('\n\n')
@@ -571,19 +572,27 @@ test('native plugin management retains local tools and custom MCP without the ve
   const { alice, errors } = pair
   await navigate(alice, '插件')
   await expect(button(alice, '添加插件')).toBeEnabled()
+  const plugins = alice.getByRole('navigation', { name: '插件导航' })
+  const entry = (name: string) => plugins.getByRole('button', { name, exact: true })
   for (const feature of ['子智能体', '网页搜索与获取', '终端', 'Agent 循环', '语音朗读', '语音输入']) {
-    await expect(button(alice, '查看 ' + feature)).toBeVisible()
+    await expect(entry(feature)).toBeVisible()
   }
+  await plugins.getByRole('button', { name: /^展开其余 \d+ 项$/ }).click()
   const unwanted = /DeepSeek|插件市场|Unregulated|dsh-token-dashboard|Token 用量/i
-  await expect(alice.getByRole('listitem').filter({ hasText: unwanted })).toHaveCount(0)
+  await expect(plugins.getByRole('button', { name: unwanted })).toHaveCount(0)
   await capture(alice, 'plugins')
-  await alice.getByRole('switch', { name: '启用 连接器' }).click()
-  await alice.getByRole('tab', { name: '连接器' }).click()
-  await expect(button(alice, '添加 MCP 服务器')).toBeVisible()
-  await expect(alice.getByRole('heading', { name: '自定义 MCP 服务器' })).toBeVisible()
-  await expect(alice.locator('[data-connectors] [data-connector]:visible')).toHaveCount(0)
-  await alice.getByRole('tab', { name: '已安装' }).click()
-  await button(alice, '查看 网页搜索与获取').click()
+  await entry('连接器').click()
+  await alice.getByRole('switch', { name: '启用 连接器', exact: true }).click()
+  const add = entry('添加 MCP 服务器')
+  await expect(add).toBeEnabled()
+  await expect(plugins.getByRole('button', { name: /^(飞书|企业微信|钉钉|腾讯会议|Notion|腾讯文档|Linear)$/ })).toHaveCount(0)
+  await add.click()
+  await expect(alice.getByRole('menuitem', { name: '导入 MCP 服务器' })).toBeVisible()
+  await alice.getByRole('menuitem', { name: '添加 MCP 服务器' }).click()
+  const dialog = alice.getByRole('dialog', { name: '添加 MCP 服务器' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await entry('网页搜索与获取').click()
   await expect(button(alice, '网页搜索提供方 Easy-Search（免费多引擎）')).toBeVisible()
   const fetchProvider = button(alice, '网页获取提供方 Easy-Search（原生直连 + 浏览器增强）')
   await expect(fetchProvider).toBeVisible()
@@ -817,8 +826,8 @@ test('Token usage: ranges update all five metrics and the visible dates, even ac
 test('original workspace: native question, settings, session tools and built-in Token usage', async ({ pair }) => {
   const { alice, calls, errors, titleCalls } = pair
   await expect(button(alice, '插件')).toBeVisible()
-  await expect(alice.locator('img[src="/spark.svg"]')).toBeVisible()
-  await expect(alice.locator('img[src="/spark.png"]')).toBeVisible()
+  await expect(alice.locator('[data-slot="sidebar.brand.mark"] img[src="/spark.svg"]')).toBeVisible()
+  await expect(alice.locator('[data-slot="conversation.hero.brand.mark"] img[src="/spark.svg"]')).toBeVisible()
   await expect(alice.locator('[data-slot="sidebar.brand.name"]')).toHaveText('Spark Harness')
   await expect(alice.getByText('需要我帮你做什么？', { exact: true })).toBeVisible()
   await navigate(alice, '设置')
@@ -899,14 +908,20 @@ test('Token usage activity: calendar, weekly and cumulative views, narrow layout
     ...Array.from({ length: 99 }, (_, i) => sample(new Date(2024, 8, i + 1, 12).getTime(), (i * 79 % 140) ** 2)),
     sample(new Date('2024-12-17T12:00:00').getTime(), 20000), sample(now, 10000),
   ]
-  const total = data.reduce((sum, row) => sum + row.outputTokens, 0).toLocaleString('zh-CN')
+  const totalTokens = data.reduce((sum, row) => sum + row.outputTokens, 0)
+  const total = totalTokens.toLocaleString('zh-CN')
+  const release = Promise.withResolvers<void>()
   let state = 'ready'
   let reads = 0
-  await alice.route('**/spark/usageSummary', route => {
+  await alice.route('**/spark/usageSummary', async route => {
     reads++
     const query = route.request().postDataJSON()
     expect(query).toEqual({ days: 0 })
-    if (state === 'error') return route.fulfill({ status: 503, json: { message: '无法读取用量' } })
+    if (state === 'error') {
+      await release.promise
+      return route.fulfill({ status: 503, json: { message: '无法读取用量' } })
+    }
+    if (state === 'locked') return route.fulfill({ status: 403, body: 'Forbidden' })
     return route.fulfill({ json: ownerUsageSummary(state === 'ready' ? data : [], query.days, Number(state === 'partial'), now) })
   })
   await navigate(alice, 'Token 用量')
@@ -966,14 +981,44 @@ test('Token usage activity: calendar, weekly and cumulative views, narrow layout
     await expect(usage.getByRole('tooltip')).toHaveText('2024-01-01 · 0 Token')
     await graph.press('Escape')
   }
-  for (state of ['error', 'partial', 'empty']) {
-    await usage.getByRole('button', { name: '刷新' }).click()
+  const refresh = usage.getByRole('button', { name: '刷新', exact: true })
+  const body = usage.locator('.spark-usage-body')
+  const height = await body.evaluate(node => node.clientHeight)
+  const previous = await body.evaluateHandle(node => node.querySelectorAll('.spark-usage-metrics, [role="slider"], .spark-usage-summary'))
+  state = 'error'
+  const pending = alice.waitForRequest('**/spark/usageSummary')
+  await refresh.click()
+  await pending
+  await expect(usage).toHaveAttribute('aria-busy', 'true')
+  await expect(refresh).toBeDisabled()
+  await expect(usage.getByRole('status')).toHaveCount(0)
+  await expect(metrics.locator('strong')).toHaveCount(5)
+  await expect(graph).toBeVisible()
+  await expect(summary.locator('dd')).toHaveText([String(data.length), total, '—'])
+  expect(await body.evaluate(node => node.clientHeight)).toBe(height)
+  release.resolve()
+  await expect(usage.getByRole('alert')).toHaveText('无法读取用量（仍显示上次数据）')
+  await expect(usage).toHaveAttribute('aria-busy', 'false')
+  await expect(refresh).toBeEnabled()
+  expect(await previous.evaluate(nodes => Array.from(nodes, node => node.isConnected))).toEqual([true, true, true])
+  await expect(summary.locator('dd')).toHaveText([String(data.length), total, '—'])
+  await expect(usage.getByText('此期间暂无用量')).toHaveCount(0)
+
+  state = 'ready'
+  data.push(sample(now, 1))
+  await refresh.click()
+  await expect(summary.locator('dd')).toHaveText([String(data.length), (totalTokens + 1).toLocaleString('zh-CN'), '—'])
+  await expect(usage.getByRole('alert')).toHaveCount(0)
+  expect(reads).toBe(initialReads + 2)
+
+  for (state of ['locked', 'partial', 'empty']) {
+    await refresh.click()
     if (state === 'empty') {
       await expect(usage.getByRole('status')).toHaveText('此期间暂无用量')
       await expect(usage.getByRole('alert')).toHaveCount(0)
       expect(await usage.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
     } else {
-      await expect(usage.getByRole('alert')).toContainText(state === 'error' ? '无法读取用量' : '统计可能不完整')
+      await expect(usage.getByRole('alert')).toContainText(state === 'locked' ? '请重新启动 Spark Harness 桌面' : '统计可能不完整')
       await expect(usage.getByText('此期间暂无用量')).toHaveCount(0)
     }
     await expect(metrics).toHaveCount(0)

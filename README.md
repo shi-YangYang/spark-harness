@@ -60,6 +60,8 @@ npm run dev
 
 Your personal workspace opens automatically. You don’t need a team server address.
 
+**Optional: WeChat from source.** Install Git, Rust 1.99.0, CMake and your platform’s C/C++ build tools. Run `npm run build:wechat` once between `npm ci` and `npm run dev`. Desktop installers already include the WeChat plugin.
+
 </details>
 
 ## Usage
@@ -79,6 +81,10 @@ Cite the source file for each item. Leave the files unchanged.
 Your chosen model service receives your question and the material it needs for the task. The AI can read and edit files and run commands, so only open projects you trust.
 
 **Search the web:** Ask the assistant to search or read a page. No separate search key is needed. On your computer, open **Easy-Search** in the sidebar or type `/easy-search` for settings. Use `/easy-search-engine` to switch sources. Search providers receive your queries, and websites receive requests for the pages you open.
+
+**Use WeChat:** Click **WeChat** (微信) in the desktop sidebar, then **扫码登录** and scan the code with WeChat on your phone. In a personal Standard mode chat, try “Check recent messages in the project group and save the latest attachment.” Your model receives the results. Scan again after quitting the workbench.
+
+Even in Read Only mode, Spark saves the messages you retrieve and attachments you download locally, by account. The desktop app defaults to `~/.spark-harness/native/wechat/` on Mac and `%USERPROFILE%\.spark-harness\native\wechat\` on Windows. Nothing goes into your project unless you ask to export it. Exporting requires Workspace Write or higher. **Full Access lets the assistant send messages and attachments without a second prompt.**
 
 **Check costs:** Open **Token usage** (Token 用量) on your computer. The summary below the activity chart shows usage and estimated costs in USD for the selected period. Spark downloads OpenRouter’s public price list on demand and uses built-in rates offline. It calculates estimates locally without sending model names, usage or API keys to OpenRouter.
 

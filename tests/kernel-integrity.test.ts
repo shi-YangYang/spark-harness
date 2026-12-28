@@ -11,7 +11,7 @@ import { test } from 'node:test'
 import {
   assertKernelLock, builtinKernelPackage, easySearchPackage,
   kernelEntries, kernelFileHashes, kernelIdentity, kernelIntact,
-  readKernelManifest, scopedKernelRequire, verifiedKernelRequire,
+  readKernelManifest, scholarCitationsFile, scopedKernelRequire, verifiedKernelRequire,
 } from '../src/kernel-contract.ts'
 import { kernelRoot } from '../src/kernel.ts'
 
@@ -102,6 +102,8 @@ test('manifest covers patched targets, runtime modules, prompt and base binding'
     'node_modules/@deepseek-ai/dsh-base/package.json',
     'node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js',
     'node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js',
+    'node_modules/@deepseek-ai/dsh-tool-registry-ptc/lib/types/ptc.js',
+    'node_modules/@deepseek-ai/dsh-exec-host/lib/daemon.js',
   ]) assert.ok(Object.hasOwn(manifest.files, file), file)
 
   const basePatch = readFileSync(join(kernelRoot, 'node_modules/@deepseek-ai/dsh-base/cordis.patch.yml'), 'utf8')
@@ -140,7 +142,7 @@ test('changing or removing any extra manifest file breaks runtime verification',
   }
 })
 
-test('Easy-Search binds the unmodified upstream package once, only to the Web bundle', () => {
+test('Easy-Search binds the locked upstream package once, only to the Web bundle', () => {
   const { packages } = JSON.parse(readFileSync('package-lock.json', 'utf8'))
   assertKernelLock(packages)
   assert.equal(Object.keys(packages).some(path => path.endsWith('/dsh-free-search')), false)
@@ -165,10 +167,54 @@ test('Easy-Search binds the unmodified upstream package once, only to the Web bu
     assert.doesNotMatch(read('@deepseek-ai/dsh-' + id, 'cordis.patch.yml'), /easy-search/)
   }
   const { files } = readKernelManifest(kernelRoot)
+  assert.equal(files[scholarCitationsFile], kernelIdentity.scholarCitationsSha256)
   for (const file of ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'src/client/beui/LICENSE', 'client/client.js',
     'cordis.patch.yml', 'lib/core/fetch.js', 'lib/core/search.js', 'locale/en.json', 'locale/zh.json']) {
     assert.ok(files[`node_modules/${easySearchPackage}/${file}`], file)
   }
+})
+
+test('a kernel cannot omit the citation module or substitute the original with a matching file hash', () => {
+  const f = fixture()
+  try {
+    const files = { ...f.manifest.files }
+    delete files[scholarCitationsFile]
+    f.writeManifest({ files })
+    assert.equal(kernelIntact(f.root), false)
+    copyFileSync(scholarCitationsFile, join(f.root, scholarCitationsFile))
+    files[scholarCitationsFile] = kernelFileHashes(f.root, [scholarCitationsFile])[scholarCitationsFile]
+    f.writeManifest({ files })
+    assert.equal(kernelIntact(f.root), false)
+  } finally { f.close() }
+})
+
+test('staged scholar_citations omits unknown counts and preserves zero and positive counts for both sources', async () => {
+  const { runScholarCitations } = await import(pathToFileURL(join(kernelRoot, scholarCitationsFile)).href)
+  const tools = scopedKernelRequire(kernelRoot).resolve('@deepseek-ai/dsh-tools')
+  const { validateJsonSchemaValue } = await import(pathToFileURL(tools).href)
+  const query = async (getJsonFn: (url: string) => object) => {
+    const result = await runScholarCitations({ doi: '10.1000/fixture' }, { getJsonFn })
+    assert.deepEqual(validateJsonSchemaValue({}, result, 'value'), [])
+    return result
+  }
+  const count = (row: { citations?: number }) => Object.hasOwn(row, 'citations') ? row.citations : 'absent'
+  const unknown = await query(() => ({ display_name: 'Unknown count' }))
+  assert.equal(count(unknown.paper), 'absent')
+  const openAlex = await query(url => url.includes('?filter=')
+    ? { results: [{}, { cited_by_count: 0 }, { cited_by_count: 7 }] }
+    : { id: 'W1', referenced_works: ['W2', 'W3', 'W4'], cited_by_count: 0 })
+  assert.equal(openAlex.source, 'openalex')
+  assert.equal(openAlex.paper.citations, 0)
+  assert.deepEqual(openAlex.references.map(count), ['absent', 0, 7])
+  assert.deepEqual(openAlex.citations.map(count), ['absent', 0, 7])
+  const fallback = await query(url => {
+    if (url.includes('api.openalex.org')) throw new Error('offline')
+    return { title: 'Fallback', references: [{}, { citationCount: 0 }], citations: [{ citationCount: 3 }, {}] }
+  })
+  assert.equal(fallback.source, 'semantic-scholar')
+  assert.equal(count(fallback.paper), 'absent')
+  assert.deepEqual(fallback.references.map(count), ['absent', 0])
+  assert.deepEqual(fallback.citations.map(count), [3, 'absent'])
 })
 
 test('staged Easy-Search preserves chosen providers and reads content with an offline transport', async () => {
@@ -229,6 +275,7 @@ test('a stale manifest, mixed packages or invalid patch report cannot be reused'
     }
     writeFileSync(report, JSON.stringify(realReport))
     for (const stale of [
+      { dsh: '0.3.0-rc.5' }, { unregulated: '1.5.5' }, { easySearch: '0.1.0' }, { scholarCitationsSha256: undefined },
       { dsh: '0.3.0-rc.4' }, { unregulated: '1.5.1' },
       { dsh: '0.3.0-rc.2' }, { unregulated: '1.4.1' },
       { dsh: '0.3.0-rc.1' }, { easySearch: '0.0.0' }, { unregulated: '1.2.0' }, { unregulatedScope: 'diagnostics-only' },

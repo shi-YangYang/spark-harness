@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ModelApiChange, ModelTarget } from '../../../src/shared/studio.ts'
+import { ModelChoices } from './ModelChoices.tsx'
 import { useModelCheck } from './useModelCheck.ts'
 
 export type ModelSource = {
@@ -126,14 +127,9 @@ export function ModelEditor({ route, ifMatch, mode, busy, pick, conflict, save, 
         }}>使用基础地址</Button>}
       </div>
     </>}
-    {showPicker && (!!ids?.length || !!choice) && <label>模型
-      <select autoFocus={editing && !!route} value={choice} disabled={busy}
-        onChange={event => { probe.reset(true); setChoice(event.currentTarget.value); setTyped('') }}>
-        {choice && !ids?.includes(choice) && <option value={choice}>{choice}（原选择）</option>}
-        {ids?.map(id => <option key={id}>{id}</option>)}
-        <option value="">手动输入模型 ID</option>
-      </select>
-    </label>}
+    {showPicker && (!!ids?.length || !!choice) && <ModelChoices ids={ids ?? []} value={choice}
+      autoFocus={editing && !!route} disabled={busy}
+      onChange={id => { probe.reset(true); setChoice(id); setTyped('') }} />}
     {showPicker && !choice && <label>模型 ID
       <Input name="model" value={typed} required maxLength={256} disabled={busy} autoCapitalize="none" spellCheck={false}
         placeholder="输入服务商提供的模型 ID" onChange={event => { probe.reset(true); setTyped(event.currentTarget.value) }} />

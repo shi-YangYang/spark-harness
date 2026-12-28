@@ -132,7 +132,7 @@ export function openSession(token: string, expired: () => void) {
     controller.abort()
   }
 
-  async function request<T>(path: string, write?: Write): Promise<T> {
+  async function request<T>(path: string, write?: Write, cancel?: AbortSignal): Promise<T> {
     const headers = new Headers({ Authorization: 'Bearer ' + token })
     if (write?.revision) headers.set('If-Match', '"' + write.revision + '"')
     if (write?.json) headers.set('Content-Type', 'application/json')
@@ -141,7 +141,7 @@ export function openSession(token: string, expired: () => void) {
       if (write.upload.metadata) headers.set('X-Spark-Release-Metadata', encodeURIComponent(JSON.stringify(write.upload.metadata)))
     }
     const upload = write?.upload?.cancel
-    const deadline = requestDeadline(upload ? 30 * 60 * 1000 : 30_000, controller.signal, upload)
+    const deadline = requestDeadline(upload ? 30 * 60 * 1000 : 30_000, controller.signal, upload ?? cancel)
     try {
       const response = await fetch('/v1/admin/' + path, {
         method: write?.method ?? 'GET', body: write?.upload?.file ?? JSON.stringify(write?.json), headers,
@@ -161,7 +161,7 @@ export function openSession(token: string, expired: () => void) {
       }
       return data
     } catch (error) {
-      if (error instanceof AdminError) throw error
+      if (error instanceof AdminError || cancel?.aborted) throw error
       const check = write?.upload?.metadata ? '草稿' : '发布结果'
       if (upload?.aborted) throw new AdminError(0, '已停止上传，请重新加载并核对' + check)
       if (upload && deadline.timedOut) throw new AdminError(0, '上传超时，请重新加载并核对' + check)
@@ -173,7 +173,8 @@ export function openSession(token: string, expired: () => void) {
     const root = target === 'workbench' ? '' : 'desktop/' + target + '/'
     return {
       target,
-      releases: (query: ReleaseQuery) => request<ReleaseState>(root + 'releases' + params(query)),
+      releases: (query: ReleaseQuery, signal?: AbortSignal) =>
+        request<ReleaseState>(root + 'releases' + params(query), undefined, signal),
       detail: (id: string) => request<ReleaseDetail>(root + 'releases/' + id),
       saveDraft: (revision: string, file: File, metadata: ReleaseMetadata, previousId?: string, cancel?: AbortSignal) =>
         request<ReleaseDetail>(root + (previousId ? 'drafts/' + previousId : 'drafts'), {
@@ -199,7 +200,8 @@ export function openSession(token: string, expired: () => void) {
       request<BundleState>('installers/' + target + '/' + version, { method: 'POST', revision, upload: { file, cancel } }),
     withdrawInstaller: (revision: string, target: InstallerTarget, version: string) =>
       request<BundleState>('installers/' + target + '/' + version, { method: 'DELETE', revision }),
-    accounts: (query: AccountQuery) => request<ReturnType<Accounts['list']>>('accounts' + params(query)),
+    accounts: (query: AccountQuery, signal?: AbortSignal) =>
+      request<ReturnType<Accounts['list']>>('accounts' + params(query), undefined, signal),
     create: (json: Parameters<Accounts['create']>[0]) => request<Account>('accounts', { method: 'POST', json }),
     reset: ({ handle, revision }: Account, password: string) =>
       request<Account>('accounts/' + handle + '/password', { method: 'POST', revision, json: { password } }),
@@ -208,6 +210,6 @@ export function openSession(token: string, expired: () => void) {
     login: () => request<LoginState>('login'),
     saveLogin: (revision: string, json: Parameters<LoginSettings['save']>[0]) =>
       request<LoginState>('login', { method: 'PUT', revision, json }),
-    audit: (query: AuditQuery) => request<AuditPage>('audit' + params(query)),
+    audit: (query: AuditQuery, signal?: AbortSignal) => request<AuditPage>('audit' + params(query), undefined, signal),
   }
 }

@@ -148,7 +148,10 @@ private fun WorkbenchScreen(hub: Hub, desk: Desktop, pick: (ImportKind) -> Unit)
         Menu.WORKSPACES -> WorkspacePicker(desk, dismiss)
         Menu.ACTIONS -> Sheet("更多操作", dismiss) {
             RowAction("切换电脑", Icons.Outlined.Computer, hub.selectedLabel) { open(Menu.COMPUTERS) }
-            RowAction("刷新", Icons.Outlined.Refresh) { dismiss(); desk.refresh(catalog = true) }
+            RowAction("刷新", Icons.Outlined.Refresh, enabled = desk.canRefreshManually) {
+                dismiss()
+                desk.refresh(catalog = true)
+            }
         }
         null -> Unit
     }

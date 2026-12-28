@@ -1,0 +1,212 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { accessSync, constants, lstatSync, readFileSync, unlinkSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { once } from 'node:events'
+import { createServer } from 'node:net'
+import { isAbsolute, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+
+export type WechatRuntime = { root: string; launchDirectory: string }
+type Reply = Record<string, unknown>
+type Progress = { qr: (png: string) => void; scanned: () => void }
+export type WechatClient = {
+  directory: string
+  login(seconds: number, progress: Progress): Promise<'expired' | 'succeeded'>
+  status(): Promise<Reply>
+  run(args: readonly string[], signal: AbortSignal): Promise<unknown>
+}
+
+const failed = () => new Error('微信操作未完成。')
+
+// Never resolve a program through a workspace, shell, PATH, or a saved wx installation.
+export function installedWechat({ root, launchDirectory }: WechatRuntime) {
+  if (!isAbsolute(root) || !isAbsolute(launchDirectory)) return
+  const dist = join(root, 'dist')
+  const plugin = join(dist, 'wechat')
+  const wx = join(plugin, process.platform === 'win32' ? 'wx.exe' : 'wx')
+  try {
+    if (!lstatSync(dist).isDirectory() || !lstatSync(plugin).isDirectory() || !lstatSync(wx).isFile()) return
+    accessSync(wx, constants.X_OK)
+    return wx
+  } catch { return }
+}
+
+async function loopback() {
+  await using server = createServer(socket => socket.destroy())
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw failed()
+  return '127.0.0.1:' + address.port
+}
+
+function environment(home: string) {
+  return {
+    cwd: home, windowsHide: true,
+    env: {
+      HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
+      TMPDIR: home, TMP: home, TEMP: home, XDG_RUNTIME_DIR: home,
+      XDG_CONFIG_HOME: home, XDG_DATA_HOME: home, XDG_CACHE_HOME: home, XDG_STATE_HOME: home,
+      ...(process.platform === 'win32' && { SystemRoot: process.env.SystemRoot }),
+    },
+  }
+}
+
+function closed(child: ChildProcess) {
+  // Spawn failures also emit close. Never forward a process error (it includes argv).
+  child.on('error', () => {})
+  return new Promise<number | null>(resolve => child.once('close', resolve))
+}
+
+function terminate(child: ChildProcess, signal: NodeJS.Signals) {
+  if (child.exitCode === null && child.signalCode === null) child.kill(signal)
+}
+
+async function command(wx: string, home: string, args: string[], signal: AbortSignal, scanned?: () => void) {
+  signal.throwIfAborted()
+  const child = spawn(wx, args, { ...environment(home), stdio: ['ignore', 'pipe', scanned ? 'pipe' : 'ignore'] })
+  const done = closed(child)
+  let force: NodeJS.Timeout | undefined
+  function stop() {
+    // The interactive command uses Ctrl-C to cancel its own pending login operation.
+    if (scanned) {
+      terminate(child, 'SIGINT')
+      force = setTimeout(() => terminate(child, 'SIGKILL'), 500)
+    } else terminate(child, 'SIGKILL')
+  }
+  signal.addEventListener('abort', stop, { once: true })
+  const chunks: Buffer[] = []
+  let bytes = 0
+  child.stdout!.on('data', (chunk: Buffer) => {
+    bytes += chunk.length
+    if (bytes <= 4 * 1024 * 1024) chunks.push(chunk)
+    else terminate(child, 'SIGKILL')
+  })
+  // Only this documented progress event can change the local scan prompt.
+  let partial = ''
+  child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+    const lines = (partial + chunk).split('\n')
+    partial = lines.pop()!.slice(-4096)
+    for (const line of lines) {
+      let event
+      try { event = JSON.parse(line) } catch { continue }
+      if (event?.event === 'login.progress' && event.state === 'awaiting_approval') scanned?.()
+    }
+  })
+  const code = await done
+  clearTimeout(force)
+  signal.removeEventListener('abort', stop)
+  signal.throwIfAborted()
+  let reply: Reply
+  let output = Buffer.concat(chunks).toString()
+  // wx can append a human-readable submission receipt after a send, even in JSON mode.
+  if (args[7] === 'messages' && args[8] === 'send') {
+    output = output.replace(/\r?\nSubmission receipt: [^\r\n]+\r?\n?$/, '')
+  }
+  try { reply = JSON.parse(output) }
+  catch { throw failed() }
+  if (!reply || typeof reply !== 'object' || Array.isArray(reply)) throw failed()
+  if (scanned && (reply.state === 'expired' || reply.clientWaitExpired === true)) return { state: 'expired' }
+  if (code !== 0 || bytes > 4 * 1024 * 1024) throw failed()
+  return reply
+}
+
+// The CLI publishes one complete PNG atomically. Refresh is manual; never reuse a previous file.
+function readCode(path: string) {
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (!stat) return
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > 384 * 1024) throw failed()
+  const png = readFileSync(path, 'base64')
+  if (!png.startsWith('iVBORw0KGgo')) throw failed()
+  unlinkSync(path)
+  return png
+}
+
+async function useDirectory(wx: string, home: string, signal: AbortSignal, lost: () => void,
+  use: (client: WechatClient) => Promise<void>) {
+  const directory = join(home, 'files')
+  const data = join(home, 'data')
+  const token = join(home, 'token')
+  const qr = join(home, 'qr.png')
+  await mkdir(directory, { mode: 0o700 })
+  await mkdir(data, { mode: 0o700 })
+  await writeFile(token, randomBytes(32).toString('hex') + '\n', { flag: 'wx', mode: 0o600 })
+  const address = await loopback()
+  signal.throwIfAborted()
+  const server = spawn(wx, ['serve', '--exit-with-parent', '--listen', address, '--data-dir', data, '--token-file', token],
+    { ...environment(home), stdio: 'ignore' })
+  const stopped = closed(server)
+  void stopped.then(lost)
+  const base = ['--json', '--server', 'http://' + address, '--token-file', token]
+  const account = [...base, '--account', 'spark']
+  const children = new Set<Promise<Reply>>()
+  async function call(args: string[], timeout: number, owner = signal, scanned?: () => void) {
+    const task = command(wx, home, args, AbortSignal.any([owner, AbortSignal.timeout(timeout)]), scanned)
+    children.add(task)
+    try { return await task }
+    finally { children.delete(task) }
+  }
+
+  let created = false
+  try {
+    const deadline = Date.now() + 12_000
+    for (;;) {
+      const list = await call([...base, 'accounts', 'list'], 2000).catch(() => undefined)
+      if (list) {
+        if (!Array.isArray(list.items) || list.items.length !== 0) throw failed()
+        break
+      }
+      if (Date.now() >= deadline) throw failed()
+      await delay(200, undefined, { signal })
+    }
+    await call([...base, 'accounts', 'create', '--alias', 'spark'], 5000)
+    created = true
+    await use({
+      directory,
+      async login(seconds, progress) {
+        const poll = setInterval(() => {
+          try {
+            const png = readCode(qr)
+            if (!png) return
+            clearInterval(poll)
+            progress.qr(png)
+          } catch { lost() }
+        }, 200)
+        try {
+          const result = await call([...account, 'auth', 'login', '--strategy', 'qr', '--force-qr',
+            '--qr-refresh', 'manual', '--timeout', String(seconds), '--qr-output', qr],
+          seconds * 1000 + 1000, signal, progress.scanned)
+          if (result.state !== 'succeeded' && result.state !== 'expired') throw failed()
+          return result.state
+        } finally {
+          clearInterval(poll)
+          await rm(qr, { force: true })
+        }
+      },
+      status: () => call([...account, 'auth', 'status'], 4500),
+      run: (args, owner) => call([...account, ...args], 35_000, owner),
+    })
+  } finally {
+    await Promise.allSettled(children)
+    // Local authority is already revoked. Remote acknowledgement is best effort,
+    // bounded by the launcher's eight-second shutdown budget.
+    if (created && server.exitCode === null && server.signalCode === null) {
+      await command(wx, home, [...account, 'auth', 'logout', '--wait', '8'], AbortSignal.timeout(5500)).catch(() => {})
+    }
+    terminate(server, 'SIGTERM')
+    const force = setTimeout(() => terminate(server, 'SIGKILL'), 750)
+    await stopped
+    clearTimeout(force)
+  }
+}
+
+export async function useWechat(runtime: WechatRuntime, signal: AbortSignal, lost: () => void,
+  use: (client: WechatClient) => Promise<void>) {
+  signal.throwIfAborted()
+  const wx = installedWechat(runtime)
+  if (!wx) throw failed()
+  const home = await mkdtemp(join(runtime.launchDirectory, 'wechat-'))
+  try { await useDirectory(wx, home, signal, lost, use) }
+  finally { await rm(home, { force: true, recursive: true, maxRetries: 3 }) }
+}

@@ -1,5 +1,6 @@
 package com.sparkharness.android.workbench
 
+import com.sparkharness.android.team.Model
 import com.sparkharness.android.team.Target
 import org.junit.Assert.*
 import org.junit.Test
@@ -60,6 +61,15 @@ class FirstMessageTest {
 
     private fun WorkbenchFlow.requests(action: String) = pc.inputs.filter { it["action"].asString == action }
 
+    @Test fun onlyLongUnfilteredModelListsMoveTheCurrentModelFirst() {
+        val models = List(11) { Model("id$it", "Nova $it") }
+        val short = models.take(10)
+        assertSame(short, short.matchingModels("", "id9"))
+        assertEquals(listOf(models[9]) + models.take(9) + models.last(), models.matchingModels("  ", "id9"))
+        assertEquals(models, models.matchingModels("nova", "id9"))
+        assertSame(models, models.matchingModels("", "removed"))
+    }
+
     @Test fun legacyModelLabelsHideOnlyTheirOwnCodeAndKeepSelectionAndRouting() = exercise {
         Computer(this)
         val usual = pc.answer
@@ -84,7 +94,13 @@ class FirstMessageTest {
         active()
         assertEquals("routeZ2", first.model?.id)
         assertEquals("Nova（3）", first.model?.name)
-        first.selectModel("routeA1")
+        val models = desk.overview.models
+        assertEquals(listOf("routeZ2", "routeA1", "named"), models.matchingModels(" nOvA ").map { it.id })
+        assertTrue(models.matchingModels("routeZ").isEmpty())
+        assertSame(models, models.matchingModels("  "))
+        val match = models.matchingModels("Nova（2）").single()
+        assertEquals("routeZ2", first.model?.id)
+        first.selectModel(match.id)
         assertTrue(checkNotNull(first.model).vision)
         first.edit("你好")
         first.send()

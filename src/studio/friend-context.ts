@@ -4,6 +4,7 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-user-approval'
 import { TeamError } from '../shared/team.ts'
 import { hasDesktopSessions, readDesktopSummaries } from './desktop-summaries.ts'
 import { friendPresetId, type friendConversations } from './friend-conversations.ts'
@@ -35,15 +36,16 @@ function merged({ text, sessions, included, empty, unreadable, truncated }: Awai
 }
 
 // The native prompt RPC records a principal only for non-owner callers.
-function ownerPrompt({ source }: UserMessage) {
-  return source.kind === 'user' && 'rpcId' in source && !source.principal
+function ownerPrompt({ source }: UserMessage, desktopOnly = false) {
+  return source.kind === 'user' && 'rpcId' in source && !source.principal &&
+    (!desktopOnly || !!source.rpcId && !source.rpcId.startsWith('spark-mobile:'))
 }
 
 /** An owner prompt grants one turn, never a cold replay, notification or delegated turn. */
 export function installFriendContext(ctx: Context, home: string | undefined, friends: ReturnType<typeof friendConversations>) {
   type Ticket = ReturnType<typeof friends.begin> | Error
   // A null entry is an existing inbox identity, not a new owner instruction.
-  type Queue = Map<string, Ticket | null>
+  type Queue = Map<string, Ticket | 'policy' | null>
   const queued = new WeakMap<Agent, Queue>()
   const active = new WeakMap<Agent, Ticket>()
   const local = (agent: Agent) => !agent.session.header.parentSession && ctx.agents.get(agent.id) === agent &&
@@ -63,7 +65,14 @@ export function installFriendContext(ctx: Context, home: string | undefined, fri
   // returnClaims() emits another insertion even if cancellation preceded pre-step.
   ctx.on('agent/inbox/inserted', ({ agent, message }) => {
     const pending = queued.get(agent)
-    if (!pending || !ownerPrompt(message)) return
+    if (!pending) return
+    // DSH can queue this notice before the user selects the friend preset.
+    // It may precede a new owner input, never become a ticket of its own.
+    if (message.source.kind === 'user-approval') {
+      pending.set(message.id, agent.status === 'idle' && !pending.has(message.id) ? 'policy' : null)
+      return
+    }
+    if (!ownerPrompt(message)) return
     if (pending.has(message.id) || !local(agent)) {
       pending.set(message.id, null)
       return
@@ -76,7 +85,7 @@ export function installFriendContext(ctx: Context, home: string | undefined, fri
     }
   }, { global: true })
   ctx.on('agent/inbox/discarded', ({ agent, message }) => {
-    if (ownerPrompt(message)) queued.get(agent)?.set(message.id, null)
+    if (ownerPrompt(message) || message.source.kind === 'user-approval') queued.get(agent)?.set(message.id, null)
   }, { global: true })
   ctx.on('agent/status', ({ agent, status }) => {
     if (status !== 'idle') return
@@ -91,13 +100,21 @@ export function installFriendContext(ctx: Context, home: string | undefined, fri
   ctx.on('agent/pre-step', async ({ agent, turn, step, messages, signal }, next): Promise<PreStepDecision> => {
     const pending = queued.get(agent)
     if (!pending) return next()
-    const ticket = step === 1 && messages.length === 1 && ownerPrompt(messages[0]) ? pending.get(messages[0].id) : undefined
-    for (const message of messages) if (pending.has(message.id)) pending.set(message.id, null)
+    const claims = messages.map(({ id }) => {
+      const claim = pending.get(id)
+      if (claim) pending.set(id, null)
+      return claim
+    })
+    const input = messages.at(-1)
+    const ticket = claims.pop()
+    const afterPolicy = claims.length > 0
+    const prefix = claims.every((claim, i) => claim === 'policy' && messages[i].source.kind === 'user-approval')
     // A list_friends tool continuation has no new inbox input. Mixed input cannot inherit a turn.
     if (step === 1 || messages.length) active.delete(agent)
     const decision = await next()
-    if (!ticket || decision.kind === 'reject' || signal.aborted || !local(agent) ||
-        !decision.messages.some(m => m.id === messages[0].id && ownerPrompt(m))) return decision
+    if (step !== 1 || !prefix || !input || !ownerPrompt(input, afterPolicy) || !ticket || ticket === 'policy' ||
+        decision.kind === 'reject' || signal.aborted || !local(agent) ||
+        !decision.messages.some(m => m.id === input.id && ownerPrompt(m, afterPolicy))) return decision
     active.set(agent, ticket)
     if (!home || ticket instanceof Error || turn !== 1 || agent.session.inheritedEventCount) return decision
     const access = friends.contextSignal({ turn: ticket, signal })

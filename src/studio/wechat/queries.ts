@@ -1,0 +1,143 @@
+import { sensitive } from '../public-files.ts'
+import type { Operation } from './access.ts'
+import type { WechatStorage } from './storage.ts'
+
+type Row = Record<string, unknown>
+type Listing = { limit?: number; search?: string }
+const identifier = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,159}(?:@chatroom)?$/
+
+export function id(input: unknown) {
+  if (typeof input !== 'string' || !identifier.test(input)) throw new Error()
+  return input
+}
+
+function count(input = 20, max = 100) {
+  if (!Number.isInteger(input) || input < 1 || input > max) throw new Error()
+  return input
+}
+
+function query(input?: string) {
+  if (input === undefined) return
+  const value = input.trim()
+  if (!value || !value.isWellFormed() || value.length > 100 || /^-|[\\/\p{Cc}\p{Cf}]|^[a-z]+:/iu.test(value)) {
+    throw new Error()
+  }
+  return value
+}
+
+function rows(data: Row) {
+  if (!Array.isArray(data.items)) throw new Error()
+  return data.items.filter((item): item is Row => item && typeof item === 'object' && !Array.isArray(item) &&
+    typeof item.id === 'string' && identifier.test(item.id))
+}
+
+// Never return raw chat/profile objects, cursor, read versions, URLs or device metadata.
+function label(...choices: unknown[]) {
+  for (const value of choices) {
+    if (typeof value === 'string' && value.trim() && value.length <= 160 && value.isWellFormed() &&
+        !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]|:\/\/|^(?:[\\/]|.:\\)/u.test(value) && !sensitive.test(value)) return value.trim()
+  }
+}
+
+function contact(row: Row) {
+  return { conversation_id: id(row.id), name: label(row.remark, row.displayName, row.nickname) }
+}
+
+function chat(row: Row) {
+  const entry = contact(row)
+  return {
+    ...entry, conversation_type: row.kind === 'system' ? 'system'
+      : entry.conversation_id.endsWith('@chatroom') ? 'group' : 'private',
+    unread: Number.isSafeInteger(row.unreadCount) ? row.unreadCount : undefined,
+    muted: typeof row.muted === 'boolean' ? row.muted : undefined,
+    pinned: typeof row.pinned === 'boolean' ? row.pinned : undefined,
+  }
+}
+
+export async function chats(op: Operation, { limit }: Listing) {
+  const size = count(limit, 50)
+  return rows(await op.run(['chats', 'list', '--limit', String(size)])).slice(0, size).map(chat)
+}
+
+export async function chatInfo(op: Operation, conversation: string) {
+  const row = await op.run(['chats', 'get', id(conversation)])
+  if (row.id !== conversation) throw new Error()
+  return chat(row)
+}
+
+export async function directory(op: Operation, kind: 'contacts' | 'groups', { limit, search }: Listing) {
+  const word = query(search)
+  const size = count(limit)
+  const result = await op.run(word ? [kind, 'find', word] : [kind, 'list', '--limit', String(size)])
+  return rows(result).slice(0, size).map(contact)
+}
+
+export async function members(op: Operation, conversation: string, limit?: number) {
+  if (!id(conversation).endsWith('@chatroom')) throw new Error()
+  const size = count(limit ?? 100, 200)
+  const result = await op.run(['groups', 'members', 'list', conversation, '--limit', String(size)])
+  return rows(result).slice(0, size).map(row => ({
+    id: id(row.id), name: label(row.roomDisplayName, row.displayName, row.nickname, row.mentionName),
+  }))
+}
+
+function kind(row: Row) {
+  switch (row.type) {
+    case 1: return 'text'
+    case 3: return 'image'
+    case 34: return 'voice'
+    case 43: case 62: return 'video'
+    case 47: return 'sticker'
+    case 49: return row.appMessageType === 57 ? 'text' : row.appMessageType === 6 ? 'file' : 'other'
+    case 10000: case 10002: return 'system'
+    default: return 'other'
+  }
+}
+
+function message(row: Row, conversation: string) {
+  if ((row.threadId ?? row.peerId) !== conversation) throw new Error()
+  const type = kind(row)
+  const body = (type === 'text' || type === 'system') && typeof row.body === 'string' ? row.body : undefined
+  const content = body && !sensitive.test(body) ? body.toWellFormed() : undefined
+  return {
+    message_id: id(row.id), conversation_id: conversation, kind: type,
+    sender_id: typeof row.senderId === 'string' && identifier.test(row.senderId) ? row.senderId : undefined,
+    sender_name: label(row.senderName),
+    direction: row.direction === 'incoming' || row.direction === 'outgoing' ? row.direction : undefined,
+    created_at: Number.isSafeInteger(row.createdAt) || (typeof row.createdAt === 'string' &&
+      /^[\d:T.Z+-]{10,45}$/.test(row.createdAt)) ? row.createdAt : undefined,
+    content, truncated: body && body !== content ? true : undefined,
+  }
+}
+
+export async function oneMessage(op: Operation, conversation: string, messageId: string) {
+  const result = await op.run(['messages', 'get', id(conversation), id(messageId)])
+  if (result.id !== messageId) throw new Error()
+  return message(result, conversation)
+}
+
+export async function messages(op: Operation, conversation: string, { limit, search }: Listing, storage: WechatStorage) {
+  const word = query(search)?.toLowerCase()
+  const size = count(limit)
+  // messages list has no server-side search. Be explicit about the bounded window.
+  const window = word ? 100 : size
+  const result = await op.run(['messages', 'list', id(conversation), '--limit', String(window)])
+  const recent = rows(result).slice(0, window).map(row => message(row, conversation))
+  const selected = recent.filter(item =>
+    !word || [item.content, item.sender_name, item.sender_id].some(field => field?.toLowerCase().includes(word))).slice(0, size)
+  const scope = recent.length ? '本会话本次登录已同步的最近 ' + recent.length + ' 条消息' : '本会话本次登录暂无已同步消息'
+  if (!selected.length) return {
+    items: [], scope: scope + (recent.length ? '中未找到匹配项' : '') +
+      '，历史可能不完整。请按此范围回答，不要扩大查询、下载或导出。',
+  }
+  const saved = await storage.save(op, 'messages', Buffer.from(JSON.stringify({ items: selected }, null, 2) + '\n'), 'json')
+  // Only the model preview is shortened; selection and the private copy use the full safe text.
+  const items = selected.map(item => item.content && item.content.length > 1000
+    ? { ...item, content: item.content.slice(0, 1000).toWellFormed(), truncated: true } : item)
+  const hasMedia = items.some(item => ['image', 'file', 'voice', 'video', 'sticker'].includes(item.kind))
+  return {
+    items, ...saved,
+    scope: '仅限' + scope + '，历史可能不完整。相对日期以对应消息的 created_at 为准，无法确定就如实说明。' +
+      (hasMedia ? '只问文字时不要下载附件。仅在本人明确要求附件时下载，勿用通用工具打开私存的 dsh_path。' : ''),
+  }
+}

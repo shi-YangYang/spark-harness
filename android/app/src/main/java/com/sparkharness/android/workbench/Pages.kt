@@ -37,6 +37,7 @@ internal class Seat {
     val session get() = (recipient as? Recipient.Existing)?.target
     var friendTarget: FriendTarget? = null
     var friendQuery by mutableStateOf<String?>(null)
+    var pendingFileQuery: String? = null
     var archived by mutableStateOf(false)
     var search by mutableStateOf("")
     var searching by mutableStateOf(false)
@@ -82,6 +83,7 @@ internal class Seat {
     fun changeWorkspace(id: String?) {
         allowDefaultWorkspace = false
         workspace = id
+        pendingFileQuery = null
         recipient = null
         picking = null
         archived = false

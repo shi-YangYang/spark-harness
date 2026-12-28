@@ -1,0 +1,695 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync,
+  truncateSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import type { Context } from '@deepseek-ai/cordis'
+import type { AssembleContext, PromptContext, PromptSection } from '@deepseek-ai/dsh-system-prompt'
+import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { ownerTurns } from '../src/studio/wechat/access.ts'
+import type { WechatSession } from '../src/studio/wechat/login.ts'
+import { installWechatTools } from '../src/studio/wechat/tools.ts'
+
+// A deterministic local queue boundary: no account, transport, scheduler or clock.
+const bridge = String.raw`import {appendFileSync} from 'node:fs'
+import {join} from 'node:path'
+export function createOutbox(dir) {
+  const log = event => appendFileSync(join(dir, 'queue'), event + '\n')
+  log('create')
+  return {
+    async deliver(item, send) {
+      log(item.idempotencyKey)
+      if (item.content === 'defer') return 'deferred'
+      if (item.content === 'blocked') return 'blocked'
+      const queued = {...item, requestId:'server-request', content:item.content ?? '[media]'}
+      if (item.content === 'mismatch') queued.conversationId = 'someone_else'
+      try { await send(queued); return 'sent' } catch { return 'unknown' }
+    },
+    close() { log('closed') },
+  }
+}
+`
+const room = '123@chatroom'
+const target = { conversation_id: room }
+const post = { ...target, text: '测试正文' }
+const message = { ...target, message_id: 'msg-1' }
+const exportMedia = { ...message, export_to_workspace: true }
+const exportMessages = { ...target, export_to_workspace: true }
+const storageKey = 'a'.repeat(64)
+const owner = () => ({ id: randomUUID(), source: { kind: 'user', rpcId: randomUUID() } })
+const privateFields = { token: 'PRIVATE', readStateVersion: 'PRIVATE', avatar: 'https://PRIVATE/', path: '/PRIVATE' }
+
+function setup(t: TestContext, installed = true) {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'wechat-tools-')))
+  const root = join(home, 'app')
+  const runtime = { root, launchDirectory: join(home, '.launch') }
+  const plugin = join(root, 'dist', 'wechat')
+  const directory = join(runtime.launchDirectory, 'files')
+  const cwd = join(home, 'workspace')
+  const native = join(home, 'native')
+  const account = join(native, 'wechat', storageKey)
+  for (const path of [plugin, directory, cwd, native]) mkdirSync(path, { recursive: true })
+  writeFileSync(join(plugin, 'outbox.mjs'), bridge)
+  const hooks = new Map<string, (...args: unknown[]) => unknown>()
+  const tools = new Map<string, ToolDefinition>()
+  const commands: (readonly string[])[] = []
+  const asks: unknown[] = []
+  const stop = new AbortController()
+  const identity = new AbortController()
+  const row = { id: 'msg-1', threadId: room, type: 1, body: '你好', senderId: 'wxid_a', ...privateFields }
+  const chat = { id: room, displayName: '项目组', kind: 'group', ...privateFields }
+  const state = {
+    preset: 'standard', peer: false, remote: false, workspace: cwd, owner: identity.signal, turn: 0,
+    mode: 'danger-full-access', chat, message: row, send: { state: 'accepted', serverId: 'srv-1' } as unknown,
+    listed: undefined as unknown[] | undefined,
+    beforeDispatch: undefined as ((args: readonly string[]) => void) | undefined,
+    onCommand: undefined as ((args: readonly string[]) => void) | undefined,
+    media: Buffer.from('test-media'), mediaOverrides: {} as Record<string, unknown>,
+  }
+  const session: WechatSession = {
+    directory, storageKey, signal: stop.signal, revision: randomUUID(),
+    async run(args, signal, check) {
+      signal?.throwIfAborted()
+      state.beforeDispatch?.(args)
+      check?.()
+      commands.push(args)
+      state.onCommand?.(args)
+      switch (args.slice(0, 2).join(' ')) {
+        case 'messages list': return { items: state.listed ?? [state.message], ...privateFields }
+        case 'messages get': return state.message
+        case 'messages media': {
+          const output = args[args.indexOf('--output') + 1]
+          writeFileSync(output, state.media)
+          return { state: 'available', output, byteLength: state.media.length, filename: '../../run.sh',
+            contentType: 'image/png', ...privateFields, ...state.mediaOverrides }
+        }
+        case 'messages send': return state.send
+        case 'chats get': return state.chat
+        case 'groups members': return { items: [{}, { id: 'wxid_a', displayName: '成员', ...privateFields }] }
+        default: return { items: [{ id: '--server' }, { displayName: 'PRIVATE' }, chat], ...privateFields }
+      }
+    },
+  }
+  let login: WechatSession | undefined = session
+  const header = { id: 'session', createdAt: 1, cwd, parentSession: '', isSeeded: false, origin: '', delegationDepth: 0 }
+  const agent = {
+    id: header.id, status: 'running', inbox: { nextStep: [], nextTurn: [] }, session: { header, inheritedEventCount: 0 },
+    ctx: { tools: { register(tool: ToolDefinition) {
+      assert.ok(!tools.has(tool.name))
+      tools.set(tool.name, tool)
+      return () => tools.delete(tool.name)
+    } } },
+  }
+  let section!: PromptSection
+  let routes!: PromptContext
+  let assembled = ''
+  const ctx = {
+    on: hooks.set.bind(hooks),
+    systemPrompt: {
+      getSectionOrder: () => 0, section(value: PromptSection) { section = value },
+      getContextOrder: () => 0, context(value: PromptContext) { routes = value },
+    },
+    agents: { get: () => agent, turnBoundaryOf: () => ({ lastTurn: state.turn }) },
+    workingDirectory: { get: () => state.workspace, host: () => state.remote },
+    workspaceRegistry: {
+      archivedSessionIds: [], resolveBySession: () => ({ getSessionHeaders: () => [header] }),
+      environments: { mainDirectory: () => cwd },
+    },
+    agentPresets: { composedPreset: () => state.preset },
+    sandboxPolicy: {
+      defaultMode: 'read-only',
+      resolve: (request: { session: unknown }) => {
+        assert.deepEqual(Object.keys(request), ['session'])
+        assert.equal(request.session, agent.session)
+        return { mode: state.mode }
+      },
+    },
+    userQuestions: { ask: async (request: unknown) => { asks.push(request); throw new Error('unexpected approval') } },
+  } as unknown as Context
+
+  const local = { owner: () => state.owner, isPeer: () => state.peer }
+  const sessionOf = t.mock.fn(() => login)
+  if (installed) installWechatTools(ctx, { ...local, runtime, home, session: sessionOf })
+  else ownerTurns(ctx, local, [])
+  const emit = (event: string, ...args: unknown[]) => hooks.get(event)!(...args)
+  emit('agent/created', { agent })
+  function guide() {
+    assert.equal(routes.required, true)
+    assert.ok(typeof routes.text === 'function')
+    // Request-time context refresh, unlike section assembly, has no toolStep.
+    return routes.text({ agent, session: agent.session, modelSelection: {} } as unknown as AssembleContext)
+  }
+  function prompt(overrides: object = {}) {
+    const { text } = section
+    assert.ok(typeof text === 'function')
+    const toolStep = { agent, declares: (tool: ToolDefinition) => tools.get(tool.name) === tool }
+    return text({ agent, session: agent.session, modelSelection: {}, toolStep, ...overrides } as unknown as AssembleContext)
+  }
+  async function start(message: unknown = owner(), notices: unknown[] = []) {
+    emit('session/event', agent.session, { type: 'turn/end' })
+    const turn = ++state.turn
+    const abort = new AbortController()
+    agent.status = 'idle'
+    for (const message of notices) emit('agent/inbox/inserted', { agent, message })
+    emit('agent/inbox/inserted', { agent, message })
+    agent.status = 'running'
+    const messages = [...notices, message]
+    for (const message of messages) emit('agent/inbox/claimed', { agent, message, turn })
+    assembled = prompt({ signal: abort.signal })
+    await emit('agent/pre-step', { agent, messages, turn, step: 1, signal: abort.signal },
+      () => ({ kind: 'enter', messages }))
+    return abort
+  }
+  function call(name: string, args: object, override: object = {}) {
+    const definition = tools.get(name)
+    assert.ok(definition, name)
+    const toolStep = { agent, declares: (tool: ToolDefinition) => tool === definition }
+    const exec = { agent, signal: new AbortController().signal, definition, name, callId: randomUUID(), toolStep, ...override }
+    return definition.execute(args, exec as unknown as ToolRunContext).then(value => JSON.parse(String(value)))
+  }
+  t.after(() => {
+    stop.abort()
+    rmSync(home, { recursive: true, force: true })
+    assert.deepEqual(asks, [])
+  })
+  const sends = () => commands.filter(args => args[1] === 'send')
+  const queue = () => readFileSync(join(directory, 'queue'), 'utf8').trim().split('\n')
+  return { tools, asks, cwd, home, native, account, directory, commands, state, agent, header, emit, start, call, stop, sends, queue,
+    prompt, guide, sessionOf, get assembled() { return assembled },
+    connected: (value: boolean) => { login = value ? session : undefined },
+    replaceWechat: (key = storageKey) => { login = { ...session, storageKey: key, revision: randomUUID() } } }
+}
+
+test('desktop guidance: static directions survive complete presets without reading WeChat or granting tools', async t => {
+  for (const installed of [true, false]) {
+    const f = setup(t, installed)
+    for (const preset of ['chat', 'minimal', 'ptc', 'cordis']) {
+      f.state.preset = preset
+      await f.start()
+      const guide = f.guide()
+      assert.match(guide, /好友 Agent.*不是.*子智能体.*新建「好友模式」/)
+      if (installed) assert.match(guide, /登录入口在左侧「微信」面板.*新建「标准模式」/)
+      else assert.doesNotMatch(guide, /微信|登录/)
+      assert.doesNotMatch(guide, /已登录|未登录|扫码|wx_/)
+      assert.equal(f.assembled, '')
+      assert.equal(f.tools.size, 0)
+      f.state.preset = 'standard'
+      assert.equal(f.guide(), '')
+      assert.equal(f.prompt(), '')
+    }
+    assert.equal(f.sessionOf.mock.callCount(), 0)
+    await f.start()
+    assert.match(f.guide(), /新建「好友模式」/)
+    assert.doesNotMatch(f.guide(), /微信/)
+    if (!installed) {
+      assert.equal(f.assembled, '')
+      assert.equal(f.tools.size, 0)
+    }
+  }
+})
+
+test('wechat guidance: fresh desktop turns track login without starting WeChat or granting tools early', async t => {
+  const f = setup(t)
+  f.connected(false)
+  assert.equal(f.prompt(), '')
+  await f.start()
+  assert.match(f.assembled, /内置微信.*未登录.*仅当.*左侧「微信」→「扫码登录」/)
+  assert.match(f.assembled, /普通问答.*不要提醒/)
+  assert.equal(f.tools.size, 0)
+  for (const overrides of [{ session: {} }, { modelSelection: undefined }, { toolStep: undefined },
+    { signal: AbortSignal.abort() }]) assert.equal(f.prompt(overrides), '')
+
+  f.connected(true)
+  assert.equal(f.prompt(), '')
+  assert.equal(f.tools.size, 0)
+  await f.start()
+  assert.match(f.assembled, /微信已登录.*本轮.*wx_/)
+  assert.match(f.assembled, /「完全权限」.*发送一次.*export_to_workspace=true.*file_path/)
+  assert.doesNotMatch(f.assembled, /扫码|未登录/)
+  assert.equal(f.tools.size, 12)
+  assert.equal(f.prompt({ toolStep: { agent: f.agent, declares: () => false } }), '')
+  f.replaceWechat()
+  assert.equal(f.prompt(), '')
+  f.connected(false)
+  const turn = await f.start()
+  assert.match(f.assembled, /未登录.*扫码登录/)
+  assert.equal(f.tools.size, 0)
+  turn.abort()
+  assert.equal(f.prompt(), '')
+  assert.deepEqual(f.commands, [])
+})
+
+test('wechat guidance: an offline owner turn loses its hint on revocation, foreign steering or replay', async t => {
+  const f = setup(t)
+  f.connected(false)
+  const input = owner()
+  await f.start(input)
+  assert.match(f.assembled, /扫码登录/)
+  f.emit('agent/inbox/inserted', { agent: f.agent, message: { id: 'foreign', source: { kind: 'notice' } } })
+  assert.equal(f.prompt(), '')
+  await f.start(input)
+  assert.equal(f.assembled, '')
+  await f.start({ id: randomUUID(), source: { kind: 'user', rpcId: 'spark-mobile:test' } })
+  assert.equal(f.assembled, '')
+  await f.start()
+  f.state.owner = new AbortController().signal
+  assert.equal(f.prompt(), '')
+  await f.start()
+  f.state.turn++
+  assert.equal(f.prompt(), '')
+  await f.start()
+  f.state.workspace = f.home
+  assert.equal(f.prompt(), '')
+  assert.equal(f.tools.size, 0)
+  assert.deepEqual(f.commands, [])
+})
+
+test('wechat tools: only one fresh local personal turn grants tools; mixed, replay, mobile and peer inputs do not', async t => {
+  const f = setup(t)
+  assert.equal(f.tools.size, 0)
+  f.connected(false)
+  await f.start()
+  f.connected(true)
+  assert.equal(f.tools.size, 0)
+  for (const source of [{ kind: 'spark-friend' }, { kind: 'schedule' }, { kind: 'user' },
+    { kind: 'user', rpcId: 'spark-mobile:test' }, { ...owner().source, principal: { user: 'peer' } }]) {
+    await f.start({ id: randomUUID(), source })
+    assert.equal(f.assembled, '')
+    assert.equal(f.guide(), '')
+    assert.equal(f.tools.size, 0)
+  }
+  for (const changes of [{ preset: 'spark-friends' }, { preset: 'custom' }, { peer: true }, { remote: true }, { workspace: f.home }]) {
+    const old = { ...f.state }
+    Object.assign(f.state, changes)
+    await f.start()
+    assert.equal(f.assembled, '')
+    assert.equal(f.guide(), '')
+    assert.equal(f.tools.size, 0)
+    Object.assign(f.state, old)
+  }
+  for (const changes of [{ parentSession: 'parent' }, { isSeeded: true }, { origin: 'side' }, { delegationDepth: 1 }]) {
+    const old = { ...f.header }
+    Object.assign(f.header, changes)
+    await f.start()
+    assert.equal(f.assembled, '')
+    assert.equal(f.guide(), '')
+    assert.equal(f.tools.size, 0)
+    Object.assign(f.header, old)
+  }
+  const input = owner()
+  await f.start(input)
+  assert.equal(f.tools.size, 12)
+  for (const tool of f.tools.values()) assert.equal(tool.parameters.additionalProperties, false)
+  for (const overrides of [{ parent: {} }, { host: {} }, { toolStep: undefined }]) {
+    assert.equal((await f.call('wx_list_conversations', {}, overrides)).status, 'denied')
+  }
+  f.emit('agent/inbox/inserted', { agent: f.agent, message: { id: 'foreign', source: { kind: 'notice' } } })
+  assert.equal(f.tools.size, 0)
+  await f.start(input)
+  assert.equal(f.tools.size, 0)
+  assert.deepEqual(f.commands, [])
+})
+
+test('wechat tools: a fresh DSH policy notice can precede, but never grant or renew, an owner turn', async t => {
+  const f = setup(t)
+  const policy = () => ({ id: randomUUID(), source: { kind: 'user-approval' } })
+  const input = owner()
+  const change = policy()
+  f.state.mode = 'read-only'
+  await f.start(input, [change])
+  assert.equal(f.tools.size, 12)
+  assert.equal((await f.call('wx_get_chat_info', target)).name, '项目组')
+  assert.match((await f.call('wx_send_message', post)).message, /完全权限/)
+  await f.start(owner(), [change])
+  assert.equal(f.tools.size, 0)
+  await f.start(input, [policy()])
+  assert.equal(f.tools.size, 0)
+  await f.start(policy())
+  assert.equal(f.tools.size, 0)
+  await f.start({ id: randomUUID(), source: { kind: 'user', rpcId: 'spark-mobile:test' } }, [policy()])
+  assert.equal(f.tools.size, 0)
+  for (const foreign of [owner(), { id: randomUUID(), source: { kind: 'notice' } }]) {
+    await f.start(owner(), [policy(), foreign])
+    assert.equal(f.tools.size, 0)
+  }
+  f.state.mode = 'danger-full-access'
+  await f.start(owner(), [policy(), policy()])
+  assert.equal((await f.call('wx_send_message', post)).status, 'sent')
+  f.emit('agent/inbox/inserted', { agent: f.agent, message: policy() })
+  assert.equal(f.tools.size, 0)
+})
+
+test('wechat tools: strict schemas, bounded search and projected results never relay raw metadata', async t => {
+  const f = setup(t)
+  f.state.mode = 'read-only'
+  await f.start()
+  await assert.rejects(f.call('wx_get_messages', { ...target, server: 'unknown' }))
+  await assert.rejects(f.call('wx_get_messages', { ...target, output: '/PRIVATE' }))
+  await assert.rejects(f.call('wx_get_messages', { ...target, file_path: 'result.json' }))
+  await assert.rejects(f.call('wx_get_media', { ...message, path: '../outside' }))
+  await assert.rejects(f.call('wx_get_media', { ...message, export_to_workspace: '/PRIVATE' }))
+  for (const value of ['--server', '-x', 'https://INVALID', 'file:///PRIVATE', '../file']) {
+    assert.equal((await f.call('wx_get_messages', { conversation_id: value })).status, 'denied')
+    assert.equal((await f.call('wx_contacts', { search: value })).status, 'denied')
+  }
+  assert.equal((await f.call('wx_list_conversations', { limit: 51 })).status, 'denied')
+  assert.deepEqual(f.commands, [])
+  const list = [
+    await f.call('wx_list_conversations', {}), await f.call('wx_get_chat_info', target),
+    await f.call('wx_contacts', { search: '项目' }), await f.call('wx_groups', {}),
+    await f.call('wx_get_group_members', target), await f.call('wx_get_messages', { ...target, search: '好', limit: 1 }),
+  ]
+  assert.equal(list[0][0].conversation_id, room)
+  for (const i of [0, 2, 3, 4]) assert.equal(list[i].length, 1)
+  assert.equal(list[4][0].name, '成员')
+  assert.equal(list[5].items[0].content, '你好')
+  const miss = await f.call('wx_get_messages', { ...target, search: '未找到' })
+  assert.deepEqual(miss.items, [])
+  assert.match(miss.scope, /最近 1 条消息中未找到匹配项/)
+  assert.doesNotMatch(JSON.stringify(miss), /你好|PRIVATE/)
+  f.state.listed = []
+  const empty = await f.call('wx_get_messages', { ...target, search: '未找到' })
+  assert.deepEqual(empty.items, [])
+  assert.match(empty.scope, /暂无已同步消息/)
+  assert.equal(empty.dsh_path, undefined)
+  assert.doesNotMatch(JSON.stringify(list), /PRIVATE/)
+  assert.deepEqual(f.commands[2], ['contacts', 'find', '项目'])
+  assert.deepEqual(f.commands[5], ['messages', 'list', room, '--limit', '100'])
+})
+
+test('wechat tools: read-only stores just the selected safe messages, not previews or raw history', async t => {
+  const f = setup(t)
+  f.state.mode = 'read-only'
+  await f.start()
+  const body = '甲'.repeat(1000) + '查找正文'
+  f.state.listed = [f.state.message, { ...f.state.message, body, id: 'match' },
+    { ...f.state.message, body: '查找第二条', id: 'omitted' }]
+  const empty = await f.call('wx_get_messages', { ...target, search: '没有' })
+  assert.deepEqual(empty.items, [])
+  assert.equal(empty.dsh_path, undefined)
+  assert.deepEqual(readdirSync(f.native), [])
+  const query = () => f.call('wx_get_messages', { ...target, search: '查找', limit: 1 })
+  const [first, concurrent] = await Promise.all([query(), query()])
+  assert.deepEqual(concurrent, first)
+  assert.match(first.dsh_path, /^wechat\/[a-f0-9]{64}\/messages\/wechat-[a-f0-9]{64}\.json$/)
+  assert.equal(first.file_path, undefined)
+  assert.equal(first.items[0].content, body.slice(0, 1000))
+  assert.equal(first.items[0].truncated, true)
+  const path = join(f.native, first.dsh_path)
+  const folder = join(f.account, 'messages')
+  assert.deepEqual(readdirSync(folder), [basename(path)])
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(folder).mode & 0o777, 0o700)
+    assert.equal(statSync(path).mode & 0o777, 0o600)
+  }
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), {
+    items: [{ ...target, kind: 'text', message_id: 'match', sender_id: 'wxid_a', content: body }],
+  })
+  f.replaceWechat()
+  await f.start()
+  assert.equal((await query()).dsh_path, first.dsh_path)
+  f.replaceWechat('b'.repeat(64))
+  await f.start()
+  const other = await query()
+  assert.notEqual(other.dsh_path, first.dsh_path)
+  assert.deepEqual(readFileSync(join(f.native, other.dsh_path)), readFileSync(path))
+  f.state.listed = [{ ...f.state.message, body: 'token=PRIVATE' }]
+  const hidden = await f.call('wx_get_messages', target)
+  assert.doesNotMatch(JSON.stringify(hidden) + readFileSync(join(f.native, hidden.dsh_path), 'utf8'), /PRIVATE/)
+  assert.deepEqual(readdirSync(f.cwd), [])
+})
+
+test('wechat tools: only the live DSH session mode permits workspace exports and external sends', async t => {
+  const f = setup(t)
+  f.state.message.type = 3
+  f.state.mode = 'unexpected'
+  await f.start()
+  assert.match(f.assembled, /权限不可用/)
+  assert.equal((await f.call('wx_list_conversations', {})).status, 'denied')
+  f.state.mode = 'read-only'
+  assert.match(f.prompt(), /「仅可查看」.*不能发送.*只有发送才需要「完全权限」.*不能导出.*导出只需.*「工作区内修改」.*不调用工具试探/)
+  await assert.rejects(f.call('wx_send_message', { ...post, mode: 'danger-full-access' }))
+  const read = f.tools.get('wx_list_conversations')
+  assert.equal((await f.call('wx_send_message', post, { name: read?.name, definition: read,
+    toolStep: { agent: f.agent, declares: () => true } })).status, 'denied')
+  const denied = await f.call('wx_get_media', exportMedia, { mode: 'danger-full-access' })
+  assert.equal(denied.status, 'denied')
+  assert.match(denied.message, /工作区内修改/)
+  assert.doesNotMatch(denied.message, /完全权限/)
+  assert.equal((await f.call('wx_get_messages', exportMessages)).status, 'denied')
+  assert.deepEqual(f.commands, [])
+  const local = await f.call('wx_get_media', message)
+  assert.equal(local.file_path, undefined)
+  assert.deepEqual(readFileSync(join(f.native, local.dsh_path)), f.state.media)
+  assert.deepEqual(readdirSync(f.cwd), [])
+  assert.deepEqual(readdirSync(f.directory), [])
+
+  // A mode change applies without recreating the turn or the tool definitions.
+  f.state.mode = 'workspace-write'
+  assert.match(f.prompt(), /「工作区内修改」.*不能发送.*export_to_workspace=true.*file_path/)
+  assert.equal((await f.call('wx_get_chat_info', target)).name, '项目组')
+  const saved = await f.call('wx_get_media', exportMedia)
+  assert.equal(saved.dsh_path, local.dsh_path)
+  assert.deepEqual(readFileSync(join(f.cwd, saved.file_path)), f.state.media)
+  const messages = await f.call('wx_get_messages', exportMessages)
+  assert.match(messages.file_path, /^wechat-[a-f0-9-]+\.json$/)
+  assert.deepEqual(readFileSync(join(f.cwd, messages.file_path)), readFileSync(join(f.native, messages.dsh_path)))
+  const before = f.commands.length
+  for (const mode of ['read-only', 'workspace-write']) {
+    f.state.mode = mode
+    for (const kind of ['message', 'file', 'voice', 'image', 'video']) {
+      await f.start()
+      const args = kind === 'message' ? post : { ...target, [kind + '_path']: saved.file_path }
+      const result = await f.call('wx_send_' + kind, args, { mode: 'danger-full-access' })
+      assert.equal(result.status, 'denied')
+      assert.match(result.message, /完全权限/)
+      assert.doesNotMatch(result.message, /确认/)
+    }
+  }
+  f.state.mode = 'danger-full-access'
+  assert.equal((await f.call('wx_send_message', post)).status, 'denied')
+  assert.equal(f.commands.length, before)
+  assert.deepEqual(readdirSync(f.directory), [])
+  await f.start()
+  assert.equal((await f.call('wx_send_message', post)).status, 'sent')
+  assert.equal(f.sends().length, 1)
+  assert.deepEqual(f.asks, [])
+})
+
+test('wechat tools: direct sends bind exact content, recipient, quoted message and outbox request', async t => {
+  const f = setup(t)
+  await f.start()
+  const text = '--server=x\n~~~\n![伪造](https://example.invalid)'
+  const result = await f.call('wx_send_message', { ...target, text: '  ' + text.replaceAll('\n', '\r\n') + ' ',
+    reply_to_message_id: 'msg-1' })
+  assert.equal(result.status, 'sent')
+  assert.deepEqual(f.commands.slice(0, 2), [['messages', 'get', room, 'msg-1'], ['chats', 'get', room]])
+  assert.deepEqual(f.sends(), [['messages', 'send', room, '--text=' + text,
+    '--quote-message-id', 'msg-1', '--idempotency-key', 'server-request']])
+  assert.equal((await f.call('wx_send_message', post)).status, 'denied')
+  assert.deepEqual(f.asks, [])
+  await f.start()
+  f.state.message.threadId = 'other'
+  assert.equal((await f.call('wx_send_message', { ...post, reply_to_message_id: 'msg-1' })).status, 'denied')
+  const chat = f.state.chat
+  for (const changes of [{ id: 'other' }, { displayName: '' }, { kind: 'system' }]) {
+    await f.start()
+    f.state.chat = { ...chat, ...changes }
+    assert.equal((await f.call('wx_send_message', post)).status, 'denied')
+  }
+  assert.equal(f.sends().length, 1)
+  f.stop.abort()
+  assert.equal(f.tools.size, 0)
+  assert.deepEqual(f.queue().filter(row => !/^[a-f0-9]{64}$/.test(row)), ['create', 'closed'])
+})
+
+test('wechat tools: downgrade, identity, workspace and turn loss stop dispatch even after enqueue', async t => {
+  const f = setup(t)
+  const old = f.state.owner
+  for (const invalidate of [
+    () => { f.state.mode = 'workspace-write' },
+    () => { f.state.owner = new AbortController().signal },
+    () => { f.state.workspace = f.home },
+    () => { f.state.turn++ },
+    () => f.connected(false),
+    () => f.replaceWechat(),
+    () => f.stop.abort(),
+  ]) {
+    f.state.mode = 'danger-full-access'
+    f.state.owner = old
+    f.state.workspace = f.cwd
+    f.connected(true)
+    await f.start()
+    f.state.beforeDispatch = args => { if (args[1] === 'send') invalidate() }
+    const result = await f.call('wx_send_message', post)
+    assert.equal(result.status, 'denied')
+    if (f.state.mode === 'workspace-write') assert.match(result.message, /完全权限/)
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE/)
+  }
+  assert.deepEqual(f.asks, [])
+  assert.deepEqual(f.sends(), [])
+  assert.equal(f.queue().length, 9)
+  assert.deepEqual(f.queue().filter(row => !/^[a-f0-9]{64}$/.test(row)), ['create', 'closed'])
+})
+
+test('wechat tools: deferral, rewritten queue item, pending IDs and failed sends never imply success or retry', async t => {
+  const f = setup(t)
+  for (const text of ['blocked', 'defer', 'mismatch']) {
+    await f.start()
+    const result = await f.call('wx_send_message', { ...post, text })
+    assert.equal(result.status, text === 'defer' ? 'deferred' : text === 'mismatch' ? 'unknown' : 'blocked')
+  }
+  assert.deepEqual(f.sends(), [])
+  for (const send of [{ id: 'id' }, { state: 'pending', serverId: 'id' }, { state: 'accepted' },
+    { state: 'accepted', serverId: 'id', error: 'PRIVATE' }]) {
+    await f.start()
+    f.state.send = send
+    assert.equal((await f.call('wx_send_message', post)).status, 'unknown')
+    assert.equal((await f.call('wx_send_message', post)).status, 'denied')
+  }
+  assert.equal(f.sends().length, 4)
+})
+
+test('wechat tools: downloads use only the selected chat and a host-selected private name', async t => {
+  const f = setup(t)
+  await f.start()
+  f.state.message.type = 3
+  const result = await f.call('wx_get_media', message)
+  assert.match(result.dsh_path, /^wechat\/[a-f0-9]{64}\/attachments\/wechat-[a-f0-9]{64}\.png$/)
+  assert.equal(result.file_path, undefined)
+  assert.deepEqual(readFileSync(join(f.native, result.dsh_path)), f.state.media)
+  const invalid = [
+    { state: 'running' }, { state: 'completed', assetId: 'job-asset' }, { state: 'succeeded' },
+    { output: undefined }, { output: '/PRIVATE' }, { byteLength: f.state.media.length + 1 },
+  ]
+  for (const response of invalid) {
+    f.state.mediaOverrides = response
+    assert.equal((await f.call('wx_get_media', message)).status, 'denied')
+  }
+  f.state.mediaOverrides = {}
+  f.state.message.threadId = 'another'
+  assert.equal((await f.call('wx_get_media', message)).status, 'denied')
+  assert.deepEqual(readdirSync(f.cwd), [])
+  assert.deepEqual(readdirSync(join(f.account, 'attachments')), [basename(result.dsh_path)])
+  assert.deepEqual(readdirSync(f.directory), [])
+  assert.equal(f.commands.filter(args => args[1] === 'media').length, 1 + invalid.length)
+})
+
+test('wechat tools: standard and short videos are listed and downloaded as videos', async t => {
+  const f = setup(t)
+  await f.start()
+  f.state.mediaOverrides = { contentType: 'video/mp4' }
+  for (const type of [43, 62]) {
+    f.state.message.type = type
+    assert.equal((await f.call('wx_get_messages', target)).items[0].kind, 'video')
+    const result = await f.call('wx_get_media', message)
+    assert.match(result.dsh_path, /\/attachments\/wechat-[a-f0-9]+\.mp4$/)
+    assert.deepEqual(readFileSync(join(f.native, result.dsh_path)), f.state.media)
+  }
+})
+
+test('wechat tools: revocation discards stale responses and removes unfinished downloads', async t => {
+  const f = setup(t)
+  await f.start()
+  f.state.onCommand = () => f.replaceWechat()
+  const result = await f.call('wx_get_messages', target)
+  assert.equal(result.status, 'denied')
+  assert.doesNotMatch(JSON.stringify(result), /你好|PRIVATE/)
+  assert.equal(existsSync(f.account), false)
+
+  f.connected(true)
+  await f.start()
+  f.state.message.type = 3
+  f.state.onCommand = args => { if (args[1] === 'media') f.state.mode = 'read-only' }
+  assert.equal((await f.call('wx_get_media', exportMedia)).status, 'denied')
+  assert.deepEqual(readdirSync(f.cwd), [])
+  assert.deepEqual(readdirSync(f.directory), [])
+
+  f.state.onCommand = undefined
+  // Revoke between the exclusive create and the write, not before the download.
+  Object.defineProperty(f.state, 'mode', {
+    get: () => readdirSync(f.cwd).length ? 'read-only' : 'workspace-write',
+  })
+  assert.equal((await f.call('wx_get_media', exportMedia)).status, 'denied')
+  assert.deepEqual(readdirSync(f.cwd), [])
+  assert.deepEqual(readdirSync(f.directory), [])
+  assert.deepEqual(readdirSync(join(f.account, 'attachments')), [])
+})
+
+test('wechat tools: private saves reject path redirection, replacements and writes after owner loss', async t => {
+  const f = setup(t)
+  f.state.mode = 'read-only'
+  f.replaceWechat('../workspace')
+  await f.start()
+  assert.equal((await f.call('wx_get_messages', target)).status, 'denied')
+  f.connected(true)
+  await f.start()
+  const base = join(f.native, 'wechat')
+  symlinkSync(f.cwd, base, 'junction')
+  assert.equal((await f.call('wx_get_messages', target)).status, 'denied')
+  f.state.message.type = 3
+  assert.equal((await f.call('wx_get_media', message)).status, 'denied')
+  assert.deepEqual(readdirSync(f.cwd), [])
+  rmSync(base)
+  const media = await f.call('wx_get_media', message)
+  const path = join(f.native, media.dsh_path)
+  writeFileSync(path, 'PRIVATE')
+  assert.equal((await f.call('wx_get_media', message)).status, 'denied')
+  assert.equal(readFileSync(path, 'utf8'), 'PRIVATE')
+  writeFileSync(path, f.state.media)
+  linkSync(path, join(f.cwd, 'linked.png'))
+  assert.equal((await f.call('wx_get_media', message)).status, 'denied')
+
+  const folder = join(f.account, 'messages')
+  const prior = f.state.owner
+  const next = new AbortController().signal
+  Object.defineProperty(f.state, 'owner', {
+    get: () => existsSync(folder) && readdirSync(folder).length ? next : prior,
+  })
+  const revoked = await f.call('wx_get_messages', target)
+  assert.equal(revoked.status, 'denied')
+  assert.doesNotMatch(JSON.stringify(revoked), /PRIVATE|wechat\//)
+  assert.deepEqual(readdirSync(folder), [])
+})
+
+test('wechat tools: no paths, credentials, links, large files or snapshot swaps cross the attachment boundary', async t => {
+  const f = setup(t)
+  const file = join(f.cwd, 'notes.txt')
+  writeFileSync(file, 'safe')
+  const outside = join(f.home, 'outside.txt')
+  writeFileSync(outside, 'PRIVATE')
+  linkSync(outside, join(f.cwd, 'hard.txt'))
+  symlinkSync(f.home, join(f.cwd, 'other'), 'junction')
+  for (const name of ['.env.txt', 'credentials.txt', '-flag.txt', 'sensitive.txt', 'big.txt']) {
+    writeFileSync(join(f.cwd, name), name === 'sensitive.txt' ? 'token=PRIVATE' : 'safe')
+  }
+  truncateSync(join(f.cwd, 'big.txt'), 25 * 1024 * 1024 + 1)
+  for (const file_path of [outside, '../outside.txt', 'other/outside.txt', 'hard.txt', '.env.txt',
+    'credentials.txt', 'sensitive.txt', '-flag.txt', 'big.txt', 'file:///PRIVATE', 'https://PRIVATE']) {
+    await f.start()
+    assert.equal((await f.call('wx_send_file', { ...target, file_path })).status, 'denied')
+  }
+  assert.equal(f.asks.length, 0)
+  await f.start()
+  f.state.onCommand = args => { if (args[0] === 'chats') writeFileSync(file, 'changed') }
+  assert.equal((await f.call('wx_send_file', { ...target, file_path: 'notes.txt' })).status, 'denied')
+  assert.deepEqual(f.sends(), [])
+  const snapshots: string[] = []
+  f.state.onCommand = args => { if (args[1] === 'send') snapshots.push(readFileSync(args[4], 'utf8')) }
+  for (const [kind, name] of [['file', 'notes.txt'], ['voice', '语音.wav'], ['image', 'photo.png'], ['video', 'video.mp4']]) {
+    await f.start()
+    writeFileSync(join(f.cwd, name), 'test-file')
+    const result = await f.call('wx_send_' + kind, { ...target, [kind + '_path']: name })
+    assert.equal(result.status, 'sent')
+    const args = f.sends().at(-1)!
+    assert.equal(args[3], '--' + kind)
+    assert.equal(basename(args[4]), name)
+    assert.notEqual(args[4], join(f.cwd, name))
+    assert.equal(args.some(arg => arg.startsWith('--text')), false)
+    assert.equal(snapshots.pop(), 'test-file')
+  }
+  assert.deepEqual(f.asks, [])
+  assert.deepEqual(readdirSync(f.directory), ['queue'])
+})

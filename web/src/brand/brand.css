@@ -1,6 +1,7 @@
-/* In the stock Connectors tab only the vendor catalog is hard-coded.
-   Keep the native add/import actions and the custom MCP server slots. */
-[data-connectors] > ul:has(> [data-connector]),
+/* DSH lists custom MCP servers before the built-in connector packages.
+   Once an inactive package fits, no custom server remains collapsed. */
+[data-mine-group="connectors"] [data-plugin-package^="@deepseek-ai/"],
+[data-mine-group="connectors"]:has([data-plugin-package^="@deepseek-ai/"][data-enabled="false"]) > button[aria-expanded="false"],
 a[href="#spark-no-vendor-guide"] {
   display: none;
 }

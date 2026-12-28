@@ -44,28 +44,39 @@ function paths(exec: ToolExecution) {
 // The registry has no create event. Keep the native methods and their
 // descriptors, including any earlier host policy, and restore them on unload.
 function protectRegistry(ctx: Context, check: (path: string) => void) {
-  const registry = ctx.workspaceRegistry
-  for (const key of ['create', 'resolveByPath'] as const) {
-    const previous = Object.getOwnPropertyDescriptor(registry, key)
-    const original = registry[key]
-    async function guarded(this: typeof registry, path: string, ...args: unknown[]) {
-      check(path)
-      return Reflect.apply(original, this, [path, ...args])
-    }
+  function install<T extends object, K extends keyof T & string>(owner: T, key: K, guarded: T[K]) {
+    const previous = Object.getOwnPropertyDescriptor(owner, key)
     ctx.effect(() => {
-      Object.defineProperty(registry, key, { value: guarded, configurable: true, writable: true })
+      Object.defineProperty(owner, key, { value: guarded, configurable: true, writable: true })
       return () => {
-        if (Object.getOwnPropertyDescriptor(registry, key)?.value !== guarded) return
-        if (previous) Object.defineProperty(registry, key, previous)
-        else Reflect.deleteProperty(registry, key)
+        if (Object.getOwnPropertyDescriptor(owner, key)?.value !== guarded) return
+        if (previous) Object.defineProperty(owner, key, previous)
+        else Reflect.deleteProperty(owner, key)
       }
     }, 'spark-harness: workspace ' + key)
   }
+
+  const registry = ctx.workspaceRegistry
+  for (const key of ['create', 'resolveByPath'] as const) {
+    const original = registry[key]
+    install(registry, key, async function (this: typeof registry, path: string, ...args: unknown[]) {
+      check(path)
+      return Reflect.apply(original, this, [path, ...args])
+    })
+  }
+
+  // DSH 0.4 can replace an existing workspace's directories without create().
+  const store = registry.environments
+  const original = store.setResources
+  install(store, 'setResources', async function (this: typeof store, id, resources) {
+    for (const resource of resources) check(resource.path)
+    return original.call(this, id, resources)
+  })
 }
 
 /** One process-wide, denial-only rule for local native tools, including
  * delegated turns and nested calls. Not a sandbox for shell or plugin code. */
-export function apply(ctx: Context, config: { update?: string } = {}) {
+export function apply(ctx: Context, config: { update?: string; launchDirectory?: string } = {}) {
   ctx.inject(['systemPrompt'], local => {
     local.systemPrompt.section({
       name: 'spark-harness:program-files',
@@ -74,7 +85,7 @@ export function apply(ctx: Context, config: { update?: string } = {}) {
       text: programRule,
     })
   })
-  const blocked = programBoundary(config.update)
+  const blocked = programBoundary(config.update, config.launchDirectory)
   const workspace = (path: string, cwd = process.cwd()) => {
     if (blocked(path, cwd)) throw new Error(denied)
   }

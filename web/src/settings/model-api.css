@@ -46,7 +46,7 @@ ul:has(> li:only-child > [data-slot="settings.models.provider-card"] .spark-laun
 .spark-api-hint { flex-wrap: wrap; gap: 6px 10px; }
 .spark-api-hint small { flex: 1 1 18em; }
 .spark-api-hint strong { display: block; font-weight: 500; color: var(--dsw-alias-label-primary); }
-.spark-api select {
+.spark-api select, .spark-api-choices {
   min-width: 0;
   text-overflow: ellipsis;
   border: 1px solid var(--dsw-alias-border-l4);
@@ -56,6 +56,30 @@ ul:has(> li:only-child > [data-slot="settings.models.provider-card"] .spark-laun
   color: inherit;
   background: var(--dsw-alias-bg-layer-1);
 }
+.spark-api .spark-api-choices > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.spark-api-choices button > span { overflow: hidden; text-overflow: ellipsis; }
+.spark-api-choices svg { flex: none; }
+/* Keep the portal on the same side of the trigger as results shrink. Menu
+   already caps the card to the viewport and scrolls the rows above its footer. */
+body > .spark-api-choice-list {
+  width: anchor-size(width, 320px);
+  height: clamp(160px, 45dvh, 328px);
+}
+.spark-api-choice-list > [role="menu"] { flex: 1; justify-content: space-between; }
+.spark-api-model-name { display: block; white-space: normal; overflow-wrap: anywhere; }
 .spark-api-actions { flex-wrap: wrap; justify-content: flex-end; }
 .spark-api-actions button.spark-api-clear {
   color: var(--dsw-alias-state-error-primary);
@@ -108,7 +132,7 @@ ul:has(> li:only-child > [data-slot="settings.models.provider-card"] .spark-laun
 }
 @media (max-width: 600px), (pointer: coarse) {
   .spark-api { --api-control: 40px; }
-  .spark-api-editor input, .spark-api select { font-size: 16px; }
+  .spark-api-editor input, .spark-api select, .spark-api-choices { font-size: 16px; }
   .spark-api button, .spark-api-confirm button { min-height: 40px; }
   .spark-api-confirm button { min-width: 40px; }
 }

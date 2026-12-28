@@ -6,7 +6,10 @@ import {
 import { finishMobileCard, presentMobileCard } from '../shared/mobile-prompts.ts'
 import { modelId } from '../shared/model-endpoint.ts'
 import { mobileOpen } from '../shared/mobile-wire.ts'
-import { usageQuery, usageSummaryQuery, type FriendRecipient, type StudioApi, type UsageSummary } from '../shared/studio.ts'
+import {
+  usageQuery, usageSummaryQuery, wechatLoginState,
+  type FriendRecipient, type StudioApi, type UsageSummary, type WechatLogin, type WechatLoginView,
+} from '../shared/studio.ts'
 import type { createUpdates } from '../updates/client.ts'
 import type { createRuntimeInspector } from './inspection.ts'
 import type { MobilePrompts } from './mobile-prompts.ts'
@@ -72,12 +75,48 @@ export function updateRoutes(updates: ReturnType<typeof createUpdates> | undefin
   }
 }
 
+function wechatRoutes(wechat?: WechatLogin) {
+  const attempt = z.strictObject({ attempt: z.uuid() })
+  const status = attempt.partial()
+  const session = z.strictObject({ revision: z.uuid() })
+  async function read(run: (login: WechatLogin) => ReturnType<WechatLogin['status']>,
+    owner?: { attempt?: string } | 'new'): Promise<WechatLoginView> {
+    if (!wechat) throw new TeamError(503, 'wechat_unavailable', '微信插件暂不可用。')
+    try {
+      // Strip service-only fields. Neither an anonymous read nor an old page can claim a newer code.
+      const state = wechatLoginState.parse(await run(wechat))
+      if (!('attempt' in state)) return state
+      if (owner === 'new') return { status: 'starting', attempt: state.attempt }
+      if (state.attempt !== owner?.attempt) return { status: 'pending' }
+      if (state.status === 'waiting' && state.expiresAt <= Date.now()) return { status: 'expired' }
+      return state
+    } catch {
+      throw new TeamError(503, 'wechat_error', '微信操作未完成，请重试。')
+    }
+  }
+  return {
+    wechatStatus: (input: unknown) => read(login => login.status(), status.parse(input)),
+    wechatStart(input: unknown) {
+      empty.parse(input)
+      return read(login => login.start(), 'new')
+    },
+    wechatCancel(input: unknown) {
+      const { attempt: id } = attempt.parse(input)
+      return read(login => login.cancel(id))
+    },
+    wechatLogout(input: unknown) {
+      const { revision } = session.parse(input)
+      return read(login => login.logout(revision))
+    },
+  }
+}
+
 /** Only explicitly enumerated methods are reachable; there is no generic SDK dispatch surface. */
 export function studioRoutes(social: Social, friendRecipient: (sessionId: string) => FriendRecipient,
   model: () => string, api: ModelApi,
   inspect: ReturnType<typeof createRuntimeInspector>, updates: ReturnType<typeof createUpdates> | undefined,
   usage: { report: DesktopUsage; summary: (days: number) => Promise<UsageSummary> },
-  prompts: MobilePrompts, developmentHandle?: string) {
+  prompts: MobilePrompts, developmentHandle?: string, wechat?: WechatLogin) {
   const login = loginSchema(developmentHandle)
   const usagePricing = createUsagePricing()
   const methods: Methods = {
@@ -94,6 +133,7 @@ export function studioRoutes(social: Social, friendRecipient: (sessionId: string
       return social.signedDevices(signal)
     },
     ...updateRoutes(updates),
+    ...wechatRoutes(wechat),
     inspectRuntime(input) {
       empty.parse(input)
       return inspect()

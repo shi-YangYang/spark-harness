@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import sharp from 'sharp'
-import { ownerUsageReport, usageReport } from '../src/plugins/usage-report.ts'
+import { ownerUsageReport, ownerUsageSummary, usageReport } from '../src/plugins/usage-report.ts'
 import { mobileAction, mobileOutput } from '../src/shared/mobile.ts'
 import { MOBILE_BYTES } from '../src/shared/mobile-wire.ts'
 import { TeamError, type AccessRequestInput, type Friend } from '../src/shared/team.ts'
@@ -54,6 +54,8 @@ test('mobile files: resolve only current issued IDs, reject private, binary, cha
   assert.deepEqual(rootRows.map(row => row.name), ['docs', 'binary.txt', 'sensitive.txt'])
   const [doc] = await list('PLAN')
   assert.equal(doc.path, 'docs/plan.md')
+  assert.deepEqual(await list('DOCS'), [rootRows[0]])
+  assert.deepEqual(await list('.md'), [doc])
   assert.deepEqual(await list(undefined, rootRows[0].id), [doc])
   const preview = (fileId: string, channel = 'phone') =>
     files.preview(scope, channel, { action: 'preview', workspaceId, fileId })
@@ -367,22 +369,23 @@ test('mobile usage keeps the computer source, token buckets and model page, but 
   })
 })
 
-test('mobile owner requests share the desktop report but can only return model counts and pagination', async () => {
+test('mobile owner requests accept the desktop summary but only return model counts and pagination', async () => {
   const sample = {
     session: 'private', time: 8, firstToken: null, speed: null, model: 'demo',
     uncachedInputTokens: 20, cacheWriteTokens: 0, cacheReadTokens: 3, outputTokens: 7,
   }
-  const report = ownerUsageReport([sample, { ...sample, session: 'private-peer', uncachedInputTokens: 0 }], 0, 1)
+  const samples = [sample, { ...sample, session: 'private-peer', uncachedInputTokens: 0 }]
   const input = { action: 'usage', channel: 'owner', days: 0, offset: 0, limit: 1 } as const
   assert.deepEqual(mobileAction.parse(input), input)
   const result = await mobileUsage(query => {
     assert.deepEqual(query, { channel: 'owner', days: 0 })
-    return report
+    return ownerUsageSummary(samples, query.days, 1)
   }, { check() {} } as MobileScope, input)
   const totals = { requests: 2, uncachedInputTokens: 20, cacheWriteTokens: 0, cacheReadTokens: 6, outputTokens: 14 }
   assert.deepEqual(mobileOutput(input, result), {
     action: 'usage', channel: 'owner', days: 0, totals, models: [{ label: 'demo', ...totals }], total: 1, partial: 1,
   })
+  const report = ownerUsageReport(samples, 0, 1)
   for (const extra of [{ channel: 'peer' }, { activity: report.activity }, { sessions: report.sessions }, { recent: report.recent }]) {
     assert.deepEqual(mobileOutput(input, { ...result, ...extra }), { action: 'error', code: 'failed' })
   }

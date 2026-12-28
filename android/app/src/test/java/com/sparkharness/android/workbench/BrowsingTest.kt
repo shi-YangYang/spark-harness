@@ -44,7 +44,10 @@ class BrowsingTest {
         active()
         val files = desk.files
         files.searching = true
+        files.search("  ")
+        assertNull(desk.work)
         files.search("minute")
+        assertEquals(Work.SEARCH, desk.work)
         active()
         val position = files.list.position
         desk.more(position, automatic = true)
@@ -52,6 +55,12 @@ class BrowsingTest {
         assertEquals(45, files.list.rows.size)
         position.index = 34
         position.offsetPx = 17
+        for (text in listOf(" minute ", "minute")) {
+            files.search(text)
+            assertEquals(text, files.query)
+            assertNull(desk.work)
+            assertSame(position, files.list.position)
+        }
         files.open(files.list.rows[35])
         active()
         assertEquals("minutes", files.directory?.name)
@@ -82,7 +91,95 @@ class BrowsingTest {
         assertNotSame(position, files.list.position)
         assertEquals(30, files.list.rows.size)
         assertEquals(calls + 1, count("files"))
+        desk.back()
+        assertFalse(files.searching)
+        assertEquals(Work.OPEN, desk.work)
+        active()
+        assertEquals(Page.FILES, desk.page)
+        assertFalse(pc.inputs.last { it["action"].asString == "files" }.has("query"))
         assertEquals(0, count("history"))
+        leave()
+    }
+
+    @Test fun reconnectReadsTheRootQueryOnceWithFreshEntriesUntilSearchIsClosed() = exercise {
+        val fresh = pc.answer
+        directory()
+        hub.resume()
+        active()
+        desk.openPage(Page.FILES)
+        active()
+        desk.files.searching = true
+        desk.files.search(" 1 ")
+        active()
+        val stale = desk.files.list.position
+        desk.more(stale, automatic = true)
+        active()
+        val before = count("files")
+        hub.pause()
+        pc.answer = fresh
+        hub.resume()
+        active()
+        val read = pc.inputs.filter { it["action"].asString == "files" }.drop(before).single()
+        assertEquals("1", read["query"]?.asString)
+        assertEquals(0, read["offset"].asInt)
+        assertTrue(desk.files.searching)
+        assertEquals(" 1 ", desk.files.query)
+        assertNotSame(stale, desk.files.list.position)
+        assertEquals("1.txt", desk.files.list.rows.single().name)
+        assertNull(desk.seat.pendingFileQuery)
+        desk.back()
+        active()
+        hub.pause()
+        hub.resume()
+        active()
+        assertFalse(desk.files.searching)
+        assertFalse(pc.inputs.last { it["action"].asString == "files" }.has("query"))
+        leave()
+    }
+
+    @Test fun reconnectDoesNotExpandSubfolderSearchOrResumeAPickerOrRemovedWorkspace() = exercise {
+        suspend fun interruptSearch() {
+            desk.files.searching = true
+            desk.files.search("minute")
+            hub.pause()
+            hub.resume()
+            active()
+            assertFalse(desk.files.searching)
+            assertNull(desk.files.term)
+        }
+        directory()
+        hub.resume()
+        active()
+        desk.openPage(Page.FILES)
+        active()
+        desk.more(desk.files.list.position, automatic = true)
+        active()
+        desk.files.open(desk.files.list.rows[35])
+        active()
+        assertNotNull(desk.files.directory)
+        interruptSearch()
+        assertEquals(Page.FILES, desk.page)
+        assertNull(desk.files.directory)
+        assertFalse(pc.inputs.last { it["action"].asString == "files" }.has("query"))
+
+        desk.openPage(Page.SESSIONS)
+        active()
+        desk.openDraft()
+        active()
+        desk.pickFile()
+        active()
+        val before = count("files")
+        interruptSearch()
+        assertEquals(Page.DRAFT, desk.page)
+        assertEquals(before, count("files"))
+
+        desk.openPage(Page.FILES)
+        active()
+        workspaces("other")
+        interruptSearch()
+        assertEquals(Page.SESSIONS, desk.page)
+        assertNull(desk.workspace)
+        assertEquals(before + 1, count("files"))
         leave()
     }
 
@@ -193,6 +290,41 @@ class BrowsingTest {
         leave()
     }
 
+    @Test fun sessionSearchDebouncesOnlyNonEmptyTermsAndClearsImmediately() = exercise {
+        hub.resume()
+        active()
+        val sessions = desk.sessions
+        val initial = sessions.list.position
+        desk.seat.searching = true
+        sessions.search("  ")
+        assertSame(initial, sessions.list.position)
+        assertNull(desk.work)
+
+        sessions.search(" qa ")
+        assertEquals(Work.SEARCH, desk.work)
+        active()
+        val matches = sessions.list.position
+        sessions.search(" qa d ")
+        assertNotSame(matches, sessions.list.position)
+        assertEquals(Work.SEARCH, desk.work)
+        active()
+        sessions.search("")
+        assertEquals(Work.OPEN, desk.work)
+        assertTrue(desk.seat.searching)
+        active()
+
+        sessions.search("qa")
+        active()
+        sessions.endSearch()
+        assertEquals(Work.OPEN, desk.work)
+        assertFalse(desk.seat.searching)
+        assertEquals("", desk.seat.search)
+        active()
+        val reads = pc.inputs.filter { it["action"].asString == "sessions" }
+        assertEquals(listOf(null, "qa", "qa d", null, "qa", null), reads.map { it["query"]?.asString })
+        leave()
+    }
+
     @Test fun readingADeepSessionPreservesItsSearchAndExplicitArchiveChangeResetsIt() = exercise {
         val default = pc.answer
         pc.answer = { request ->
@@ -219,6 +351,15 @@ class BrowsingTest {
         assertEquals(0, count("history"))
         val reads = count("sessions")
         position.index = 33
+        position.offsetPx = 17
+        for (text in listOf("问题 ", " 问题 ", "问题")) {
+            desk.sessions.search(text)
+            assertEquals(text, desk.seat.search)
+            assertNull(desk.work)
+            assertSame(position, list.position)
+        }
+        assertEquals(17, list.position.offsetPx)
+        assertEquals(45, list.offset)
         desk.openChat(list.rows[37].id)
         active()
         desk.back()
@@ -316,8 +457,11 @@ class BrowsingTest {
         assertTrue(usage.incomplete)
         assertSame(position, usage.position)
         assertEquals(1, usage.report?.models?.size)
+        desk.refresh()
+        assertFalse(desk.canRefreshManually)
         usage.choose(days = 30)
         active()
+        assertTrue(desk.canRefreshManually)
         assertNotSame(position, usage.position)
         assertTrue(usage.more)
         assertEquals(30, usage.report?.days)

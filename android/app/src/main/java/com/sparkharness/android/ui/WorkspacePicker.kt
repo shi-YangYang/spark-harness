@@ -3,18 +3,12 @@ package com.sparkharness.android.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import com.sparkharness.android.workbench.Desktop
 import com.sparkharness.android.workbench.matching
 
@@ -28,31 +22,12 @@ internal fun WorkspacePicker(desk: Desktop, dismiss: () -> Unit) {
     }
     val enabled = !desk.loading && !desk.locked
     Sheet("切换工作区", dismiss, scrollContent = false, hasInput = true) { layout ->
-        val focus = LocalFocusManager.current
-        Row(
-            Modifier.fillMaxWidth().padding(
-                start = gutter, end = 6.dp, top = 4.dp, bottom = if (layout.compact) 4.dp else space,
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = query, onValueChange = { query = it }, singleLine = true,
-                modifier = Modifier.weight(1f), shape = shape.medium,
-                placeholder = { Text("搜索工作区名称") },
-                leadingIcon = { Icon(Icons.Outlined.Search, null) },
-                trailingIcon = if (query.isEmpty()) null else {
-                    { Tool(Icons.Outlined.Close, "清空搜索") { query = "" } }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-            )
-            Tool(Icons.Outlined.Refresh, "刷新工作区", enabled) { desk.refresh(catalog = true) }
-        }
+        PickerSearch("工作区", query, { query = it }, layout.compact, enabled) { desk.refresh(catalog = true) }
         if (layout.inputOnly) return@Sheet
         if (desk.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         desk.error?.let { Banner(it, dismiss = { desk.error = null }) }
         key(query) {
-            LazyColumn(Modifier.fillMaxWidth()) {
+            LazyColumn(if (workspaces.size > 10) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
                 when {
                     results.isEmpty() && layout.compact -> item {
                         Text(

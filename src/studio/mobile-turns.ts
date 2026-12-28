@@ -57,12 +57,13 @@ export function mobileTurns(ctx: Context, state: () => DesktopMobileState | unde
   function current(agent: Agent, turn: Turn) {
     const mobile = state()
     const { session } = agent
+    const registry = ctx.workspaceRegistry
     return running.get(agent) === turn && agent.status === 'running' && ctx.agents.get(agent.id) === agent &&
       mobile?.status === 'online' && (turn.revision === undefined || turn.revision === mobile.revision) &&
       ctx.agents.turnBoundaryOf(session).lastTurn === turn.number &&
       !ctx.workingDirectory.host(session) && ctx.workingDirectory.get(session) === session.header.cwd &&
-      !ctx.workspaceRegistry.archivedSessionIds.includes(agent.id) &&
-      ctx.workspaceRegistry.list().some(w => w.path === session.header.cwd &&
+      !registry.archivedSessionIds.includes(agent.id) &&
+      registry.list().some(w => registry.environments.mainDirectory(w.defaultEnvironmentId) === session.header.cwd &&
         w.getSessionHeaders().some(h => h.id === agent.id && h.createdAt === session.header.createdAt))
   }
 

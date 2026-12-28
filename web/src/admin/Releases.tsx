@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReleaseItem, ReleaseQuery, ReleaseState } from '../../../src/relay/releases.ts'
 import { type AdminAPI, allReleases, channelDetails, channelNames, type ReleaseAPI, type ReleaseChannel } from './api.ts'
 import {
-  Badge, Empty, Feedback, Filter, type Filters, ListPanel, Notice, PageHeader, Search, size, time, useData,
+  Badge, Empty, Feedback, Filter, type Filters, ListPanel, Notice, PageHeader, Search, size, time, useSearchList,
 } from './controls.tsx'
 import { Icon } from './icons.tsx'
 import { ReleaseDrawer, statuses } from './ReleaseDrawer.tsx'
@@ -98,7 +98,7 @@ export function Releases({ api, back, view }: { api: AdminAPI; back(): void; vie
 function Catalog({ api, select, back, filters }: {
   api: ReleaseAPI; select(target: ReleaseChannel): void; back(): void; filters: Filters<ReleaseQuery>
 }) {
-  const list = useData(api.releases, allReleases, { filters })
+  const list = useSearchList(api.releases, allReleases, filters)
   const { data, query, loading, refresh, notice } = list
   const [drawer, setDrawer] = useState<{ state: ReleaseState; id?: string }>()
   const inspect = (id?: string) => { if (data && !loading) setDrawer({ state: data, id }) }
@@ -122,9 +122,9 @@ function Catalog({ api, select, back, filters }: {
       <small>{channelDetails[api.target]}</small>
     </div>
     <Feedback notice={notice} reload={reload} />
-    <ListPanel title="版本记录" list={list} reset={filtered ? () => refresh(allReleases) : undefined}
+    <ListPanel title="版本记录" list={list} reset={filtered ? list.reset : undefined}
       filters={<>
-        <Search label="搜索版本、标题或说明" value={query.q} change={q => refresh({ q, page: 1 })} />
+        <Search label="搜索版本、标题或说明" {...list.search} />
         <Filter label="版本状态" options={{ all: '全部状态', ...statuses }} value={query.status}
           change={status => refresh({ status, page: 1 })} />
       </>}>
@@ -138,7 +138,7 @@ function Catalog({ api, select, back, filters }: {
       </>}
     </ListPanel>
     {drawer && <ReleaseDrawer {...drawer} api={api} close={() => setDrawer(undefined)}
-      saved={created => refresh(created ? allReleases : undefined)}
+      saved={created => created ? list.reset() : refresh()}
       finish={message => {
         setDrawer(undefined)
         refresh(undefined, message)

@@ -100,8 +100,13 @@ test('friend recipient: only the current owner and relationship resolve, without
   }
   assert.deepEqual(changes.get(), before)
   assert.equal(requests.mock.callCount(), 0)
+  const owner = p.peer.ownerSignal
   status('offline')
+  assert.equal(owner.aborted, false)
+  assert.equal(p.peer.ownerSignal, owner)
   assert.throws(() => tools.friendRecipient('bound'), { code: 'offline' })
+  status('expired')
+  assert.equal(owner.aborted, true)
 })
 
 test('friend context: explicit opt-in belongs to this login and cancels on disable, cancellation, revoke or logout', async t => {
@@ -136,10 +141,15 @@ test('friend context: explicit opt-in belongs to this login and cancels on disab
   await p.ownerAccess()
   const previous = tools.contextSignal(ownerTurn(tools))!
   const priorLogin = choice().revision
+  const priorOwner = p.peer.ownerSignal
   await p.peer.logout()
+  assert.equal(priorOwner.aborted, true)
+  const localOwner = p.peer.ownerSignal
   assert.equal(previous.aborted, true)
   assert.equal(p.peer.state().friendSummaries, null)
   await p.peer.login({ handle: bob.handle, password })
+  assert.equal(localOwner.aborted, true)
+  assert.equal(p.peer.ownerSignal.aborted, false)
   await p.until(() => p.peer.status === 'online')
   assert.equal(choice().enabled, false)
   assert.throws(() => toggle(true, priorLogin), { code: 'preferences_changed' })
@@ -174,7 +184,7 @@ test('friend tools: a generating turn never borrows a later login, regrant or ne
   assert.deepEqual((await p.owner.history(p.toBob)).messages, [])
 })
 
-test('friend context: returned and cold inbox claims cannot acquire a new grant or summary opt-in', async t => {
+test('friend context: fresh policy notices may precede an owner grant, but cold or returned claims cannot grant one', async t => {
   const p = await pair(t, async () => '不应触发')
   await p.ownerAccess()
   const tools = friendConversations(p.bobDb, p.peer, () => false)
@@ -182,34 +192,39 @@ test('friend context: returned and cold inbox claims cannot acquire a new grant 
   const message = {
     id: 'first', source: { kind: 'user', rpcId: 'rpc-1' }, content: [{ type: 'text', text: '请 @alice 整理便签' }],
   }
-  function attach(nextTurn: typeof message[]) {
+  const policy = { id: 'policy', source: { kind: 'user-approval' } }
+  type Input = typeof message | typeof policy
+  function attach(nextTurn: Input[], beforeSwitch?: Input) {
     let preset = nextTurn.length ? friendPresetId : 'standard'
-    const agent = { id: 'native', session: { id: 'native', header: {} }, status: 'running',
+    let status = 'idle'
+    const agent = { id: 'native', session: { id: 'native', header: {} }, get status() { return status },
       inbox: { nextTurn, nextStep: [] } } as unknown as Agent
     const events = Object.assign(new EventEmitter(), {
       agents: { get: () => agent }, agentPresets: { composedPreset: () => preset },
     })
     const sender = installFriendContext(events as unknown as Context, undefined, tools)
     events.emit('agent/created', { agent })
-    preset = friendPresetId
-    const insert = (item = message) => {
+    const insert = (item: Input = message) => {
       nextTurn.push(item)
       events.emit('agent/inbox/inserted', { agent, message: item })
     }
+    if (beforeSwitch) insert(beforeSwitch)
+    preset = friendPresetId
     const claim = () => {
+      status = 'running'
       const item = nextTurn.shift()!
       events.emit('agent/inbox/claimed', { agent, message: item, turn: 1 })
       return item
     }
     const step = async (beforeEnter?: (stop: AbortController) => Promise<void>) => {
       const stop = new AbortController()
-      const messages = [claim()]
+      const messages = Array.from({ length: nextTurn.length }, claim)
       await events.listeners('agent/pre-step')[0]({ agent, messages, turn: 1, step: 1, signal: stop.signal }, async () => {
         await beforeEnter?.(stop)
         return { kind: 'enter', messages }
       })
     }
-    return { insert, claim, step, idle: () => events.emit('agent/status', { agent, status: 'idle' }),
+    return { insert, claim, step, idle() { status = 'idle'; events.emit('agent/status', { agent, status }) },
       scope: () => sender.scope(agent, new AbortController().signal) }
   }
   const live = attach([])
@@ -234,6 +249,23 @@ test('friend context: returned and cold inbox claims cannot acquire a new grant 
   await cold.step()
   assert.equal(tools.contextSignal(cold.scope())?.aborted, false)
   assert.deepEqual(begin.mock.calls.map(c => c.result?.origin.friends[0].agentAccess?.canAskRevision), [1, 3])
+
+  const switched = attach([], policy)
+  switched.insert()
+  await switched.step()
+  assert.equal(tools.list(switched.scope()).status, 'ok')
+  const restored = attach([policy])
+  restored.insert()
+  await restored.step()
+  assert.throws(restored.scope, { code: 'not_owner' })
+  for (const inputs of [[], [policy, message], [message, { ...message, id: 'other' }],
+    [{ id: 'foreign', source: { kind: 'spark-friend' } }, message],
+    [{ ...message, source: { kind: 'user', rpcId: 'spark-mobile:test' } }]]) {
+    const mixed = attach([], policy)
+    for (const item of inputs) mixed.insert(item)
+    await mixed.step()
+    assert.throws(mixed.scope, { code: 'not_owner' })
+  }
 })
 
 test('friend tools: only an owner-named recipient may receive a first task; do not guess namesakes or partial handles', async t => {
@@ -241,17 +273,88 @@ test('friend tools: only an owner-named recipient may receive a first task; do n
   await p.ownerAccess()
   const tools = friendConversations(p.bobDb, p.peer, () => false)
   assert.equal(ownerTurn(tools, '联系阿莉').turn.recipient, 'alice')
+  assert.equal(ownerTurn(tools, '请帮我问一下好友阿莉的 Agent：什么时候开会？').turn.recipient, 'alice')
+  assert.equal(ownerTurn(tools, '帮我问问阿莉会议室在哪').turn.recipient, 'alice')
+  assert.equal(ownerTurn(tools, '请帮我联系好友阿莉的 Agent，问问预订的教室是几号。').turn.recipient, 'alice')
+  assert.equal(ownerTurn(tools, '帮我委托阿莉整理清单').turn.recipient, 'alice')
+  assert.equal(ownerTurn(tools, '帮我查找好友阿莉，问问教室是几号。').turn.recipient, 'alice')
+  for (const prompt of ['他让我帮我问问阿莉会议室在哪', '帮我查找好友阿莉', '帮我写给阿莉的邮件',
+    '帮我拟稿给阿莉', '帮我阿莉整理清单']) {
+    assert.equal(ownerTurn(tools, prompt).turn.recipient, undefined, prompt)
+  }
   assert.equal(ownerTurn(tools, '请 alice 整理清单').turn.recipient, 'alice')
   const { token } = await provision(p.peer.relay, { ...alice, handle: 'alice_plus' })
   await new TeamClient(p.peer.relay, token).friend('request', 'bob')
   await p.peer.friend({ action: 'accept', handle: 'alice_plus' })
-  for (const prompt of ['列出好友', '通知阿莉', '询问 @alice_plus', '询问 alice_plus', '交给 @alice 和 @alice_plus']) {
+  for (const prompt of ['列出好友', '通知阿莉', '帮我问一下好友阿莉的 Agent', '询问 @alice_plus', '询问 alice_plus', '交给 @alice 和 @alice_plus']) {
     const scope = ownerTurn(tools, prompt)
     assert.equal(tools.list(scope).status, 'ok')
     assert.equal((await tools.ask(scope, 'call', 'alice', '不应送达')).status, 'denied')
   }
   assert.equal(ownerTurn(tools, '请 @alice 整理清单').turn.recipient, 'alice')
   assert.deepEqual((await p.owner.history(p.toBob)).messages, [])
+})
+
+test('friend tools: a natural opening names one recipient and cannot redirect a bound conversation', async t => {
+  const p = await pair(t, async () => '不应触发')
+  await p.ownerAccess()
+  const directory = p.peer.agentDirectory()
+  const friends = [
+    { ...directory.friends[0], displayName: '夏夏' },
+    { ...directory.friends[0], handle: 'lin', displayName: '小林', friendshipId: crypto.randomUUID() },
+  ]
+  t.mock.method(p.peer, 'agentDirectory', () => ({ ...directory, friends }))
+  const send = t.mock.method(p.peer, 'send')
+  const tools = friendConversations(p.bobDb, p.peer, () => false)
+  const ask = (prompt: string, handle = 'alice', sessionId?: string) =>
+    tools.ask(ownerTurn(tools, prompt, sessionId), prompt, handle, '任务')
+  const first = '你帮我问一下夏夏的 Agent，明天西廊准备的饮料够几个人？'
+  const short = '请你帮我问下夏夏明天的到场时间。'
+  const longer = '你帮我问一下夏夏姐的 Agent，明天几点？'
+  assert.equal((await ask(first, 'lin')).status, 'denied')
+  assert.equal((await ask(first)).status, 'answered')
+  assert.equal((await ask(short, 'alice', 'another')).status, 'answered')
+  assert.equal(ownerTurn(tools, '请你帮我问下夏夏，明天几点？').turn.recipient, 'alice')
+  assert.equal(ownerTurn(tools, '问夏夏明天几点到，会带谁？').turn.recipient, 'alice')
+  assert.equal(ownerTurn(tools, '能不能帮我问一下 @lin 明天几点到？').turn.recipient, 'lin')
+  assert.equal(ownerTurn(tools, '先列出我的好友，再问 @lin 明天几点到？').turn.recipient, 'lin')
+  assert.equal((await ask('解释这句话里的 @lin 是什么意思？', 'lin', 'body')).status, 'denied')
+  for (const prompt of [longer, '你帮我问一下小林的 Agent，明天几点？', '请你帮我问下夏夏和小林明天几点？',
+    '改问 @lin 明天几点到？', '改问小林明天几点到？', '换成 @lin 明天几点到？',
+    '改问小张明天几点到？', '先问夏夏明天几点到，再问小张后天几点到？', '你帮我问一下夏夏姐，明天几点到？',
+    '先问 @alice 明天几点到，再问 @lin 后天几点到？', '先问 @alice 明天几点到再问 @lin 后天几点到？',
+    '先问夏夏明天几点到再问小林后天几点到？',
+    '你帮我问一下小张，明天几点？', '你帮我问下小张明天几点到？',
+    '你帮我问下夏夏和小张，明天几点？', '你帮我问下夏夏 和 小张，明天几点？',
+    '麻烦你帮我问一下夏夏的 Agent 和小林的 Agent，明天几点？', '你帮我问一下陌生人的 Agent，明天几点？',
+    '请你帮我问下夏夏和陌生人的 Agent，明天几点？']) {
+    assert.equal((await ask(prompt)).status, 'denied', prompt)
+    assert.equal((await ask(prompt, 'lin')).status, 'denied', prompt)
+  }
+  for (const prompt of ['请你夏夏明天几点？', '你帮我查找好友夏夏', '他说“你帮我问一下夏夏”',
+    '你帮我问下夏夏通讯录.txt 的内容', '你帮我问下夏夏通讯录/文件的内容', '你帮我问一下“ @lin 明天到吗？”是什么意思？',
+    '你帮我问下 lin.txt 的内容', '你帮我问一下 https://example.test/@lin']) {
+    assert.equal(ownerTurn(tools, prompt).turn.recipient, undefined, prompt)
+  }
+  assert.equal(ownerTurn(tools, '你帮我问下夏夏，原文“ @lin 明天到吗？”是什么意思？').turn.recipient, 'alice')
+  assert.equal(ownerTurn(tools, '问夏夏，原文“先查一下好友，再问 @lin 明天几点到？”是什么意思？').turn.recipient, 'alice')
+  friends[1].displayName = '夏夏姐'
+  assert.equal(ownerTurn(tools, longer).turn.recipient, 'lin')
+  assert.equal((await ask(longer)).status, 'denied')
+  friends[1].displayName = '下夏夏'
+  assert.equal((await ask(short)).status, 'denied')
+  friends[1].displayName = '夏夏'
+  assert.equal((await ask(first)).status, 'denied')
+  friends[1].displayName = '她'
+  const followUps = ['再问她，饮料需要冷藏吗？', '再问她明天几点到？', '再问她明天几点到，会带谁？',
+    '再问问几点见面。']
+  for (const prompt of followUps) {
+    assert.equal(ownerTurn(tools, prompt).turn.recipient, undefined)
+    assert.equal((await ask(prompt)).status, 'answered')
+  }
+  friends[0].agentAccess = { ...friends[0].agentAccess!, canAsk: false }
+  assert.deepEqual(await ask('再问一次集合地点。'), { status: 'denied', message: '对方未授权访问 Agent。' })
+  assert.deepEqual(send.mock.calls.map(c => c.arguments[0].peer), Array(2 + followUps.length).fill('alice'))
 })
 
 test('friend tools: a filename, path, email, URL or body word cannot select the task recipient', async t => {
@@ -282,7 +385,10 @@ test('friend tools: a filename, path, email, URL or body word cannot select the 
   assert.equal((await proposed('请何知夏核对 test@card.example 的资料', 'card')).status, 'denied')
   await proposed('请何知夏读取 card.txt', 'beta')
   await proposed('还有 card.txt 所在目录里的另一张色卡呢？', 'beta')
-  assert.deepEqual(send.mock.calls.map(c => c.arguments[0].peer), ['beta', 'beta', 'beta', 'beta', 'beta'])
+  const lookup = '先查一下好友，再问 @card 明天几点到？'
+  assert.equal((await proposed(lookup, 'beta')).status, 'denied')
+  assert.equal((await proposed(lookup, 'card', 'fresh')).status, 'unconfirmed')
+  assert.deepEqual(send.mock.calls.map(c => c.arguments[0].peer), ['beta', 'beta', 'beta', 'beta', 'beta', 'card'])
   for (const body of ['card.txt', '/tmp/card/data', '/tmp/文件@card', 'C:\\card\\data', 'test@card.example',
     'https://example.test/@card', 'https://example.test/a,@card', '报告@card', '@card(1).txt', '@card.资料', '单词 card 的含义']) {
     assert.equal(ownerTurn(tools, '读取 ' + body).turn.recipient, undefined)
@@ -290,7 +396,7 @@ test('friend tools: a filename, path, email, URL or body word cannot select the 
     assert.equal(ownerTurn(tools, '请 @beta 读取 ' + body).turn.recipient, 'beta')
   }
   for (const prompt of ['请何知夏和小李整理清单', '请何知夏和 @card 整理清单', '交给 @beta 和 card',
-    '麻烦@beta和@card整理清单', '请何知夏、@card整理清单', '请 @beta，@card 整理清单', '@beta、@beta、@card']) {
+    '麻烦@beta和@card整理清单', '请何知夏、@card整理清单', '请 @beta，@card 整理清单', '@beta @card 整理清单', '@beta、@beta、@card']) {
     assert.equal(ownerTurn(tools, prompt).turn.recipient, null)
   }
   assert.equal(ownerTurn(tools, '先 list 再让 @beta 解释访问和 card 这个单词').turn.recipient, 'beta')

@@ -1,0 +1,271 @@
+import type { Context } from '@deepseek-ai/cordis'
+import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
+import type {} from '@deepseek-ai/dsh-api-session-controller'
+import type {} from '@deepseek-ai/dsh-sandbox-policy'
+import type { UserMessage } from '@deepseek-ai/dsh-session'
+import type { AssembleContext } from '@deepseek-ai/dsh-system-prompt'
+import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-user-approval'
+import type {} from '@deepseek-ai/dsh-working-directory'
+import type {} from '@deepseek-ai/dsh-workspace'
+import type { WechatSession } from './login.ts'
+
+export type Access = {
+  session?(): WechatSession | undefined
+  owner(): AbortSignal | undefined
+  isPeer(id: string): boolean
+}
+
+export type Operation = {
+  agent: Agent
+  cwd: string
+  session: WechatSession
+  signal: AbortSignal
+  callId: string
+  exportToWorkspace: boolean
+  check(): void
+  run(args: string[], check?: () => void): Promise<Record<string, unknown>>
+}
+
+const personalPresets = new Set(['standard', 'chat', 'minimal', 'ptc', 'cordis'])
+type Grant = { preset: string; session: WechatSession | undefined; owner: AbortSignal; cwd: string }
+type Turn = Grant & {
+  id: string; number: number; stop: AbortController; signal: AbortSignal; admitted: boolean; attempted: boolean
+}
+
+export type WechatAction = 'query' | 'export' | 'send'
+export class WechatDenied extends Error {}
+
+// Guidance and execution independently resolve the live session, never a tool override.
+function policy(ctx: Context, agent: Agent) {
+  switch (ctx.sandboxPolicy.resolve({ session: agent.session }).mode) {
+    case 'danger-full-access': return { label: '完全权限', export: true, send: true }
+    case 'workspace-write': return { label: '工作区内修改', export: true, send: false }
+    case 'read-only': return { label: '仅可查看', export: false, send: false }
+  }
+}
+
+const unavailable = '当前会话的微信操作权限不可用。'
+const noSend = '不能发送微信消息和附件，只有发送才需要「完全权限」。'
+const noExport = '当前不能导出到工作区。导出只需将会话改为「工作区内修改」'
+
+function authorize(ctx: Context, agent: Agent, action: WechatAction) {
+  const allowed = policy(ctx, agent)
+  if (!allowed) throw new WechatDenied(unavailable)
+  if (action === 'send' && !allowed.send) throw new WechatDenied(noSend + '请勿重试。')
+  if (action === 'export' && !allowed.export) throw new WechatDenied(noExport + '。')
+}
+
+function guidance(ctx: Context, agent: Agent) {
+  const allowed = policy(ctx, agent)
+  const scope = allowed ? '当前会话「' + allowed.label + '」：可查询、按需私存消息和附件。' +
+    (allowed.send ? '仅在本人明确要求时发送一次，不自动重试。' : noSend) +
+    (allowed.export ? '本人要求导出到工作区时，读取消息或下载附件直接设 export_to_workspace=true，' +
+      '返回 file_path 即已完成，直接交付，不重复查询或检查文件。' : noExport + '，不要为导出要求「完全权限」。') : unavailable
+  const restricted = allowed?.send ? '' : '先判断最终操作：若只为导出或发送且权限不足，直接说明所需权限并停止。' +
+    '不为此先查联系人、群或消息，不下载或展示内容，不调用工具试探或改走其他途径。'
+  return 'Spark 内置微信已登录（左侧「微信」）。操作私人微信只用本轮 wx_* 工具。' + scope + restricted +
+    '不用终端或电脑控制替代。仅拟稿或公开检索不操作微信。' +
+    '同名对象先澄清；只查指定范围，不额外下载，按实际回执回答。'
+}
+
+function desktop({ source }: UserMessage) {
+  return source.kind === 'user' && 'rpcId' in source && !!source.rpcId && !source.principal &&
+    !source.rpcId.startsWith('spark-mobile:')
+}
+
+/** A durable inbox item is not authority. Grant only an observed live owner input, and
+ * scope declarations to the Agent for exactly the turn that claimed that input. */
+export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDefinition[]) {
+  const pending = new WeakMap<Agent, Map<string, Grant | 'policy' | null>>()
+  const claimed = new WeakMap<Agent, number>()
+  const active = new WeakMap<Agent, Turn>()
+  const parked = (agent: Agent) => [...agent.inbox.nextTurn, ...agent.inbox.nextStep]
+  const revoke = (agent: Agent) => active.get(agent)?.stop.abort()
+
+  function workspace(agent: Agent) {
+    const { session, id } = agent
+    const { header } = session
+    if (!header.cwd || header.parentSession || header.origin || header.delegationDepth || header.isSeeded ||
+        session.inheritedEventCount || ctx.agents.get(id) !== agent || access.isPeer(id) || ctx.workingDirectory.host(session) ||
+        ctx.workingDirectory.get(session) !== header.cwd) return
+    const registry = ctx.workspaceRegistry
+    const current = registry.resolveBySession(id)
+    if (current && !registry.archivedSessionIds.includes(id) &&
+        registry.environments.mainDirectory(current.defaultEnvironmentId) === header.cwd &&
+        current.getSessionHeaders().some(row => row.id === id && row.createdAt === header.createdAt)) return header.cwd
+  }
+
+  function grantFor(agent: Agent): Grant | null {
+    const owner = access.owner()
+    const preset = ctx.agentPresets.composedPreset(agent.ctx)
+    if (!owner || !preset || !personalPresets.has(preset)) return null
+    const cwd = workspace(agent)
+    if (!cwd) return null
+    return { owner, cwd, preset, session: preset === 'standard' ? access.session?.() : undefined }
+  }
+
+  function current(agent: Agent, grant: Grant) {
+    return !grant.owner.aborted && !grant.session?.signal.aborted &&
+      access.owner() === grant.owner && ctx.agentPresets.composedPreset(agent.ctx) === grant.preset &&
+      (grant.preset !== 'standard' || access.session?.() === grant.session) && workspace(agent) === grant.cwd
+  }
+
+  function live(agent: Agent, turn: Turn) {
+    return agent.status === 'running' && current(agent, turn) &&
+      ctx.agents.turnBoundaryOf(agent.session).lastTurn === turn.number
+  }
+
+  function visible({ agent, session, modelSelection, signal }: AssembleContext) {
+    if (!agent || agent.session !== session || !modelSelection || signal?.aborted) return
+    const turn = active.get(agent)
+    if (turn && live(agent, turn)) return turn
+  }
+
+  // Complete personas suppress ordinary sections. Only static routing belongs
+  // in the runtime snapshot, which DSH also refreshes without a ToolStep.
+  ctx.systemPrompt.context({
+    name: 'spark-harness:personal-modes',
+    order: ctx.systemPrompt.getContextOrder('WEB_SURFACE') + 1,
+    interpolate: false, required: true,
+    text(context) {
+      const turn = visible(context)
+      if (!turn) return ''
+      const friends = 'Spark 好友 Agent 不是本会话的子智能体。查找好友 Agent、交办或查收好友任务时，' +
+        '直接提示新建「好友模式」会话，不调用子智能体、终端、电脑控制等工具。'
+      if (!access.session || turn.preset === 'standard') return friends
+      return friends + '询问 Spark 微信入口或要操作私人微信时，只说明：登录入口在左侧「微信」面板，不在会话里；' +
+        '要使用微信，请新建「标准模式」会话。' +
+        '当前模式不能操作微信，不推测账号状态，不调用工具代办。拟稿、公开检索不提示切换。'
+    },
+  })
+
+  // DSH assembles the prompt after claim but before pre-step admits tool execution.
+  // Keep the section registered so a later turn can supersede or withdraw its text.
+  ctx.systemPrompt.section({
+    name: 'spark-harness:wechat',
+    order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_SUFFIX') + 2,
+    interpolate: false,
+    replacement: '此前的插件登录状态和使用指引不再适用。',
+    text(context) {
+      const { agent, toolStep } = context
+      if (!access.session || !agent || toolStep?.agent !== agent) return ''
+      const turn = visible(context)
+      if (turn?.preset !== 'standard') return ''
+      if (!turn.session) return 'Spark 内置微信，当前未登录。仅当用户询问微信入口或要操作私人微信时，' +
+        '只简短提醒用户点击左侧「微信」→「扫码登录」，不复述旧消息。普通问答、公开检索或仅拟稿时不要提醒。' +
+        '不要代登录、索取凭据、改用终端或电脑控制访问微信或编造结果。'
+      if (!tools.some(tool => toolStep.declares(tool))) return ''
+      return guidance(ctx, agent)
+    },
+  })
+
+  ctx.on('agent/created', ({ agent }) => {
+    pending.set(agent, new Map(parked(agent).map(message => [message.id, null])))
+    return undefined
+  }, { global: true })
+  ctx.on('agent/inbox/inserted', ({ agent, message }) => {
+    revoke(agent)
+    const queue = pending.get(agent)
+    if (!queue) return
+    // DSH queues its own permission-switch notice ahead of the next user input.
+    // Only a freshly observed idle notice may precede a grant; it cannot grant one.
+    if (message.source.kind === 'user-approval') {
+      queue.set(message.id, agent.status === 'idle' && !queue.has(message.id) ? 'policy' : null)
+      return
+    }
+    if (!desktop(message)) return
+    queue.set(message.id, queue.has(message.id) ? null : grantFor(agent))
+  }, { global: true })
+  ctx.on('agent/inbox/discarded', ({ agent, message }) => {
+    if (desktop(message) || message.source.kind === 'user-approval') pending.get(agent)?.set(message.id, null)
+  }, { global: true })
+
+  // DSH captures a ToolStep after claim, BEFORE pre-step. A second claimed message
+  // in this turn (including foreign steering) withdraws the tools, never renews them.
+  ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
+    revoke(agent)
+    const queue = pending.get(agent)
+    const grant = queue?.get(message.id)
+    if (grant) queue!.set(message.id, null)
+    if (claimed.get(agent) === turn) return
+    if (grant === 'policy' && message.source.kind === 'user-approval') return
+    claimed.set(agent, turn)
+    if (!grant || grant === 'policy' || !desktop(message) || !current(agent, grant)) return
+    const stop = new AbortController()
+    const signal = AbortSignal.any([stop.signal, grant.owner, ...(grant.session ? [grant.session.signal] : [])])
+    const disposers: (() => void)[] = []
+    active.set(agent, { ...grant, id: message.id, number: turn, stop, signal, admitted: false, attempted: false })
+    signal.addEventListener('abort', () => {
+      active.delete(agent)
+      for (const dispose of disposers) dispose()
+    }, { once: true })
+    if (grant.preset !== 'standard' || !grant.session) return
+    try {
+      for (const tool of tools) disposers.push(agent.ctx.tools.register(tool))
+    } catch { stop.abort() }
+  }, { global: true })
+
+  ctx.on('agent/pre-step', async ({ agent, messages, turn, step, signal }, next): Promise<PreStepDecision> => {
+    const row = active.get(agent)
+    const decision = await next()
+    if (!row || active.get(agent) !== row) return decision
+    const initial = step === 1 && messages.at(-1)?.id === row.id &&
+      messages.slice(0, -1).every(m => m.source.kind === 'user-approval') &&
+      decision.kind !== 'reject' && decision.messages.some(m => m.id === row.id && desktop(m))
+    if (decision.kind === 'reject' || signal.aborted || turn !== row.number || !current(agent, row) ||
+        (!initial && (!row.admitted || messages.length))) row.stop.abort()
+    else if (initial) {
+      row.admitted = true
+      signal.addEventListener('abort', () => row.stop.abort(), { signal: row.signal, once: true })
+    }
+    return decision
+  }, { global: true, prepend: true })
+
+  ctx.on('session/event', (session, event) => {
+    if (event.type !== 'turn/end') return
+    const agent = ctx.agents.get(session.id)
+    if (agent) revoke(agent)
+  }, { global: true })
+  ctx.on('agent/status', ({ agent, status }) => {
+    if (status !== 'idle') return
+    revoke(agent)
+    const queue = pending.get(agent)
+    if (!queue?.size) return
+    const ids = new Set<string>(parked(agent).map(m => m.id))
+    for (const id of queue.keys()) if (!ids.has(id)) queue.delete(id)
+  }, { global: true })
+
+  return (exec: ToolRunContext, expected: ToolDefinition, action: WechatAction): Operation => {
+    const { agent, toolStep, definition, callId } = exec
+    const turn = agent && active.get(agent)
+    const session = turn?.session
+    if (!agent || !turn?.admitted || turn.preset !== 'standard' || !session || !callId || exec.parent || exec.host || toolStep?.agent !== agent ||
+        definition !== expected || exec.name !== expected.name || !toolStep.declares(expected)) throw new Error()
+    const signal = AbortSignal.any([turn.signal, exec.signal])
+    const check = () => {
+      signal.throwIfAborted()
+      if (active.get(agent) !== turn || !live(agent, turn)) throw new Error()
+      authorize(ctx, agent, action)
+    }
+    if (action === 'send') {
+      // No batch or second attempt after a refusal, timeout, or ambiguous result.
+      if (turn.attempted) throw new WechatDenied('本回合已尝试发送微信，请勿重试。')
+      turn.attempted = true
+    }
+    check()
+    return {
+      agent, signal, callId, cwd: turn.cwd, session, check, exportToWorkspace: action === 'export',
+      async run(args, before) {
+        check()
+        const result = await session.run(args, signal, () => { check(); before?.() })
+        check()
+        if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error()
+        const data = result as Record<string, unknown>
+        if (data.error || data.errorCode) throw new Error()
+        return data
+      },
+    }
+  }
+}

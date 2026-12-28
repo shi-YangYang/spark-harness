@@ -4,10 +4,11 @@ import type { TeamState } from '../../../src/shared/studio.ts'
 import type { Friend, Message } from '../../../src/shared/team.ts'
 import { api, describe, useAction, type Team } from '../team.ts'
 
-export function messageAuthor(message: Message, peer: string) {
-  const own = message.from !== peer
-  if (message.kind === 'ask') return own ? '我' : '@' + peer
-  return own ? '我的 Agent' : '@' + peer + ' 的 Agent'
+export function messageAuthor(message: Message, peer: string, format: 'history' | 'preview' = 'history') {
+  const ask = message.kind === 'ask'
+  if (message.from !== peer) return ask ? '我' : '我的 Agent'
+  if (format === 'preview') return ask ? '好友' : '对方 Agent'
+  return ask ? '@' + peer : '@' + peer + ' 的 Agent'
 }
 
 export function TaskProgress({ client, team, friend, id }: {

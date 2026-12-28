@@ -3,12 +3,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type { SettingsNoticeOwnerProps } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SidebarBrandMarkOwnerProps } from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import {
   Button, IconApiOutlineRegular, IconDataOutlineRegular, IconDownloadOutlineRegular, IconGaugeOutlineRegular,
-  IconUsersOutlineRegular, modalSelector,
+  IconPaperPlaneOutlineRegular, IconUsersOutlineRegular, modalSelector,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { connectMobilePrompts } from './mobile-prompts.ts'
 import { createTeam } from './team.ts'
@@ -22,6 +23,7 @@ import { MobileNotice, registerMobile } from './settings/MobileConnections.tsx'
 import { createInspection, RuntimeInspection } from './settings/RuntimeInspection.tsx'
 import { UpdateNotice, WorkbenchUpdates } from './settings/WorkbenchUpdates.tsx'
 import { Usage } from './usage/Usage.tsx'
+import { Wechat, WechatPanel } from './wechat/Wechat.tsx'
 import { brandLocale } from './brand/brandLocale.ts'
 import branding from './brand/brand.css'
 import styles from './friends/friends.css'
@@ -34,17 +36,19 @@ import mobileStyles from './settings/mobile.css'
 import apiStyles from './settings/model-api.css'
 import updateStyles from './settings/updates.css'
 import usageStyles from './usage/usage.css'
+import wechatStyles from './wechat/wechat.css'
 
 const brand = 'Spark Harness'
 const panel = 'spark-friends' as MainPanelId
 const usagePanel = 'spark-token-usage' as MainPanelId
+const wechatPanel = 'spark-wechat' as MainPanelId
 const inspectionSection = 'spark-inspection'
 const updatesSection = 'spark-updates'
 // Keep the title strip outside the panels' scrolling and interactive content.
 const panelGrip = <div className="spark-panel-grip" data-window-drag aria-hidden="true" />
 
 function BrandMark({ size }: SidebarBrandMarkOwnerProps) {
-  return <img className="spark-brand-mark" src={size >= 32 ? '/spark.png' : '/spark.svg'} width={size} height={size} alt="" />
+  return <img className="spark-brand-mark" src="/spark.svg" width={size} height={size} alt="" />
 }
 
 function ModelShortcut({ open }: { open: () => void }) {
@@ -106,7 +110,7 @@ export function apply(ctx: ClientContext) {
   ctx.effect(() => {
     const style = document.createElement('style')
     style.textContent = [branding, styles, formStyles, directoryStyles, dockStyles, toolStyles,
-      settingsStyles, apiStyles, mobileStyles, updateStyles, usageStyles].join('\n')
+      settingsStyles, apiStyles, mobileStyles, updateStyles, usageStyles, wechatStyles].join('\n')
     document.head.append(style)
     return () => style.remove()
   }, 'spark-harness: client styles')
@@ -152,6 +156,15 @@ export function apply(ctx: ClientContext) {
           onClick={() => openSettings(inspectionSection)}>运行检查</Button>
       </div>
     }))
+  ctx.slots.inject('main', () => ctx.slots.register({
+    name: 'main', key: wechatPanel,
+  }, () => <>{panelGrip}<WechatPanel client={client} /></>))
+  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+    name: 'sidebar.panellist', id: wechatPanel, order: 31, label: '微信',
+  }, ({ size }) => <IconPaperPlaneOutlineRegular size={size} />))
+  ctx.slots.inject('plugins.item', () => ctx.slots.register({
+    name: 'plugins.item', id: wechatPanel, label: '微信', order: 20,
+  }, ({ view }) => view === 'summary' ? '在标准模式下查询和发送微信消息。' : <Wechat client={client} />))
   registerSettings(ctx, id => navigate?.(id))
   registerMobile(ctx, client, id => navigate?.(id))
   ctx.slots.inject('settings.section', () => ctx.slots.register({

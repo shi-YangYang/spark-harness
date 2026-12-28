@@ -40,10 +40,12 @@ test('team directory: search, page and request a friend; clear stale pages on id
   })
   const delayed = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
+  const queries: string[] = []
   let fail = true
   let members = [peer.user, ...Array.from({ length: 30 }, (_, i) => ({ handle: 'peer' + i, displayName: '同事' + i }))]
   await page.route('**/spark/teamMembers', async route => {
     const { q, page, limit } = route.request().postDataJSON()
+    queries.push(q)
     if (fail) {
       fail = false
       return route.fulfill({ status: 503, json: { code: 'offline', message: '暂时无法读取成员' } })
@@ -64,8 +66,21 @@ test('team directory: search, page and request a friend; clear stale pages on id
   await button('下一页').click()
   await expect(page.getByText('同事29', { exact: true })).toBeVisible()
   await expect(bob).toHaveCount(0)
-  await search.fill('不存在')
+  await page.clock.install()
+  const client = await page.context().newCDPSession(page)
+  const compose = (text: string) => client.send('Input.imeSetComposition', {
+    text, selectionStart: text.length, selectionEnd: text.length,
+  })
+  queries.length = 0
+  await search.fill(' ')
+  await expect(page.getByText('2 / 2', { exact: true })).toBeVisible()
+  await compose('bucunzai')
+  await page.clock.fastForward(300)
+  await expect(search).toHaveValue(' bucunzai')
+  await expect(page.getByText('同事29', { exact: true })).toBeVisible()
+  await client.send('Input.insertText', { text: '不存在' })
   await expect(page.getByRole('status')).toHaveText('没有找到团队成员')
+  expect(queries).toEqual(['不存在'])
   await search.fill('@bob')
   await expect(bob).toBeVisible()
   await search.press('ArrowDown')
@@ -79,6 +94,20 @@ test('team directory: search, page and request a friend; clear stale pages on id
   await remote.friend('accept', 'alice')
   await expect(bob.getByRole('button', { name: '打开会话' })).toBeVisible()
   expect((await remote.snapshot({ agentAccess: true })).friends[0].agentAccess?.allowed).toBe(false)
+
+  await page.getByRole('tab', { name: '好友', exact: true }).click()
+  const friend = page.getByRole('textbox', { name: '搜索好友' })
+  await friend.fill('bob')
+  await compose('xiao')
+  await expect(friend).toHaveValue('bobxiao')
+  await friend.dispatchEvent('keydown', { key: 'Enter' })
+  await expect(friend).toBeFocused()
+  await expect(button('打开 @bob 的 Agent 聊天')).toBeVisible()
+  await expect(button('添加为好友')).toHaveCount(0)
+  await compose('')
+  await expect(friend).toHaveValue('bob')
+  await team.click()
+  await search.fill('@bob')
 
   await page.setViewportSize({ width: 360, height: 480 })
   // The host switches the sidebar to a drawer asynchronously on resize.

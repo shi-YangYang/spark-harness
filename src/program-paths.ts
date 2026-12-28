@@ -23,7 +23,7 @@ function physical(path: string) {
 
 /** The installed kernel is the entire runtime. A checkout remains a usable
  * project; only its built kernel and active compiled program are reserved. */
-export function programBoundary(update?: string) {
+export function programBoundary(update?: string, launchDirectory?: string) {
   const kernel = resolve(kernelRoot)
   const paths = [kernel]
   if (packagedRuntime) paths.push(join(dirname(kernel), 'app.asar'))
@@ -31,7 +31,10 @@ export function programBoundary(update?: string) {
     for (const dir of ['src', 'web', 'admin']) paths.push(join(dirname(kernel), dir))
   }
   if (update) paths.push(update)
+  if (launchDirectory) paths.push(launchDirectory)
   const roots = [...new Set(paths.flatMap(path => [path, physical(path)]))]
+  // A missing or linked optional runtime is unavailable, not authority over its link target.
+  if (!packagedRuntime) roots.push(join(dirname(kernel), 'wechat'))
   return (path: string, cwd: string, recursive = false) => {
     try {
       const absolute = process.platform === 'win32' ? resolve(cwd, path) : isAbsolute(path) ? path : cwd + sep + path

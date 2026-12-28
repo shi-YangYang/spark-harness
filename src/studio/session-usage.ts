@@ -66,7 +66,7 @@ function duration(entry: SessionData | undefined, key: string, time: number) {
   }
 }
 
-type PeerSamples = () => Iterable<Sample & { key: string }>
+type PeerSamples = (since: number) => Iterable<Sample & { key: string }>
 
 /** One ephemeral, lazy cache per workbench. The original native logs remain authoritative. */
 export function createSessionUsage<Offset extends number>(store: UsageStore, sessions: LiveSessions<Offset>, isPeer = (_id: string) => false) {
@@ -132,13 +132,15 @@ export function createSessionUsage<Offset extends number>(store: UsageStore, ses
   function* samples(entries: Scan['entries'], since: number, peers?: PeerSamples) {
     for (const [session, entry] of entries) {
       if (isPeer(session)) continue
-      for (const { time, speed, firstToken, model, buckets, key } of entry.aggregate.requestSamples) {
-        if (time >= since) yield { session, time, speed, firstToken, model, ...buckets,
+      for (const sample of entry.aggregate.requestSamples) {
+        if (sample.time < since) continue
+        const { time, speed, firstToken, model, buckets, key } = sample
+        yield { session, time, speed, firstToken, model, ...buckets,
           durationMs: peers ? duration(entry, key, time) : undefined }
       }
     }
     if (peers) {
-      for (const sample of peers()) {
+      for (const sample of peers(since)) {
         yield { ...sample, durationMs: duration(entries.get(sample.session), sample.key, sample.time) }
       }
     }
@@ -154,8 +156,10 @@ export function createSessionUsage<Offset extends number>(store: UsageStore, ses
     pending ??= { owner, read: scan(owner).finally(() => { pending = undefined }) }
     const { entries, failed } = await pending.read
     if (peers) {
+      // A scan can cross midnight. Both sources and the projection share its completion time.
+      const now = Date.now()
       const project = projection === 'summary' ? ownerUsageSummary : ownerUsageReport
-      return project(samples(entries, 0, peers), days, failed.size)
+      return project(samples(entries, usageStart(days, now), peers), days, failed.size, now)
     }
     const partial = [...failed].filter(id => !isPeer(id)).length
     return usageReport(samples(entries, usageStart(days)), partial)

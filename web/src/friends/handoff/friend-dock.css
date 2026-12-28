@@ -56,7 +56,23 @@
   white-space: nowrap;
 }
 .spark-picker > span:first-child { box-sizing: border-box; height: 36px; }
-.spark-picker .spark-directory { max-height: 42dvh; overscroll-behavior: contain; }
+.spark-picker .spark-directory {
+  --list-height: 42dvh;
+  max-height: var(--list-height);
+  overscroll-behavior: contain;
+}
+/* Keep the search field still while narrowing a scrollable directory. */
+.spark-picker .spark-directory[data-long] { height: var(--list-height); }
+/* Match the integer scroll range so the last row remains fully visible. */
+@supports (height: round(down, 1.5px, 1px)) {
+  .spark-picker .spark-directory[data-long] {
+    height: round(down, var(--list-height), 1px);
+    max-height: round(down, var(--list-height), 1px);
+  }
+}
+@media (max-width: 350px) {
+  .spark-picker .spark-directory .spark-avatar { display: none; }
+}
 .spark-picker .spark-locked-choice {
   box-sizing: border-box;
   flex-wrap: wrap;
@@ -140,12 +156,7 @@
     border-color: var(--spark-focus);
     box-shadow: var(--spark-halo);
   }
-  .spark-picker .spark-directory {
-    --list-height: min(54dvh, 400px);
-    max-height: var(--list-height);
-  }
-  /* Keep the search field still while narrowing a scrollable directory. */
-  .spark-picker .spark-directory[data-long] { height: var(--list-height); }
+  .spark-picker .spark-directory { --list-height: min(54dvh, 400px); }
   .spark-picker .spark-directory > [role="status"] { padding-block: 20px; text-align: center; }
   .spark-picker .spark-contact {
     --dsw-alias-interactive-bg-hover: var(--spark-control);

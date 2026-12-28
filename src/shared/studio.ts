@@ -125,6 +125,28 @@ export type FriendRecipient =
   | { status: 'bound'; friendshipId: string }
   | { status: 'unavailable' }
 
+/** The local login page is the only consumer of the short-lived scan image. */
+export const wechatLoginState = z.discriminatedUnion('status', [
+  z.object({ status: z.enum(['signed-out', 'expired', 'failed']) }),
+  z.object({ status: z.enum(['starting', 'scanned']), attempt: z.uuid() }),
+  z.object({
+    status: z.literal('waiting'), attempt: z.uuid(), expiresAt: z.int().positive(),
+    qrPng: z.base64().max(512 * 1024).startsWith('iVBORw0KGgo'),
+  }),
+  z.object({ status: z.literal('connected'), revision: z.uuid(), displayName: z.string().max(256).optional() }),
+])
+export type WechatLoginState = z.infer<typeof wechatLoginState>
+export type WechatLoginView = WechatLoginState | { status: 'pending' }
+type WechatResult = WechatLoginState | Promise<WechatLoginState>
+
+export interface WechatLogin {
+  status(): WechatResult
+  /** Start a fresh attempt only. Do not return another caller's active attempt. */
+  start(): WechatResult
+  cancel(attempt: string): WechatResult
+  logout(revision: string): WechatResult
+}
+
 export type RuntimeReport = {
   time: number
   webVersion: string
@@ -203,6 +225,10 @@ type Empty = Record<string, never>
 /** Local owner RPC. Manually entered model keys are write-only; responses never carry credentials. */
 export type StudioApi = {
   state: [Empty, StudioState]
+  wechatStatus: [{ attempt?: string }, WechatLoginView]
+  wechatStart: [Empty, WechatLoginView]
+  wechatCancel: [{ attempt: string }, WechatLoginView]
+  wechatLogout: [{ revision: string }, WechatLoginView]
   presentMobileCard: [z.infer<typeof presentMobileCard>, { answer?: MobileAnswer; expiresAt?: number }]
   finishMobileCard: [z.infer<typeof finishMobileCard>, Result]
   setMobile: [{ ifMatch: string; name: string }, Result]

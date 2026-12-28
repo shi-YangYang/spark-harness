@@ -95,7 +95,9 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
     assert.ok(page.includes('./spark.svg'))
     assert.ok(!page.includes('private-test-key'))
     const registry = JSON.parse(readFileSync(join(home, 'native', 'storages', 'workspace.json'), 'utf8'))
-    assert.equal(registry.tables.workspaces[registry.global.defaultWorkspaceId].path, realpathSync(workspace))
+    const { defaultEnvironmentId } = registry.tables.workspaces[registry.global.defaultWorkspaceId]
+    assert.deepEqual(registry.tables.environments[defaultEnvironmentId].resources,
+      [{ kind: 'dir', path: realpathSync(workspace) }])
 
     const wrongHost = get(origin + '/spark/events', { headers: { cookie, host: 'rebound.invalid' } })
     const [blocked] = await once(wrongHost, 'response')

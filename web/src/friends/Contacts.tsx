@@ -377,7 +377,7 @@ const Contact = memo(function Contact({ friend, pending, status, current, onOpen
       {last && <span className="spark-row">
         {marker}
         <span className="spark-grow spark-preview">
-          <span>{messageAuthor(last, handle)}：</span><bdi>{last.kind === 'reply' ? answerPreview(last.text) : last.text}</bdi>
+          <span>{messageAuthor(last, handle, 'preview')}：</span><bdi>{last.kind === 'reply' ? answerPreview(last.text) : last.text}</bdi>
         </span>
         {pending > 0 && <span className="spark-queued" title={taskLabel}>
           <IconQueueOutlineRegular size={14} />{shortCount(pending)}
@@ -485,7 +485,7 @@ function Directory({ client, team, selected, onOpen, friends, filter, onRequest 
         未读{unread > 0 && <span>{shortCount(unread)}</span>}
       </Button>}
     </div>
-    <ContactRows rows={rows} search={search} matches={matches} query={query} mode={mode} selected={selected}>
+    <ContactRows rows={rows} search={search} matches={matches} term={term} mode={mode} selected={selected}>
       {result ? <div className="spark-stack spark-search-result">
         <div role="status">
           <bdi>@{result}</bdi>

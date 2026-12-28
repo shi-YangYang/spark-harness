@@ -31,7 +31,7 @@ internal fun UsageScreen(hub: Hub, desk: Desktop) {
         val computer = hub.selectedLabel
         val detail = if (selectedDays == 0) computer else computer?.let { "$it · 电脑本地时间" }
         Header("用量", detail, desk::back) {
-            Tool(Icons.Outlined.Refresh, "刷新用量") { desk.refresh() }
+            Tool(Icons.Outlined.Refresh, "刷新用量", desk.canRefreshManually) { desk.refresh() }
         }
         if (desk.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         key(desk, selectedDays) {
