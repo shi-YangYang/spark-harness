@@ -108,6 +108,8 @@ test('the desktop computer-use switch defaults on and keeps an explicit off afte
   test.skip(!['darwin', 'win32'].includes(process.platform), 'The native control is platform gated')
   const toggle = async (page: Page) => {
     await button(page, '插件').click()
+    const plugins = page.getByRole('navigation', { name: '插件导航' })
+    await plugins.getByRole('button', { name: '自动电脑操作', exact: true }).click()
     const control = page.getByRole('switch', { name: '启用自动电脑操作', exact: true })
     await expect(control).toBeEnabled()
     return control

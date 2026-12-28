@@ -35,7 +35,7 @@ import { launchStyle, personalStyleVariable, personalTemplate } from './unregula
 
 export const name = 'spark-harness'
 export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'sessionPersistence', 'workspaceRegistry', 'sessionQuery',
-  'llm', 'sessionController', 'agents', 'subagents', 'tools', 'workingDirectory', 'fs', 'agentDefaultModel',
+  'llm', 'sessionController', 'agents', 'subagents', 'tools', 'workingDirectory', 'sandboxPolicy', 'fs', 'agentDefaultModel',
   'piAiProviders', 'credentials', 'agentPresets', 'userQuestions']
 
 export type HostOptions = ModelHeaderOptions & {

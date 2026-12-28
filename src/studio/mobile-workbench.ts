@@ -82,7 +82,7 @@ export function mobileWorkbench(ctx: Context, options: Options) {
     scope.workspace(workspaceId)
     const { items } = await ctx.sessionController.list({}, signal)
     const w = scope.workspace(workspaceId)
-    const headers = new Map(w.getSessionHeaders().map(header => [header.id, header]))
+    const headers = new Map(w.workspace.getSessionHeaders().map(header => [header.id, header]))
     const needle = query?.trim().toLowerCase()
     const rows: MobileSession[] = []
     for (const item of items) {
@@ -195,7 +195,7 @@ export function mobileWorkbench(ctx: Context, options: Options) {
       const agentPreset = (await mobilePresets(ctx)).resolve(input.presetId)
       if (!agentPreset) throw new MobileFailure('unavailable')
       if (input.modelId && !(await mobileModels(ctx, api)).resolve(input.modelId)) throw new MobileFailure('unavailable')
-      const workspace = scope.workspace(workspaceId)
+      const { workspace } = scope.workspace(workspaceId)
       const created = await ctx.sessionController.create({ workspaceId: workspace.id, agentPreset })
       const target = { workspaceId, sessionId: reference('session', created.sessionId) }
       if (input.modelId) await choose(scope, target, input.modelId, signal)

@@ -1,12 +1,12 @@
 {
-  "version": "1.5.5",
-  "commit": "44cf2a8369e6d8ae9ac4f461411f4004cb86fd4f",
+  "version": "1.6.0",
+  "commit": "30baedb7f75f31efc4eafded54b9ef00e04ab859",
   "repository": "https://github.com/shi-YangYang/dsh-unregulated",
   "scope": "kernel-runtime",
   "derived": {
     "package.json": {
       "from": "package.json",
-      "upstreamSha256": "641b6dcc2fa41cb4cf48c610438be207a1e9b58b104b5864a26469743044aa00",
+      "upstreamSha256": "3231c3b3e47ffd404fcf170e7423f6c1f924470974faec98b45d42ef9ee88538",
       "fields": [
         "name",
         "description",
@@ -23,7 +23,7 @@
     },
     "lib/host/core.js": {
       "from": "lib/host/core.js",
-      "upstreamSha256": "fabdaad42cc35800e670ff7896e9cce682fc81efbffd79c7c93b0556dc871615",
+      "upstreamSha256": "1a13d37b3e83eadeea4661c878879f6d3626d549e23c79adbaf5b655adb5215f",
       "change": "Patch #40 (COMPLETE_PROMPT_WATERFALL_INJECT_030) keeps the Spark program-files section alongside dsh-unregulated sections and the complete section, ordered by section order, so complete presets cannot drop the Spark program-file protection rule."
     }
   },
@@ -33,7 +33,7 @@
     "lib/diagnostics.js": "7a6691d45ae9e2470daf355059d1e7efe50c89e7efeb75d05480cdb0b2295e21",
     "lib/host/asset-table.js": "ce1321ecb003a0d3595ff8140d6f5740829aba9f086e4d343171e6b91a91fb6b",
     "lib/host/child-process-hide.mjs": "06ed2dd1455e76fc7f047b52078115af61241b1f2e31db1469c905f40058a27e",
-    "lib/host/core.js": "c68aa21d0d2bb22041bbdc40fa127acfd9356db8fd695592f4fc14df02814d7b",
+    "lib/host/core.js": "d08d14d72a4d5ac6917ae499dc531f0a8858850f266a0e77ed80ec7fec35f6ad",
     "lib/host/desktop.js": "ddab0bd6108e536aafc52ca4cab54cdb829915e446483ed185febae92e8e52d1",
     "lib/host/extract-asar.js": "de163ffaa96a01ae41087ee5b4a408c7a4d27a98e3b8d2120b8b7804c38d0273",
     "lib/host/hide-console.js": "a66a007dfb027a85d511233c1134873e4a0422b0abcad05090010eb82b236a1f",
@@ -55,12 +55,12 @@
     "lib/refusal-retry.js": "b112bbf7f0b96aeacf865e77c077198886bb3656a94362d8f8d0d8b40949bdd7",
     "lib/seal.js": "bdd7a7ea44e15ef9486395c1b795f13f672c83f2e880dab2f12ef4655d66c2f8",
     "lib/tuning.js": "1d58c6f53aa08b235eecd54b38cdb3ef4913a84efa84321322dd9367d60d9a33",
-    "package.json": "a17ae5847aa290bd6622a5b715642ce7e2e19345390bd75148b85ad5e7a4bba8",
+    "package.json": "af265a0a8a927ad04a07ff433a1769afdc9d9ff646e22d031386a70b375e763b",
     "prompts/unregulated.md": "ea97d8d2bf1fbfe9b019267157b3f7d07567523b02a069945789fdac3042ddb9",
     "tests/audit.test.mjs": "aae9950a74761370fb09ef21d58e802acc5d334727c3d51f67a98737bdb08808",
     "tests/diagnostics.test.mjs": "0053f24efe2aef05ebf7e6bdd019a43808236d92d74fa5d845d814ee61c0aba4",
     "tests/host-compat.test.mjs": "6825be5fb80e95ff589bf7182a53247cde64004591d8012bdaca1e663c1ecd6b",
-    "tests/patch-table.test.mjs": "1aba84bdfd9d934890508b9edf8c53ad15e6935e26775a95e98d0b2fb6f402fe",
+    "tests/patch-table.test.mjs": "96f753638f1209ebf321e0c9bdc9ddbf1ba00e07cd4ac71c004afb937ab863ba",
     "tests/preset-gate.test.mjs": "7a8fd08568e5fb7527478873e081c07b373a0e6d794975ef4887bd29b2293714",
     "tests/prompt-position.test.mjs": "dd7c9854cebd2f22dfe1847a8da826d9c1b606727252137c5d84a0d15ab3451f",
     "tests/prompt-state.test.mjs": "0488c5179a98366a56528c99d88593f18fcf1d0b1e4ab44daca3f63a593e61e7",

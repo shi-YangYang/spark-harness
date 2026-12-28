@@ -23,7 +23,8 @@ test('the local guard protects built-in and signed programs, resolving each call
   symlinkSync(join(update, 'sub'), join(work, 'child'), 'junction')
   symlinkSync(kernelRoot, join(work, 'kernel'), 'junction')
   const create = async (path: string) => path
-  const registry = { create, resolveByPath: create }
+  const setResources = async (id: string, resources: readonly { kind: 'dir'; path: string }[]) => ({ id, resources })
+  const registry = { create, resolveByPath: create, environments: { setResources } }
   let guard!: ToolGuard
   let change!: (request: { agent: typeof agent; path: string | null }, next: () => Promise<string>) => Promise<string>
   let cwd = work
@@ -74,6 +75,11 @@ test('the local guard protects built-in and signed programs, resolving each call
   assert.equal(await registry.create(work), work)
   await assert.rejects(registry.create(join(work, 'alias')), /程序目录/)
   await assert.rejects(registry.resolveByPath(update), /程序目录/)
+  const dir = (path: string) => ({ kind: 'dir', path } as const)
+  const resources = [dir(work), dir(root)]
+  assert.deepEqual(await registry.environments.setResources('project', resources), { id: 'project', resources })
+  await assert.rejects(registry.environments.setResources('project', [dir(update), dir(work)]), /程序目录/)
+  await assert.rejects(registry.environments.setResources('project', [dir(work), dir(join(work, 'kernel'))]), /程序目录/)
   await assert.rejects(change({ agent, path: 'alias' }, async () => update), /程序目录/)
   assert.equal(await change({ agent, path: '.' }, async () => work), work)
   cwd = update
@@ -82,6 +88,7 @@ test('the local guard protects built-in and signed programs, resolving each call
   for (const dispose of release) dispose()
   assert.equal(registry.create, create)
   assert.equal(registry.resolveByPath, create)
+  assert.equal(registry.environments.setResources, setResources)
 
   for (const workspace of [kernelRoot, join(work, 'kernel')]) {
     const env = { SPARK_MODEL: 'demo', SPARK_BASE_URL: 'https://example.test/v1', SPARK_WORKSPACE: workspace }

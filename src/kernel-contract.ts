@@ -6,15 +6,18 @@ import { isAbsolute, join, relative, sep } from 'node:path'
 /** Built-in runtime package staged beside DSH inside every kernel build. */
 export const builtinKernelPackage = 'spark-harness-unregulated'
 export const easySearchPackage = '@shi-yangyang/dsh-easy-search'
+export const scholarCitationsFile = `node_modules/${easySearchPackage}/lib/scholar_citations.js`
 
 // The source digest pins the vendored kernel runtime, its bundled prompt and
 // host patch core. The launcher rejects any manifest from another build.
 export const kernelIdentity = {
-  dsh: '0.3.0-rc.5', unregulated: '1.5.5', unregulatedScope: 'kernel-runtime',
-  easySearch: '0.1.0',
-  easySearchSha256: '99bfcac0796f691463a345cd2b7dd86daa8c84f68228f01982e0b2c37f04fa8a',
-  unregulatedCommit: '44cf2a8369e6d8ae9ac4f461411f4004cb86fd4f',
-  sourceSha256: '2ed1122e5049a6ad3861c55fc6c68a5874eb0e3d45a9cb467046b0d33408494a',
+  dsh: '0.4.0-rc.1', unregulated: '1.6.0', unregulatedScope: 'kernel-runtime',
+  easySearch: '0.1.1',
+  // Original filtered package, then the one module adapted for DSH 0.4.
+  easySearchSha256: '11399cc7ef927c3b8e519322bb829631841de81b118d297b20511ca25040214e',
+  scholarCitationsSha256: '670ae63fb9a691ee91986d981ffbdb6dbacf8619a83ec6288e3591c93012b9d2',
+  unregulatedCommit: '30baedb7f75f31efc4eafded54b9ef00e04ab859',
+  sourceSha256: 'c3cfd341a2be94c5faec942ad7ddecd4ca829f69b6aee7856b9a5df6c71d5c24',
   promptSha256: 'ea97d8d2bf1fbfe9b019267157b3f7d07567523b02a069945789fdac3042ddb9',
   patches: 82,
 } as const
@@ -131,6 +134,9 @@ export function verifiedKernelRequire(root: string) {
   if (!existsSync(path)) throw new Error('Spark 内核尚未构建，请先运行 npm run build')
   try {
     const info = readKernelManifest(root)
+    if (info.files[scholarCitationsFile] !== kernelIdentity.scholarCitationsSha256) {
+      throw new Error('Easy-Search 引用模块缺失或未适配')
+    }
     const required = kernelFileHashes(root)
     for (const [file, hash] of Object.entries(required)) {
       if (info.files[file] !== hash) throw new Error('内核必需入口缺失或已改变：' + file)
