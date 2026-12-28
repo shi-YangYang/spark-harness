@@ -84,9 +84,12 @@ internal class Desktop(
     val locked get() = closed || requests.locked
     val canWrite get() = !locked && !seat.uncertain
     val loading get() = work == Work.OPEN || work == Work.SEARCH
+    val canRefreshManually get() = !loading && !locked
 
     fun start(destination: Target? = null) {
         applyOverview(catalog)
+        val fileQuery = seat.pendingFileQuery
+        seat.pendingFileQuery = null
         if (destination != null && seat.picking == null) {
             if (!visit(destination)) {
                 seat.friendTarget = null
@@ -99,6 +102,7 @@ internal class Desktop(
         val address = seat.recipient
         if (address != null) enterEditor(address)
         else if (page == Page.PREVIEW) seat.page = Page.FILES
+        else if (page == Page.FILES && fileQuery != null) files.resumeSearch(fileQuery)
         if (page == Page.AGENT) {
             seat.friendTarget?.let { agent = Agent(this, it) } ?: run { seat.page = Page.FRIENDS }
         }
@@ -198,6 +202,7 @@ internal class Desktop(
         editor = null
         agent = null
         toAttach = null
+        seat.pendingFileQuery = if (page == Page.FILES && seat.recipient == null && workspace != null) files.rootQuery else null
         files.reset()
     }
 

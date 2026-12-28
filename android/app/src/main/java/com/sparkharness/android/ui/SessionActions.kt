@@ -1,6 +1,8 @@
 package com.sparkharness.android.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -13,11 +15,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.sparkharness.android.team.Session
 import com.sparkharness.android.workbench.Desktop
 import com.sparkharness.android.workbench.FirstMessage
 import com.sparkharness.android.workbench.Page
+import com.sparkharness.android.workbench.matchingModels
+import com.sparkharness.android.workbench.showModelSearch
 
 @Composable
 internal fun PresetPicker(desk: Desktop, first: FirstMessage, dismiss: () -> Unit) {
@@ -48,18 +53,51 @@ internal fun Chevron() {
 
 @Composable
 internal fun ModelPicker(desk: Desktop, current: String?, dismiss: () -> Unit, select: (String) -> Unit) {
-    Sheet("选择模型", dismiss) {
-        if (desk.overview.models.isEmpty()) Empty("没有可用模型", "请先在电脑上配置模型。", Icons.Outlined.Tune)
-        desk.overview.models.forEach { item ->
-            val tags = listOfNotNull(
-                "电脑默认".takeIf { item.id == desk.overview.defaultModelId }, "支持图片".takeIf { item.vision },
-            )
-            RowAction(item.name, detail = tags.joinToString(" · "), trailing = { if (item.id == current) Checkmark() }) {
-                select(item.id)
-                dismiss()
+    val models = desk.overview.models
+    val searchable = models.showModelSearch
+    var query by remember(searchable) { mutableStateOf("") }
+    val term = query.trim()
+    val results = remember(models, term, current) { models.matchingModels(term, current) }
+    val enabled = !desk.loading && !desk.locked
+    val canSelect = enabled && (desk.chat?.idle ?: desk.firstMessage?.editable) == true
+    Sheet("选择模型", dismiss, scrollContent = false, hasInput = searchable) { layout ->
+        if (searchable) {
+            PickerSearch("模型", query, { query = it }, layout.compact, enabled) { desk.refresh(catalog = true) }
+            if (layout.inputOnly) return@Sheet
+        }
+        if (desk.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        desk.error?.let { Banner(it, dismiss = { desk.error = null }) }
+        key(term) {
+            LazyColumn(if (searchable) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
+                when {
+                    models.isEmpty() -> item {
+                        Empty("没有可用模型", "请先在电脑上配置模型。", Icons.Outlined.Tune)
+                    }
+                    results.isEmpty() -> item {
+                        Text(
+                            "没有匹配的模型", Modifier.fillMaxWidth().padding(gutter), style = type.bodyLarge,
+                            textAlign = TextAlign.Center, color = ink.onSurfaceVariant,
+                        )
+                    }
+                    else -> items(results, key = { it.id }) { model ->
+                        val tags = listOfNotNull(
+                            "电脑默认".takeIf { model.id == desk.overview.defaultModelId },
+                            "支持图片".takeIf { model.vision },
+                        )
+                        RowAction(
+                            model.name, detail = tags.joinToString(" · "), enabled = canSelect,
+                            trailing = { if (model.id == current) Checkmark() },
+                        ) {
+                            select(model.id)
+                            dismiss()
+                        }
+                    }
+                }
+                if (!searchable) item {
+                    RowAction("刷新模型", Icons.Outlined.Refresh, enabled = enabled) { desk.refresh(catalog = true) }
+                }
             }
         }
-        RowAction("刷新模型", Icons.Outlined.Refresh) { dismiss(); desk.refresh(catalog = true) }
     }
 }
 
@@ -116,7 +154,10 @@ internal fun SessionActions(desk: Desktop, session: Session, dismiss: () -> Unit
             }
             if (desk.page == Page.CHAT) {
                 if (desk.error != null || !session.archived && desk.chat?.promptLive == false) {
-                    RowAction("刷新会话", Icons.Outlined.Refresh) { dismiss(); desk.refresh(catalog = true) }
+                    RowAction("刷新会话", Icons.Outlined.Refresh, enabled = desk.canRefreshManually) {
+                        dismiss()
+                        desk.refresh(catalog = true)
+                    }
                 }
                 if (!session.archived) {
                     RowAction("切换模型", Icons.Outlined.Tune, desk.chat?.model?.name, desk.chat?.idle == true) {

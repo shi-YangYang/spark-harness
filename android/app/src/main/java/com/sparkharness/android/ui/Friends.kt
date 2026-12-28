@@ -53,7 +53,7 @@ internal fun FriendsScreen(desk: Desktop) {
                 }
             }
             if (list.paged || !list.loaded && !desk.loading && desk.error == null) {
-                Tool(Icons.Outlined.Refresh, "刷新好友") { desk.refresh() }
+                Tool(Icons.Outlined.Refresh, "刷新好友", desk.canRefreshManually) { desk.refresh() }
             }
         }
         HorizontalDivider(thickness = .5.dp, color = ink.outlineVariant)

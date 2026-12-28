@@ -42,13 +42,13 @@ internal fun FilesScreen(hub: Hub, desk: Desktop, open: (Menu) -> Unit) {
                 if (parent == null) workspace?.label else workspace?.qualify(parent), desk::back,
             ) {
                 Tool(Icons.Outlined.Search, "搜索文件", action = search)
-                Tool(Icons.Outlined.Refresh, "刷新目录") { desk.refresh() }
+                Tool(Icons.Outlined.Refresh, "刷新目录", desk.canRefreshManually) { desk.refresh() }
             }
             else -> WorkspaceHeader(hub, desk, open, search)
         }
         HorizontalDivider(thickness = .5.dp, color = ink.outlineVariant)
         if (desk.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        key(directory?.id, files.query, desk.workspace?.id) {
+        key(directory?.id, files.term, desk.workspace?.id) {
             PagedColumn(desk, position, list.hasMore, Modifier.fillMaxSize(), PaddingValues(bottom = 24.dp)) {
                 if (desk.workspace == null) item { MissingWorkspace(desk, open) }
                 else if (list.loaded) {

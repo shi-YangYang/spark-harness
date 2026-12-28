@@ -104,6 +104,7 @@ internal fun MissingWorkspace(desk: Desktop, open: (Menu) -> Unit) {
         if (available) "选择工作区" else "还没有工作区",
         if (available) "原工作区已关闭。" else "在电脑上打开一个项目文件夹，再刷新这里。",
         Icons.Outlined.FolderOpen, button = if (available) "选择工作区" else "刷新工作区",
+        buttonEnabled = available || desk.canRefreshManually,
     ) {
         if (available) open(Menu.WORKSPACES) else desk.refresh(catalog = true)
     }

@@ -163,7 +163,7 @@ internal fun ComposerChoice(
         Icon(icon, null, Modifier.size(17.dp), tint = if (enabled) ink.primary else ink.onSurfaceVariant)
         Text(
             value, Modifier.weight(1f, fill = false), style = type.labelMedium, color = ink.onSurfaceVariant,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
         )
         if (!narrow && enabled) Icon(Icons.Outlined.ExpandMore, null, Modifier.size(18.dp), tint = ink.onSurfaceVariant)
     }

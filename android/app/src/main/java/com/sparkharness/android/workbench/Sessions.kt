@@ -6,12 +6,11 @@ import com.sparkharness.android.team.Target
 internal class Sessions(private val desk: Desktop) {
     val list = Pages<Session> { it.id }
     private val seat get() = desk.seat
+    val query: String? get() = seat.search.trim().ifEmpty { null }
 
     suspend fun load(more: Boolean) {
         val workspace = desk.workspace?.id ?: return
-        val result = desk.api.sessions(
-            workspace, seat.search.trim().ifEmpty { null }, seat.archived, if (more) list.offset else 0,
-        )
+        val result = desk.api.sessions(workspace, query, seat.archived, if (more) list.offset else 0)
         list.accept(result.sessions, result.total, more)
     }
 
@@ -22,7 +21,8 @@ internal class Sessions(private val desk: Desktop) {
         if (session == null) return desk.loading && list.rows.any { it.id == desk.chat?.target?.sessionId }
         val entry = list.rows.find { it.id == session.id } ?: return false
         if (session.archived != seat.archived || session.pinned != entry.pinned) return false
-        if (seat.search.isNotBlank() && entry.title != session.title && !session.title.contains(seat.search.trim(), ignoreCase = true)) {
+        val term = query
+        if (term != null && entry.title != session.title && !session.title.contains(term, ignoreCase = true)) {
             return false
         }
         return list.update(session)
@@ -30,9 +30,12 @@ internal class Sessions(private val desk: Desktop) {
 
     fun search(text: String) {
         if (desk.page != Page.SESSIONS || desk.locked || text.length > 160 || seat.search == text) return
+        val previous = query
         seat.search = text
+        val next = query
+        if (previous == next) return
         list.clear()
-        desk.refresh(Work.SEARCH)
+        desk.refresh(if (next == null) Work.OPEN else Work.SEARCH)
     }
 
     fun endSearch() {

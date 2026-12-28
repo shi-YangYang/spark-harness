@@ -247,6 +247,8 @@ class WindowTest {
         assertEquals(listOf("资料（3）", "资料（1）", "资料（2）"), choices.map { it.label })
         assertTrue(choices.matching("abcdefgh").isEmpty())
         assertEquals(3, choices.matching(" 资料 ").size)
+        assertEquals("other", choices.matching("资料（2）").single().id)
+        assertEquals("abcdefghb", choices.matching("3").single().id)
         val selected = choices.first()
         assertEquals(items.first().id, selected.id)
         assertEquals(selected, workspaceChoices(items.reversed()).last())

@@ -11,11 +11,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sparkharness.android.team.Session
@@ -29,99 +31,126 @@ internal fun SessionList(hub: Hub, desk: Desktop, open: (Menu) -> Unit) {
     val sessions = desk.sessions
     val list = sessions.list
     var focusSearch by remember(seat.workspace) { mutableStateOf(false) }
-    val pendingFile = desk.toAttach
     var item by remember(seat.workspace) { mutableStateOf<Session?>(null) }
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
-            if (seat.searching) {
-                SearchHeader(seat.search, "搜索标题或消息", desk.workspace, focusSearch, sessions::search, sessions::endSearch)
-            } else WorkspaceHeader(hub, desk, open) {
-                focusSearch = true
-                seat.searching = true
-            }
-            if (pendingFile != null) {
-                Banner("选择会话 · ${pendingFile.path}", false, dismiss = desk::removePendingFile)
-            } else if (desk.workspace != null) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    listOf(false, true).forEach { archived ->
-                        val selected = seat.archived == archived
-                        TextButton(onClick = { sessions.archiveTab(archived) }, enabled = !desk.locked) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    if (archived) "已归档" else "最近会话",
-                                    style = if (selected) type.titleMedium else type.bodyLarge,
-                                    color = if (selected) ink.primary else ink.onSurfaceVariant,
-                                )
-                                Spacer(Modifier.height(5.dp))
-                                Box(
-                                    Modifier.size(22.dp, 3.dp)
-                                        .background(if (selected) ink.primary else ink.surface, CircleShape),
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (list.loaded) Label("${list.total} 个会话", Modifier.padding(end = space))
-                }
-            }
-            HorizontalDivider(color = ink.outlineVariant, thickness = .5.dp)
-            if (desk.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            key(seat.workspace, seat.archived, seat.search) {
-                PagedColumn(
-                    desk, list.position, list.hasMore, Modifier.fillMaxWidth().weight(1f),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 102.dp),
-                ) {
-                    if (desk.workspace == null) item { MissingWorkspace(desk, open) }
-                    else if (list.rows.isEmpty()) {
-                        item {
-                            Spacer(Modifier.height(30.dp))
-                            when {
-                                !list.loaded -> Unit
-                                seat.search.isNotBlank() -> Empty("没有匹配的会话", icon = Icons.Outlined.Search)
-                                seat.archived -> Empty("没有已归档会话", icon = Icons.Outlined.Archive)
-                                else -> Empty("暂无会话", icon = Icons.Outlined.ChatBubbleOutline)
-                            }
-                        }
-                    } else {
-                        val pinned = list.rows.filter { it.pinned }
-                        val recent = list.rows.filterNot { it.pinned }
-                        for (group in listOf(pinned, recent)) {
-                            if (group.isEmpty()) continue
-                            if (pinned.isNotEmpty()) {
-                                item {
-                                    Label(
-                                        if (group === pinned) "置顶" else "其他会话",
-                                        Modifier.padding(horizontal = gutter, vertical = 8.dp),
-                                    )
-                                }
-                            }
-                            items(group, key = { it.id }) { session ->
-                                ConversationRow(desk, session) { item = session }
-                            }
-                        }
-                    }
-                }
-            }
+    Column(Modifier.fillMaxSize()) {
+        if (seat.searching) {
+            SearchHeader(seat.search, "搜索标题或消息", desk.workspace, focusSearch, sessions::search, sessions::endSearch)
+        } else WorkspaceHeader(hub, desk, open) {
+            focusSearch = true
+            seat.searching = true
         }
-        if (desk.workspace != null && !seat.archived) {
-            val continuing = seat.workspace?.let { seat.newDrafts.containsKey(it) } == true
-            val action = if (continuing) "继续草稿" else "新会话"
-            ExtendedFloatingActionButton(
-                onClick = { desk.openDraft() },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(gutter).semantics {
-                    contentDescription = action
-                    if (!desk.canWrite) disabled()
-                },
-                icon = { Icon(if (continuing) Icons.Outlined.Edit else Icons.Outlined.Add, null) },
-                text = { Text(action, Modifier.clearAndSetSemantics {}, style = type.titleMedium) },
-                containerColor = if (desk.canWrite) ink.primary else ink.surfaceContainerHigh,
-                contentColor = if (desk.canWrite) ink.onPrimary else ink.onSurfaceVariant, shape = shape.large,
-            )
+        SessionControls(desk)
+        HorizontalDivider(color = ink.outlineVariant, thickness = .5.dp)
+        if (desk.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        key(seat.workspace, seat.archived, sessions.query) {
+            PagedColumn(
+                desk, list.position, list.hasMore, Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(vertical = 8.dp),
+            ) {
+                if (desk.workspace == null) item { MissingWorkspace(desk, open) }
+                else if (list.rows.isEmpty()) {
+                    item {
+                        Spacer(Modifier.height(30.dp))
+                        when {
+                            !list.loaded -> Unit
+                            sessions.query != null -> Empty("没有匹配的会话", icon = Icons.Outlined.Search)
+                            seat.archived -> Empty("没有已归档会话", icon = Icons.Outlined.Archive)
+                            else -> Empty("暂无会话", icon = Icons.Outlined.ChatBubbleOutline)
+                        }
+                    }
+                } else {
+                    val pinned = list.rows.filter { it.pinned }
+                    val recent = list.rows.filterNot { it.pinned }
+                    for (group in listOf(pinned, recent)) {
+                        if (group.isEmpty()) continue
+                        if (pinned.isNotEmpty()) {
+                            item {
+                                Label(
+                                    if (group === pinned) "置顶" else "其他会话",
+                                    Modifier.padding(horizontal = gutter, vertical = 8.dp),
+                                )
+                            }
+                        }
+                        items(group, key = { it.id }) { session ->
+                            ConversationRow(desk, session) { item = session }
+                        }
+                    }
+                }
+            }
         }
     }
     item?.let { current -> SessionActions(desk, current) { item = null } }
+}
+
+@Composable
+private fun SessionControls(desk: Desktop) {
+    val workspace = desk.workspace ?: return
+    val seat = desk.seat
+    val pending = desk.toAttach
+    Row(
+        Modifier.fillMaxWidth().background(if (pending == null) ink.surface else ink.primaryContainer)
+            .padding(start = 8.dp, end = space),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (pending == null) {
+            SessionTabs(desk, Modifier.weight(1f))
+        } else {
+            Column(
+                Modifier.weight(1f).padding(start = space, top = 6.dp, bottom = 6.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            ) {
+                Label("选择会话", color = ink.onPrimaryContainer)
+                Text(
+                    pending.path, style = type.bodySmall, color = ink.onPrimaryContainer,
+                    maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                )
+            }
+            Tool(Icons.Outlined.Close, "关闭提示", tint = ink.onPrimaryContainer, size = 18.dp, action = desk::removePendingFile)
+        }
+        if (!seat.archived) {
+            val continuing = seat.newDrafts.containsKey(workspace.id)
+            val action = if (continuing) "继续草稿" else "新会话"
+            Button(
+                onClick = { desk.openDraft() }, enabled = desk.canWrite, shape = shape.medium,
+                modifier = Modifier.padding(vertical = 4.dp).heightIn(min = 48.dp).semantics { contentDescription = action },
+                contentPadding = PaddingValues(horizontal = space, vertical = 6.dp),
+            ) {
+                Icon(if (continuing) Icons.Outlined.Edit else Icons.Outlined.Add, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(action, Modifier.clearAndSetSemantics {}, style = type.labelLarge)
+            }
+        } else if (desk.sessions.list.loaded) {
+            Label("${desk.sessions.list.total} 个会话", Modifier.padding(end = 8.dp))
+        }
+    }
+}
+
+@Composable
+private fun SessionTabs(desk: Desktop, modifier: Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        listOf(false, true).forEach { archived ->
+            val selected = desk.seat.archived == archived
+            val label = if (archived) "已归档" else "最近会话"
+            TextButton(
+                onClick = { desk.sessions.archiveTab(archived) }, enabled = !desk.locked,
+                modifier = Modifier.weight(label.length.toFloat(), fill = false),
+                contentPadding = PaddingValues(8.dp),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        label, textAlign = TextAlign.Center,
+                        style = if (selected) type.titleMedium else type.bodyLarge,
+                        color = if (selected) ink.primary else ink.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Box(
+                        Modifier.size(22.dp, 3.dp)
+                            .background(if (selected) ink.primary else ink.surface, CircleShape),
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
