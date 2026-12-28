@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { parse } from 'yaml'
 import { runtimeFingerprint, wechatRevision } from '../src/updates/runtime.ts'
 import { desktopRuntime } from './desktop-runtime.ts'
@@ -87,14 +88,60 @@ test('the installed shell seals the WeChat binary, queue and license; the workbe
   assert.notEqual(runtime, fingerprint())
 })
 
+test('desktop builds overlap, settle before cleanup and merge only after both succeed', async t => {
+  const { assembleRuntime } = await import(new URL('../scripts/workbench/distribution-runtime.mjs', import.meta.url).href)
+  for (const failure of ['', 'wechat', 'workbench']) {
+    const work = temporary(t)
+    const runtime = join(work, 'runtime')
+    const plugin = join(runtime, 'dist/wechat')
+    const started: string[] = []
+    const gate = Promise.withResolvers<void>()
+    let settled = false
+    const pending = assembleRuntime(work, async (dir: string) => {
+      started.push('wechat')
+      mkdirSync(join(dir, 'wechat'))
+      writeFileSync(join(dir, 'wechat/wx'), 'native')
+      if (failure === 'wechat') throw new Error(failure)
+      await gate.promise
+    }, async () => {
+      started.push('workbench')
+      mkdirSync(join(runtime, 'dist'), { recursive: true })
+      if (failure === 'workbench') throw new Error(failure)
+      await gate.promise
+      return runtime
+    }).finally(() => { settled = true })
+    const result = failure ? assert.rejects(pending, { message: failure }) : pending
+    await setImmediate()
+    assert.deepEqual(started, ['wechat', 'workbench'])
+    assert.equal(settled, false)
+    assert.equal(existsSync(plugin), false)
+    gate.resolve()
+    if (failure) {
+      await result
+      assert.equal(existsSync(plugin), false)
+    } else {
+      assert.equal(await result, runtime)
+      assert.equal(readFileSync(join(plugin, 'wx'), 'utf8'), 'native')
+    }
+  }
+})
+
 test('only the explicit developer build and complete desktop packaging prepare WeChat', () => {
   const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'))
   assert.equal(scripts['build:wechat'], 'node scripts/workbench/wechat.mjs')
   assert.doesNotMatch(scripts.build + scripts.dev + scripts['build:relay'], /wechat|cargo/)
   assert.doesNotMatch(readFileSync('scripts/workbench/build.mjs', 'utf8'), /stageWechat|build:wechat/)
-  assert.match(readFileSync('scripts/workbench/distribution-runtime.mjs', 'utf8'), /await stageWechat\(dist, target\)/)
+  assert.match(readFileSync('scripts/workbench/distribution-runtime.mjs', 'utf8'), /stageWechat\(dir, target\)/)
   const { jobs } = parse(readFileSync('.github/workflows/release.yml', 'utf8'))
   assert.equal(jobs.package.env.RUSTUP_TOOLCHAIN, '1.99.0')
   assert.match(JSON.stringify(jobs.package.steps), /rustup toolchain install.*cmake --version/)
+  const cache = jobs.package.steps.find((step: { uses?: string }) => step.uses?.startsWith('actions/cache@'))
+  assert.equal(cache.uses, 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9')
+  assert.deepEqual(cache.with, {
+    path: '${{ runner.temp }}/spark-wx-build',
+    key: "spark-wx-v1-${{ matrix.runner }}-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('src/updates/runtime.ts', 'scripts/workbench/wechat.mjs', 'vendor/wx-bridge/**') }}",
+  })
+  const installer = jobs.package.steps.find((step: { id?: string }) => step.id === 'installer')
+  assert.equal(installer.env.CARGO_BUILD_BUILD_DIR, cache.with.path)
   assert.doesNotMatch(JSON.stringify(jobs.workbench), /rustup|cargo|build:wechat/)
 })

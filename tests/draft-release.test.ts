@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { linkSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, linkSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { parse } from 'yaml'
+import { kernelIdentity } from '../src/kernel-contract.ts'
 import { androidVersionCode } from '../src/shared/android-version.ts'
 import { desktopVersion, installerName } from '../src/shared/desktop-release.ts'
 
@@ -76,6 +78,8 @@ test('draft workflow is manual main only and grants write access only after prot
   assert.equal(build.permissions, undefined)
   assert.deepEqual(draft.permissions, { contents: 'write' })
   assert.equal(workflow.name, 'Draft Release')
+  assert.equal(build.strategy['fail-fast'], false)
+  assert.equal(build.strategy['max-parallel'], undefined)
   assert.deepEqual(build.strategy.matrix.include, [
     { runner: 'macos-15', platform: 'darwin', target: 'darwin-arm64' },
     { runner: 'windows-2025', platform: 'win32', target: 'win32-x64' },
@@ -88,6 +92,10 @@ test('draft workflow is manual main only and grants write access only after prot
   }
   const installer = build.steps.find((step: { run?: string }) => step.run === 'npm run dist -- ${{ matrix.platform }}')
   assert.equal(installer.id, 'installer')
+  const installs = build.steps.filter((step: { run?: string }) => step.run?.includes('npm ci'))
+  assert.equal(installs.length, 1)
+  assert.equal(installs[0].run, 'npm ci --ignore-scripts --include=dev --include=optional --prefer-offline --no-audit --no-fund')
+  assert.equal(build.steps.indexOf(installs[0]) + 1, build.steps.indexOf(installer))
   const check = build.steps.at(-2)
   assert.equal(check.id, 'verify')
   assert.equal(check.run, 'node scripts/release-draft.mjs verify ${{ matrix.target }}')
@@ -99,6 +107,7 @@ test('draft workflow is manual main only and grants write access only after prot
   assert.equal(build.steps.at(-1).with.path, 'dist/installers/${{ steps.verify.outputs.installer }}')
   const publicKey = '${{ needs.prepare.outputs.public_key }}'
   assert.deepEqual(installer?.env, {
+    SPARK_RELEASE_NPM_CI: 'true', CARGO_BUILD_BUILD_DIR: '${{ runner.temp }}/spark-wx-build',
     SPARK_INSTALLER_RELAY_URL: '${{ vars.SPARK_INSTALLER_RELAY_URL }}', SPARK_INSTALLER_UPDATE_PUBLIC_KEY: publicKey,
   })
   const secret = '${{ secrets.SPARK_UPDATE_PRIVATE_KEY }}'
@@ -146,6 +155,40 @@ test('draft workflow is manual main only and grants write access only after prot
   assert.doesNotMatch(JSON.stringify(workflow), /\.sha256/)
   assert.ok(!draft.steps.some((step: { run?: string }) => step.run?.includes('npm ')))
   assert.equal(draft.steps.at(-1).run, 'node scripts/release-draft.mjs create')
+})
+
+test('Windows checkout preserves the pinned snapshot and the kernel entry; a changed license still fails', async t => {
+  const { readSources, source } = await import(new URL('../scripts/workbench/package-unregulated.mjs', import.meta.url).href)
+  const root = realpathSync(artifacts(t, []))
+  const entry = 'src/kernel-plugin/unregulated.js'
+  const { PATH, SystemRoot } = process.env
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'core.autocrlf=true', '-c', 'core.safecrlf=false', ...args], {
+    cwd: root, env: { PATH, SystemRoot, HOME: root, USERPROFILE: root, GIT_CONFIG_NOSYSTEM: '1' },
+  })
+  git('init', '--quiet')
+  for (const path of ['.gitattributes', source, entry]) cpSync(path, join(root, path), { recursive: true })
+  git('add', '--', '.gitattributes', source, entry)
+  for (const path of [source, entry]) rmSync(join(root, path), { recursive: true })
+  git('checkout-index', '--all', '--force')
+  assert.equal(readSources(root).sourceSha256, kernelIdentity.sourceSha256)
+  assert.deepEqual(readFileSync(join(root, entry)), readFileSync(entry))
+  writeFileSync(join(root, source, 'LICENSE'), 'changed')
+  assert.throws(() => readSources(root), /Vendored source changed: LICENSE/)
+})
+
+test('only the opted-in native package job can reuse its own clean dependency tree', async t => {
+  const { releaseDependencyRoot } = await import(new URL('../scripts/workbench/distribution-runtime.mjs', import.meta.url).href)
+  const target = { platform: process.platform, arch: process.arch }
+  const env = {
+    SPARK_RELEASE_NPM_CI: 'true', GITHUB_ACTIONS: 'true', GITHUB_JOB: 'package', GITHUB_WORKSPACE: process.cwd(),
+  }
+  assert.equal(releaseDependencyRoot(target, env), realpathSync('.'))
+  for (const other of [
+    { SPARK_RELEASE_NPM_CI: undefined }, { GITHUB_ACTIONS: 'false' }, { GITHUB_JOB: 'workbench' },
+    { GITHUB_WORKSPACE: undefined }, { GITHUB_WORKSPACE: '.' }, { GITHUB_WORKSPACE: artifacts(t, []) },
+  ]) assert.equal(releaseDependencyRoot(target, { ...env, ...other }), undefined)
+  assert.equal(releaseDependencyRoot({ ...target, platform: 'other' }, env), undefined)
+  assert.equal(releaseDependencyRoot({ ...target, arch: 'other' }, env), undefined)
 })
 
 test('release packaging uses the existing full project entry rather than an alternate kernel', () => {
