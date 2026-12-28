@@ -70,14 +70,31 @@ type View = {
 
 // Only walk freshly decoded JSON. Keep references to unchanged branches without
 // retaining a second, serialized copy of the directory and its message previews.
-function reuse<T>(previous: T | undefined, next: T): T {
-  if (!previous || !next || typeof next !== 'object' || typeof previous !== 'object'
+function reuse<T>(previous: T | undefined, next: T, resolvedFriends?: Friend[]): T {
+  if (!previous || !next || next === resolvedFriends || typeof next !== 'object' || typeof previous !== 'object'
     || Array.isArray(previous) !== Array.isArray(next)) return next
   const keys = Object.keys(next) as (keyof T)[]
   let same = keys.length === Object.keys(previous).length
   for (const key of keys) {
-    next[key] = reuse(previous[key], next[key])
+    next[key] = reuse(previous[key], next[key], resolvedFriends)
     if (previous[key] !== next[key]) same = false
+  }
+  return same ? previous : next
+}
+
+// Activity can move the last contact to the top. Match the relation before
+// comparing its full contents, but compare positions to retain the new order.
+function reuseFriends(previous: Friend[], next: Friend[]) {
+  let byId: Map<string, Friend> | undefined
+  let same = previous.length === next.length
+  for (const [i, friend] of next.entries()) {
+    let prior: Friend | undefined = previous[i]
+    if (prior?.friendshipId !== friend.friendshipId) {
+      byId ??= new Map(previous.map(row => [row.friendshipId, row]))
+      prior = byId.get(friend.friendshipId)
+    }
+    next[i] = reuse(prior, friend)
+    if (next[i] !== previous[i]) same = false
   }
   return same ? previous : next
 }
@@ -149,6 +166,8 @@ export function createTeam() {
       applying = undefined
       requestedGrants = undefined
     } else if (team.snapshot) {
+      const previous = view.state?.team?.snapshot
+      if (team.user && previous) team.snapshot.friends = reuseFriends(previous.friends, team.snapshot.friends)
       if (applying?.size && team.status === 'online' && !team.error && !issue) {
         const pending = new Map<string, Application>()
         for (const friend of team.snapshot.friends) {
@@ -163,7 +182,8 @@ export function createTeam() {
       drafts.prune(valid)
       if (selected && !valid.has(selected)) selected = undefined
     }
-    const current = reuse(view.state, state)
+    // Never walk shared rows a second time or match a different account's directory by position.
+    const current = reuse(view.state, state, team.snapshot?.friends)
     if (!team.user || !team.snapshot || !team.taskAccessSupported) requestedGrants = undefined
     // Offline snapshots mask canAsk. Hide returns until a live read confirms them.
     else if (!issue && !team.error && team.status === 'online' && (view.issue || current.team !== view.state?.team)) {

@@ -106,11 +106,23 @@
 .spark-search-result .spark-subtle { font-size: 13px; }
 .spark-search-result button { color: var(--spark-accent, var(--dsw-alias-state-business-primary)); }
 .spark-contact-list .spark-contact {
+  --contact-padding-block: 10px;
   min-width: 0;
   min-height: 64px;
-  padding-block: 10px;
+  padding-block: var(--contact-padding-block);
   line-height: 20px;
   border-radius: var(--dsw-radius-md);
+}
+/* A definite flex basis ignores the offscreen height remembered before a resize.
+   Only a stacked name, handle and preview exceed the row's minimum height. */
+.spark-contact-list > button[data-contact] {
+  content-visibility: auto;
+  flex-basis: 0px;
+}
+@container spark-list (width < 288px) {
+  .spark-contact-list > button[data-contact]:has(.spark-preview) {
+    flex-basis: calc(3lh + var(--contact-copy-gap, 2px) + 2 * var(--contact-padding-block));
+  }
 }
 .spark-contact-avatar { position: relative; flex: none; }
 .spark-contact-avatar .spark-count {
@@ -223,6 +235,7 @@
 
   .spark-contact-list .spark-contact {
     --row-fill: var(--directory-bg);
+    --contact-copy-gap: 3px;
     --dsw-alias-interactive-bg-hover: var(--row-fill);
     --dsw-alias-interactive-bg-active: var(--row-fill);
     background: var(--row-fill);
@@ -242,7 +255,7 @@
     --dsw-alias-label-secondary: color-mix(in srgb, var(--spark-secondary) 88%, var(--spark-ink));
   }
   .spark-contact-list .spark-contact-copy > .spark-row { align-items: flex-start; gap: 6px; }
-  .spark-contact-list .spark-contact-copy { gap: 3px; }
+  .spark-contact-list .spark-contact-copy { gap: var(--contact-copy-gap); }
   .spark-contact-avatar .spark-count { inset: -5px -4px auto auto; }
   .spark-contact-list .spark-identity > span { font-size: 15px; font-weight: 500; }
   .spark-contact:is([aria-current], :has(.spark-count)) .spark-identity > span { font-weight: 600; }

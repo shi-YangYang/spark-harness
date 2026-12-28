@@ -51,7 +51,10 @@ export function CompanyDirectory({ revision, online, action }: {
   return <section className="spark-stack spark-directory spark-members" aria-label="团队成员">
     <div className="spark-row spark-contact-controls">
       <DirectorySearch search={search} rows={rows} label="搜索团队成员" placeholder="搜索姓名或 @账号"
-        maxLength={64} query={query} onQuery={value => { setQuery(value); setPage(1) }} />
+        maxLength={64} query={query} onQuery={value => {
+          setQuery(value)
+          if (value.trim() !== q) setPage(1)
+        }} />
     </div>
     <DirectoryRows search={search} rows={rows}>
       {!online ? <span className="spark-subtle" role="status">重新连接后显示团队成员</span>
