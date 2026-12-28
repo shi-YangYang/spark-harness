@@ -10,7 +10,7 @@ type Thread = { relay: string; owner: string; peer: string | null; friendshipId:
 type Turn = {
   sessionId: string
   origin: ReturnType<Social['agentDirectory']>
-  /** Undefined continues the bound thread; null means more than one possible recipient. */
+  /** Undefined continues the bound thread; null means an unresolved or ambiguous address. */
   recipient?: string | null
   used: boolean
 }
@@ -22,54 +22,105 @@ const denied = (message: string) => ({ status: 'denied', message })
 const unknown = { status: 'unconfirmed', message: '发送未确认。请稍后查收，不要自动重新发送。' }
 const invalidThread = '此会话的账号或好友关系已变化，请新建好友模式会话。'
 
-// Only the opening can introduce a bare name. A lookup needs a separate task clause.
-const addressStart = /^(?:(?:请|麻烦)\s*)?(?:(查找)|让|询问|问问?|叫|交给|给|找|联系|通知|委托|交由|告诉|转告)?\s*(?:一下\s*)?(?:好友\s*)?/u
+// A directory lookup may precede the task, but arbitrary prose cannot introduce an address.
+const requestStart = /^(?:(?:请|麻烦)\s*)?(?:你\s*)?(?:(?:能否|能不能|可不可以|可以)\s*)?(?:(?:帮我|先|再)\s*){0,2}/u
+const directoryLookup = /^(?:list(?:_friends)?|(?:查[看询找]?|列出?|看看?|搜索?)\s*(?:(?:一下|下)\s*)?(?:我的\s*)?(?:好友|联系人)(?:列表|名单)?)\s*(?:[,，；;。]\s*|(?=然后|接着|再))/u
+const addressVerb = /^(查找|让|询问|问问?|叫|交给|给|找|联系|通知|委托|交由|告诉|转告)\s*/u
+// Punctuation alone can start a directive, but not a bare @mention (e.g. a URL ending in ,@name).
+const nextClause = /[,，；;。！？]|((?:然后|接着|并且?|再|改)\s*|\s(?=@))/gu
+const sequence = /^(?:然后|接着|并且?|再)\s*/u
+const quotation = /“[^”]*”?|‘[^’]*’?|「[^」]*」?|『[^』]*』?|"[^"]*"?|'[^']*'?|`[^`]*`?/gu
+const markedName = /^([\p{L}\p{N}_-]+?)\s*(的\s*agent\b|[,，:：](?![\\/]))/u
+const pronounStart = /^(?:他|她|它|对方)/u
+const questionStart = /^(?:一次|几|哪|谁|什么|为什么|怎么|何时|是否|能否|[今明后]天)/u
+const fileOrPath = /^@?[\p{L}\p{N}_-]+(?::?[\\/]|\.(?=\S))/u
 const addressEnd = /^(?:$|[\s\p{Script=Han}，。！？；：、()（）,:;!]|[.?](?:\s|$))/u
 const mention = /^@([\w-]+)(?=$|[\s\p{Script=Han}、]|[,，]@|[，。！？；：]\p{Script=Han}|[，。！？；：,.:;!?](?:$|\s))/u
 
 /** Resolve the recipient from the owner's words, not a tool result or imported background. */
 function recipient(text: string, friends: Friend[]) {
   const input = text.trimStart().toLowerCase()
+  const request = input.replace(requestStart, '')
+  const lookup = directoryLookup.exec(request)
+  const task = lookup ? request.slice(lookup[0].length).replace(sequence, '') : input
+  const first = openingRecipient(task, friends, lookup ? 'directive' : 'opening')
+  // An unquoted mention or later directive may veto the opening, never authorize a new destination.
+  const unquoted = task.replace(quotation, '…')
+  for (const boundary of unquoted.matchAll(nextClause)) {
+    const directive = unquoted.slice(boundary.index + boundary[0].length).trimStart()
+    if (!boundary[1] && directive.startsWith('@')) continue
+    const other = openingRecipient(directive, friends, boundary[1] ? 'directive' : 'body')
+    if (other !== undefined && other !== first) return null
+  }
+  return first
+}
+
+function openingRecipient(input: string, friends: Friend[], position: 'opening' | 'directive' | 'body') {
+  const request = input.replace(requestStart, '')
+  const action = addressVerb.exec(request)
+  const verb = action?.[1]
+  if (!action && position !== 'opening' && !input.startsWith('@')) return undefined
+  const raw = action ? request.slice(action[0].length) : input.replace(/^(?:请|麻烦)\s*/u, '')
+  const shortAsk = verb === '问' && raw.startsWith('下')
+  const slot = raw.replace(shortAsk ? /^下\s*/u : /^一下\s*/u, '').replace(/^好友\s*/u, '')
+  const asking = verb === '问' || verb === '问问' || verb === '询问'
+
   const named = new Set<string>()
+  let unresolved = false
+  // “的 Agent” fixes the full name. A comma can also end a question after an addressee.
+  function fitsMarker([, full, delimiter]: RegExpExecArray, name: string) {
+    if (full === name) return true
+    if (delimiter.startsWith('的') || !questionStart.test(full.slice(name.length))) return false
+    return !friends.some(f => f.handle === full || f.displayName.toLowerCase() === full)
+  }
+
   function readName(slot: string, end = addressEnd) {
+    if (fileOrPath.test(slot)) return 0
     if (slot.startsWith('@')) {
       const match = mention.exec(slot)
       if (!match) return 0
       named.add(match[1])
       return match[0].length
     }
+    const mark = markedName.exec(slot)
+    // A pronoun is not a nickname, even without a space before the question. Longer names still count.
+    const pronoun = asking ? pronounStart.exec(slot)?.[0] : undefined
     let length = 0
     for (const { handle, displayName } of friends) {
       for (const name of [handle, displayName.toLowerCase()]) {
-        if (slot.startsWith(name) && end.test(slot.slice(name.length))) {
-          named.add(handle)
-          length = Math.max(length, name.length)
-        }
+        if (name === pronoun || !slot.startsWith(name)) continue
+        if (!end.test(slot.slice(name.length)) || (mark && !fitsMarker(mark, name))) continue
+        named.add(handle)
+        length = Math.max(length, name.length)
       }
     }
     return length
   }
-  // Only a conjunction immediately following the addressee can extend the address.
+  // A second addressee, including an unknown one, cannot fall back to the first.
   function address(slot: string, end?: RegExp) {
     let length = readName(slot, end)
     while (length && named.size === 1) {
       const tail = slot.slice(length)
-      const link = /^\s*(?:[与和或及、]|[,，](?=@))\s*/u.exec(tail)
+      const link = /^\s*(?:的\s*agent\s*)?(?:[与和或及、]\s*|(?:[,，]\s*)?(?=@))/u.exec(tail)
       if (!link) return
       slot = tail.slice(link[0].length)
       length = readName(slot)
+      if (!length) unresolved = true
     }
   }
 
-  const start = addressStart.exec(input)!
-  const slot = input.slice(start[0].length)
-  address(slot, start[1] ? /^\s*[,，:：]/u : addressEnd)
-  // Outside the opening address or its list, only whitespace can start a new mention.
-  for (const gap of slot.matchAll(/\s(?=@)/gu)) {
-    address(slot.slice(gap.index + 1))
-    if (named.size > 1) return null
-  }
-  return named.size > 1 ? null : named.values().next().value
+  // In 问下…, 下 may also be the first character of a real nickname. Check both readings.
+  if (shortAsk && /^下\S/u.test(raw)) address(raw)
+  address(slot, verb === '查找' ? /^\s*[,，:：]/u : addressEnd)
+  if (unresolved || named.size > 1) return null
+  if (named.size) return named.values().next().value
+  // A plain “，问问…” can be the task body. “再问/改问” opens another recipient slot.
+  if (!verb || verb === '查找' || fileOrPath.test(slot)) return undefined
+  const pronoun = asking && pronounStart.exec(slot)?.[0]
+  const mark = markedName.exec(slot)
+  if (mark) return pronoun && fitsMarker(mark, pronoun) ? undefined : null
+  if (!asking || pronoun || questionStart.test(slot) || position === 'body') return undefined
+  return /^[\p{L}\p{N}_-]/u.test(slot) ? null : undefined
 }
 
 /** Bind the native owner session, not a model-supplied user or request identifier. */
