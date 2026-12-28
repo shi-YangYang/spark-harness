@@ -25,6 +25,7 @@
     "start": "node dist/src/main.js",
     "studio": "node dist/src/main.js studio",
     "relay": "node dist/src/main.js relay",
+    "build:wechat": "node scripts/workbench/wechat.mjs",
     "build:web": "node scripts/workbench/build-extension.mjs",
     "build:relay": "node scripts/package-relay.mjs",
     "update:keys": "node scripts/workbench/update.mjs keys",

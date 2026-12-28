@@ -235,7 +235,7 @@ export function taskTools(ctx: Context, usage: UsageLedger, home: string) {
   ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
     if (!exec.agent || !usage.isPeerSession(exec.agent.id)) return next()
     const run = active.get(exec.agent)
-    if (!run || run.signal.aborted || exec.host || !local(exec.agent) || forbidden.has(exec.name)) {
+    if (!run || run.signal.aborted || exec.host || !local(exec.agent) || forbidden.has(exec.name) || exec.name.startsWith('wx_')) {
       return { kind: 'deny', reason: denied }
     }
     const decision = await next()

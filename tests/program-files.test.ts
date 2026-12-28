@@ -15,6 +15,8 @@ test('the local guard protects built-in and signed programs, resolving each call
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'spark-program-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const update = join(root, 'program')
+  const launchDirectory = join(root, '.launch-test')
+  mkdirSync(launchDirectory)
   const work = join(root, 'program-notes')
   mkdirSync(join(update, 'sub'), { recursive: true })
   mkdirSync(work)
@@ -42,7 +44,7 @@ test('the local guard protects built-in and signed programs, resolving each call
     inject(_services: string[], fn: (ctx: Context) => void) { fn(this as unknown as Context) },
     effect(fn: () => () => void) { release.push(fn()) },
   } as unknown as Context
-  apply(ctx, { update })
+  apply(ctx, { update, launchDirectory })
   assert.equal(sections.length, 1)
   assert.equal(sections[0].interpolate, false)
   const { text } = sections[0]
@@ -57,6 +59,9 @@ test('the local guard protects built-in and signed programs, resolving each call
     assert.ok(check(name, { file_path: 'alias/entry.js' }))
     assert.ok(check(name, { file_path: 'kernel/new/file' }))
     assert.ok(check(name, { file_path: join(kernelRoot, 'kernel.json') }))
+    assert.ok(check(name, { file_path: join(kernelRoot, '..', 'wechat', 'wx') }))
+    assert.ok(check(name, { file_path: join(launchDirectory, 'session', 'token') }))
+    assert.equal(check(name, { file_path: join(root, '.launch-test-notes') }), undefined)
     assert.equal(check(name, { file_path: 'ordinary.txt' }), undefined)
   }
   if (process.platform !== 'win32') assert.ok(check('write', { file_path: 'child/../future/file' }))

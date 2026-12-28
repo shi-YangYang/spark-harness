@@ -1,0 +1,45 @@
+.spark-wechat-panel {
+  flex: 1;
+  min-width: 0;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-size: var(--dsh-content-font-size, 14px);
+  line-height: 1.5;
+}
+.spark-wechat-panel > .spark-stack {
+  width: min(640px, 100% - clamp(24px, 8%, 64px));
+  margin-inline: auto;
+  padding-block: clamp(20px, 3.5dvh, 36px) max(24px, env(safe-area-inset-bottom));
+  gap: 18px;
+}
+.spark-wechat-panel h1 {
+  margin: 0;
+  font-size: calc(20px + var(--dsh-content-font-delta, 0px));
+  font-weight: 600;
+  letter-spacing: -.02em;
+}
+.spark-wechat {
+  padding: 16px;
+  border: 1px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+  color: var(--dsw-alias-label-primary);
+  font-size: var(--dsh-content-font-size, 14px);
+  line-height: 1.5;
+}
+.spark-wechat .spark-row { flex-wrap: wrap; }
+.spark-wechat .spark-grow { flex-basis: 6em; }
+.spark-wechat button { flex: none; margin-inline-start: auto; }
+.spark-wechat [role="alert"] { color: var(--dsw-alias-state-error-primary); }
+.spark-wechat img {
+  align-self: center;
+  box-sizing: border-box;
+  width: min(216px, 100%);
+  aspect-ratio: 1;
+  padding: 10px;
+  border-radius: var(--dsw-radius-xl);
+  background: white;
+  image-rendering: pixelated;
+  object-fit: contain;
+  user-select: none;
+}

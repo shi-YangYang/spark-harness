@@ -76,7 +76,7 @@ function protectRegistry(ctx: Context, check: (path: string) => void) {
 
 /** One process-wide, denial-only rule for local native tools, including
  * delegated turns and nested calls. Not a sandbox for shell or plugin code. */
-export function apply(ctx: Context, config: { update?: string } = {}) {
+export function apply(ctx: Context, config: { update?: string; launchDirectory?: string } = {}) {
   ctx.inject(['systemPrompt'], local => {
     local.systemPrompt.section({
       name: 'spark-harness:program-files',
@@ -85,7 +85,7 @@ export function apply(ctx: Context, config: { update?: string } = {}) {
       text: programRule,
     })
   })
-  const blocked = programBoundary(config.update)
+  const blocked = programBoundary(config.update, config.launchDirectory)
   const workspace = (path: string, cwd = process.cwd()) => {
     if (blocked(path, cwd)) throw new Error(denied)
   }

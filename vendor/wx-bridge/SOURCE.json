@@ -1,0 +1,12 @@
+{
+  "repository": "https://github.com/shi-YangYang/wx-bridge.git",
+  "revision": "fd33e32a563943d85558392788e7a00cd6561f0d",
+  "license": "MIT",
+  "origin": "Native build inputs from the matching wx-bridge working tree, omitted by its data/ ignore rule. Only the mainland boundary and the two bundled account classification tables are included, not a user profile.",
+  "sha256": {
+    "LICENSE": "e3cbf9377973450b51ac8a44a7eb3f742568845fc71b4603b287b7eb4a664442",
+    "native-core/crates/wechat-core/src/data/mainland_china.bin": "24f27dcfb11beb3276bd4e910686ea22b3c285554843cd90952ae9f21c8bde69",
+    "native-core/crates/wechat-profile/src/data/classified_accounts.bin": "a1c9131e8366f59492cd8302e7bcc2663b6f8e43b5d1086f484f8fe663c630f5",
+    "native-core/crates/wechat-profile/src/data/gh_exclusions.bin": "824431496528fc5ee5f6684cb2100cdbcefabe8bc1cc397fac3cef33b4fdd7b6"
+  }
+}

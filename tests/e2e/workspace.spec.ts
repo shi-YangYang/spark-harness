@@ -192,6 +192,7 @@ test('native presets honor the launch style without changing tools or unrelated 
       const request = calls[index]
       expect(request.model).toBe('spark-demo')
       assertProgramRule(request.messages)
+      expect(JSON.stringify(request.messages)).toContain('新建「好友模式」')
       const system = request.messages.filter(m => m.role === 'system').map(m => m.content)
       expect(system).toHaveLength(1)
       const expected = [enabled ? prefix + '\nSPARK_TEST_PERSONAL' : prefix, programRule].join('\n\n')

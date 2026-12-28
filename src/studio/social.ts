@@ -75,6 +75,7 @@ export class Social {
   readonly #respond: Options['respond']
   readonly #login: TeamLogin
   readonly #handoffs = new Set<Promise<typeof ok>>()
+  #owner = new AbortController()
   #account?: Account
   #mobile?: DesktopMobile
   #closed = false
@@ -93,6 +94,16 @@ export class Social {
   }
 
   get relay() { return this.#relay }
+
+  // The local workspace also has an owner before a team login. Losing the relay
+  // stream is not a change of identity, but attaching or detaching a login is.
+  get ownerSignal() { return this.#owner.signal }
+
+  #changeOwner() {
+    const previous = this.#owner
+    if (!this.#closed) this.#owner = new AbortController()
+    previous.abort()
+  }
 
   // Publish a login only after the active stream has checked the full
   // directory and identity. An offline cache never opens a computer.
@@ -247,6 +258,7 @@ export class Social {
 
   #attach(s: Account) {
     this.#account = s
+    this.#changeOwner()
     this.#expired = false
     s.stop = s.client.subscribe(() => void this.#refresh(s), status => {
       if (s !== this.#account) return
@@ -267,6 +279,7 @@ export class Social {
 
   #detach(s: Account) {
     this.#account = undefined
+    this.#changeOwner()
     this.#mobile?.logout()
     s.chatAccess.abort()
     s.summaries.consent?.abort()
@@ -331,6 +344,7 @@ export class Social {
 
   async close() {
     this.#closed = true
+    this.#owner.abort()
     this.#signingIn?.controller.abort()
     const s = this.#account
     if (s) this.#detach(s)

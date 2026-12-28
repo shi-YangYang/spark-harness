@@ -100,8 +100,13 @@ test('friend recipient: only the current owner and relationship resolve, without
   }
   assert.deepEqual(changes.get(), before)
   assert.equal(requests.mock.callCount(), 0)
+  const owner = p.peer.ownerSignal
   status('offline')
+  assert.equal(owner.aborted, false)
+  assert.equal(p.peer.ownerSignal, owner)
   assert.throws(() => tools.friendRecipient('bound'), { code: 'offline' })
+  status('expired')
+  assert.equal(owner.aborted, true)
 })
 
 test('friend context: explicit opt-in belongs to this login and cancels on disable, cancellation, revoke or logout', async t => {
@@ -136,10 +141,15 @@ test('friend context: explicit opt-in belongs to this login and cancels on disab
   await p.ownerAccess()
   const previous = tools.contextSignal(ownerTurn(tools))!
   const priorLogin = choice().revision
+  const priorOwner = p.peer.ownerSignal
   await p.peer.logout()
+  assert.equal(priorOwner.aborted, true)
+  const localOwner = p.peer.ownerSignal
   assert.equal(previous.aborted, true)
   assert.equal(p.peer.state().friendSummaries, null)
   await p.peer.login({ handle: bob.handle, password })
+  assert.equal(localOwner.aborted, true)
+  assert.equal(p.peer.ownerSignal.aborted, false)
   await p.until(() => p.peer.status === 'online')
   assert.equal(choice().enabled, false)
   assert.throws(() => toggle(true, priorLogin), { code: 'preferences_changed' })

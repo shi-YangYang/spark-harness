@@ -4,6 +4,9 @@ import { join } from 'node:path'
 import { kernelLayout } from '../kernel.ts'
 import { assertKernelLock, readKernelManifest } from '../kernel-contract.ts'
 
+// Native and queue components ship only with the installation, not a workbench update.
+export const wechatRevision = 'fd33e32a563943d85558392788e7a00cd6561f0d'
+
 /** Bind to the original installation, not the currently active update directory. */
 export function runtimeFingerprint(root: string) {
   const read = (file: string) => JSON.parse(readFileSync(join(root, file), 'utf8'))
@@ -13,7 +16,7 @@ export function runtimeFingerprint(root: string) {
   // The kernel build-key covers the raw lockfile (including the application version).
   // Use the actual kernel outputs and stable package entries instead.
   delete packages[''].version
-  const runtime = { launcher: 'spark-workbench/1', packages, kernel }
+  const runtime = { launcher: 'spark-workbench/1', packages, kernel, wechat: wechatRevision }
   const normalized = JSON.stringify(runtime, (_, value) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value
     return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))

@@ -32,6 +32,9 @@ import { studioRoutes } from './routes.ts'
 import { createSessionUsage, type UsageStore } from './session-usage.ts'
 import { Social } from './social.ts'
 import { launchStyle, personalStyleVariable, personalTemplate } from './unregulated.ts'
+import { ownerTurns } from './wechat/access.ts'
+import { createWechatLogin, type WechatRuntime } from './wechat/login.ts'
+import { installWechatTools } from './wechat/tools.ts'
 
 export const name = 'spark-harness'
 export const inject = ['webServer', 'connection', 'systemPrompt', 'sessions', 'sessionPersistence', 'workspaceRegistry', 'sessionQuery',
@@ -45,6 +48,7 @@ export type HostOptions = ModelHeaderOptions & {
   launchSource?: ModelKeySource
   updates?: LaunchUpdates
   desktop?: boolean
+  wechat?: WechatRuntime
 }
 
 // Native model discovery bypasses the inference header hook and may resolve a stored key.
@@ -144,9 +148,19 @@ export async function apply(ctx: Context, config: HostOptions) {
       throw error
     }
   })()
+  const owner = () => config.desktop && (social.status === 'expired' || social.status === 'signed-out')
+    ? undefined : social.ownerSignal
+  const wechat = createWechatLogin(config.wechat, () => {
+    const signal = owner()
+    if (signal) return { signal, relay: social.relay, handle: social.state().user?.handle }
+  })
+  const local = { owner, isPeer: (id: string) => ledger.isPeerSession(id) }
+  if (wechat && config.wechat) {
+    installWechatTools(ctx, { ...local, runtime: config.wechat, home: config.home, session: () => wechat.session() })
+  } else ownerTurns(ctx, local, [])
   ctx.effect(() => async () => {
     http.close()
-    try { await social.close() }
+    try { await Promise.all([wechat?.close(), social.close()]) }
     finally { db.close() }
   })
   const friends = friendConversations(db, social, id => ledger.isPeerSession(id))
@@ -190,7 +204,7 @@ export async function apply(ctx: Context, config: HostOptions) {
   const updates = config.updates && createUpdates(config.home, config.relay, config.updates, () => http.notify(), undefined, authority)
   ctx.effect(() => () => updates?.close())
   const handler = http.handler(studioRoutes(social, friends.friendRecipient, currentModel, api, inspect, updates,
-    { report: usage, summary: days => sessionUsage(days, peers, 'summary') }, prompts, config.developmentHandle))
+    { report: usage, summary: days => sessionUsage(days, peers, 'summary') }, prompts, config.developmentHandle, wechat))
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))
   // Check once per host, independent of pages, team logins, and account refreshes.
   if (config.updates?.source) void updates?.check()

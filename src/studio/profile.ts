@@ -206,11 +206,14 @@ export function seedProfile(native: string, resolve = require.resolve, migrateLo
 
 /** The temporary overlay contains no credential. The native provider dictionary stays independently editable. */
 export function profile(home: string, relay: string, settings: Preferences, url: string, resolve = require.resolve,
-  source?: ModelKeySource, workbench?: Workbench, desktop = false, developmentHandle?: string) {
+  source?: ModelKeySource, workbench?: Workbench, desktop = false, developmentHandle?: string, launchDirectory?: string) {
+  // A signed workbench can live in a temporary extraction. Only this base install supplies executables.
+  const root = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? '../../' : '../../../', import.meta.url))
   const config: HostOptions = {
     home, relay, ...(source && { launchSource: source }), ...(settings.baseUrl === GO_BASE_URL && { goGateway: url }),
     ...(desktop ? { desktop: true } : workbench && { updates: workbench.updates }),
     ...(developmentHandle && { developmentHandle }),
+    ...(launchDirectory && { wechat: { root, launchDirectory } }),
   }
   const host = entry('host', workbench)
   return [
@@ -222,7 +225,10 @@ export function profile(home: string, relay: string, settings: Preferences, url:
       // Keep the policy in the base installation, including when starting an
       // older signed host. Protect that host's temporary tree as well.
       { id: 'spark-program-files', name: entry('../sdk/program-files'),
-        config: workbench?.studio ? { update: join(workbench.studio, '../../..') } : {} },
+        config: {
+          ...(workbench?.studio && { update: join(workbench.studio, '../../..') }),
+          ...(launchDirectory && { launchDirectory }),
+        } },
       { id: 'spark-harness', name: host, config },
       friendPreset(resolve, workbench),
     ] },

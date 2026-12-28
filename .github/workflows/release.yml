@@ -51,6 +51,8 @@ jobs:
 
   package:
     needs: prepare
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.0'
     outputs:
       macos_sha256: ${{ steps.verify.outputs.macos_sha256 }}
       windows_sha256: ${{ steps.verify.outputs.windows_sha256 }}
@@ -75,6 +77,11 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      - name: Prepare the WeChat native build
+        shell: bash
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          cmake --version
       - name: Prepare NSIS
         if: matrix.platform == 'win32'
         shell: pwsh
