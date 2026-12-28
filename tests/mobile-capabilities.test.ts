@@ -54,6 +54,8 @@ test('mobile files: resolve only current issued IDs, reject private, binary, cha
   assert.deepEqual(rootRows.map(row => row.name), ['docs', 'binary.txt', 'sensitive.txt'])
   const [doc] = await list('PLAN')
   assert.equal(doc.path, 'docs/plan.md')
+  assert.deepEqual(await list('DOCS'), [rootRows[0]])
+  assert.deepEqual(await list('.md'), [doc])
   assert.deepEqual(await list(undefined, rootRows[0].id), [doc])
   const preview = (fileId: string, channel = 'phone') =>
     files.preview(scope, channel, { action: 'preview', workspaceId, fileId })

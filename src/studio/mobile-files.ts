@@ -82,6 +82,8 @@ export function mobileFiles(home: string) {
         }
         const directory = item.isDirectory()
         if ((!directory && !item.isFile()) || !visible(item.name)) continue
+        const matches = !needle || item.name.toLowerCase().includes(needle)
+        if (!directory && !matches) continue
         const path = join(folder.path, item.name)
         const stamp = inspect(root, path, directory)
         if (!stamp) continue
@@ -89,7 +91,7 @@ export function mobileFiles(home: string) {
           if (folder.depth < 6) folders.push({ path, depth: folder.depth + 1 })
           else incomplete = true
         }
-        if (!needle || item.name.toLowerCase().includes(needle)) {
+        if (matches) {
           found.push({ root, path, stamp, kind: directory ? 'directory' : 'file' })
         }
       }
