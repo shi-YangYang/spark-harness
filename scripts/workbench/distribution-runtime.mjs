@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { realpathSync } from 'node:fs'
+import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { isIPv4 } from 'node:net'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertKernelLock, readKernelManifest } from '../../src/kernel-contract.ts'
 import { isDnsHostname } from '../../src/shared/environment.ts'
@@ -32,7 +33,23 @@ export async function stageShell(dir, { name, version, license }, runtime, { pla
   }
 }
 
-async function dependencies(work, project, lock, { platform, arch }) {
+// Only the native release job supplies a fresh, script-free npm ci checkout.
+// prepareKernel still selects and verifies the locked production tree in isolation.
+export function releaseDependencyRoot({ platform, arch }, env = process.env) {
+  const { GITHUB_WORKSPACE: workspace } = env
+  if (env.SPARK_RELEASE_NPM_CI !== 'true' || env.GITHUB_ACTIONS !== 'true' || env.GITHUB_JOB !== 'package' ||
+      !workspace || !isAbsolute(workspace) || platform !== process.platform || arch !== process.arch) return
+  const checkout = resolve(import.meta.dirname, '../..')
+  if (!relative(checkout, realpathSync(workspace)) && !relative(checkout, realpathSync('.'))) return checkout
+}
+
+async function dependencies(work, project, lock, target) {
+  const checkout = releaseDependencyRoot(target)
+  if (checkout) {
+    console.log('Spark kernel: reusing the release job’s clean npm ci')
+    return checkout
+  }
+  const { platform, arch } = target
   const root = join(work, 'dependencies')
   await mkdir(root)
   await writeFile(join(root, 'package.json'), JSON.stringify(project))
@@ -77,10 +94,8 @@ export function installerManifest(project, env = process.env) {
   return { name, version, type, license, exports, dsh, dependencies, sparkRuntime: 'desktop-v1', sparkRelayUrl, sparkUpdatePublicKey }
 }
 
-// This tree is shared by the host, the SDK, DSH and the signed workbench.
 // Do not run prepareWorkbench: it publishes over a potentially live dist/.
-export async function stageRuntime(work, project, target) {
-  const manifest = installerManifest(project, installerConfig())
+async function stageWorkbench(work, project, target, manifest) {
   // Change only the staged app's own metadata, never the checkout or dependency versions.
   const staged = JSON.parse(readSource('package-lock.json'))
   staged.version = staged.packages[''].version = project.version
@@ -100,6 +115,7 @@ export async function stageRuntime(work, project, target) {
   await writeFile(join(runtime, 'LICENSE.dsh-unregulated'), readSource('vendor/dsh-unregulated/LICENSE'))
   await installNode(work, runtime, target)
 
+  console.log('Spark workbench: compiling the desktop runtime and SDK')
   const dist = join(runtime, 'dist')
   const tsc = fileURLToPath(import.meta.resolve('typescript/bin/tsc'))
   execFileSync(process.execPath, [
@@ -113,6 +129,20 @@ export async function stageRuntime(work, project, target) {
   stageSdkPolicy(dist)
   await buildExtension(dist)
   await buildAdmin(dist)
-  await stageWechat(dist, target)
   return runtime
+}
+
+export async function assembleRuntime(work, buildWechat, buildWorkbench) {
+  // Start Cargo before the synchronous kernel work. Never clean up a live build
+  // on the other branch's failure or expose its files to the kernel checks.
+  const [wechat, workbench] = await Promise.allSettled([buildWechat(work), buildWorkbench()])
+  if (wechat.status === 'rejected') throw wechat.reason
+  if (workbench.status === 'rejected') throw workbench.reason
+  await rename(join(work, 'wechat'), join(workbench.value, 'dist', 'wechat'))
+  return workbench.value
+}
+
+export async function stageRuntime(work, project, target) {
+  const manifest = installerManifest(project, installerConfig())
+  return assembleRuntime(work, dir => stageWechat(dir, target), () => stageWorkbench(work, project, target, manifest))
 }

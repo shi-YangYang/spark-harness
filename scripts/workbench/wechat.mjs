@@ -1,6 +1,7 @@
 import { build } from 'esbuild'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
@@ -79,11 +80,14 @@ export function crossWindowsWechat(env) {
   return verifyWindows(bytes)
 }
 
-function compile(source, file) {
+async function compile(source, file) {
   const target = join(source, 'target')
-  execFileSync('cargo', ['build', '--release', '--locked', '-p', 'wx-native', '--manifest-path', 'native-core/Cargo.toml'], {
+  console.log('Spark WeChat: building wx-native for ' + process.platform + '-' + process.arch)
+  const cargo = spawn('cargo', ['build', '--release', '--locked', '-p', 'wx-native', '--manifest-path', 'native-core/Cargo.toml'], {
     cwd: source, stdio: 'inherit', env: { ...process.env, CARGO_TARGET_DIR: target },
   })
+  const [code, signal] = await once(cargo, 'close')
+  if (code !== 0) throw new Error('微信组件编译失败：cargo ' + (code ?? signal))
   const bytes = readSource(join(target, 'release', file))
   if (process.platform === 'win32') return verifyWindows(bytes)
   if (process.platform === 'darwin' && process.arch === 'arm64' &&
@@ -105,10 +109,12 @@ export async function stageWechat(dist, { platform, arch }) {
     const license = prepareWechatInputs(source)
     const plugin = join(dist, 'wechat')
     mkdirSync(plugin)
-    await bundleWechatOutbox(source, join(plugin, 'outbox.mjs'))
     const file = platform === 'win32' ? 'wx.exe' : 'wx'
-    writeFileSync(join(plugin, file), supplied ?? compile(source, file), { flag: 'wx', mode: 0o755 })
+    const bytes = supplied ?? await compile(source, file)
+    await bundleWechatOutbox(source, join(plugin, 'outbox.mjs'))
+    writeFileSync(join(plugin, file), bytes, { flag: 'wx', mode: 0o755 })
     writeFileSync(join(plugin, 'LICENSE'), license, { flag: 'wx' })
+    console.log('Spark WeChat: native component and outbox ready')
   } finally {
     rmSync(source, { force: true, recursive: true, maxRetries: 3 })
   }
