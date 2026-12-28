@@ -826,8 +826,8 @@ test('Token usage: ranges update all five metrics and the visible dates, even ac
 test('original workspace: native question, settings, session tools and built-in Token usage', async ({ pair }) => {
   const { alice, calls, errors, titleCalls } = pair
   await expect(button(alice, '插件')).toBeVisible()
-  await expect(alice.locator('img[src="/spark.svg"]')).toBeVisible()
-  await expect(alice.locator('img[src="/spark.png"]')).toBeVisible()
+  await expect(alice.locator('[data-slot="sidebar.brand.mark"] img[src="/spark.svg"]')).toBeVisible()
+  await expect(alice.locator('[data-slot="conversation.hero.brand.mark"] img[src="/spark.svg"]')).toBeVisible()
   await expect(alice.locator('[data-slot="sidebar.brand.name"]')).toHaveText('Spark Harness')
   await expect(alice.getByText('需要我帮你做什么？', { exact: true })).toBeVisible()
   await navigate(alice, '设置')

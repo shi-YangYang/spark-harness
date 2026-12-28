@@ -48,7 +48,7 @@ const updatesSection = 'spark-updates'
 const panelGrip = <div className="spark-panel-grip" data-window-drag aria-hidden="true" />
 
 function BrandMark({ size }: SidebarBrandMarkOwnerProps) {
-  return <img className="spark-brand-mark" src={size >= 32 ? '/spark.png' : '/spark.svg'} width={size} height={size} alt="" />
+  return <img className="spark-brand-mark" src="/spark.svg" width={size} height={size} alt="" />
 }
 
 function ModelShortcut({ open }: { open: () => void }) {
