@@ -6,6 +6,7 @@ export { time, size } from './format.ts'
 
 type Failure = { text: string; stale: boolean }
 type Page = { page: number; limit: number; total: number }
+type Loader<Q, T> = (query: Q, signal: AbortSignal) => Promise<T>
 export type Filters<Q> = RefObject<Q | undefined>
 
 function failure(error: unknown): Failure {
@@ -16,7 +17,7 @@ function failure(error: unknown): Failure {
 }
 
 // A newer filter, refresh or navigation takes precedence over outstanding reads.
-export function useData<Q extends object, T>(load: (query: Q) => Promise<T>, initial: Q,
+export function useData<Q extends object, T>(load: Loader<Q, T>, initial: Q,
   { seed, filters }: { seed?: T; filters?: Filters<Q> } = {}) {
   // Only the query survives a view change. Never restore rows, revisions or pending edits.
   const [query, setQuery] = useState(() => filters?.current ?? initial)
@@ -31,22 +32,24 @@ export function useData<Q extends object, T>(load: (query: Q) => Promise<T>, ini
     const typing = 'q' in query && query.q && 'q' in previous.current && query.q !== previous.current.q
     previous.current = query
     if (filters) filters.current = query
-    let current = true
+    const controller = new AbortController()
+    const { signal } = controller
     const timer = window.setTimeout(() => {
-      void load(query).then(next => {
-        if (!current) return
+      void load(query, signal).then(next => {
+        // A read can still settle after cancellation if its body was already consumed.
+        if (signal.aborted) return
         setData(next)
         setLoading(false)
       }, reason => {
-        if (!current) return
+        if (signal.aborted) return
         setData(undefined)
         setError({ ...failure(reason), stale: true })
         setLoading(false)
       })
     }, typing ? 220 : 0)
     return () => {
-      current = false
       window.clearTimeout(timer)
+      controller.abort()
     }
   }, [query, load, filters])
 
@@ -242,11 +245,44 @@ export function ListPanel<T extends Page>({ title, list, filters, reset, blocked
   </section>
 }
 
+export function useSearchList<Q extends { q: string; page: number }, T>(
+  load: Loader<Q, T>, initial: Q, filters: Filters<Q>, keyword = (text: string) => text.trim(),
+) {
+  // Remember the exact committed spelling across views, but only reload for a new keyword.
+  const saved = filters.current ?? initial
+  const [value, setValue] = useState(saved.q)
+  const list = useData(load, { ...saved, q: keyword(saved.q) })
+  const { query, refresh } = list
+  useLayoutEffect(() => { filters.current = { ...query, q: value } }, [filters, query, value])
+
+  function change(text: string) {
+    setValue(text)
+    const q = keyword(text)
+    if (q !== query.q) refresh({ ...query, q, page: 1 })
+  }
+  function reset(message?: string) {
+    setValue(initial.q)
+    refresh(initial, message)
+  }
+  return { ...list, search: { value, change }, reset }
+}
+
 export function Search({ value, label, change }: { value: string; label: string; change(text: string): void }) {
+  const composing = useRef(false)
+  const [draft, setDraft] = useState<string>()
   return <label className="search">
     <Icon name="search" />
-    <input type="search" aria-label={label} placeholder={label} value={value} maxLength={128}
-      autoComplete="off" onChange={event => change(event.target.value)} />
+    <input type="search" aria-label={label} placeholder={label} value={draft ?? value} maxLength={128}
+      autoComplete="off" onCompositionStart={() => { composing.current = true }}
+      onCompositionEnd={event => {
+        composing.current = false
+        setDraft(undefined)
+        change(event.currentTarget.value)
+      }}
+      onChange={event => {
+        if (composing.current) setDraft(event.currentTarget.value)
+        else change(event.currentTarget.value)
+      }} />
   </label>
 }
 

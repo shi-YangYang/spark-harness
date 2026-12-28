@@ -1,11 +1,14 @@
 import { devices, expect, test as base, type Locator, type Page } from '@playwright/test'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { get, type IncomingMessage, type RequestOptions, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
+import { buffer } from 'node:stream/consumers'
 import { pathToFileURL } from 'node:url'
+import { gunzipSync } from 'node:zlib'
 import { Accounts } from '../../src/relay/accounts.ts'
 import { AdminAudit } from '../../src/relay/audit.ts'
 import { RelayServer } from '../../src/relay/events.ts'
@@ -16,7 +19,7 @@ import { apkFixture } from '../apk-fixture.ts'
 import { installerFixture, releaseFixture } from '../release-fixture.ts'
 import { adminToken, createAccount } from '../team-account.ts'
 
-type Relay = { origin: string; publisher: ReturnType<typeof releaseFixture> }
+type Relay = { origin: string; publisher: ReturnType<typeof releaseFixture>; server: ReturnType<typeof createRelay> }
 const desktop = { width: 1440, height: 900 }
 const mobile = { width: 390, height: 844 }
 const admin = { Authorization: 'Bearer ' + adminToken }
@@ -57,7 +60,7 @@ const test = base.extend<{ configured: boolean; relay: Relay }>({
       await page.setViewportSize(desktop)
       const response = await page.goto(origin + '/myadmin')
       expect(response?.headers()['content-security-policy']).toContain("connect-src 'self'; frame-ancestors 'none'")
-      await use({ origin, publisher })
+      await use({ origin, publisher, server })
       expect(problems).toEqual([])
     } finally {
       await server[Symbol.asyncDispose]()
@@ -156,6 +159,59 @@ test('relay entry: admin sign-in at /myadmin and public downloads from the root'
   await page.goto(relay.origin + '/')
   await expect(page).toHaveURL(relay.origin + '/download/')
   await expect(page.getByRole('heading', { name: '下载 Spark Harness' })).toBeVisible()
+})
+
+test('relay entry: only scripts and styles negotiate gzip and revalidate the selected bytes', async ({ relay }) => {
+  // Unlike fetch, node:http neither advertises gzip by default nor decodes the wire bytes.
+  const read = async (path: string, options: RequestOptions = {}) => {
+    const [res] = await once(get(relay.origin + path, options), 'response') as [IncomingMessage]
+    return { status: res.statusCode, headers: res.headers, body: await buffer(res) }
+  }
+  for (const path of ['/download/download.js', '/download/download.css', '/myadmin/admin.js', '/myadmin/admin.css']) {
+    const raw = await read(path)
+    const gzip = await read(path, { headers: { 'Accept-Encoding': 'br, GZip;q=0.8' } })
+    for (const response of [raw, gzip]) {
+      expect(response.status).toBe(200)
+      expect(response.headers['cache-control']).toBe('no-cache')
+      expect(response.headers.vary).toBe('Accept-Encoding')
+      expect(response.headers['content-length']).toBe(String(response.body.length))
+      expect(response.headers.etag).toBeTruthy()
+      expect(response.headers['x-content-type-options']).toBe('nosniff')
+    }
+    expect(raw.headers['content-encoding']).toBeUndefined()
+    expect(raw.body.equals(readFileSync(join('dist/admin', basename(path))))).toBe(true)
+    expect(gzip.headers['content-encoding']).toBe('gzip')
+    expect(gzip.body.length).toBeLessThan(raw.body.length)
+    expect(gunzipSync(gzip.body).equals(raw.body)).toBe(true)
+    expect(gzip.headers.etag).not.toBe(raw.headers.etag)
+
+    const head = await read(path, { method: 'HEAD', headers: { 'Accept-Encoding': 'gzip' } })
+    expect(head.status).toBe(200)
+    expect(head.headers.etag).toBe(gzip.headers.etag)
+    expect(head.headers['content-length']).toBe(gzip.headers['content-length'])
+    expect(head.body).toHaveLength(0)
+    const again = await read(path, { headers: { 'Accept-Encoding': 'gzip', 'If-None-Match': '"old", W/' + gzip.headers.etag } })
+    expect(again.status).toBe(304)
+    expect(again.headers.etag).toBe(gzip.headers.etag)
+    expect(again.headers.vary).toBe('Accept-Encoding')
+    expect(again.body).toHaveLength(0)
+    const quoted = await read(path, { headers: { 'If-None-Match': '"old,*,rev"' } })
+    expect(quoted.status).toBe(200)
+    expect(quoted.body.equals(raw.body)).toBe(true)
+    const wildcard = await read(path, { headers: { 'If-None-Match': '*' } })
+    expect(wildcard.status).toBe(304)
+    expect(wildcard.body).toHaveLength(0)
+    const fallback = await read(path, { headers: { 'Accept-Encoding': 'gzip;q=0, *;q=1', 'If-None-Match': gzip.headers.etag } })
+    expect(fallback.status).toBe(200)
+    expect(fallback.headers.etag).toBe(raw.headers.etag)
+    expect(fallback.body.equals(raw.body)).toBe(true)
+  }
+  for (const path of ['/download/', '/myadmin', '/myadmin/spark.svg', '/v1/downloads']) {
+    const response = await read(path, { headers: { 'Accept-Encoding': 'gzip', 'If-None-Match': '*' } })
+    expect(response.status).toBe(200)
+    expect(response.headers['cache-control']).toBe('no-store')
+    expect(response.headers['content-encoding']).toBeUndefined()
+  }
 })
 
 test('relay admin: one drop routes by type and only the latest valid preview can publish', async ({ page, relay }) => {
@@ -664,6 +720,100 @@ test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, d
   await expect(rows.first()).toContainText('删除草稿')
 })
 
+test('relay admin: composing and equivalent search edits keep the results and caret', async ({ page, relay }) => {
+  const { button, rows, signIn } = controls(page)
+  await seedVersions(relay)
+  await createAccount(relay.origin, { handle: 'willow_7', displayName: '李然', password: randomBytes(12).toString('hex') })
+  await page.clock.install()
+  await signIn()
+  const input = page.getByRole('searchbox')
+  const client = await page.context().newCDPSession(page)
+  const queries: string[] = []
+  page.on('request', request => {
+    const q = new URL(request.url()).searchParams.get('q')
+    if (q !== null) queries.push(q)
+  })
+  for (const [section, total, pinyin, chosen, keyword, prefix, literal] of [
+    ['账号管理', 2, 'zhou', '周', 'willow_7', ' @', '@周'],
+    ['历史版本管理', 5, 'shoufa', '首发', '1.3.0', ' ', '@1'],
+  ] as const) {
+    await button(section).click()
+    await expect(rows).toHaveCount(total)
+    queries.length = 0
+    await input.focus()
+    await client.send('Input.imeSetComposition', { text: pinyin, selectionStart: pinyin.length, selectionEnd: pinyin.length })
+    await page.clock.fastForward(300)
+    await expect(input).toHaveValue(pinyin)
+    await expect(rows).toHaveCount(total)
+    await client.send('Input.insertText', { text: chosen })
+    await expect(rows).toContainText([chosen])
+    await input.fill(keyword)
+    await expect(rows).toContainText([keyword])
+    await input.press('Home')
+    await page.keyboard.insertText(prefix)
+    expect(await rows.count()).toBe(1)
+    await page.clock.fastForward(300)
+    await expect(input).toHaveValue(prefix + keyword)
+    await expect(input).toHaveJSProperty('selectionStart', prefix.length)
+    await input.fill(literal)
+    await expect(page.getByText(/^没有匹配的/)).toBeVisible()
+    expect(queries).toEqual([chosen, keyword, literal])
+    await button('清除筛选').click()
+    await expect(input).toHaveValue('')
+    await expect(input).toBeFocused()
+    await expect(rows).toHaveCount(total)
+    await button('版本管理').click()
+  }
+})
+
+test('relay admin: a new search, navigation and an audit filter cancel unfinished list bodies', async ({ page, relay }) => {
+  const { button, label, rows, signIn } = controls(page)
+  const search = label('搜索账号或昵称')
+  const category = label('操作类别')
+  async function interrupt(list: string, start: () => Promise<unknown>, replace: () => Promise<unknown>) {
+    const path = '/v1/admin/' + list
+    let blocked: ServerResponse | undefined
+    let disconnected = false
+    // Let the relay send headers and start the JSON body, but never finish this one response.
+    function stall(req: IncomingMessage, res: ServerResponse) {
+      if (blocked || req.method !== 'GET' || new URL(req.url!, relay.origin).pathname !== path) return
+      blocked = res
+      res.end = () => { res.write('{'); return res }
+      res.once('close', () => { disconnected = !res.writableFinished })
+    }
+    relay.server.prependListener('request', stall)
+    try {
+      const headers = page.waitForResponse(res => new URL(res.url()).pathname === path)
+      await start()
+      expect((await headers).ok()).toBe(true)
+      await replace()
+      await expect.poll(() => disconnected).toBe(true)
+      await expect(button('刷新')).toBeEnabled()
+      await expect(page.getByRole('alert')).toHaveCount(0)
+    } finally {
+      relay.server.off('request', stall)
+      blocked?.destroy()
+    }
+  }
+
+  await signIn()
+  await button('账号管理').click()
+  await expect(rows.first()).toContainText('周予安')
+  await interrupt('accounts', () => search.fill('予安'), () => search.fill('周'))
+  await expect(search).toBeFocused()
+  await expect(rows.first()).toContainText('周予安')
+  await button('版本管理').click()
+  await button('历史版本管理').click()
+  await expect(button('新建版本')).toBeEnabled()
+  await interrupt('releases', () => label('搜索版本、标题或说明').fill('1.2'), () => button('操作记录').click())
+  await interrupt('audit', () => category.selectOption('release'), () => category.selectOption('account'))
+  await expect(category).toHaveValue('account')
+  await button('版本管理').click()
+  await button('历史版本管理').click()
+  await expect(label('搜索版本、标题或说明')).toHaveValue('1.2')
+  await expect(page.getByText('没有匹配的版本')).toBeVisible()
+})
+
 test('relay admin: a failed search keeps focus and retry never restores an earlier account result', async ({ page, relay }) => {
   const { button, label, rows, signIn } = controls(page)
   const search = label('搜索账号或昵称')
@@ -681,19 +831,29 @@ test('relay admin: a failed search keeps focus and retry never restores an earli
   const before = await search.boundingBox()
   const query = (q: string) => (url: URL) => url.origin === relay.origin &&
     url.pathname === '/v1/admin/accounts' && url.searchParams.get('q') === q
-  const started = Promise.withResolvers<void>()
-  const late = Promise.withResolvers<void>()
-  await page.route(query('予安'), async route => {
-    const response = await route.fetch()
-    started.resolve()
-    await late.promise
-    await route.fulfill({ response })
-  }, { times: 1 })
+  // Hold the parsed result, not the network request: abort cannot undo a completed body read.
+  const late = await page.evaluateHandle(() => {
+    const parse = Response.prototype.json
+    const parsed = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    Response.prototype.json = async function () {
+      const data = await parse.call(this)
+      if (new URL(this.url).searchParams.get('q') === '予安') {
+        Response.prototype.json = parse
+        parsed.resolve()
+        await resume.promise
+      }
+      return data
+    }
+    return { parsed: parsed.promise, release: resume.resolve }
+  })
   await page.route(query('周'), route =>
     route.fulfill({ status: 503, json: { message: '暂时无法读取账号' } }), { times: 1 })
   try {
+    const response = page.waitForResponse(res => query('予安')(new URL(res.url())))
     await search.fill('予安')
-    await started.promise
+    expect(await (await response).finished()).toBeNull()
+    await late.evaluate(state => state.parsed)
     await search.fill('周')
     await expect(alert).toContainText('暂时无法读取账号')
     await expect(search).toBeFocused()
@@ -701,10 +861,13 @@ test('relay admin: a failed search keeps focus and retry never restores an earli
     await expect(button('新建账号')).toBeDisabled()
     await expect(button('清除筛选')).toBeEnabled()
     expect(await search.boundingBox()).toEqual(before)
-    const response = page.waitForResponse(res => query('予安')(new URL(res.url())))
-    late.resolve()
-    await (await response).finished()
-  } finally { late.resolve() }
+  } finally {
+    await late.evaluate(async state => {
+      state.release()
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    await late.dispose()
+  }
   await expect(alert).toBeVisible()
   await expect(rows).toHaveCount(0)
   await expect(accounts).not.toContainText(/共 .* 条/)

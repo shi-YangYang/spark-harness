@@ -1,6 +1,8 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { promisify } from 'node:util'
+import { gzip } from 'node:zlib'
 import { z } from 'zod'
 import { MAX_RELEASE_BYTES } from '../shared/release.ts'
 import { displayNameSchema, handleSchema, passwordSchema, TeamError } from '../shared/team.ts'
@@ -68,17 +70,75 @@ function revisionResponse(res: ServerResponse, data: { revision: string }, statu
   json(res, data, status)
 }
 
-async function servePage(res: ServerResponse, path: string) {
+const compress = promisify(gzip)
+
+function prefersGzip(header = '') {
+  let gzip = 0
+  let identity = 0
+  for (const item of header.split(',')) {
+    const match = /^(gzip|identity)(?:\s*;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/i.exec(item.trim())
+    if (!match) continue
+    const quality = Number(match[2] ?? 1)
+    if (match[1].toLowerCase() === 'gzip') gzip = quality
+    else identity = quality
+  }
+  return gzip > 0 && gzip >= identity
+}
+
+async function readAsset(file: URL, compressed: boolean) {
+  const source = await readFile(file)
+  const data = compressed ? await compress(source) : source
+  return { data, etag: '"' + createHash('sha256').update(data).digest('hex') + '"' }
+}
+
+// One in-flight or completed read per allowlisted file and encoding, local to this relay.
+type AssetCache = Map<string, { version: string; content: ReturnType<typeof readAsset> }>
+
+async function cachedAsset(cache: AssetCache, name: string, compressed: boolean) {
+  const file = new URL(name, assets)
+  const { ino, size, mtimeNs, ctimeNs } = await stat(file, { bigint: true })
+  const version = `${ino}:${size}:${mtimeNs}:${ctimeNs}`
+  const key = compressed ? name + '.gz' : name
+  const previous = cache.get(key)
+  if (previous?.version === version) return previous.content
+  const content = readAsset(file, compressed)
+  cache.set(key, { version, content })
+  try { return await content }
+  catch (error) {
+    if (cache.get(key)?.content === content) cache.delete(key)
+    throw error
+  }
+}
+
+async function servePage(res: ServerResponse, path: string, cache: AssetCache) {
   if (path === '/' || path === '/download') return res.writeHead(308, { Location: '/download/' }).end()
   if (path === '/myadmin/') return res.writeHead(308, { Location: '/myadmin' }).end()
   const entry = files.get(path)
   if (!entry) throw new TeamError(404, 'not_found', '页面不存在')
-  const data = await readFile(new URL(entry[0], assets))
-  res.writeHead(200, {
-    'Content-Type': entry[1],
+  const [name, type] = entry
+  const headers = {
+    'Content-Type': type,
     'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
-  }).end(data)
+  }
+  if (!name.endsWith('.js') && !name.endsWith('.css')) {
+    const data = await readFile(new URL(name, assets))
+    return res.writeHead(200, headers).end(data)
+  }
+  const compressed = prefersGzip(res.req.headers['accept-encoding'])
+  const { data, etag } = await cachedAsset(cache, name, compressed)
+  res.setHeader('Cache-Control', 'no-cache')
+  res.setHeader('Vary', 'Accept-Encoding')
+  res.setHeader('ETag', etag)
+  if (compressed) res.setHeader('Content-Encoding', 'gzip')
+  const ifNoneMatch = res.req.headers['if-none-match']?.trim()
+  const unchanged = ifNoneMatch === '*' || ifNoneMatch?.split(',').some(item => {
+    const tag = item.trim()
+    return tag === etag || tag === 'W/' + etag
+  })
+  if (unchanged) return res.writeHead(304, headers).end()
+  res.setHeader('Content-Length', data.length)
+  res.writeHead(200, headers).end(res.req.method === 'HEAD' ? undefined : data)
 }
 
 export function createAdmin({ adminToken, dingtalkKey, updatePublicKey }: AdminOptions) {
@@ -90,6 +150,7 @@ export function createAdmin({ adminToken, dingtalkKey, updatePublicKey }: AdminO
   }
   const token = adminToken && digest(adminToken)
   const limits = new Limits()
+  const assetCache: AssetCache = new Map()
 
   return async (req: IncomingMessage, res: ServerResponse, url: URL, services: AdminServices) => {
     const path = url.pathname
@@ -98,7 +159,7 @@ export function createAdmin({ adminToken, dingtalkKey, updatePublicKey }: AdminO
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
     const route = req.method + ' ' + path
     const { releases, desktop, installers, bundle, audit, accounts, login, dingtalk } = services
-    if ((req.method === 'GET' || req.method === 'HEAD') && !path.startsWith('/v1/')) return servePage(res, path)
+    if ((req.method === 'GET' || req.method === 'HEAD') && !path.startsWith('/v1/')) return servePage(res, path, assetCache)
     if (route === 'GET /v1/downloads') {
       limits.take('installer-list:' + req.socket.remoteAddress, 600)
       return json(res, await bundle.downloads())
