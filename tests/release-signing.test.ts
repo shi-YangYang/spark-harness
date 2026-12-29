@@ -74,13 +74,9 @@ test('the hosted signer binds all three payloads to one key, one version and the
     const prepared = run('release-key', key, configured)
     assert.equal(prepared.status, 0, prepared.stderr)
     assert.equal(readFileSync(output, 'utf8'), 'public_key=' + publicKey + '\n')
-    const guidance = readFileSync(summary, 'utf8')
-    assert.doesNotMatch(guidance, /中转站配置|SPARK_UPDATE_PUBLIC_KEY=/)
-    assert.equal(prepared.stdout.trim(), 'SPARK_INSTALLER_UPDATE_PUBLIC_KEY=' + publicKey)
-    assert.ok(guidance.includes('SPARK_INSTALLER_UPDATE_PUBLIC_KEY=' + publicKey))
-    assert.doesNotMatch(guidance, /PRIVATE KEY/)
+    assert.equal(prepared.stdout, '')
+    assert.equal(readFileSync(summary, 'utf8'), '')
     writeFileSync(output, '')
-    writeFileSync(summary, '')
   }
   const sign = (macos = macDigest, windows = winDigest) => run('sign-bundle', key, publicKey, {
     SPARK_MACOS_SHA256: macos, SPARK_WINDOWS_SHA256: windows,

@@ -114,7 +114,7 @@ npm run dev
 
 **本地打包**：在同一提交下登录 GitHub CLI。桌面用 `npm run dist:mac -- --version 0.1.0`（Apple Silicon Mac）或 `npm run dist:win -- --version 0.1.0`（Mac 或 Windows）。在已配置 V2 签名、Mac 钥匙串、JDK 17 和 Android SDK 36 的 Mac 上，用 `npm run dist:android -- --version 0.1.0 --android-version-code 1`。Android 编号不能省略。本地省略版本号时默认用 `package.json`，成品在 `dist/installers/`。
 
-将首次 Actions 摘要中的桌面公钥保存为仓库变量 `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`。如不通过 GitHub 读取配置，请同时设置 `SPARK_INSTALLER_RELAY_URL` 和对应的校验信息：桌面用 `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`，Android 用 `SPARK_ANDROID_CERT_SHA256_V2`。
+将发行私钥对应的 Ed25519 公钥（Base64 编码的 SPKI DER）保存为仓库变量 `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`。如不通过 GitHub 读取配置，请同时设置 `SPARK_INSTALLER_RELAY_URL` 和对应的校验信息：桌面用 `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`，Android 用 `SPARK_ANDROID_CERT_SHA256_V2`。
 
 </details>
 

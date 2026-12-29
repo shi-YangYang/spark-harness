@@ -114,7 +114,7 @@ Share the relay’s HTTPS address with your team. It redirects to `/download/`. 
 
 **Build locally:** Check out the same commit and sign in to GitHub CLI. Run `npm run dist:mac -- --version 0.1.0` (Apple Silicon Mac) or `npm run dist:win -- --version 0.1.0` (Mac or Windows). On a Mac with the V2 signing identity, Keychain, JDK 17 and Android SDK 36 configured, run `npm run dist:android -- --version 0.1.0 --android-version-code 1`. The Android code is required. Without a version override, local builds use `package.json`. Installers go to `dist/installers/`.
 
-Save the desktop public key from the first Actions summary as the repository variable `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`. To skip GitHub lookup, set `SPARK_INSTALLER_RELAY_URL` and the corresponding verification value: `SPARK_INSTALLER_UPDATE_PUBLIC_KEY` for desktop or `SPARK_ANDROID_CERT_SHA256_V2` for Android.
+Save the Ed25519 public key corresponding to the release signing private key (Base64-encoded SPKI DER) as the repository variable `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`. To skip GitHub lookup, set `SPARK_INSTALLER_RELAY_URL` and the corresponding verification value: `SPARK_INSTALLER_UPDATE_PUBLIC_KEY` for desktop or `SPARK_ANDROID_CERT_SHA256_V2` for Android.
 
 </details>
 
