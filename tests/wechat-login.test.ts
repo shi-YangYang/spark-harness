@@ -378,6 +378,21 @@ test('wechat: only an online login grants a session; logout revokes it and remov
   assert.throws(() => login.start())
 })
 
+test('wechat: cancelling the first reader leaves a shared identity check and the other reader intact', posix, async t => {
+  const { start, events, login } = harness(t)
+  const { connect, failures } = await start()
+  const session = await connect()
+  failures({ 'auth status': [], 'chats list': [], 'contacts find': [] })
+  const cancel = new AbortController()
+  const first = assert.rejects(session.run(['chats', 'list'], cancel.signal), { name: 'AbortError' })
+  const second = session.run(['contacts', 'find', 'example'])
+  cancel.abort()
+  const [, result] = await Promise.all([first, second])
+  assert.deepEqual(result, { items: ['match'] })
+  assert.deepEqual(events(), ['serve', 'auth status', 'contacts find', 'auth status'])
+  assert.equal(login.session(), session)
+})
+
 test('wechat: retry only transient reads, refreshing identity before every dispatch and after success', posix, async t => {
   const { start, events, changes, login } = harness(t)
   const { connect, failures } = await start()

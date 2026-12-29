@@ -406,6 +406,33 @@ test('wechat tools: a fresh DSH policy notice can precede, but never grant or re
   assert.equal(f.tools.size, 0)
 })
 
+test('wechat tools: only valid, non-persisting lookups opt into DSH parallel scheduling', async t => {
+  const f = setup(t)
+  await f.start()
+  const parallel = {
+    wx_list_conversations: {}, wx_get_chat_info: target, wx_contacts: { search: '项目' },
+    wx_groups: {}, wx_get_group_members: target,
+  }
+  for (const [name, args] of Object.entries(parallel)) {
+    const tool = f.tools.get(name)
+    assert.ok(tool?.isConcurrencySafe, name)
+    assert.equal(tool.isConcurrencySafe(args), true, name)
+    assert.equal(tool.isConcurrencySafe({ ...args, export_to_workspace: true }), false, name)
+  }
+  for (const [name, tool] of f.tools) {
+    if (!Object.hasOwn(parallel, name)) assert.equal(tool.isConcurrencySafe, undefined, name)
+  }
+})
+
+test('wechat tools: a failed lookup does not affect another lookup in the same turn', async t => {
+  const f = setup(t)
+  await f.start()
+  f.state.onCommand = ([kind]) => { if (kind === 'contacts') throw new WechatReadExhausted() }
+  const [failed, members] = await Promise.all([f.call('wx_contacts', {}), f.call('wx_get_group_members', target)])
+  assert.equal(failed.error, 'read_attempt_limit')
+  assert.deepEqual(members, [{ id: 'wxid_a', name: '成员' }])
+})
+
 test('wechat tools: strict schemas, bounded search and projected results never relay raw metadata', async t => {
   const f = setup(t)
   f.state.mode = 'read-only'
