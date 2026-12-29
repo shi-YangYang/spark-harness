@@ -1,6 +1,8 @@
+import { once } from 'node:events'
 import { realpathSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
+import { Worker } from 'node:worker_threads'
 import { sensitive, version, visible } from '../public-files.ts'
 import { SendCorrection, WechatDenied, type Operation } from './access.ts'
 import { attachmentMessage, sendTargetCorrection, type MediaSelection } from './queries.ts'
@@ -14,6 +16,31 @@ const media = {
 const files = ['txt', 'md', 'csv', 'pdf', 'docx', 'xlsx', 'pptx', ...Object.values(media).flat()]
 export type MediaKind = keyof typeof media | 'file'
 export type Snapshot = { mediaPath: string; fileName: string; check(): void }
+
+async function scannedBytes(op: Operation, bytes: Buffer<ArrayBuffer>) {
+  if (bytes.length < 1024 * 1024) return sensitive.test(bytes.toString('utf8')) ? null : bytes
+  op.check()
+  // read() owns an exact Buffer.alloc allocation. Transfer it both ways; never reopen the source.
+  const { buffer, length } = bytes
+  const worker = new Worker(new URL('./attachment-scan' + extname(import.meta.filename), import.meta.url), {
+    workerData: buffer, transferList: [buffer], execArgv: [], env: {},
+  })
+  const stop = () => { void worker.terminate() }
+  op.signal.addEventListener('abort', stop, { once: true })
+  try {
+    let result: unknown
+    worker.once('message', value => { result = value })
+    const [code] = await once(worker, 'exit')
+    op.signal.throwIfAborted()
+    if (code !== 0) throw new Error()
+    if (result === null) return null
+    if (!(result instanceof ArrayBuffer) || result.byteLength !== length) throw new Error()
+    return Buffer.from(result)
+  } finally {
+    op.signal.removeEventListener('abort', stop)
+    await worker.terminate()
+  }
+}
 
 async function temporary<T>(op: Operation, action: (dir: string) => Promise<T>) {
   op.check()
@@ -72,11 +99,12 @@ export function attachments(storage: WechatStorage) {
       }
       throw error
     }
-    if (sensitive.test(data.bytes.toString('utf8'))) throw new WechatDenied('未发送。附件不符合安全要求，请勿重试。')
+    const bytes = await scannedBytes(op, data.bytes)
+    if (!bytes) throw new WechatDenied('未发送。附件不符合安全要求，请勿重试。')
     return temporary(op, async dir => {
       const fileName = basename(path)
       const mediaPath = join(dir, fileName)
-      await writeFile(mediaPath, data.bytes, { flag: 'wx', mode: 0o400, signal: op.signal })
+      await writeFile(mediaPath, bytes, { flag: 'wx', mode: 0o400, signal: op.signal })
       const stamp = version(inspect(mediaPath))
       const check = () => {
         guard(op, path)

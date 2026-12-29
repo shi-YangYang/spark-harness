@@ -5,6 +5,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import type { Worker } from 'node:worker_threads'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AssembleContext, PromptContext, PromptSection } from '@deepseek-ai/dsh-system-prompt'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -1221,6 +1222,63 @@ test('wechat tools: private saves reject path redirection, replacements and writ
   assert.equal(revoked.status, 'denied')
   assert.doesNotMatch(JSON.stringify(revoked), /PRIVATE|wechat\//)
   assert.deepEqual(readdirSync(folder), [])
+})
+
+test('wechat tools: the large binary snapshot retains every byte and rejects sensitive text near the end', async t => {
+  const f = setup(t)
+  const args = { ...target, video_path: 'clip.mp4' }
+  const file = join(f.cwd, args.video_path)
+  const bytes = Buffer.alloc(1024 * 1024 + 16)
+  bytes.set([0xff, 0x80, 0, 0x7f])
+  bytes.write('片尾', bytes.length - 6)
+  writeFileSync(file, bytes)
+  let snapshot: Buffer | undefined
+  f.state.onCommand = args => { if (args[1] === 'send') snapshot = readFileSync(args[4]) }
+  await f.start()
+  assert.equal((await f.call('wx_send_video', args)).status, 'sent')
+  assert.ok(snapshot?.equals(bytes))
+
+  // The first UTF-8 character straddles 1 MiB, after binary data.
+  bytes.write('密钥:PRIVATE', 1024 * 1024 - 1)
+  writeFileSync(file, bytes)
+  await f.start()
+  const denied = await f.call('wx_send_video', args)
+  assert.equal(denied.status, 'denied')
+  assert.equal(denied.retryable, false)
+  assert.match(denied.message, /附件不符合安全要求/)
+  assert.doesNotMatch(JSON.stringify(denied), /PRIVATE/)
+  assert.equal(f.sends().length, 1)
+  assert.equal(f.queue().length, 2)
+  assert.deepEqual(readdirSync(f.directory), ['queue'])
+})
+
+test('wechat tools: interrupted scans exit without dispatch or leftover files', async t => {
+  const f = setup(t)
+  const args = { ...target, file_path: 'notes.txt' }
+  const file = join(f.cwd, args.file_path)
+  for (const reason of ['cancel', 'changed', 'failure', 'downgrade']) {
+    await f.start()
+    writeFileSync(file, Buffer.alloc(1024 * 1024))
+    const cancel = new AbortController()
+    let exited = false
+    const interrupt = (worker: Worker) => {
+      worker.once('exit', () => { exited = true })
+      worker.once('online', () => {
+        if (reason === 'cancel') cancel.abort()
+        if (reason === 'changed') writeFileSync(file, 'changed')
+        if (reason === 'failure') void worker.terminate()
+        if (reason === 'downgrade') f.state.mode = 'read-only'
+      })
+    }
+    process.once('worker', interrupt)
+    t.after(() => { process.off('worker', interrupt) })
+    const result = f.call('wx_send_file', args, { signal: cancel.signal })
+    if (reason === 'cancel') await assert.rejects(result, { name: 'AbortError' })
+    else assert.equal((await result).status, 'denied', reason)
+    assert.ok(exited, reason)
+    assert.deepEqual(f.commands, [])
+    assert.deepEqual(readdirSync(f.directory), [])
+  }
 })
 
 test('wechat tools: no paths, credentials, links, large files or snapshot swaps cross the attachment boundary', async t => {
