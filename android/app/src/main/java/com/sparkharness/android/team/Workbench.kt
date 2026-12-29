@@ -51,18 +51,32 @@ class Workbench internal constructor(private val link: MobileChannel) {
         Sessions(list("sessions") { session() }, count("total"))
     }
 
+    private var supportsOfficialFailures: Boolean? = null
+
     suspend fun history(
         target: Target,
         before: Long? = null,
         after: Long? = null,
         limit: Int = 30,
-    ): History = link.call(action("history", target).apply {
-        input(before == null || after == null)
-        cursor("before", before)
-        cursor("after", after)
-        limit(limit)
-    }, false) {
-        History(obj("session") { session() }, list("messages") { message() }, flag("hasMore"))
+    ): History {
+        suspend fun read(officialFailures: Boolean) = link.call(action("history", target).apply {
+            input(before == null || after == null)
+            cursor("before", before)
+            cursor("after", after)
+            limit(limit)
+            if (officialFailures) addProperty("officialFailures", true)
+        }, false) {
+            History(obj("session") { session(officialFailures) }, list("messages") { message() }, flag("hasMore"))
+        }
+        supportsOfficialFailures?.let { return read(it) }
+        return try {
+            read(true).also { supportsOfficialFailures = true }
+        } catch (error: SparkException) {
+            // Only an older desktop's encrypted rejection of the new request shape warrants a second read.
+            if (!error.rejectedByDesktop || error.problem != Problem.INVALID_INPUT) throw error
+            supportsOfficialFailures = false
+            read(false)
+        }
     }
 
     suspend fun create(workspaceId: String, modelId: String? = null, presetId: String? = null): Session =

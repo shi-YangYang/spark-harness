@@ -16,6 +16,13 @@ data class Overview(
 
 data class Target(val workspaceId: String, val sessionId: String)
 enum class Outcome { COMPLETED, STOPPED, INTERRUPTED, FAILED, LIMITED }
+enum class OfficialFailure(val hint: String) {
+    LOGIN("本次请求因登录失效中断，请重新提问"),
+    MISSING("spark订阅尚未开通，请联系管理员"),
+    BALANCE("spark订阅额度不足，请联系管理员"),
+    LIMITED("spark订阅请求较多，请稍后重试"),
+    UNAVAILABLE("spark订阅暂时不可用，请稍后重试或联系管理员"),
+}
 data class Session(
     val id: String,
     val title: String,
@@ -25,6 +32,7 @@ data class Session(
     val pinned: Boolean = false,
     val archived: Boolean = false,
     val outcome: Outcome? = null,
+    val officialFailure: OfficialFailure? = null,
 )
 
 enum class Role { USER, ASSISTANT }
