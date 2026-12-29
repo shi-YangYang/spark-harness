@@ -7,6 +7,7 @@ import { TeamError } from '../shared/team.ts'
 // Resolve the application version above the policy-only SDK package scope.
 const userAgent = 'spark-harness/' + createRequire(new URL('../', import.meta.url))('spark-harness/package.json').version
 type Target = { baseUrl: string; key: string }
+type ProbeFailure = (status?: number) => TeamError
 
 export function modelHeaders({ baseUrl, key }: Target, session?: string) {
   return {
@@ -15,8 +16,9 @@ export function modelHeaders({ baseUrl, key }: Target, session?: string) {
   }
 }
 
-function unavailable(status: number, test: boolean) {
+function unavailable(status: number | undefined, test: boolean) {
   switch (status) {
+    case undefined: return invalid()
     case 401:
     case 403: return new TeamError(403, 'model_auth', '认证失败，请检查密钥和模型权限')
     case 402: return new TeamError(402, 'model_balance', '额度不足，请检查订阅或余额')
@@ -40,7 +42,7 @@ const catalog = z.object({ data: z.array(z.unknown()), error: z.null().optional(
 const candidate = z.object({ id: modelId, type: z.string().optional() })
 
 // Never forward an upstream error, header or completion to the settings UI.
-async function request(target: Target, signal: AbortSignal | undefined, model?: string): Promise<unknown> {
+async function request(target: Target, signal: AbortSignal | undefined, failure: ProbeFailure, model?: string): Promise<unknown> {
   const deadline = AbortSignal.timeout(15000)
   const lifetime = signal ? AbortSignal.any([signal, deadline]) : deadline
   const url = model ? target.baseUrl + '/chat/completions' : target.baseUrl === GO_BASE_URL
@@ -55,26 +57,26 @@ async function request(target: Target, signal: AbortSignal | undefined, model?: 
     })
     if (!response.ok) {
       await response.body?.cancel()
-      throw unavailable(response.status, !!model)
+      throw failure(response.status)
     }
-    if (!response.body) throw invalid()
+    if (!response.body) throw failure()
     const chunks: Uint8Array[] = []
     let size = 0
     for await (const chunk of response.body) {
       size += chunk.byteLength
-      if (size > (model ? 128 * 1024 : 4 * 1024 * 1024)) throw invalid()
+      if (size > (model ? 128 * 1024 : 4 * 1024 * 1024)) throw failure()
       chunks.push(chunk)
     }
     return JSON.parse(Buffer.concat(chunks).toString('utf8'))
   } catch (error) {
     if (error instanceof TeamError) throw error
-    if (error instanceof SyntaxError) throw invalid()
-    throw unavailable(deadline.aborted ? 504 : 502, !!model)
+    if (error instanceof SyntaxError) throw failure()
+    throw failure(deadline.aborted ? 504 : 502)
   }
 }
 
 export async function fetchModelIds(target: Target, signal?: AbortSignal) {
-  const result = catalog.safeParse(await request(target, signal))
+  const result = catalog.safeParse(await request(target, signal, status => unavailable(status, false)))
   if (!result.success) throw invalid()
   const ids = new Set<string>()
   for (const entry of result.data.data) {
@@ -88,9 +90,10 @@ export async function fetchModelIds(target: Target, signal?: AbortSignal) {
   return [...ids]
 }
 
-export async function testCompletion(target: Target, model: string, signal?: AbortSignal) {
-  const result = completion.safeParse(await request(target, signal, model))
-  if (!result.success) throw invalid()
+export async function testCompletion(target: Target, model: string, signal?: AbortSignal,
+  failure: ProbeFailure = status => unavailable(status, true)) {
+  const result = completion.safeParse(await request(target, signal, failure, model))
+  if (!result.success) throw failure()
   const reply = result.data.choices[0].message
-  if (!reply.content?.trim() && !reply.reasoning_content?.trim()) throw invalid()
+  if (!reply.content?.trim() && !reply.reasoning_content?.trim()) throw failure()
 }

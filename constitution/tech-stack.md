@@ -6,6 +6,7 @@ src/studio 组装原生 Web 宿主、模型配置、用量与团队服务，src/
 桌面由 src/desktop 启动 Electron 44.8.0，固定入口 scripts/workbench/desktop/main.cjs 管理窗口和登录。锁定的 Web Profile 只用于应用内渲染；6666 由桌面主进程提供限本次会话的回环连接，保持原生宿主认证。web/src/plugin.tsx 只向原生 Client 提供界面扩展，复用宿主 React、
 UI 原语与插槽，不渲染应用外壳。src/plugins 下的模板和计量代码作为库编译，不另装插件。
 本机 SQLite 保存自定义接口与模型元数据、好友任务用量、团队授权、认领位置和受托会话指针。旧个人提示覆盖不再读写；显式启动配置和原生预设独立保留。会话内容使用原生持久化。
+spark订阅（[Decision 015](../.ai/decisions/015-model-api.md)）与个人模型分开注册。由已登录的工作台经回环网关和中转 `/v1/official/chat/completions` 调用 OpenCode Go 的 `deepseek-v4.1-flash`。管理台 `/v1/admin/official` 不回显密钥；中转用 AES-256-GCM 保存运营方凭据，保护密钥独立于数据库。不将推理正文纳入好友消息或审计。
 团队中转的聊天接口只提供 Agent 对话的历史与已读，旧私信不参与查询或模型输入。问答正文在中转由 messages 单表保存；通知使用每条 SSE 连接独立的刷新序号，心跳只校对进度。任务授权绑定收件登录、好友关系和授权版本，接收工作台还须有对应工作区的本机同意。旧问答授权不迁移。tests 使用 node:test 与 Playwright。
 web/src/team.ts 的单一事件流复用不变快照。好友历史由 web/src/friends/History.tsx 维护全量已加载消息、搜索和已读；useHistoryWindow.tsx 控制长日志挂载、滚动位置、选区及焦点，不替换上游个人会话。
 docs 存放产品资料。

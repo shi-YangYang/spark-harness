@@ -7,6 +7,7 @@ import type { SettingsMirrorSnapshot, SettingsNoticeOwnerProps } from '@deepseek
 import type {} from '@deepseek-ai/dsh-client-ui-settings-models/client'
 import { Button, IconFolderOpenOutlineRegular, modalSelector } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ClientContext } from '../plugin.tsx'
+import type { Team } from '../team.ts'
 import { ModelApiSettings } from './ModelApiSettings.tsx'
 
 export const modelsSection = 'models'
@@ -34,7 +35,10 @@ function retainOpenSettings(ctx: ClientContext, openSettings: OpenSettings) {
 
 // The native section owns the heading, provider editors, discovery and add flow.
 // Place our defaults before the editors so focus follows the visual order.
-function ModelRoutes() {
+function ModelRoutes({ client }: { client: Team }) {
+  const login = client.useValue(view => view.state?.team?.friendSummaries?.revision)
+  const officialStatus = client.useValue(view => view.state?.officialStatus)
+  const officialProbeEpoch = client.useValue(view => view.state?.officialProbeEpoch)
   const anchor = useRef<HTMLTemplateElement>(null)
   const [header, setHeader] = useState<HTMLElement | null>(null)
   const [customPanel, setCustomPanel] = useState<HTMLElement | null>(null)
@@ -59,11 +63,12 @@ function ModelRoutes() {
   }, [])
   return <>
     <template ref={anchor} />
-    {header && createPortal(<ModelApiSettings customPanel={customPanel} />, header)}
+    {header && createPortal(<ModelApiSettings customPanel={customPanel} login={login}
+      officialStatus={officialStatus} officialProbeEpoch={officialProbeEpoch} />, header)}
   </>
 }
 
-export function registerSettings(ctx: ClientContext, openSettings: OpenSettings) {
+export function registerSettings(ctx: ClientContext, openSettings: OpenSettings, client: Team) {
   // AppFrame renders this slot after the sidebar. Its effect runs after the
   // shell's startup close, in the same commit, before the form can unmount.
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
@@ -80,7 +85,7 @@ export function registerSettings(ctx: ClientContext, openSettings: OpenSettings)
   }))
   ctx.slots.inject('settings.models.footer', () => ctx.slots.register({
     name: 'settings.models.footer', id: 'spark-models',
-  }, ModelRoutes))
+  }, () => <ModelRoutes client={client} />))
   // The launch route is already managed above. Never offer its temporary
   // local gateway as a second editable provider.
   ctx.slots.inject('settings.models.provider-card', () => ctx.slots.register({

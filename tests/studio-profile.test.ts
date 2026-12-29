@@ -32,7 +32,7 @@ test('studio rejects insecure model URLs and invalid workspace paths before laun
 test('switching to Go migrates only the exact saved local factory selection', t => {
   const native = directory(t)
   const file = join(native, 'profiles/web/cordis.patch.yml')
-  seedProfile(native)
+  seedProfile(native, undefined, false, 'launch')
   const original = readFileSync(file, 'utf8')
   const saved = original.replace('!!js process.env.DSH_SPARK_MODEL', 'qwen3:8b')
   assert.notEqual(saved, original)

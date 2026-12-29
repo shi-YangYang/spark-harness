@@ -68,9 +68,8 @@ Your personal workspace opens automatically. You don’t need a team server addr
 
 ### Turn your notes into a meeting agenda
 
-1. Open **Settings → Models** (设置 → 模型) and choose OpenCode Go or DeepSeek. For an OpenAI-compatible service, select **Add model provider → Custom model API** (添加模型提供商 → 自定义模型 API).
-2. Enter your API key if prompted. Select **Get models** (获取模型), choose a model and save it as the default. To try it first, select **Test connection** (测试连通性). Each test sends one short request that your provider may charge for.
-3. Open the folder with your project notes, start a new chat and try this:
+1. Sign in to Spark. New workbenches default to **spark订阅** (Spark subscription) with `deepseek-v4.1-flash`. Once your admin sets it up, you don't need an API key. Existing workbenches keep their model choice.
+2. Open the folder with your project notes, start a new chat and try this:
 
 ```text
 Use this week’s project notes to draft a meeting agenda.
@@ -78,7 +77,9 @@ What’s done? What’s still open? What’s planned for next week?
 Cite the source file for each item. Leave the files unchanged.
 ```
 
-Your chosen model service receives your question and the material it needs for the task. The AI can read and edit files and run commands, so only open projects you trust.
+The Spark subscription sends your question and task context through the relay to OpenCode. The relay doesn't store these model requests or responses. The AI can read and edit files and run commands, so only open projects you trust.
+
+**Use your own model:** Open **Settings → Models** (设置 → 模型) and choose OpenCode Go, DeepSeek or **Add model provider → Custom model API** (添加模型提供商 → 自定义模型 API). Enter your key if prompted, select **Get models** (获取模型), choose a model and save it as the default. Personal keys never go through the relay. **Test connection** (测试连通性) sends one short request that your provider may charge for.
 
 **Search the web:** Ask the assistant to search or read a page. No separate search key is needed. On your computer, open **Easy-Search** in the sidebar or type `/easy-search` for settings. Use `/easy-search-engine` to switch sources. Search providers receive your queries, and websites receive requests for the pages you open.
 
@@ -94,12 +95,14 @@ Even in Read Only mode, Spark saves the messages you retrieve and attachments yo
 2. Once you’re friends, select their name and choose **Request access** (申请访问). They can review the risks in **Friend requests** (好友申请) on their computer, then allow or decline. The request doesn't include your question.
 3. Once approved, ask your question in the same conversation. Your teammate’s computer needs to stay online. Their AI replies, not your teammate.
 
-**Only grant access to people you trust.** Full access is off by default and works in one direction. A friend you approve can have your AI read and change workspace files without your approval each time. You pay for model use, and replies can include workspace data. You can revoke access in **Chat settings** (聊天设置) at any time, but this won't undo completed actions. The team server stores questions and replies without end-to-end encryption.
+**Only grant access to people you trust.** Full access is off by default and works in one direction. A friend you approve can have your AI read and change workspace files without your approval each time. Tasks count toward your selected model's usage, and replies can include workspace data. You can revoke access in **Chat settings** (聊天设置) at any time, but this won't undo completed actions. The team server stores questions and replies without end-to-end encryption.
 
 If an older relay doesn't support requests, your teammate can still grant access manually in **Chat settings** for your conversation.
 
 <details>
-<summary>Team admins: how do I ship an update?</summary>
+<summary>Team admins: how do I set up the Spark subscription and ship updates?</summary>
+
+**Spark subscription:** Open **spark订阅** at `/myadmin` on the relay, enter the OpenCode Go API key and save. All signed-in Spark users share this key's allowance. Only the relay stores the encrypted key. You can replace it on the same page.
 
 **Relay only:** Choose **Actions → Deploy Relay → main → Run workflow** to update the service, download page and admin console together. No version input or client release is needed. [Setup and rollback](docs/relay-cd.md).
 

@@ -189,8 +189,8 @@ export async function apply(ctx: Context, config: HostOptions) {
     source: config.launchSource ?? 'missing',
   }, key, () => http.notify(), {
     url: process.env.SPARK_ROUTE_URL!, id: process.env.SPARK_ROUTE_ID!,
-  })
-  modelHeaders(ctx, { goGateway: config.goGateway, manualGoGateway: api.manualGoGateway })
+  }, social)
+  modelHeaders(ctx, { goGateway: config.goGateway, manualGoGateway: api.manualGoGateway, officialGateway: api.officialGateway })
   const peers = (since: number) => ledger.peerSamples(since)
   const report: DesktopUsage = ({ channel, days }) => channel === 'peer'
     ? ledger.report(days, channel)

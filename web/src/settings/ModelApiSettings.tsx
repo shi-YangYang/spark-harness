@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Button, IconRefreshOutlineRegular, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { ModelApiChange, ModelApiState, ModelEndpoint } from '../../../src/shared/studio.ts'
+import type { ModelApiChange, ModelApiState, ModelEndpoint, StudioState } from '../../../src/shared/studio.ts'
 import { api, describe } from '../team.ts'
 import { ModelEditor, type EditorProps, type ModelSource } from './ModelEditor.tsx'
-import { modelConflict } from './useModelCheck.ts'
+import { modelConflict, useModelCheck } from './useModelCheck.ts'
 
 const label = (route: ModelEndpoint) => route.kind === 'custom' ? route.baseUrl
   : route.kind === 'go' ? 'OpenCode Go' : 'DeepSeek 官方 API'
@@ -86,13 +86,52 @@ type Feedback = { kind: 'pending' | 'issue' | 'notice'; text: string; target?: s
 type Draft = { target: string; mode: 'edit' | 'pick' }
 const pendingText = { read: '正在读取模型设置…', save: '正在保存…', clear: '正在清除密钥…' }
 
-export function ModelApiSettings({ customPanel }: { customPanel: HTMLElement | null }) {
+function OfficialCard({ official, selected, ifMatch, busy, save, conflict, feedback }: {
+  official: ModelApiState['official']; selected: boolean; feedback: ReactNode
+} & Pick<EditorProps, 'ifMatch' | 'busy' | 'save' | 'conflict'>) {
+  const { model, status } = official
+  const fee = useId()
+  const probe = useModelCheck(conflict)
+  const disabled = busy || !!probe.pending
+  const available = status === 'configured'
+  return <section aria-label="spark订阅" className="spark-stack">
+    <div className="spark-row">
+      <div className="spark-row spark-grow spark-api-title">
+        <h3>spark订阅</h3>
+        {selected ? <Tag tone="info">当前默认</Tag> : available && <Tag>已配置</Tag>}
+      </div>
+      {available && !selected && <Button size="sm" variant="outline" disabled={disabled}
+        onClick={() => save({ kind: 'official', model, ifMatch })}>设为默认</Button>}
+    </div>
+    <small className="spark-subtle">{model}</small>
+    {available ? <div className="spark-row spark-api-checks">
+      <Button size="sm" variant="outline" disabled={disabled} aria-describedby={fee}
+        onClick={() => void probe.check({ action: 'test', target: { kind: 'official' }, model, ifMatch })}>
+        {probe.pending ? '测试中…' : '测试连通性'}
+      </Button>
+      <small className="spark-subtle" id={fee}>测试发一次短请求，可能产生少量费用</small>
+    </div> : <small className="spark-subtle">
+      {status === 'conflict' ? `个人提供商已占用 ID ${official.provider}，无法使用「spark订阅」`
+        : status === 'signed-out' ? '请先登录 Spark' : status === 'missing' ? '尚未开通，请联系管理员' : '暂时不可用，请刷新或联系管理员'}
+    </small>}
+    {probe.notice && <div className="spark-api-feedback" role={probe.notice.error ? 'alert' : 'status'}>
+      {probe.notice.text}
+    </div>}
+    {feedback}
+  </section>
+}
+
+export function ModelApiSettings({ customPanel, login, officialStatus, officialProbeEpoch }: {
+  customPanel: HTMLElement | null; login?: string
+} & Pick<StudioState, 'officialStatus' | 'officialProbeEpoch'>) {
   const [state, setState] = useState<ModelApiState>()
+  const [reloadId, setReloadId] = useState(0)
   const [feedback, setFeedback] = useState<Feedback>()
   const pending = feedback?.kind === 'pending'
   const busy = pending && !!feedback.target
   const [draft, setDraft] = useState<Draft>()
   const requestId = useRef(0)
+  const lastLogin = useRef(login)
   const [returnFocus, setReturnFocus] = useState<string>()
   const [confirm, setConfirm] = useState<ModelEndpoint>()
   const [advancedPanel, setAdvancedPanel] = useState<HTMLElement | null>(null)
@@ -124,6 +163,7 @@ export function ModelApiSettings({ customPanel }: { customPanel: HTMLElement | n
   }
   async function request(operation: keyof typeof pendingText, task: () => Promise<ModelApiState>, target?: string) {
     const id = ++requestId.current
+    if (operation === 'read') setReloadId(id)
     setReturnFocus(undefined)
     setFeedback({ kind: 'pending', text: pendingText[operation], target })
     try {
@@ -142,11 +182,24 @@ export function ModelApiSettings({ customPanel }: { customPanel: HTMLElement | n
       else setFeedback({ kind: 'issue', text: describe(error), target, reload: operation === 'read' })
     }
   }
-  const refresh = (target?: string) => request('read', () => api('modelApi', {}, AbortSignal.timeout(10000)), target)
+  const readModels = () => api('modelApi', {}, AbortSignal.timeout(10000))
+  const refresh = (target?: string) => request('read', readModels, target)
   useEffect(() => {
     void refresh()
     return () => { requestId.current++ }
   }, [])
+  useEffect(() => {
+    if (lastLogin.current === login || pending) return
+    if (draft) {
+      // Seed the new login's status stream without applying its snapshot or revision to the editor.
+      if (login && officialStatus === 'unavailable') {
+        void readModels().catch(() => { /* Keep the unavailable card; refresh fully when editing ends. */ })
+      }
+      return
+    }
+    lastLogin.current = login
+    void refresh()
+  }, [login, !!draft, pending])
   useEffect(() => {
     if (feedback?.kind !== 'issue') return
     message.current?.focus({ preventScroll: true })
@@ -164,6 +217,11 @@ export function ModelApiSettings({ customPanel }: { customPanel: HTMLElement | n
   if (!state) return <div className="spark-api spark-stack">{status}</div>
 
   const rows = groups(state)
+  // Availability is live; keep the personal editor, its original revision and any draft key intact.
+  const official = !officialStatus || state.official.status === 'conflict'
+    ? state.official : { ...state.official, status: officialStatus }
+  const probeKey = [state.revision, login, official.status, officialProbeEpoch, reloadId].join(':')
+  const selected = official.status !== 'conflict' && state.current.provider === official.provider && state.current.model === official.model
   const save = (input: ModelApiChange, target: string) => void request(
     'save', () => api('saveModelApi', input, AbortSignal.timeout(15000)), target,
   )
@@ -179,12 +237,16 @@ export function ModelApiSettings({ customPanel }: { customPanel: HTMLElement | n
   </div>
   return <div className="spark-api spark-stack">
     <div className="spark-row spark-api-default">
-      <div className="spark-grow" aria-live="polite">默认模型：{state.modelNeedsSetup ? '未配置' : state.current.model}</div>
+      <div className="spark-grow" aria-live="polite">默认模型：{selected ? 'spark订阅 · ' + official.model
+        : state.modelNeedsSetup ? '未配置' : state.current.model}</div>
       <Button size="sm" icon={<IconRefreshOutlineRegular />} disabled={pending || !!draft} onClick={() => refresh()}>
         {pending && !busy ? '刷新中…' : '刷新'}
       </Button>
     </div>
     {!feedback?.target && status}
+    <OfficialCard key={probeKey} official={official} selected={selected} ifMatch={state.revision}
+      busy={pending || !!draft} feedback={feedback?.target === official.provider && status}
+      save={change => save(change, official.provider)} conflict={text => conflict(official.provider, text)} />
     {rows.map(group => {
       const target = group.id
       const mode = draft?.target === target ? draft.mode : undefined

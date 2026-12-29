@@ -4,14 +4,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { CredentialRecord } from '@deepseek-ai/dsh-credentials'
+import { LlmRuntime, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import * as piAi from '@deepseek-ai/dsh-llm-pi-ai'
 import type { PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import { fetchModelIds, testCompletion } from '../src/sdk/model-probe.ts'
-import { GO_BASE_URL, GO_DEFAULT_MODEL } from '../src/shared/model-endpoint.ts'
+import { GO_BASE_URL, GO_DEFAULT_MODEL, OFFICIAL_PROVIDER } from '../src/shared/model-endpoint.ts'
 import type { ModelApiState } from '../src/shared/studio.ts'
+import { TeamClient } from '../src/shared/team.ts'
 import { startStudio } from '../src/studio/index.ts'
 import { createModelApi } from '../src/studio/model-api.ts'
+import { OfficialSession } from '../src/studio/official-model.ts'
 
 async function launch(home: string, model?: string) {
   const app = await startStudio({
@@ -57,6 +61,18 @@ test('model API follows the native default, separates credentials and restores r
       ['deepseek', 'https://api.deepseek.com', ['deepseek-flash', 'deepseek-v4-pro'], false],
     ])
     const ifMatch = view.revision
+    const official = { kind: 'official', model: GO_DEFAULT_MODEL }
+    assert.equal(view.official.status, 'signed-out')
+    await post('saveModelApi', { ...official, ifMatch }, 401)
+    await post('clearModelKey', { ifMatch, provider: view.official.provider }, 400)
+    for (const inject of [{ key: 'fixture-reject-secret' }, { baseUrl: custom.baseUrl }, { model: 'extra' }]) {
+      await post('saveModelApi', { ...official, ...inject, ifMatch }, 400)
+    }
+    const test = { action: 'test', target: { kind: 'official' }, model: GO_DEFAULT_MODEL, ifMatch }
+    await post('checkModel', test, 401)
+    await post('checkModel', { ...test, target: { kind: 'official', key: 'fixture-reject-secret' } }, 400)
+    await post('checkModel', { ...test, model: 'extra' }, 400)
+    await post('checkModel', { action: 'list', target: test.target, ifMatch }, 400)
     for (const invalid of [go, deepseek, custom, { ...deepseek, key: 'bad key' },
       { ...deepseek, model: 'other', key: 'fixture-reject-secret' }, { ...go, baseUrl: custom.baseUrl },
       { ...custom, baseUrl: 'http://remote.invalid', key: 'fixture-reject-secret' }]) {
@@ -121,6 +137,200 @@ test('model API follows the native default, separates credentials and restores r
   }
 })
 
+test('missing personal Go stays out of the catalog and old bindings fail locally without switching', async t => {
+  const db = new DatabaseSync(':memory:')
+  const ctx = new Context()
+  t.after(async () => { await ctx.fiber.dispose(); db.close() })
+  const runtime = new LlmRuntime(ctx)
+  const token = 'fixture-local-route'
+  const current = { provider: 'spark-model', model: GO_DEFAULT_MODEL } as const
+  ctx.provide('agentDefaultModel', { currentSelection: () => current })
+  ctx.provide('credentials', { resolve: async () => ({ value: token }), readRecord: async () => undefined })
+  await ctx.plugin(piAi, {})
+  const api = await createModelApi(ctx, db, { ...current, source: 'missing', go: true }, token, () => {})
+  const view = await api.state()
+  assert.deepEqual(view.current, current)
+  assert.equal(view.modelNeedsSetup, true)
+  assert.equal(view.subscriptions.find(s => s.kind === 'go')?.configured, false)
+  assert.deepEqual(await runtime.listModels(current.provider), [])
+  assert.equal(await runtime.isModelInCatalog(OFFICIAL_PROVIDER, current.model), true)
+  const request = t.mock.method(globalThis, 'fetch', () => assert.fail('must not call any gateway'))
+  const chunks: StreamChunk[] = []
+  for await (const chunk of runtime.stream({ ...current, messages: [] })) chunks.push(chunk)
+  assert.deepEqual(chunks, [{ type: 'finish', reason: { kind: 'error', failure: {
+    code: 'SPARK_GO_MISSING', message: '请在设置中配置 OpenCode Go 或切换模型',
+  } } }])
+  assert.equal(request.mock.callCount(), 0)
+  assert.deepEqual(await api.state(), view)
+})
+
+test('official invalidation supersedes stale reads without polling unused or detached logins', async t => {
+  const client = new TeamClient('http://127.0.0.1:1', 'fixture-session')
+  const owner = new AbortController()
+  const delayed = Promise.withResolvers<{ available: boolean }>()
+  let reads = 0
+  let notifications = 0
+  t.mock.method(client, 'officialStatus', async () => ++reads === 1 ? delayed.promise : { available: true })
+  const session = new OfficialSession(client, owner.signal, () => notifications++)
+  session.invalidate()
+  assert.equal(reads, 0)
+  const stale = session.refresh()
+  session.invalidate()
+  await session.refresh()
+  assert.equal(session.status, 'configured')
+  delayed.resolve({ available: false })
+  await stale
+  assert.equal(session.status, 'configured')
+  owner.abort()
+  session.invalidate()
+  assert.equal(reads, 2)
+  assert.equal(notifications, 1)
+})
+
+test('official checks refresh negative snapshots and distinguish a proxy outage from missing access', async t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const current = { provider: OFFICIAL_PROVIDER, model: GO_DEFAULT_MODEL }
+  const ctx = {
+    on() {},
+    effect(fn: () => () => void) { t.after(fn()) },
+    agentDefaultModel: { currentSelection: () => current },
+    credentials: { readRecord: async () => undefined },
+    llm: { listProviders: () => [], registerAdapter() {} },
+    piAiProviders: { register() {} },
+  } as unknown as Context
+  const client = new TeamClient('http://127.0.0.1:1', 'fixture-session')
+  let available = false
+  let offline = false
+  let status = 503
+  let calls = 0
+  t.mock.method(client, 'officialStatus', async () => {
+    if (offline) throw new Error('fixture-private')
+    return { available }
+  })
+  t.mock.method(client, 'officialCompletion', async () => {
+    calls++
+    return Response.json({ code: 'official_missing', message: 'fixture-private' }, { status })
+  })
+  const official = new OfficialSession(client, new AbortController().signal, () => {})
+  const api = await createModelApi(ctx, db, { provider: 'spark-model', model: 'other', source: 'missing', go: true },
+    'test-local-route', () => {}, undefined, { official })
+  await official.refresh()
+  const check = { action: 'test', target: { kind: 'official' }, model: GO_DEFAULT_MODEL,
+    ifMatch: (await api.state()).revision } as const
+  await assert.rejects(api.checkModel(check), { status: 503, code: 'official_missing' })
+  assert.equal(calls, 0)
+  available = true
+  const unavailable = { status: 502, code: 'official_unavailable', message: /spark订阅暂时不可用/ }
+  await assert.rejects(api.checkModel(check), unavailable)
+  assert.equal(calls, 1)
+  offline = true
+  await assert.rejects(api.checkModel(check), unavailable)
+  assert.equal(api.configuredModel(), current.model)
+  offline = false
+  available = false
+  await assert.rejects(api.checkModel(check), { status: 503, code: 'official_missing' })
+  assert.equal(api.configuredModel(), '')
+  available = true
+  status = 200 // A malformed success is not proof of connectivity.
+  await assert.rejects(api.checkModel(check), unavailable)
+  status = 401
+  await assert.rejects(api.checkModel(check), { status: 401, code: 'official_login' })
+  await assert.rejects(api.checkModel(check), { status: 401, code: 'official_login' })
+  assert.equal(calls, 5)
+})
+
+test('official chat renders gateway errors without changing retry behavior or unrelated streams', async t => {
+  const db = new DatabaseSync(':memory:')
+  const ctx = new Context()
+  t.after(async () => { await ctx.fiber.dispose(); db.close() })
+  const runtime = new LlmRuntime(ctx)
+  const token = 'fixture-local-route'
+  ctx.provide('credentials', { resolve: async () => ({ value: token }), readRecord: async () => undefined })
+  await ctx.plugin(piAi, {})
+  const client = new TeamClient('http://127.0.0.1:1', 'fixture-session')
+  let status = 503
+  let calls = 0
+  t.mock.method(client, 'officialStatus', async () => ({ available: status !== 503 }))
+  t.mock.method(client, 'officialCompletion', async () => {
+    calls++
+    return new Response('fixture-private-upstream', { status })
+  })
+  const official = new OfficialSession(client, new AbortController().signal, () => {})
+  await createModelApi(ctx, db, { provider: 'spark-model', model: 'other', source: 'missing', go: true },
+    token, () => {}, undefined, { official })
+  // The bare Cordis context has no Loader row. Supply its owner, but use the real adapter and gateway.
+  let settingsNs = 'spark-harness'
+  t.mock.method(runtime, 'listConfigurableProviders', () => [{ provider: OFFICIAL_PROVIDER, settingsNs }])
+  async function chat(provider = OFFICIAL_PROVIDER) {
+    const chunks: StreamChunk[] = []
+    for await (const chunk of runtime.stream({ provider, model: GO_DEFAULT_MODEL,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }] })) chunks.push(chunk)
+    return chunks
+  }
+  assert.partialDeepStrictEqual(runtime.providerRetryPolicy(OFFICIAL_PROVIDER), { mode: 'normal', maxRetries: 0 })
+  for (const [http, code, message] of [
+    [503, 'SPARK_OFFICIAL_MISSING', 'spark订阅尚未开通，请联系管理员'],
+    [402, 'SPARK_OFFICIAL_BALANCE', 'spark订阅额度不足，请联系管理员'],
+    [429, 'SPARK_OFFICIAL_LIMITED', 'spark订阅请求较多，请稍后重试'],
+    [502, 'SPARK_OFFICIAL_UNAVAILABLE', 'spark订阅暂时不可用，请稍后重试或联系管理员'],
+    [401, 'SPARK_OFFICIAL_LOGIN_REQUIRED', '请先登录 Spark 再使用「spark订阅」'],
+  ] as const) {
+    status = http
+    const before = calls
+    const chunks = await chat()
+    assert.equal(calls, before + 1)
+    assert.equal(chunks.at(-2)?.type, 'usage')
+    assert.deepEqual(chunks.at(-1), { type: 'finish', reason: { kind: 'error', failure: { status, code, message } } })
+  }
+
+  const delta = { type: 'text-delta', index: 0, text: '503: {"message":"正文"}' } as const
+  const failure = { code: 'TRANSPORT', message: 'socket closed http://127.0.0.1:1', providerRetryAfterMs: 123 }
+  let finish: StreamChunk = { type: 'finish', reason: { kind: 'error', failure } }
+  ctx.on('llm/stream', async function* () { yield delta; yield finish })
+  assert.deepEqual(await chat(), [delta, { type: 'finish', reason: { kind: 'error',
+    failure: { ...failure, code: 'SPARK_OFFICIAL_UNAVAILABLE', message: 'spark订阅暂时不可用，请稍后重试或联系管理员' } } }])
+  assert.deepEqual(await chat('spark-api-go'), [delta, finish])
+  settingsNs = 'llm-pi-ai'
+  assert.deepEqual(await chat(), [delta, finish])
+  // Keep AUTH so native chat still redacts personal credential errors for a same-ID provider.
+  finish = { type: 'finish', reason: { kind: 'error', failure: { code: 'AUTH', status: 401, message: 'fixture-private' } } }
+  assert.deepEqual(await chat(), [delta, finish])
+  settingsNs = 'spark-harness'
+  for (const code of ['INVALID_TOOL_ARGUMENTS', 'CONTEXT_WINDOW_EXCEEDED', 'ABORTED']) {
+    finish = { type: 'finish', reason: { kind: code === 'ABORTED' ? 'aborted' : 'error', failure: { code, message: code } } }
+    assert.deepEqual(await chat(), [delta, finish])
+  }
+})
+
+test('official subscription preserves a personal provider with the same provider and model IDs', async t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const current = { provider: OFFICIAL_PROVIDER, model: GO_DEFAULT_MODEL }
+  const ctx = {
+    on(event: string) { assert.notEqual(event, 'llm/stream') },
+    effect(fn: () => () => void) { t.after(fn()) },
+    agentDefaultModel: { currentSelection: () => current },
+    credentials: { readRecord: async () => undefined },
+    llm: {
+      listProviders: () => [{ id: current.provider }, { id: 'spark-model' }],
+      registerAdapter: () => assert.fail('must not replace the native launch provider'),
+    },
+    piAiProviders: { register: () => assert.fail('must not replace the personal provider') },
+  } as unknown as Context
+  const api = await createModelApi(ctx, db, { provider: 'spark-model', model: 'other', source: 'missing', go: true },
+    'test-local-route', () => {})
+  const view = await api.state()
+  assert.equal(view.official.status, 'conflict')
+  assert.equal(api.isOfficial(), false)
+  assert.equal(api.configuredModel(), current.model)
+  assert.equal(view.modelNeedsSetup, undefined)
+  const input = { ifMatch: view.revision, model: GO_DEFAULT_MODEL } as const
+  await assert.rejects(api.save({ ...input, kind: 'official' }), { code: 'api_conflict' })
+  await assert.rejects(api.checkModel({ ...input, action: 'test', target: { kind: 'official' } }), { code: 'api_conflict' })
+  assert.deepEqual((await api.state()).current, current)
+})
+
 // Failures between native services must leave an editable route, not a half-applied catalog.
 test('managed routing binds each key to its endpoint and can recover a failed save', async t => {
   const db = new DatabaseSync(':memory:')
@@ -146,6 +356,7 @@ test('managed routing binds each key to its endpoint and can recover a failed sa
       },
     },
     llm: {
+      registerAdapter() {},
       listProviders: () => [...profiles.keys()].map(id => ({ id })),
       listConfigurableProviders: () => [...profiles.keys()].map(provider => ({ provider, settingsNs: 'spark-harness' })),
     },

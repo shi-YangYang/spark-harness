@@ -4,7 +4,7 @@ import {
   loginSchema, messageText, taskAccessInput, taskUpgradeRequired, teamMemberQuery,
 } from '../shared/team.ts'
 import { finishMobileCard, presentMobileCard } from '../shared/mobile-prompts.ts'
-import { modelId } from '../shared/model-endpoint.ts'
+import { GO_DEFAULT_MODEL, modelId } from '../shared/model-endpoint.ts'
 import { mobileOpen } from '../shared/mobile-wire.ts'
 import {
   usageQuery, usageSummaryQuery, wechatLoginState, wechatStartQuery, wechatStatusQuery,
@@ -24,15 +24,18 @@ const updateTarget = z.strictObject({ id: updateId })
 const updateConfirmation = updateTarget.extend({ confirmed: z.literal(true) })
 const modelChange = z.strictObject({ ifMatch: z.string().regex(/^[a-f0-9]{64}$/) })
 const launch = z.strictObject({ kind: z.literal('launch') })
+const official = z.strictObject({ kind: z.literal('official') })
 const key = z.string().trim().max(8192).regex(/^[!-~]+$/).optional()
 const subscription = z.strictObject({ kind: z.enum(['go', 'deepseek']), key })
 const custom = z.strictObject({ kind: z.literal('custom'), baseUrl: z.string().trim().min(1).max(2048), key })
 const modelProbe = modelChange.extend({ target: z.discriminatedUnion('kind', [launch, subscription, custom]) })
-const checkModel = z.discriminatedUnion('action', [
+const checkModel = z.union([
+  modelChange.extend({ action: z.literal('test'), target: official, model: z.literal(GO_DEFAULT_MODEL) }),
   modelProbe.extend({ action: z.literal('list') }),
   modelProbe.extend({ action: z.literal('test'), model: modelId }),
 ])
 const saveModelApi = z.discriminatedUnion('kind', [
+  official.extend({ ...modelChange.shape, model: z.literal(GO_DEFAULT_MODEL) }),
   launch.extend({ ...modelChange.shape, model: modelId.optional() }),
   subscription.extend({ ...modelChange.shape, model: modelId }),
   custom.extend({ ...modelChange.shape, model: modelId }),
@@ -125,7 +128,8 @@ export function studioRoutes(social: Social, friendRecipient: (sessionId: string
   const methods: Methods = {
     state(input) {
       empty.parse(input)
-      return { model: model(), ...(api.configuredModel() ? {} : { modelNeedsSetup: true }), team: social.state(),
+      return { model: model(), ...(api.configuredModel() ? {} : { modelNeedsSetup: true }),
+        officialStatus: api.officialStatus(), officialProbeEpoch: social.official?.probeEpoch, team: social.state(),
         mobile: social.mobileState, mobileTickets: prompts.tickets(), wechatConnected: wechat?.connected, updates: updates?.state() }
     },
     presentMobileCard: input => prompts.present(presentMobileCard.parse(input)),
@@ -137,12 +141,14 @@ export function studioRoutes(social: Social, friendRecipient: (sessionId: string
     },
     ...updateRoutes(updates),
     ...wechatRoutes(wechat),
-    inspectRuntime(input) {
+    async inspectRuntime(input) {
       empty.parse(input)
+      if (api.isOfficial()) await social.official?.refresh()
       return inspect()
     },
-    modelApi(input) {
+    async modelApi(input) {
       empty.parse(input)
+      await social.official?.refresh()
       return api.state()
     },
     checkModel: (input, signal) => api.checkModel(checkModel.parse(input), signal),

@@ -3,6 +3,8 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Page } from '@playwright/test'
 import { join } from 'node:path'
+import { GO_BASE_URL, GO_DEFAULT_MODEL } from '../../src/shared/model-endpoint.ts'
+import { adminToken, createAccount } from '../team-account.ts'
 import { test, expect } from './team-fixture.ts'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -37,6 +39,150 @@ async function capture(page: Page, label: string) {
     await page.screenshot({ path: join(process.env.SPARK_SHOTS, label + '.png'), animations: 'disabled' })
   }
 }
+
+test('official subscription is a fixed, login-bound first choice with an explicit one-shot check', async ({ browser, pair }) => {
+  const { alice, relay, errors, calls } = pair
+  const origin = new URL(alice.url()).origin
+  const post = (action: string, data: object) => alice.request.post(origin + '/spark/' + action, {
+    data, headers: { origin, 'x-spark-client': '1' },
+  })
+  const local = globalThis.fetch
+  const remote: unknown[] = []
+  const used: (string | null)[] = []
+  const release = Promise.withResolvers<void>()
+  let delayed: AbortSignal | undefined
+  let etag = '"initial"'
+  async function configure(key: string) {
+    const response = await local(relay + '/v1/admin/official', {
+      method: 'PUT', headers: { authorization: 'Bearer ' + adminToken, 'if-match': etag, 'content-type': 'application/json' },
+      body: JSON.stringify({ key }),
+    })
+    expect(response.ok).toBe(true)
+    etag = response.headers.get('etag')!
+  }
+  globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith('http://127.0.0.1:')) return local(url, init)
+    expect(url).toBe(GO_BASE_URL + '/chat/completions')
+    remote.push(JSON.parse(String(init?.body)))
+    const authorization = new Headers(init?.headers).get('authorization')
+    used.push(authorization)
+    if (authorization === 'Bearer fixture-depleted') return new Response(null, { status: 402 })
+    if (authorization === 'Bearer fixture-delayed') {
+      delayed = init!.signal!
+      await release.promise
+      return new Response(null, { status: 429 })
+    }
+    return Response.json({ choices: [{ message: { role: 'assistant', content: 'OK' } }] })
+  }
+  try {
+    await openModels(alice)
+    const row = alice.getByRole('region', { name: 'spark订阅', exact: true })
+    await expect(alice.locator('.spark-api > section').first()).toHaveAccessibleName('spark订阅')
+    await expect(row).toContainText(GO_DEFAULT_MODEL)
+    await expect(row).toContainText('请先登录 Spark')
+    await expect(row.getByRole('button')).toHaveCount(0)
+    await goCard(alice).getByRole('button', { name: '配置' }).click()
+    await key(alice).fill('fixture-draft')
+    const login = { handle: 'alice', password: 'fixture-pass' }
+    await createAccount(relay, { ...login, displayName: '成员' })
+    const other = await browser.newPage({ locale: 'zh-CN', storageState: await alice.context().storageState() })
+    try {
+      await other.goto(alice.url())
+      await button(other, '好友').click()
+      const dialog = other.getByRole('dialog', { name: '登录 Spark' })
+      await dialog.getByLabel('账号', { exact: true }).fill(login.handle)
+      await dialog.getByLabel('密码', { exact: true }).fill(login.password)
+      const signedIn = other.waitForResponse('**/spark/login')
+      await button(other, '登录').click()
+      expect((await signedIn).ok()).toBe(true)
+    } finally {
+      await other.close()
+    }
+    await expect(row).toContainText('尚未开通')
+    await expect(key(alice)).toHaveValue('fixture-draft')
+    await expect(key(alice)).toBeFocused()
+    await configure('fixture-operator-only')
+    const select = row.getByRole('button', { name: '设为默认' })
+    const check = row.getByRole('button', { name: '测试连通性' })
+    await expect(row.locator('input, select')).toHaveCount(0)
+    await expect(row).not.toContainText(/密钥|获取模型|管理|fixture-/)
+    await expect(select).toBeDisabled()
+    await expect(check).toBeDisabled()
+    await expect(key(alice)).toHaveValue('fixture-draft')
+    await expect(key(alice)).toBeFocused()
+    await goCard(alice).getByRole('button', { name: '取消' }).click()
+    await expect(select).toBeEnabled()
+    await expect(check).toHaveAccessibleDescription('测试发一次短请求，可能产生少量费用')
+    expect(remote).toEqual([])
+    await check.click()
+    await expect(row).toContainText('连接成功 · ' + GO_DEFAULT_MODEL)
+    // Rotation does not change availability or invalidate the open personal editor.
+    await goCard(alice).getByRole('button', { name: '配置' }).click()
+    await key(alice).fill('fixture-personal')
+    await configure('fixture-depleted')
+    await expect(row).not.toContainText('连接成功')
+    await expect(key(alice)).toHaveValue('fixture-personal')
+    await expect(key(alice)).toBeFocused()
+    await goCard(alice).getByRole('button', { name: '取消' }).click()
+    await check.click()
+    await expect(row).toContainText('额度不足')
+    await configure('fixture-delayed')
+    await expect(row).not.toContainText('额度不足')
+    await check.click()
+    await expect.poll(() => delayed?.aborted).toBe(false)
+    await configure('fixture-current')
+    await expect.poll(() => delayed?.aborted, { timeout: 5000 }).toBe(true)
+    await check.click()
+    await expect(row).toContainText('连接成功 · ' + GO_DEFAULT_MODEL)
+    release.resolve()
+    await refresh(alice).click()
+    await expect(row).not.toContainText(/连接成功|请求较多/)
+    await expect(check).toBeEnabled()
+    await expect(alice.locator('.spark-api-default')).toContainText('spark-demo')
+    await select.click()
+    await expect(row).toContainText('当前默认')
+    await expect(alice.locator('.spark-api-default')).toContainText('spark订阅 · ' + GO_DEFAULT_MODEL)
+    await alice.setViewportSize({ width: 390, height: 720 })
+    await capture(alice, 'official-model-narrow')
+    expect((await post('logout', {})).ok()).toBe(true)
+    await expect(row).toContainText('请先登录 Spark')
+    await expect(check).toHaveCount(0)
+    await alice.keyboard.press('Escape')
+    await alice.setViewportSize({ width: 320, height: 640 })
+    await alice.locator('[data-composer-input="true"]').click()
+    await alice.keyboard.insertText('核对订阅状态')
+    await button(alice, '发送消息').click()
+    const failure = alice.getByRole('status').filter({ hasText: '请先登录 Spark 再使用「spark订阅」' })
+    await expect(failure).toBeVisible()
+    await expect(failure).not.toContainText('SPARK_OFFICIAL_LOGIN_REQUIRED')
+    expect(used).toEqual(['Bearer fixture-operator-only', 'Bearer fixture-depleted',
+      'Bearer fixture-delayed', 'Bearer fixture-current'])
+    expect(remote).toEqual(Array(4).fill({ model: GO_DEFAULT_MODEL, messages: [{ role: 'user', content: 'Reply OK' }],
+      max_tokens: 8, stream: false }))
+    expect(calls).toHaveLength(0)
+    expect(errors).toEqual([])
+  } finally {
+    release.resolve()
+    globalThis.fetch = local
+  }
+})
+
+test('official subscription does not claim a personal provider with the same IDs', async ({ pair }) => {
+  const { alice, calls, errors } = pair
+  await alice.route('**/spark/modelApi', async route => {
+    const state = await (await route.fetch()).json()
+    const { provider, model } = state.official
+    await route.fulfill({ json: { ...state, current: { provider, model }, official: { provider, model, status: 'conflict' } } })
+  })
+  await openModels(alice)
+  const row = alice.getByRole('region', { name: 'spark订阅', exact: true })
+  await expect(row).toContainText('个人提供商已占用 ID spark-official')
+  await expect(row).not.toContainText('当前默认')
+  await expect(row.getByRole('button')).toHaveCount(0)
+  await expect(alice.locator('.spark-api-default [aria-live]')).toHaveText('默认模型：' + GO_DEFAULT_MODEL)
+  expect(calls).toHaveLength(0)
+  expect(errors).toEqual([])
+})
 
 test('API setup follows the active key across tabs and opens the unified model list on mobile', async ({ browser, pair }) => {
   const { alice, calls, errors } = pair

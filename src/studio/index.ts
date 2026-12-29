@@ -124,7 +124,9 @@ export async function startNativeStudio({ home, relay, port, env = process.env, 
     const native = join(home, 'native')
     mkdirSync(native, { recursive: true, mode: 0o700 })
     const runtimeRequire = kernelRequire()
-    seedProfile(native, runtimeRequire.resolve, route.baseUrl === GO_BASE_URL)
+    // Finding a personal DSH credential is not an explicit choice for a new Spark workspace.
+    const explicit = env.SPARK_BASE_URL || env.SPARK_MODEL || env.OPENCODE_GO_API_KEY
+    seedProfile(native, runtimeRequire.resolve, route.baseUrl === GO_BASE_URL, explicit ? 'launch' : 'official')
     temp = mkdtempSync(join(home, '.launch-'))
     const patch = join(temp, 'spark.patch.yml')
     const model = gateway = await modelGateway(route.baseUrl, route.key, true)

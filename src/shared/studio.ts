@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { GO_DEFAULT_MODEL, OFFICIAL_PROVIDER } from './model-endpoint.ts'
 import type { finishMobileCard, MobileAnswer, MobileTicket, presentMobileCard } from './mobile-prompts.ts'
 import type {
   AccessRequestInput, AgentAccessInput, ConnectionState, Credentials, FriendAction, HistoryPage, LoginMethods, Message, Snapshot,
@@ -31,6 +32,11 @@ export type ModelEndpoint = {
 export type ModelApiState = {
   modelNeedsSetup?: true
   current: { provider: string; model: string }
+  official: {
+    provider: typeof OFFICIAL_PROVIDER
+    model: typeof GO_DEFAULT_MODEL
+    status: 'signed-out' | 'missing' | 'unavailable' | 'configured' | 'conflict'
+  }
   launch: {
     provider: 'spark-model'; model: string; go: boolean; source: ModelKeySource
     additional?: { provider: string; models: string[] }
@@ -46,13 +52,15 @@ export type ModelTarget =
   | { kind: 'custom'; baseUrl: string; key?: string }
 
 export type ModelApiChange = { ifMatch: string } & (
+  | { kind: 'official'; model: typeof GO_DEFAULT_MODEL }
   | { kind: 'launch'; model?: string }
   | (Exclude<ModelTarget, { kind: 'launch' }> & { model: string })
 )
 
-export type ModelCheck = { ifMatch: string; target: ModelTarget } & (
-  | { action: 'list' }
-  | { action: 'test'; model: string }
+export type ModelCheck = { ifMatch: string } & (
+  | { action: 'list'; target: ModelTarget }
+  | { action: 'test'; model: string; target: ModelTarget }
+  | { action: 'test'; model: typeof GO_DEFAULT_MODEL; target: { kind: 'official' } }
 )
 
 export type AnswerStage =
@@ -109,6 +117,8 @@ export type StudioState = {
   mobileTickets?: MobileTicket[]
   model: string
   modelNeedsSetup?: boolean
+  officialStatus?: ModelApiState['official']['status']
+  officialProbeEpoch?: number
   wechatConnected?: boolean
   updates?: UpdateState
   team: TeamState

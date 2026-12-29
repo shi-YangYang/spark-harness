@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { createServer } from 'node:http'
+import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -18,7 +18,11 @@ export async function modelGateway(baseUrl: string, key: string, discovery = fal
   return { token, url: gateway.origin + '/v1', close: gateway.close }
 }
 
-type ModelTarget = { baseUrl: string; key: string | undefined }
+type ModelTarget = { baseUrl: string; key: string | undefined } | {
+  complete(req: IncomingMessage, signal: AbortSignal): Promise<{
+    type: string; body: ReadableStream<Uint8Array>; signal: AbortSignal
+  }>
+}
 
 /** Only an existing route id may be supplied on the wire, never an upstream address or credential. */
 export async function serveModelRoutes(token: string, resolve: (id: string) => Promise<ModelTarget | undefined>,
@@ -39,6 +43,13 @@ export async function serveModelRoutes(token: string, resolve: (id: string) => P
         res.writeHead(403).end()
         return
       }
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(1_800_000)])
+      if ('complete' in target) {
+        const reply = await target.complete(req, signal)
+        res.writeHead(200, { 'content-type': reply.type })
+        await pipeline(reply.body, res, { signal: reply.signal })
+        return
+      }
       const { baseUrl, key } = target
       const go = baseUrl === GO_BASE_URL
       if (key === undefined || go && !key) {
@@ -57,8 +68,7 @@ export async function serveModelRoutes(token: string, resolve: (id: string) => P
       const body = Readable.toWeb(req)
       const session = req.headers['x-opencode-session']
       const init = {
-        method: 'POST', redirect: 'error', duplex: 'half', body,
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(1_800_000)]),
+        method: 'POST', redirect: 'error', duplex: 'half', body, signal,
         headers: {
           'content-type': 'application/json',
           ...modelHeaders({ baseUrl, key }, typeof session === 'string' && session || auxiliarySession),
@@ -77,8 +87,10 @@ export async function serveModelRoutes(token: string, resolve: (id: string) => P
       res.writeHead(200, { 'content-type': response.headers.get('content-type') ?? 'text/event-stream' })
       await pipeline(response.body, res)
     } catch (error) {
-      if (!res.headersSent) res.writeHead(error instanceof TeamError ? error.status : 502, { 'content-type': 'application/json' })
-      res.end('{"error":{"message":"无法完成模型请求"}}')
+      if (res.headersSent) return res.destroy()
+      const message = error instanceof TeamError && error.code.startsWith('official_') ? error.message : '无法完成模型请求'
+      res.writeHead(error instanceof TeamError ? error.status : 502, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ error: { message } }))
     }
   })
   await new Promise<void>((resolve, reject) => {

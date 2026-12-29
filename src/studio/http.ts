@@ -9,7 +9,7 @@ export function json(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(body))
 }
 
-export async function readBody(req: IncomingMessage) {
+export async function readBody(req: IncomingMessage, limit = 128 * 1024) {
   if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     throw new TeamError(415, 'not_json', '请发送 JSON 数据')
   }
@@ -17,7 +17,7 @@ export async function readBody(req: IncomingMessage) {
   let bytes = 0
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     bytes += chunk.length
-    if (bytes > 128 * 1024) {
+    if (bytes > limit) {
       req.resume()
       throw new TeamError(413, 'too_large', '请求过大，请缩短消息')
     }

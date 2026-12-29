@@ -4,7 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionProjectionMap } from '@deepseek-ai/dsh-session-projection/types'
 import type { UsageLedger } from '../plugins/usage.ts'
-import type { MobileAction, MobileResult, MobileSession } from '../shared/mobile.ts'
+import type { MobileAction, MobileHistorySession, MobileResult, MobileSession } from '../shared/mobile.ts'
 import { DesktopMobile } from './mobile.ts'
 import { label, mobileAccess, MobileFailure, reference, type MobileScope, type MobileTarget } from './mobile-access.ts'
 import type { mobileFiles } from './mobile-files.ts'
@@ -202,14 +202,17 @@ export function mobileWorkbench(ctx: Context, options: Options) {
       const header = scope.session(input)
       using view = await ctx.sessionQuery.observeSession(header.id, { signal })
       if (view.header.createdAt !== header.createdAt || view.header.cwd !== header.cwd) throw new MobileFailure('denied')
-      const session = summary(scope.session(input), view.projections?.values)
-      const { messages, outcome, hasMore } = await history.page(view, input, signal)
+      const session: MobileHistorySession = summary(scope.session(input), view.projections?.values)
+      const { messages, outcome, officialFailure, hasMore } = await history.page(view, input, signal)
       scope.session(input)
       // A model can settle while a cold or long page is being read. Never
       // report an idle terminal state for a cut missing those new events.
       const live = ctx.sessions.get(header.id)
       if (live && live.seq > view.cursor + 1) session.running = true
-      if (!session.running) session.outcome = outcome
+      if (!session.running) {
+        session.outcome = outcome
+        if (input.officialFailures && officialFailure) session.officialFailure = officialFailure
+      }
       return { action: 'history', session, messages, hasMore }
     }
     if (input.action === 'create') {
