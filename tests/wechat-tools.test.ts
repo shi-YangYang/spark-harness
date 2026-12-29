@@ -572,6 +572,39 @@ test('wechat tools: read-only stores just the selected safe messages, not previe
   assert.deepEqual(readdirSync(f.cwd), [])
 })
 
+test('wechat tools: only previews show local dates for unambiguous message times', async t => {
+  const f = setup(t)
+  f.state.mode = 'workspace-write'
+  await f.start()
+  const local = new Date(2026, 11, 29, 23, 58, 47)
+  const offset = '2026-12-30T00:05+08:00'
+  const times = [
+    local.getTime(), local.toISOString(), offset, Date.parse(offset),
+    '2026-12-29T23:58:47', '2026-02-30T23:58:47Z', '2026-12-29T25:00:00Z',
+    String(local.getTime()), Number.MAX_SAFE_INTEGER, undefined,
+  ]
+  f.state.listed = times.map((createdAt, i) => ({ ...f.state.message, id: 'msg-' + i, body: '明天下午三点', createdAt }))
+  const result = await f.call('wx_get_messages', exportMessages)
+  assert.match(result.scope, /相对日期.*本机日期.*local_time.*无需终端.*缺失时不推算/)
+  const { items } = result
+  assert.match(items[0].local_time, /2026年12月29日星期二/)
+  assert.match(items[0].local_time, /23:58:47/)
+  assert.match(items[0].local_time, /GMT/)
+  assert.equal(items[1].local_time, items[0].local_time)
+  assert.ok(items[2].local_time)
+  assert.equal(items[2].local_time, items[3].local_time)
+  for (const item of items.slice(4)) assert.equal(item.local_time, undefined)
+  const saved = readFileSync(join(f.native, result.dsh_path), 'utf8')
+  assert.equal(readFileSync(join(f.cwd, result.file_path), 'utf8'), saved)
+  assert.doesNotMatch(saved, /local_time/)
+  const stored = JSON.parse(saved).items
+  assert.equal(items.length, times.length)
+  for (const [i, time] of times.entries()) {
+    assert.equal(items[i].created_at, time)
+    assert.equal(stored[i].created_at, time)
+  }
+})
+
 test('wechat tools: preview 100 long messages and escaped search hits inline, save and export full text', async t => {
   const f = setup(t)
   f.state.mode = 'workspace-write'

@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { sensitive } from '../public-files.ts'
 import { SendCorrection, WechatDenied, type Operation } from './access.ts'
 import { bodyHit, listPreview, messagePreview } from './previews.ts'
@@ -170,6 +171,15 @@ function timestamp({ created_at }: ReturnType<typeof messageRef>) {
   return typeof created_at === 'string' && /T.*(?:Z|[+-]\d\d:\d\d)$/.test(created_at) ? Date.parse(created_at) : NaN
 }
 
+// Date.parse alone can silently roll an impossible date into the next month.
+const zonedTime = z.iso.datetime({ offset: true }).or(z.iso.datetime({ offset: true, precision: -1 }))
+
+function localTime(item: ReturnType<typeof messageRef>, formatter: Intl.DateTimeFormat) {
+  if (typeof item.created_at === 'string' && !zonedTime.safeParse(item.created_at).success) return
+  const date = new Date(timestamp(item))
+  if (Number.isFinite(date.getTime())) return formatter.format(date)
+}
+
 export async function attachmentMessage(op: Operation, conversation: string, { message_id, latest, direction }: MediaSelection) {
   if (latest === undefined) {
     if (message_id === undefined || direction !== undefined) {
@@ -211,9 +221,15 @@ export async function messages(op: Operation, conversation: string, { limit, sea
   const items = selected.map(({ item }) => item)
   const saved = await storage.save(op, 'messages', Buffer.from(JSON.stringify({ items }, null, 2) + '\n'), 'json')
   const hasMedia = items.some(item => downloadable.has(item.kind))
-  return messagePreview(selected, {
+  const formatter = new Intl.DateTimeFormat('zh-CN', {
+    year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'long',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZoneName: 'longOffset',
+  })
+  const preview = selected.map(({ item, hit }) => ({ item: { ...item, local_time: localTime(item, formatter) }, hit }))
+  return messagePreview(preview, {
     ...saved,
-    scope: '仅限' + scope(recent.length) + '，历史可能不完整。相对日期以对应消息的 created_at 为准，无法确定就如实说明。' +
+    scope: '仅限' + scope(recent.length) + '，历史可能不完整。“明天”等相对日期按该条消息的本机日期 local_time 理解，' +
+      '无需终端换算；缺失时不推算。' +
       (hasMedia ? '只问文字时不要下载附件。仅在本人明确要求附件时下载，勿用通用工具打开私存的 dsh_path。' : ''),
   })
 }
