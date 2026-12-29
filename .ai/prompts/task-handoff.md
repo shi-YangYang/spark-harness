@@ -1,4 +1,7 @@
-# 当前 · Spec 023 / 中转管理员密码
+# 当前 · Spec 115 / 微信工具与连续操作
+EXISTING，dev。见 Spec 115、Plan 115 和 Decision 129。优先解决过早耗尽发送机会、工具不可见和流程开销，使用真实 OpenCode Go 和隔离微信数据；不登录或读取个人微信，不对外发送。按模块独立验收后只在 dev 本地提交，不推送、合并或部署。
+
+# 之前 · Spec 023 / 中转管理员密码
 EXISTING，dev。见 Spec 023、Plan 023 和 Decision 033。管理员密码取消长度和组合限制，已独立验收。按授权仅在 neibu 现有 `.env` 增加 `SPARK_ADMIN_PASSWORD`，保留旧配置，未重启或部署。本轮仅提交并推送 dev，由用户自行合入 main 并运行 Deploy Relay。
 
 # 之前 · Spec 115 / 同步内置 wx-bridge

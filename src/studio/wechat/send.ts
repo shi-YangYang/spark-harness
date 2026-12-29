@@ -3,10 +3,10 @@ import { lstatSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { sensitive } from '../public-files.ts'
-import type { Operation } from './access.ts'
+import { SendCorrection, WechatDenied, type Operation } from './access.ts'
 import type { MediaKind, Snapshot } from './attachments.ts'
 import type { WechatSession } from './login.ts'
-import { chatInfo, id, oneMessage } from './queries.ts'
+import { chatInfo, id, oneMessage, sendTargetCorrection, validId } from './queries.ts'
 
 type Item = {
   conversationId: string; kind: MediaKind | 'text'; content?: string; quoteMessageId?: string
@@ -69,19 +69,28 @@ export function sender(root: string) {
       accepted = true
     }).catch(() => 'unknown' as const)
     const status = outcome === 'sent' && accepted ? 'sent' : dispatched || outcome === 'sent' ? 'unknown' : outcome
-    return { status, message: results[status] }
+    return { status, message: results[status], retryable: false }
   }
 
   async function text(op: Operation, conversation: string, input: string, quote?: string) {
     const content = input.replace(/\r\n/g, '\n').trim()
-    if (!content || !content.isWellFormed() || [...content].length > 1800 ||
-        /[^\P{Cc}\t\n]|[\u202a-\u202e\u2066-\u2069]/u.test(content) || sensitive.test(content)) throw new Error()
-    if (quote !== undefined) await oneMessage(op, conversation, quote)
-    return deliver(op, { conversationId: id(conversation), kind: 'text', content, quoteMessageId: quote })
+    if (/[^\P{Cc}\t\n]|[\u202a-\u202e\u2066-\u2069]/u.test(content) || sensitive.test(content)) {
+      throw new WechatDenied('未发送。正文不符合安全要求，请勿重试。')
+    }
+    const correction = sendTargetCorrection(conversation)
+    if (correction) return correction
+    if (!content || !content.isWellFormed() || [...content].length > 1800) {
+      return new SendCorrection('text 需为非空的有效正文，最多 1800 字，不要自行删改本人指定的内容。')
+    }
+    if (quote !== undefined) {
+      if (!validId(quote)) return new SendCorrection('reply_to_message_id 需使用同一会话中的消息 ID。')
+      await oneMessage(op, conversation, quote)
+    }
+    return deliver(op, { conversationId: conversation, kind: 'text', content, quoteMessageId: quote })
   }
 
   function media(op: Operation, conversation: string, kind: MediaKind, file: Snapshot) {
-    return deliver(op, { conversationId: id(conversation), kind, mediaPath: file.mediaPath, fileName: file.fileName }, file.check)
+    return deliver(op, { conversationId: conversation, kind, mediaPath: file.mediaPath, fileName: file.fileName }, file.check)
   }
 
   return { text, media }

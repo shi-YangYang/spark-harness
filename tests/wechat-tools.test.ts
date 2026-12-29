@@ -227,6 +227,10 @@ test('wechat guidance: fresh desktop turns track login without starting WeChat o
   await f.start()
   assert.match(f.assembled, /微信已登录.*本轮.*wx_/)
   assert.match(f.assembled, /「完全权限」.*发送一次.*export_to_workspace=true.*file_path/)
+  assert.match(f.assembled, /retryable=true.*含首次最多 3 次/)
+  for (const tool of f.tools.values()) {
+    if (tool.name.startsWith('wx_send_')) assert.match(tool.description, /retryable=true.*含首次最多 3 次/)
+  }
   assert.doesNotMatch(f.assembled, /扫码|未登录/)
   assert.equal(f.tools.size, 12)
   assert.equal(f.prompt({ toolStep: { agent: f.agent, declares: () => false } }), '')
@@ -478,6 +482,147 @@ test('wechat tools: only the live DSH session mode permits workspace exports and
   assert.deepEqual(f.asks, [])
 })
 
+test('wechat tools: queries and two corrected inputs allow exactly one verified send', async t => {
+  const f = setup(t)
+  await f.start()
+  const invalid = await f.call('wx_send_message', { ...post, conversation_id: '错误目标/PRIVATE' })
+  assert.equal(invalid.status, 'error')
+  assert.equal(invalid.error, 'invalid_input')
+  assert.equal(invalid.retryable, true)
+  assert.equal(invalid.attempts_remaining, 2)
+  assert.match(invalid.message, /未发送.*conversation_id/)
+  assert.doesNotMatch(JSON.stringify(invalid), /PRIVATE/)
+  assert.deepEqual(f.commands, [])
+  const [group] = await f.call('wx_groups', { search: '项目' })
+  const chat = await f.call('wx_get_chat_info', { conversation_id: group.conversation_id })
+  assert.equal(chat.conversation_id, room)
+  const empty = await f.call('wx_send_message', { ...target, text: '  ' })
+  assert.equal(empty.retryable, true)
+  assert.equal(empty.attempts_remaining, 1)
+  assert.match(empty.message, /未发送.*text/)
+  const { items } = await f.call('wx_get_messages', target)
+  assert.deepEqual(f.commands.map(args => args[1]), ['find', 'get', 'list'])
+  assert.deepEqual(readdirSync(f.directory), [])
+  const result = await f.call('wx_send_message', { ...post, reply_to_message_id: items[0].message_id })
+  assert.equal(result.status, 'sent')
+  assert.equal(result.retryable, false)
+  assert.equal((await f.call('wx_send_file', { ...target, file_path: 'missing.txt' })).status, 'denied')
+  assert.deepEqual(f.sends(), [['messages', 'send', room, '--text=' + post.text,
+    '--quote-message-id', 'msg-1', '--idempotency-key', 'server-request']])
+  assert.equal(f.queue().length, 2)
+})
+
+test('wechat tools: missing attachment and wrong media type can be corrected before enqueue', async t => {
+  const f = setup(t)
+  await f.start()
+  writeFileSync(join(f.cwd, 'notes.txt'), 'safe')
+  const missing = await f.call('wx_send_file', { ...target, file_path: 'MISSING_SAMPLE.txt' })
+  assert.equal(missing.status, 'error')
+  assert.equal(missing.retryable, true)
+  assert.match(missing.message, /未发送.*file_path/)
+  assert.doesNotMatch(JSON.stringify(missing), /MISSING_SAMPLE|ENOENT/)
+  const wrong = await f.call('wx_send_image', { ...target, image_path: 'notes.txt' })
+  assert.equal(wrong.retryable, true)
+  assert.equal(wrong.attempts_remaining, 1)
+  assert.match(wrong.message, /image_path/)
+  assert.deepEqual(f.commands, [])
+  assert.deepEqual(readdirSync(f.directory), [])
+  const result = await f.call('wx_send_file', { ...target, file_path: 'notes.txt' })
+  assert.equal(result.status, 'sent')
+  assert.equal(f.sends().length, 1)
+  assert.equal(basename(f.sends()[0][4]), 'notes.txt')
+  assert.deepEqual(readdirSync(f.directory), ['queue'])
+})
+
+test('wechat tools: exhaustion is shared by all send tools, not queries or a fresh owner turn', async t => {
+  const f = setup(t)
+  await f.start()
+  const path = await f.call('wx_send_file', { ...target, file_path: './notes.txt' })
+  assert.equal(path.attempts_remaining, 2)
+  const long = await f.call('wx_send_message', { ...target, text: '字'.repeat(1801) })
+  assert.equal(long.attempts_remaining, 1)
+  const last = await f.call('wx_send_message', { ...post, reply_to_message_id: '--PRIVATE' })
+  assert.match(last.message, /未发送.*reply_to_message_id.*3 次上限.*停止/)
+  assert.doesNotMatch(JSON.stringify(last), /PRIVATE/)
+  const again = await f.call('wx_send_message', post)
+  for (const result of [last, again]) {
+    assert.equal(result.status, 'error')
+    assert.equal(result.error, 'attempt_limit')
+    assert.equal(result.retryable, false)
+    assert.equal(result.attempts_remaining, 0)
+  }
+  assert.deepEqual(f.commands, [])
+  assert.deepEqual(readdirSync(f.directory), [])
+  assert.equal((await f.call('wx_get_chat_info', target)).name, '项目组')
+  await f.start()
+  assert.equal((await f.call('wx_send_message', post)).status, 'sent')
+  assert.equal(f.sends().length, 1)
+})
+
+test('wechat tools: simultaneous calls cannot turn a pending correction or dispatch into a batch', async t => {
+  const f = setup(t)
+  await f.start()
+  const send = () => f.call('wx_send_message', post)
+  const [invalid, concurrent] = await Promise.all([f.call('wx_send_message', { ...target, text: '' }), send()])
+  assert.equal(invalid.attempts_remaining, 2)
+  assert.equal(concurrent.status, 'denied')
+  assert.equal(concurrent.retryable, false)
+  assert.deepEqual(f.commands, [])
+  const [sent, blocked] = await Promise.all([send(), send()])
+  assert.equal(sent.status, 'sent')
+  assert.equal(blocked.status, 'denied')
+  assert.equal(f.sends().length, 1)
+  assert.equal(f.queue().length, 2)
+})
+
+test('wechat tools: cancellation, revocation and policy denials do not unlock another send', async t => {
+  const f = setup(t)
+  await f.start()
+  const cancel = new AbortController()
+  const pending = f.call('wx_send_message', { ...target, text: '' }, { signal: cancel.signal })
+  cancel.abort()
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.equal((await f.call('wx_send_message', post)).status, 'denied')
+  await f.start()
+  const revoked = f.call('wx_send_message', { ...target, text: '' })
+  f.state.mode = 'read-only'
+  assert.match((await revoked).message, /完全权限/)
+  f.state.mode = 'danger-full-access'
+  assert.equal((await f.call('wx_send_message', post)).status, 'denied')
+  await f.start()
+  const unsafe = await f.call('wx_send_message', { ...target, text: 'token=PRIVATE' })
+  assert.equal(unsafe.status, 'denied')
+  assert.equal(unsafe.retryable, false)
+  assert.doesNotMatch(JSON.stringify(unsafe), /PRIVATE/)
+  assert.equal((await f.call('wx_send_message', post)).status, 'denied')
+  assert.deepEqual(f.commands, [])
+  assert.deepEqual(readdirSync(f.directory), [])
+})
+
+test('wechat tools: unsafe content and paths take precedence over correcting an invalid recipient', async t => {
+  const f = setup(t)
+  const conversation_id = '错误目标/PRIVATE'
+  for (const [name, args] of [
+    ['wx_send_message', { text: 'token=PRIVATE' }],
+    ['wx_send_file', { file_path: '../outside.txt' }],
+  ] as const) {
+    await f.start()
+    const result = await f.call(name, { conversation_id, ...args })
+    assert.equal(result.status, 'denied')
+    assert.equal(result.retryable, false)
+    assert.match(result.message, /不符合安全要求/)
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE|outside/)
+    assert.equal((await f.call('wx_send_message', post)).status, 'denied')
+  }
+  await f.start()
+  writeFileSync(join(f.cwd, 'notes.txt'), 'token=PRIVATE')
+  const invalid = await f.call('wx_send_file', { conversation_id, file_path: 'notes.txt' })
+  assert.equal(invalid.retryable, true)
+  assert.match(invalid.message, /conversation_id/)
+  assert.deepEqual(f.commands, [])
+  assert.deepEqual(readdirSync(f.directory), [])
+})
+
 test('wechat tools: direct sends bind exact content, recipient, quoted message and outbox request', async t => {
   const f = setup(t)
   await f.start()
@@ -540,16 +685,22 @@ test('wechat tools: deferral, rewritten queue item, pending IDs and failed sends
     await f.start()
     const result = await f.call('wx_send_message', { ...post, text })
     assert.equal(result.status, text === 'defer' ? 'deferred' : text === 'mismatch' ? 'unknown' : 'blocked')
+    assert.equal(result.retryable, false)
+    assert.equal((await f.call('wx_send_message', post)).status, 'denied')
   }
   assert.deepEqual(f.sends(), [])
   for (const send of [{ id: 'id' }, { state: 'pending', serverId: 'id' }, { state: 'accepted' },
     { state: 'accepted', serverId: 'id', error: 'PRIVATE' }]) {
     await f.start()
     f.state.send = send
-    assert.equal((await f.call('wx_send_message', post)).status, 'unknown')
+    const result = await f.call('wx_send_message', post)
+    assert.equal(result.status, 'unknown')
+    assert.equal(result.retryable, false)
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE/)
     assert.equal((await f.call('wx_send_message', post)).status, 'denied')
   }
   assert.equal(f.sends().length, 4)
+  assert.equal(f.queue().length, 8)
 })
 
 test('wechat tools: downloads use only the selected chat and a host-selected private name', async t => {
@@ -669,7 +820,10 @@ test('wechat tools: no paths, credentials, links, large files or snapshot swaps 
   for (const file_path of [outside, '../outside.txt', 'other/outside.txt', 'hard.txt', '.env.txt',
     'credentials.txt', 'sensitive.txt', '-flag.txt', 'big.txt', 'file:///PRIVATE', 'https://PRIVATE']) {
     await f.start()
-    assert.equal((await f.call('wx_send_file', { ...target, file_path })).status, 'denied')
+    const result = await f.call('wx_send_file', { ...target, file_path })
+    assert.equal(result.status, 'denied')
+    assert.equal(result.retryable, false)
+    assert.equal((await f.call('wx_send_message', post)).status, 'denied')
   }
   assert.equal(f.asks.length, 0)
   await f.start()

@@ -2,8 +2,8 @@ import { realpathSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { sensitive, version, visible } from '../public-files.ts'
-import type { Operation } from './access.ts'
-import { oneMessage } from './queries.ts'
+import { SendCorrection, WechatDenied, type Operation } from './access.ts'
+import { oneMessage, sendTargetCorrection } from './queries.ts'
 import { inspect, read, type WechatStorage } from './storage.ts'
 
 const media = {
@@ -44,14 +44,35 @@ function downloadExtension(contentType: unknown) {
 export function attachments(storage: WechatStorage) {
   const { guard } = storage
 
-  async function snapshot<T>(op: Operation, kind: MediaKind, input: string, action: (file: Snapshot) => Promise<T>) {
-    if (!input.isWellFormed() || !input.split('/').every(name => visible(name) && !name.startsWith('-'))) throw new Error()
+  async function snapshot<T>(op: Operation, conversation: string, kind: MediaKind, input: string,
+    action: (conversation: string, file: Snapshot) => Promise<T>) {
+    const field = kind + '_path'
+    const hint = field + ' 请使用当前工作区相对路径，用 / 分隔，不加 ./ 前缀。'
+    if (!input.trim()) return new SendCorrection(hint)
+    const prefixed = input.startsWith('./')
+    const parts = (prefixed ? input.slice(2) : input).split('/')
+    if (!input.isWellFormed() || !parts.every(name => visible(name) && !name.startsWith('-'))) {
+      throw new WechatDenied('未发送。附件路径不符合安全要求，请勿重试。')
+    }
+    const correction = sendTargetCorrection(conversation)
+    if (correction) return correction
+    if (prefixed) return new SendCorrection(hint)
     const path = join(op.cwd, input)
     const extension = extname(path).slice(1).toLowerCase()
-    if (!(kind === 'file' ? files : media[kind]).includes(extension)) throw new Error()
+    if (!(kind === 'file' ? files : media[kind]).includes(extension)) {
+      return new SendCorrection(field + ' 的文件类型不受此工具支持，请核对附件类型和路径，不要更改文件。')
+    }
     guard(op, path)
-    const data = await read(path)
-    if (sensitive.test(data.bytes.toString('utf8'))) throw new Error()
+    let data
+    try { data = await read(path) }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        return new SendCorrection('未找到附件，请核对 ' + field + ' 是否为当前工作区的相对路径。')
+      }
+      throw error
+    }
+    if (sensitive.test(data.bytes.toString('utf8'))) throw new WechatDenied('未发送。附件不符合安全要求，请勿重试。')
     return temporary(op, async dir => {
       const fileName = basename(path)
       const mediaPath = join(dir, fileName)
@@ -63,7 +84,7 @@ export function attachments(storage: WechatStorage) {
         if (version(inspect(mediaPath)) !== stamp) throw new Error()
       }
       check()
-      return action({ mediaPath, fileName, check })
+      return action(conversation, { mediaPath, fileName, check })
     })
   }
 

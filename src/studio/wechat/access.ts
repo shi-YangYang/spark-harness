@@ -31,11 +31,32 @@ export type Operation = {
 const personalPresets = new Set(['standard', 'chat', 'minimal', 'ptc', 'cordis'])
 type Grant = { preset: string; session: WechatSession | undefined; owner: AbortSignal; cwd: string }
 type Turn = Grant & {
-  id: string; number: number; stop: AbortController; signal: AbortSignal; admitted: boolean; attempted: boolean
+  id: string; number: number; stop: AbortController; signal: AbortSignal; admitted: boolean
+  sendLocked: boolean; sendAttempts: number
 }
 
 export type WechatAction = 'query' | 'export' | 'send'
 export class WechatDenied extends Error {}
+
+const sendLimit = 3
+export const sendGuidance = '仅在本人明确要求时发送一次。只有返回 retryable=true 才可修正参数，含首次最多 ' +
+  sendLimit + ' 次，不猜测收件人或重复投递。'
+
+// Only local validation can return this value. Exceptions, including cancellation
+// and failures anywhere in the queue, never release the turn's send lock.
+export class SendCorrection {
+  readonly reason: string
+  constructor(reason: string) { this.reason = reason }
+}
+
+function sendError(remaining: number, reason = '') {
+  return {
+    status: 'error', error: remaining ? 'invalid_input' : 'attempt_limit', retryable: remaining > 0,
+    attempts_remaining: remaining, message: '未发送。' + reason + (remaining
+      ? '仅按本人原要求修正参数，还可尝试 ' + remaining + ' 次。'
+      : '本回合已达 ' + sendLimit + ' 次上限，请停止发送。'),
+  }
+}
 
 // Guidance and execution independently resolve the live session, never a tool override.
 function policy(ctx: Context, agent: Agent) {
@@ -60,7 +81,7 @@ function authorize(ctx: Context, agent: Agent, action: WechatAction) {
 function guidance(ctx: Context, agent: Agent) {
   const allowed = policy(ctx, agent)
   const scope = allowed ? '当前会话「' + allowed.label + '」：可查询、按需私存消息和附件。' +
-    (allowed.send ? '仅在本人明确要求时发送一次，不自动重试。' : noSend) +
+    (allowed.send ? sendGuidance : noSend) +
     (allowed.export ? '本人要求导出到工作区时，读取消息或下载附件直接设 export_to_workspace=true，' +
       '返回 file_path 即已完成，直接交付，不重复查询或检查文件。' : noExport + '，不要为导出要求「完全权限」。') : unavailable
   const restricted = allowed?.send ? '' : '先判断最终操作：若只为导出或发送且权限不足，直接说明所需权限并停止。' +
@@ -196,7 +217,7 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
     const stop = new AbortController()
     const signal = AbortSignal.any([stop.signal, grant.owner, ...(grant.session ? [grant.session.signal] : [])])
     const disposers: (() => void)[] = []
-    active.set(agent, { ...grant, id: message.id, number: turn, stop, signal, admitted: false, attempted: false })
+    active.set(agent, { ...grant, id: message.id, number: turn, stop, signal, admitted: false, sendLocked: false, sendAttempts: 0 })
     signal.addEventListener('abort', () => {
       active.delete(agent)
       for (const dispose of disposers) dispose()
@@ -237,7 +258,7 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
     for (const id of queue.keys()) if (!ids.has(id)) queue.delete(id)
   }, { global: true })
 
-  return (exec: ToolRunContext, expected: ToolDefinition, action: WechatAction): Operation => {
+  return async (exec: ToolRunContext, expected: ToolDefinition, action: WechatAction, perform: (op: Operation) => Promise<unknown>) => {
     const { agent, toolStep, definition, callId } = exec
     const turn = agent && active.get(agent)
     const session = turn?.session
@@ -250,12 +271,16 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
       authorize(ctx, agent, action)
     }
     if (action === 'send') {
-      // No batch or second attempt after a refusal, timeout, or ambiguous result.
-      if (turn.attempted) throw new WechatDenied('本回合已尝试发送微信，请勿重试。')
-      turn.attempted = true
+      if (turn.sendLocked) throw new WechatDenied('本回合的微信发送操作进行中或已结束，请勿重试。')
+      if (turn.sendAttempts >= sendLimit) {
+        check()
+        return sendError(0)
+      }
+      turn.sendLocked = true
+      turn.sendAttempts++
     }
     check()
-    return {
+    const result = await perform({
       agent, signal, callId, cwd: turn.cwd, session, check, exportToWorkspace: action === 'export',
       async run(args, before) {
         check()
@@ -266,6 +291,12 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
         if (data.error || data.errorCode) throw new Error()
         return data
       },
+    })
+    check()
+    if (action === 'send' && result instanceof SendCorrection) {
+      turn.sendLocked = false
+      return sendError(sendLimit - turn.sendAttempts, result.reason)
     }
+    return result
   }
 }

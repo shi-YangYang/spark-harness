@@ -1,13 +1,22 @@
 import { sensitive } from '../public-files.ts'
-import type { Operation } from './access.ts'
+import { SendCorrection, type Operation } from './access.ts'
 import type { WechatStorage } from './storage.ts'
 
 type Row = Record<string, unknown>
 type Listing = { limit?: number; search?: string }
 const identifier = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,159}(?:@chatroom)?$/
 
+export function validId(input: unknown): input is string {
+  return typeof input === 'string' && identifier.test(input)
+}
+
+// Check the target after rejecting unsafe input but before any file or WeChat access.
+export function sendTargetCorrection(conversation: string) {
+  if (!validId(conversation)) return new SendCorrection('conversation_id 格式不正确，请使用微信查询结果中对应的会话 ID。')
+}
+
 export function id(input: unknown) {
-  if (typeof input !== 'string' || !identifier.test(input)) throw new Error()
+  if (!validId(input)) throw new Error()
   return input
 }
 
@@ -28,7 +37,7 @@ function query(input?: string) {
 function rows(data: Row) {
   if (!Array.isArray(data.items)) throw new Error()
   return data.items.filter((item): item is Row => item && typeof item === 'object' && !Array.isArray(item) &&
-    typeof item.id === 'string' && identifier.test(item.id))
+    validId(item.id))
 }
 
 // Never return raw chat/profile objects, cursor, read versions, URLs or device metadata.
@@ -101,7 +110,7 @@ function message(row: Row, conversation: string) {
   const content = body && !sensitive.test(body) ? body.toWellFormed() : undefined
   return {
     message_id: id(row.id), conversation_id: conversation, kind: type,
-    sender_id: typeof row.senderId === 'string' && identifier.test(row.senderId) ? row.senderId : undefined,
+    sender_id: validId(row.senderId) ? row.senderId : undefined,
     sender_name: label(row.senderName),
     direction: row.direction === 'incoming' || row.direction === 'outgoing' ? row.direction : undefined,
     created_at: Number.isSafeInteger(row.createdAt) || (typeof row.createdAt === 'string' &&
