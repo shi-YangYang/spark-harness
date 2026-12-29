@@ -9,7 +9,7 @@ import { createRelay } from '../src/relay/index.ts'
 import { TeamClient, type Session } from '../src/shared/team.ts'
 import type { OpenBrowser } from '../src/studio/dingtalk-browser.ts'
 import { Social } from '../src/studio/social.ts'
-import { adminToken, createAccount } from './team-account.ts'
+import { adminAuthorization, adminPassword, createAccount } from './team-account.ts'
 
 const relay = 'https://relay.example:8443'
 const app = { enabled: true, clientId: 'ding-team', clientSecret: 'secret-for-tests', corpId: 'ding-corp' }
@@ -38,7 +38,7 @@ async function connected(t: TestContext, beforeRelay?: (url: URL, init: RequestI
   const launches: URL[] = []
   const desktopState = desktop(t, async url => { launches.push(new URL(url)) })
   const server = createRelay({
-    database: ':memory:', adminToken, publicHost: 'relay.example', httpsPort: '8443',
+    database: ':memory:', adminPassword, publicHost: 'relay.example', httpsPort: '8443',
     dingtalkKey: randomBytes(32).toString('hex'),
   }).listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -61,7 +61,7 @@ async function connected(t: TestContext, beforeRelay?: (url: URL, init: RequestI
 
   async function enable(enabled: boolean) {
     const settings = origin + '/v1/admin/login'
-    const headers = { Authorization: 'Bearer ' + adminToken }
+    const headers = { Authorization: adminAuthorization(adminPassword) }
     const previous = await localFetch(settings, { headers })
     const match = previous.headers.get('etag')!
     await previous.body!.cancel()

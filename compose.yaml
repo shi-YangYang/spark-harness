@@ -3,7 +3,7 @@ services:
     build: .
     restart: unless-stopped
     environment:
-      SPARK_ADMIN_TOKEN: "${SPARK_ADMIN_TOKEN:?Set SPARK_ADMIN_TOKEN in the server environment}"
+      SPARK_ADMIN_PASSWORD: "${SPARK_ADMIN_PASSWORD:?Set SPARK_ADMIN_PASSWORD in the server environment}"
       SPARK_DINGTALK_KEY: "${SPARK_DINGTALK_KEY:-}"
       SPARK_PUBLIC_HOST: "${SPARK_PUBLIC_HOST:?Set SPARK_PUBLIC_HOST to the public IP or DNS name}"
       SPARK_HTTPS_PORT: "${SPARK_HTTPS_PORT:-443}"

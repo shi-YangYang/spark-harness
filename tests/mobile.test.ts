@@ -14,7 +14,7 @@ import { connectMobile, serveMobile, type MobileHostOptions, type MobileHostStat
 import { computerCipher, correlation, mobileKey, mobilePublic, phoneCipher } from '../src/shared/mobile-crypto.ts'
 import { MOBILE_BYTES, MOBILE_LIFETIME } from '../src/shared/mobile-wire.ts'
 import { TeamClient } from '../src/shared/team.ts'
-import { adminToken, createAccount, loginPhone } from './team-account.ts'
+import { adminAuthorization, adminPassword, createAccount, loginPhone } from './team-account.ts'
 
 const authorize = { status: 401, code: 'unauthenticated' }
 const offline = { status: 410, code: 'computer_offline' }
@@ -40,7 +40,7 @@ async function listen(t: TestContext, server: Server) {
 }
 
 async function start(t: TestContext, database = ':memory:') {
-  const server = createRelay({ database, adminToken })
+  const server = createRelay({ database, adminPassword })
   const url = await listen(t, server)
   const guest = new TeamClient(url)
   let password = randomBytes(18).toString('hex')
@@ -55,7 +55,7 @@ async function start(t: TestContext, database = ':memory:') {
     const reset = 'password' in update
     const response = await fetch(url + '/v1/admin/accounts/alice' + (reset ? '/password' : ''), {
       method: reset ? 'POST' : 'PATCH', body: JSON.stringify(update), headers: {
-        Authorization: 'Bearer ' + adminToken, 'Content-Type': 'application/json', 'If-Match': '"' + account.revision + '"',
+        Authorization: adminAuthorization(adminPassword), 'Content-Type': 'application/json', 'If-Match': '"' + account.revision + '"',
       },
     })
     assert.equal(response.status, 200)

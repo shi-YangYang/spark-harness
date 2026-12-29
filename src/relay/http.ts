@@ -1,8 +1,21 @@
 import { createHmac } from 'node:crypto'
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import { maxHeaderSize, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { z } from 'zod'
 import { TeamError } from '../shared/team.ts'
 import type { LoginPlatform } from './accounts.ts'
+
+const adminPrefix = 'admin:'
+
+export function adminCredentials(password: string) {
+  return Buffer.from(adminPrefix + password, 'utf8').toString('base64')
+}
+
+export function relayHeaderSize(password?: string) {
+  if (!password) return maxHeaderSize
+  const encodedBytes = 4 * Math.ceil(Buffer.byteLength(adminPrefix + password, 'utf8') / 3)
+  // Keep half the normal budget for the URL, browser headers and URI-encoded draft metadata.
+  return Math.max(maxHeaderSize, encodedBytes + Math.floor(maxHeaderSize / 2))
+}
 
 // Select a login slot, never an identity or an authorization grant. The original
 // Android release sent only OkHttp's default User-Agent; desktop used Node.
@@ -18,7 +31,7 @@ export class Limits {
   readonly #counters = new Map<string, number>()
   #reset = Date.now() + 60000
 
-  take(key: string, max: number) {
+  check(key: string, max: number) {
     if (Date.now() >= this.#reset) {
       this.#reset = Date.now() + 60000
       this.#counters.clear()
@@ -27,7 +40,11 @@ export class Limits {
     if (count >= max || (count === 0 && this.#counters.size >= 10000)) {
       throw new TeamError(429, 'rate_limit', '操作过于频繁，请稍后重试')
     }
-    this.#counters.set(key, count + 1)
+    return count
+  }
+
+  take(key: string, max: number) {
+    this.#counters.set(key, this.check(key, max) + 1)
   }
 }
 

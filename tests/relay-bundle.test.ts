@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { request, ServerResponse } from 'node:http'
@@ -20,9 +20,9 @@ import { MAX_RELEASE_BYTES, releaseId, verifyReleaseManifest } from '../src/shar
 import { MAX_BUNDLE_BYTES, MAX_BUNDLE_MANIFEST_BYTES } from '../src/shared/release-bundle.ts'
 import { apkFixture } from './apk-fixture.ts'
 import { installerFixture, releaseFixture } from './release-fixture.ts'
+import { adminAuthorization, adminPassword } from './team-account.ts'
 
-const adminToken = randomBytes(32).toString('hex')
-const admin = { Authorization: 'Bearer ' + adminToken }
+const admin = { Authorization: adminAuthorization(adminPassword) }
 const upload = (revision: string) => ({
   ...admin, 'If-Match': '"' + revision + '"', 'Content-Type': 'application/octet-stream',
 })
@@ -36,7 +36,7 @@ function temporary(t: TestContext) {
 }
 
 async function start(t: TestContext, updatePublicKey?: string, database = temporary(t)) {
-  const relay = createRelay({ database, adminToken, updatePublicKey })
+  const relay = createRelay({ database, adminPassword, updatePublicKey })
   relay.listen(0, '127.0.0.1')
   await once(relay, 'listening')
   const stop = () => relay[Symbol.asyncDispose]()

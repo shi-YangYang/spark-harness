@@ -125,17 +125,29 @@ function params(query: Record<string, string | number>) {
 
 const resource = (item: ReleaseItem) => (item.status === 'draft' ? 'drafts/' : 'releases/') + item.id
 
-export function openSession(token: string, expired: () => void) {
+function adminAuthorization(password: string) {
+  // TextEncoder silently replaces unpaired surrogates instead of preserving the exact input.
+  if (/\p{Cs}/u.test(password)) throw new Error('管理员密码包含无效字符')
+  const bytes = new TextEncoder().encode('admin:' + password)
+  const chunkSize = 16 * 1024
+  let binary = ''
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
+  }
+  return 'Basic ' + btoa(binary)
+}
+
+export function openSession(password: string, expired: () => void) {
   if (!secure) throw new Error('请通过 HTTPS 访问控制台')
-  if (!/^[A-Za-z0-9._~+/-]+={0,2}$/.test(token)) throw new Error('请检查管理令牌格式')
+  let authorization = adminAuthorization(password)
   const controller = new AbortController()
   function close() {
-    token = ''
+    authorization = ''
     controller.abort()
   }
 
   async function request<T>(path: string, write?: Write, cancel?: AbortSignal): Promise<T> {
-    const headers = new Headers({ Authorization: 'Bearer ' + token })
+    const headers = new Headers({ Authorization: authorization })
     if (write?.revision) headers.set('If-Match', '"' + write.revision + '"')
     if (write?.json) headers.set('Content-Type', 'application/json')
     if (write?.upload) {
@@ -151,9 +163,9 @@ export function openSession(token: string, expired: () => void) {
         signal: deadline.signal,
       })
       if (response.status === 401) {
-        if (token) expired()
+        if (authorization) expired()
         close()
-        throw new AdminError(401, '管理令牌无效或尚未开启管理访问')
+        throw new AdminError(401, '管理员密码错误或中转未开启管理访问')
       }
       const data = await response.json()
       if (!response.ok) {

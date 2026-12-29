@@ -45,6 +45,7 @@ test('installed service uses only the bundled entry and private IPC, including c
       import { writeFileSync } from 'node:fs'
       export async function startDesktopStudio({ home, env, relay, port, signal }) {
         if (process.cwd() !== home || env.SPARK_HOME !== home || port !== 0 ||
+          process.env.SPARK_ADMIN_PASSWORD || process.env.SPARK_ADMIN_TOKEN || env.SPARK_ADMIN_PASSWORD || env.SPARK_ADMIN_TOKEN ||
           process.env.SPARK_UPDATE_PRIVATE_KEY_FILE || process.env.NODE_PATH || process.env.ELECTRON_RUN_AS_NODE ||
           process.env.NODE_EXTRA_CA_CERTS || env.SPARK_RELAY_CA_FILE !== home + '.crt') {
           throw new Error('untrusted configuration')
@@ -98,6 +99,7 @@ test('installed service uses only the bundled entry and private IPC, including c
     const desktop = packagedDesktop(resources, {
       ...input, NODE_OPTIONS: '--invalid', NODE_PATH: home, NODE_EXTRA_CA_CERTS: home + '.ignored',
       SPARK_UPDATE_PRIVATE_KEY_FILE: 'ignored', ELECTRON_RUN_AS_NODE: '1',
+      SPARK_ADMIN_PASSWORD: 'private-test-admin', SPARK_ADMIN_TOKEN: 'retired',
     })
     const first = new AbortController()
     assert.equal(desktop.profile, join(home, 'desktop'))

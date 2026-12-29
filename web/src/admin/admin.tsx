@@ -107,12 +107,11 @@ function Admin() {
 
   async function signIn() {
     if (connection.current || !credential.current) return
-    const token = credential.current.value.trim()
-    credential.current.value = ''
     setError('')
     setBusy(true)
     try {
-      const api = openSession(token, () => logout('管理令牌无效或已失效，请重新登录'))
+      const api = openSession(credential.current.value, () => logout('管理员密码已失效，请重新登录'))
+      credential.current.value = ''
       connection.current = api
       const initial = await api.bundle()
       if (connection.current === api) setSession({ api, initial })
@@ -128,11 +127,12 @@ function Admin() {
       <img width="58" height="58" alt="" src="/myadmin/spark.svg" />
       <h1>Spark 管理台</h1>
       {secure ? <>
-        <label htmlFor="credential">管理令牌</label>
+        <label htmlFor="credential">管理员密码</label>
         <div className="credential">
           <Icon name="key" size={19} />
-          <input type="password" id="credential" ref={credential} readOnly={busy} maxLength={256}
-            autoFocus autoComplete="off" required placeholder="输入管理令牌" />
+          <input type="password" id="credential" ref={credential} readOnly={busy}
+            autoFocus autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+            required placeholder="输入管理员密码" />
         </div>
         {error && <p className="field-error" role="alert">{error}</p>}
         <button className="primary" disabled={busy}>

@@ -11,7 +11,7 @@ import { openSparkHarness } from '../src/sdk/index.ts'
 import { startStudio } from '../src/studio/index.ts'
 import { studioSettings } from '../src/studio/settings.ts'
 import type { StudioApi } from '../src/shared/studio.ts'
-import { adminToken, createAccount } from './team-account.ts'
+import { adminPassword, createAccount } from './team-account.ts'
 
 const baseUrl = URL.parse(process.env.SPARK_BASE_URL || '')
 const model = process.env.SPARK_MODEL
@@ -21,7 +21,7 @@ if (!model || !baseUrl || !['127.0.0.1', '[::1]'].includes(baseUrl.hostname) ||
 }
 
 const root = mkdtempSync(join(tmpdir(), 'spark-model-check-'))
-const server = createRelay({ database: ':memory:', adminToken }).listen(0, '127.0.0.1')
+const server = createRelay({ database: ':memory:', adminPassword }).listen(0, '127.0.0.1')
 await once(server, 'listening')
 const relay = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
 async function until(ok: () => Promise<unknown>) {

@@ -84,7 +84,7 @@ test('only dedicated installer variables can supply the required HTTPS relay and
     SPARK_INSTALLER_RELAY_URL: team.SPARK_INSTALLER_RELAY_URL, SPARK_UPDATE_PUBLIC_KEY: publicKey,
   }), /SPARK_INSTALLER_UPDATE_PUBLIC_KEY/)
   const actions = {
-    GITHUB_ACTIONS: 'true', ...local, SPARK_ADMIN_TOKEN: 'not-for-the-client',
+    GITHUB_ACTIONS: 'true', ...local, SPARK_ADMIN_PASSWORD: 'not-for-the-client',
     SPARK_INSTALLER_UPDATE_PUBLIC_KEY: publicKey, SPARK_UPDATE_PRIVATE_KEY: 'never-ship-this',
   }
   for (const value of [undefined, '', 'bad-key', publicKey + ' ']) {

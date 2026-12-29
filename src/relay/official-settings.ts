@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readSync, realpathSync, writeFileSync } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
@@ -7,6 +7,7 @@ import { GO_DEFAULT_MODEL } from '../shared/model-endpoint.ts'
 import { TeamError } from '../shared/team.ts'
 import type { Accounts } from './accounts.ts'
 import type { AdminAudit } from './audit.ts'
+import { adminCredentials } from './http.ts'
 
 export const OFFICIAL_KEY_MAX = 512
 export const OFFICIAL_KEY_CHAR = /[A-Za-z0-9._~+/-]/
@@ -16,6 +17,7 @@ export const officialInput = z.strictObject({
 type Saved = { revision: string; secret: Uint8Array | null }
 const storageError = () => new TeamError(503, 'official_storage', '无法安全读写密钥，请检查服务器上的密钥文件和权限')
 const context = (revision: string) => Buffer.from('spark-official-opencode-go-v1:' + revision)
+const reservedDigest = (value: string) => createHash('sha256').update(value.toLowerCase()).digest('hex')
 
 // Only a first save may create the file. Never replace a missing or damaged
 // protection key for a database that already contains a sealed credential.
@@ -59,15 +61,17 @@ export class OfficialSettings {
   readonly #db: DatabaseSync
   readonly #audit: AdminAudit
   readonly #accounts: Accounts
-  readonly #reserved: (string | undefined)[]
+  readonly #reserved: string[]
   readonly #protection: Buffer | string
 
   constructor(db: DatabaseSync, audit: AdminAudit, accounts: Accounts,
-    { database, adminToken, dingtalkKey }: { database: string; adminToken?: string; dingtalkKey?: string }) {
+    { database, adminPassword, dingtalkKey }: { database: string; adminPassword?: string; dingtalkKey?: string }) {
     this.#db = db
     this.#audit = audit
     this.#accounts = accounts
-    this.#reserved = [adminToken?.toLowerCase(), dingtalkKey?.toLowerCase()]
+    // API keys are trimmed on input; Basic credentials encode the exact password.
+    this.#reserved = [adminPassword?.trim(), adminPassword && adminCredentials(adminPassword), dingtalkKey]
+      .flatMap(value => value ? [reservedDigest(value)] : [])
     this.#protection = database === ':memory:' ? randomBytes(32) : realpathSync(database) + '.official.key'
     db.exec(`
       CREATE TABLE IF NOT EXISTS official_subscription (
@@ -86,7 +90,7 @@ export class OfficialSettings {
   }
 
   #reservedKey(value: string) {
-    return this.#reserved.includes(value.toLowerCase()) || this.#accounts.isSessionToken(value)
+    return this.#reserved.includes(reservedDigest(value)) || this.#accounts.isSessionToken(value)
   }
 
   current(saved = this.#read()) {

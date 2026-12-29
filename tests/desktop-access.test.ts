@@ -13,7 +13,7 @@ import { test } from 'node:test'
 import { createRelay } from '../src/relay/index.ts'
 import { startDesktopStudio, startDevelopmentStudio } from '../src/studio/entry.ts'
 import { releaseFixture } from './release-fixture.ts'
-import { adminToken, createAccount } from './team-account.ts'
+import { adminAuthorization, adminPassword, createAccount } from './team-account.ts'
 
 const { serveRenderer } = createRequire(import.meta.url)('../scripts/workbench/desktop/renderer.cjs')
 const credentials = { handle: 'member', password: 'fixture-password' }
@@ -69,7 +69,7 @@ async function desktop(home: string, relay: string, publicKey: string, workspace
 
 test('the source workspace keeps local access separate from optional team sign-in', { timeout: 60_000 }, async t => {
   const home = mkdtempSync(join(tmpdir(), 'spark-development-'))
-  const server = createRelay({ database: ':memory:', adminToken }).listen(0, '127.0.0.1')
+  const server = createRelay({ database: ':memory:', adminPassword }).listen(0, '127.0.0.1')
   await once(server, 'listening')
   const relay = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
   const app = await desktop(home, relay, '', undefined, startDevelopmentStudio)
@@ -101,7 +101,7 @@ test('desktop login gates native HTTP, WS and event streams across logout, resta
     const { publicKey } = releaseFixture()
     let checks = 0
     async function start(port = 0) {
-      const relay = createRelay({ database, adminToken, updatePublicKey: publicKey })
+      const relay = createRelay({ database, adminPassword, updatePublicKey: publicKey })
       relay.on('request', req => {
         if (req.url !== '/v1/updates/latest') return
         checks++
@@ -216,7 +216,7 @@ test('desktop login gates native HTTP, WS and event streams across logout, resta
     const monitor = await fetch(app.origin + '/entry/live', { headers: { cookie: active }, signal: AbortSignal.timeout(8000) })
     const disabled = await fetch(relay + '/v1/admin/accounts/member', {
       method: 'PATCH', body: JSON.stringify({ enabled: false }),
-      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + adminToken, 'if-match': '"' + member.revision + '"' },
+      headers: { 'content-type': 'application/json', authorization: adminAuthorization(adminPassword), 'if-match': '"' + member.revision + '"' },
     })
     assert.equal(disabled.status, 200)
     assert.match(await monitor.text(), /data: locked/)

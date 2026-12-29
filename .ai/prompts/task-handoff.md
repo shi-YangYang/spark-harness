@@ -1,4 +1,7 @@
-# 当前 · Spec 115 / 同步内置 wx-bridge
+# 当前 · Spec 023 / 中转管理员密码
+EXISTING，dev。见 Spec 023、Plan 023 和 Decision 033。管理员密码取消长度和组合限制，已独立验收。按授权仅在 neibu 现有 `.env` 增加 `SPARK_ADMIN_PASSWORD`，保留旧配置，未重启或部署。本轮仅提交并推送 dev，由用户自行合入 main 并运行 Deploy Relay。
+
+# 之前 · Spec 115 / 同步内置 wx-bridge
 EXISTING，dev。已同步本机 wx-bridge 的桌面原生组件与受限队列（ad7c520，后续 d17dcd5 未改这些输入）。见 Spec 115、Plan 115 及 Decision 129。公开基础提交与本机目标得到同一原生源码树。macOS arm64 构建、隔离启动、队列及独立验收通过；未登录微信或实际投递，未运行 Windows CD。用户授权将已验收改动按模块分别提交并一起推至 dev，另打本地 Mac 安装包，不合并、不部署、不发版。上轮 PR #13 已合并，未同步合并历史。
 
 # 之前 · Spec 009 / 034 / 115 · 工作台恢复与订阅体验

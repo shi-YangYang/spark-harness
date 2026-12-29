@@ -11,7 +11,7 @@ import { connectMobile } from '../../src/shared/mobile-client.ts'
 import { TeamClient } from '../../src/shared/team.ts'
 import type { startDesktopStudio as StartDesktopStudio } from '../../src/studio/entry.ts'
 import { startProvider, type Answer } from '../provider.ts'
-import { adminToken, createAccount, loginPhone } from '../team-account.ts'
+import { adminPassword, createAccount, loginPhone } from '../team-account.ts'
 
 test('mobile: settle native questions and one-time approvals, select a workspace excerpt, and report usage', async ({ page }) => {
   const { startDesktopStudio }: { startDesktopStudio: typeof StartDesktopStudio } =
@@ -20,7 +20,7 @@ test('mobile: settle native questions and one-time approvals, select a workspace
   mkdirSync(join(home, 'workspace'))
   writeFileSync(join(home, 'workspace', 'agenda.md'), '活动地点：一楼大厅。')
   writeFileSync(join(home, 'outside.md'), '此文件不在工作区。')
-  const server = createRelay({ database: ':memory:', adminToken }).listen(0, '127.0.0.1')
+  const server = createRelay({ database: ':memory:', adminPassword }).listen(0, '127.0.0.1')
   await once(server, 'listening')
   const relay = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
   const password = randomUUID()

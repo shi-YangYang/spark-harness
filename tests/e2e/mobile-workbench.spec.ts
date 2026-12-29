@@ -12,13 +12,13 @@ import { connectMobile } from '../../src/shared/mobile-client.ts'
 import { TeamClient } from '../../src/shared/team.ts'
 import type { startDesktopStudio as StartDesktopStudio } from '../../src/studio/entry.ts'
 import { startProvider } from '../provider.ts'
-import { adminToken, createAccount, loginPhone } from '../team-account.ts'
+import { adminPassword, createAccount, loginPhone } from '../team-account.ts'
 
 test('mobile workbench: desktop login, private session pages, archive, revoke and switch accounts', async ({ page }) => {
   const { startDesktopStudio }: { startDesktopStudio: typeof StartDesktopStudio } =
     await import(pathToFileURL(resolve('dist/src/studio/entry.js')).href)
   const home = mkdtempSync(join(tmpdir(), 'spark-mobile-'))
-  const server = createRelay({ database: ':memory:', adminToken }).listen(0, '127.0.0.1')
+  const server = createRelay({ database: ':memory:', adminPassword }).listen(0, '127.0.0.1')
   let legacy: 'no-list' | 'no-presence' | undefined
   let claims = 0
   server.prependListener('request', req => {

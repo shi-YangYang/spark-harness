@@ -17,15 +17,20 @@ import type { ReleaseDetail, ReleaseState } from '../../src/relay/releases.ts'
 import { openDatabase } from '../../src/shared/database.ts'
 import { apkFixture } from '../apk-fixture.ts'
 import { installerFixture, releaseFixture } from '../release-fixture.ts'
-import { adminToken, createAccount } from '../team-account.ts'
+import { adminAuthorization, createAccount } from '../team-account.ts'
 
 type Relay = { origin: string; publisher: ReturnType<typeof releaseFixture>; server: ReturnType<typeof createRelay> }
 const desktop = { width: 1440, height: 900 }
 const mobile = { width: 390, height: 844 }
-const admin = { Authorization: 'Bearer ' + adminToken }
-const test = base.extend<{ configured: boolean; relay: Relay }>({
+const passwordMarker = randomBytes(16).toString('hex')
+const adminPassword = ' 管理员@#:' + passwordMarker + '🔐 '
+const admin = { Authorization: adminAuthorization(adminPassword) }
+const credentialInUrl = (url: string, encoded = admin.Authorization.slice(6)) =>
+  url.includes(passwordMarker) || url.includes(encoded) || url.includes(encodeURIComponent(encoded))
+const test = base.extend<{ configured: boolean; relayPassword: string; relay: Relay }>({
   configured: [true, { option: true }],
-  relay: async ({ page, configured }, use) => {
+  relayPassword: [adminPassword, { option: true }],
+  relay: async ({ page, configured, relayPassword }, use) => {
     const module: { createRelay: typeof createRelay } = await import(pathToFileURL(resolve('dist/src/relay/index.js')).href)
     const dir = mkdtempSync(join(tmpdir(), 'spark-admin-ui-'))
     const database = join(dir, 'relay.sqlite')
@@ -39,21 +44,23 @@ const test = base.extend<{ configured: boolean; relay: Relay }>({
       } finally { db.close() }
     }
     const server = module.createRelay({
-      database, adminToken,
+      database, adminPassword: relayPassword,
       ...(configured && { updatePublicKey: publisher.publicKey, publicHost: 'relay.example', dingtalkKey: randomBytes(32).toString('hex') }),
     })
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+    const encoded = adminAuthorization(relayPassword).slice(6)
     const problems: string[] = []
     page.on('pageerror', err => problems.push(err.name))
     page.on('console', entry => {
+      if (credentialInUrl(entry.text(), encoded)) problems.push('credential in console')
       if (/violates.*content security policy|not a valid regular expression/i.test(entry.text())) problems.push('browser policy')
     })
     await page.route('**/*', route => {
       const url = new URL(route.request().url())
-      if (url.origin === origin && !url.href.includes(adminToken)) return route.continue()
-      problems.push('unexpected destination or token in URL')
+      if (url.origin === origin && !credentialInUrl(url.href, encoded)) return route.continue()
+      problems.push('unexpected destination or credential in URL')
       return route.abort()
     })
     try {
@@ -85,9 +92,9 @@ function controls(page: Page) {
       path: join(process.env.SPARK_SHOTS, 'admin-' + name + '.png'), animations: 'disabled',
     })
   }
-  const signIn = async () => {
-    await label('管理令牌').fill(adminToken)
-    await label('管理令牌').press('Enter')
+  const signIn = async (password = adminPassword) => {
+    await label('管理员密码').fill(password)
+    await label('管理员密码').press('Enter')
     await expect(page.getByRole('heading', { name: '版本管理' })).toBeVisible()
   }
   const upload = (buffer: Buffer) => label('选择更新包').setInputFiles({ name: 'spark-harness.spark', mimeType: 'application/octet-stream', buffer })
@@ -155,10 +162,34 @@ async function seedVersions({ origin, publisher }: Relay) {
 
 test('relay entry: admin sign-in at /myadmin and public downloads from the root', async ({ page, relay }) => {
   await expect(page).toHaveURL(relay.origin + '/myadmin')
+  await expect(page.locator('form input')).toHaveCount(1)
+  const field = page.getByLabel('管理员密码', { exact: true })
+  await expect(field).toHaveAttribute('type', 'password')
+  await field.fill('🔐'.repeat(257))
+  await field.press('Enter')
+  await expect(page.getByRole('alert')).toContainText('管理员密码错误')
+  await expect(field).toHaveValue('')
+  const login = page.waitForRequest(relay.origin + '/v1/admin/bundle')
   await controls(page).signIn()
+  const request = await login
+  expect((await request.headerValue('authorization')) === admin.Authorization).toBe(true)
+  expect(await request.headerValue('cookie')).toBeNull()
+  expect(request.postData()).toBeNull()
+  const downloads = page.waitForRequest(relay.origin + '/v1/downloads')
   await page.goto(relay.origin + '/')
   await expect(page).toHaveURL(relay.origin + '/download/')
   await expect(page.getByRole('heading', { name: '下载 Spark Harness' })).toBeVisible()
+  expect(await (await downloads).headerValue('authorization')).toBeNull()
+})
+
+test.describe('long administrator password', () => {
+  // More than 128 KiB of UTF-8, beyond a single spread call and the default HTTP header budget.
+  test.use({ relayPassword: adminPassword + '🔐'.repeat(32_768) + '1' })
+  test('relay entry: sends the entire password without truncating or re-encoding it', async ({ page, relay, relayPassword }) => {
+    const login = page.waitForRequest(relay.origin + '/v1/admin/bundle')
+    await controls(page).signIn(relayPassword)
+    expect((await (await login).headerValue('authorization')) === adminAuthorization(relayPassword)).toBe(true)
+  })
 })
 
 test('relay admin: official subscription is write-only, versioned and audited on narrow screens', async ({ page, relay }) => {
@@ -488,7 +519,7 @@ test('relay admin: WebView can sign in and times out a stalled upload without re
   expect(writes).toBe(1)
 })
 
-test('relay admin: corrupt payload, stale revision, cancelled upload and expired token never silently retry', async ({ page, relay }) => {
+test('relay admin: corrupt payload, stale revision, cancelled upload and rejected credentials never silently retry', async ({ page, relay }) => {
   const { signIn, button, label, upload } = controls(page)
   const { origin, publisher } = relay
   const api = origin + '/v1/admin/bundle'
@@ -545,10 +576,12 @@ test('relay admin: corrupt payload, stale revision, cancelled upload and expired
   await expect(label('选择更新包')).toHaveCount(0)
   await button('重新加载').click()
   await expect(page.getByText('当前版本 1.0.0')).toBeVisible()
-  await page.route(api, route => route.continue({ headers: { ...route.request().headers(), authorization: 'Bearer invalid' } }))
+  await page.route(api, route => route.continue({
+    headers: { ...route.request().headers(), authorization: adminAuthorization('wrong-password') },
+  }))
   await upload(next)
   await confirm.click()
-  await expect(label('管理令牌')).toHaveValue('')
+  await expect(label('管理员密码')).toHaveValue('')
   await expect(alert).toContainText('重新登录')
   expect((await (await fetch(origin + '/v1/updates/latest')).json()).version).toBe('1.0.0')
 })
@@ -631,12 +664,12 @@ test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, d
   const title = '企业登录与消息同步'
   const detail = button('查看 1.4.0 详情')
   const remark = dialog.getByRole('textbox', { name: '内部备注', exact: true })
-  await expect(label('管理令牌')).toBeFocused()
+  await expect(label('管理员密码')).toBeFocused()
   await capture('sign-in')
-  await label('管理令牌').fill('invalid-token')
+  await label('管理员密码').fill('invalid-password')
   await button('登录控制台').click()
-  await expect(page.getByRole('alert')).toContainText('管理令牌无效')
-  await expect(label('管理令牌')).toHaveValue('')
+  await expect(page.getByRole('alert')).toContainText('管理员密码错误')
+  await expect(label('管理员密码')).toHaveValue('')
   await signIn()
   await button('历史版本管理').click()
   await expect(page.getByText('还没有版本记录')).toBeVisible()
@@ -773,7 +806,7 @@ test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, d
 test('relay admin: composing and equivalent search edits keep the results and caret', async ({ page, relay }) => {
   const { button, rows, signIn } = controls(page)
   await seedVersions(relay)
-  await createAccount(relay.origin, { handle: 'willow_7', displayName: '李然', password: randomBytes(12).toString('hex') })
+  await createAccount(relay.origin, { handle: 'willow_7', displayName: '李然', password: randomBytes(12).toString('hex') }, adminPassword)
   await page.clock.install()
   await signIn()
   const input = page.getByRole('searchbox')
@@ -1053,7 +1086,7 @@ test('relay admin: optional nickname, account lookup and fresh filters belong to
   await button('登录管理').click()
   await label('应用 ID（Client ID）').fill('unsaved')
   await label('应用密钥（Client Secret）').fill(randomBytes(16).toString('hex'))
-  await createAccount(relay.origin, { handle: 'willow_72', displayName: '李然', password: randomBytes(12).toString('hex') })
+  await createAccount(relay.origin, { handle: 'willow_72', displayName: '李然', password: randomBytes(12).toString('hex') }, adminPassword)
   const requested = Promise.withResolvers<void>()
   const resume = Promise.withResolvers<void>()
   await page.route(url => url.pathname === '/v1/admin/accounts', async route => {
@@ -1138,7 +1171,7 @@ test('relay admin: account lifecycle, enterprise settings, protected secrets, ca
   }
   await signIn()
   for (const [handle, displayName] of [['chen', '陈晓'], ['xuyue', '许悦'], ['wzhang', '张文远']]) {
-    await createAccount(origin, { handle, displayName, password: randomBytes(12).toString('hex') })
+    await createAccount(origin, { handle, displayName, password: randomBytes(12).toString('hex') }, adminPassword)
   }
   await button('账号管理').click()
   await button('新建账号').click()
@@ -1253,16 +1286,16 @@ test('relay admin: account lifecycle, enterprise settings, protected secrets, ca
   await capture('audit-mobile')
   const log = await (await fetch(origin + '/v1/admin/audit', { headers: admin })).text()
   const settings = await (await fetch(origin + '/v1/admin/login', { headers: admin })).text()
-  for (const value of [adminToken, secret, rotated, password, replacement]) {
+  for (const value of [passwordMarker, admin.Authorization.slice(6), secret, rotated, password, replacement]) {
     expect((settings + log + page.url()).includes(value)).toBe(false)
   }
   expect(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])).toEqual([0, 0, ''])
   await button('退出登录').click()
-  await expect(label('管理令牌')).toHaveValue('')
+  await expect(label('管理员密码')).toHaveValue('')
   await capture('sign-in-mobile')
   await signIn()
   await page.reload()
-  await expect(label('管理令牌')).toHaveValue('')
+  await expect(label('管理员密码')).toHaveValue('')
 })
 
 test.describe('without release or enterprise keys', () => {
@@ -1290,9 +1323,9 @@ test.describe('without release or enterprise keys', () => {
     await label('搜索账号或昵称').fill('filter-before-expiry')
     await expect(button('刷新')).toBeEnabled()
     await page.route(relay.origin + '/v1/admin/accounts**', route =>
-      route.continue({ headers: { ...route.request().headers(), authorization: 'Bearer invalid' } }), { times: 1 })
+      route.continue({ headers: { ...route.request().headers(), authorization: adminAuthorization('wrong-password') } }), { times: 1 })
     await button('刷新').click()
-    await expect(label('管理令牌')).toHaveValue('')
+    await expect(label('管理员密码')).toHaveValue('')
     await expect(page.getByRole('alert')).toContainText('重新登录')
     await expect(button('新建账号')).toHaveCount(0)
     await signIn()
@@ -1571,7 +1604,7 @@ test.describe('public installer downloads', () => {
       if (!url.pathname.startsWith('/download/') && !url.pathname.startsWith('/v1/downloads') &&
         url.pathname !== '/v1/auth/methods') return
       publicRequests.push(url.pathname)
-      if (url.origin !== origin || req.headers().authorization || req.url().includes(adminToken)) problems.push('credentials')
+      if (url.origin !== origin || req.headers().authorization || credentialInUrl(req.url())) problems.push('credentials')
     })
     const opening = page.waitForEvent('popup')
     await page.getByRole('link', { name: '打开下载页' }).click()
@@ -1591,7 +1624,7 @@ test.describe('public installer downloads', () => {
     await expect(visitor.getByRole('button')).toHaveCount(0)
     await expect(missing).toHaveCount(0)
     expect(await visitor.evaluate(() => !!window.opener)).toBe(false)
-    await expect(visitor.getByText(/管理令牌|历史版本|iOS/i)).toHaveCount(0)
+    await expect(visitor.getByText(/管理令牌|管理员密码|历史版本|iOS/i)).toHaveCount(0)
     const android = visitor.getByRole('article', { name: 'Android' })
     const choose = (name: string, buffer: Buffer) =>
       label('选择安装包').setInputFiles({ name, buffer, mimeType: 'application/octet-stream' })

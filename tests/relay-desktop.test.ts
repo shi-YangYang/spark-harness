@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
@@ -17,9 +16,9 @@ import {
 } from '../src/shared/desktop-release.ts'
 import { MAX_MANIFEST_BYTES, MAX_RELEASE_BYTES } from '../src/shared/release.ts'
 import { installerFixture, releaseFixture } from './release-fixture.ts'
+import { adminAuthorization, adminPassword } from './team-account.ts'
 
-const token = randomBytes(32).toString('hex')
-const admin = { Authorization: 'Bearer ' + token }
+const admin = { Authorization: adminAuthorization(adminPassword) }
 const mac = 'darwin-arm64'
 const win = 'win32-x64'
 
@@ -30,7 +29,7 @@ function directory(t: TestContext) {
 }
 
 async function start(t: TestContext, updatePublicKey?: string, database = ':memory:') {
-  const relay = createRelay({ database, adminToken: token, updatePublicKey })
+  const relay = createRelay({ database, adminPassword, updatePublicKey })
   relay.listen(0, '127.0.0.1')
   await once(relay, 'listening')
   const stop = () => relay[Symbol.asyncDispose]()
