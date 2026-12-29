@@ -14,6 +14,7 @@ export type MediaSelection = {
 }
 const recentLimit = 100
 const identifier = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,159}(?:@chatroom)?$/
+const conversationHint = 'conversation_id 请使用微信工具返回的会话 ID，不能填昵称或群名。'
 
 export function validId(input: unknown): input is string {
   return typeof input === 'string' && identifier.test(input)
@@ -21,7 +22,12 @@ export function validId(input: unknown): input is string {
 
 // Check the target after rejecting unsafe input but before any file or WeChat access.
 export function sendTargetCorrection(conversation: string) {
-  if (!validId(conversation)) return new SendCorrection('conversation_id 格式不正确，请使用微信查询结果中对应的会话 ID。')
+  if (!validId(conversation)) return new SendCorrection(conversationHint)
+}
+
+function conversationId(input: string) {
+  if (!validId(input)) throw new WechatDenied(conversationHint)
+  return input
 }
 
 export function id(input: unknown) {
@@ -30,7 +36,7 @@ export function id(input: unknown) {
 }
 
 function count(input = 20, max = 100) {
-  if (!Number.isInteger(input) || input < 1 || input > max) throw new Error()
+  if (!Number.isInteger(input) || input < 1 || input > max) throw new WechatDenied('limit 请填写 1–' + max + ' 的整数。')
   return input
 }
 
@@ -38,7 +44,7 @@ function query(input?: string) {
   if (input === undefined) return
   const value = input.trim()
   if (!value || !value.isWellFormed() || value.length > 100 || /^-|[\\/\p{Cc}\p{Cf}]|^[a-z]+:/iu.test(value)) {
-    throw new Error()
+    throw new WechatDenied('search 请填写 1–100 个字符的非空关键词，不以 - 开头，不含路径、网址或控制字符。')
   }
   return value
 }
@@ -79,29 +85,27 @@ function chat(row: Row) {
   }
 }
 
-export async function chats(op: Operation, { limit }: Listing) {
-  const size = count(limit, 50)
-  const result = await op.run(['chats', 'list', '--limit', String(size)])
-  return listPreview(rows(result).slice(0, size).map(chat))
-}
-
 export async function chatInfo(op: Operation, conversation: string) {
-  const row = await op.run(['chats', 'get', id(conversation)])
+  const row = await op.run(['chats', 'get', conversationId(conversation)])
   if (row.id !== conversation) throw new Error()
   return chat(row)
 }
 
-export async function directory(op: Operation, kind: 'contacts' | 'groups', { limit, search }: Listing) {
+export async function directory(op: Operation, kind: 'chats' | 'contacts' | 'groups', { limit, search }: Listing) {
   const word = query(search)
-  const size = count(limit)
+  const size = count(limit, kind === 'chats' ? 50 : 100)
+  // Native find takes a keyword only. Bound its results here, without falling back to list.
   const result = await op.run(word ? [kind, 'find', word] : [kind, 'list', '--limit', String(size)])
-  return listPreview(rows(result).slice(0, size).map(contact))
+  return listPreview(rows(result).slice(0, size).map(kind === 'chats' ? chat : contact))
 }
 
-export async function members(op: Operation, conversation: string, limit?: number) {
-  if (!id(conversation).endsWith('@chatroom')) throw new Error()
-  const size = count(limit ?? 100, 200)
-  const result = await op.run(['groups', 'members', 'list', conversation, '--limit', String(size)])
+export async function members(op: Operation, conversation: string, { search, limit = 100 }: Listing) {
+  if (!validId(conversation) || !conversation.endsWith('@chatroom')) {
+    throw new WechatDenied('conversation_id 请使用 wx_groups 或 wx_list_conversations 返回的群聊 ID，不要填群名或个人 ID。')
+  }
+  const word = query(search)
+  const size = count(limit, 200)
+  const result = await op.run(['groups', 'members', 'list', conversation, ...(word ? ['--search', word] : []), '--limit', String(size)])
   return listPreview(rows(result).slice(0, size).map(row => ({
     id: id(row.id), name: label(row.roomDisplayName, row.displayName, row.nickname, row.mentionName),
   })))
@@ -142,13 +146,14 @@ function message(row: Row, conversation: string) {
 }
 
 export async function oneMessage(op: Operation, conversation: string, messageId: string) {
-  const result = await op.run(['messages', 'get', id(conversation), id(messageId)])
+  if (!validId(messageId)) throw new WechatDenied('message_id 请使用微信工具返回的同一会话中的消息 ID。')
+  const result = await op.run(['messages', 'get', conversationId(conversation), messageId])
   if (result.id !== messageId) throw new Error()
   return messageRef(result, conversation)
 }
 
 async function recentRows(op: Operation, conversation: string, limit: number) {
-  const result = await op.run(['messages', 'list', id(conversation), '--limit', String(limit)])
+  const result = await op.run(['messages', 'list', conversationId(conversation), '--limit', String(limit)])
   return page(result).slice(0, limit)
 }
 

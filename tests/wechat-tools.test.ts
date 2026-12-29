@@ -90,6 +90,7 @@ function setup(t: TestContext, installed = true) {
         }
         case 'messages send': return state.send
         case 'chats get': return state.chat
+        case 'chats find': return { items: state.listed ?? [chat], ...privateFields }
         case 'groups members': return { items: state.listed ?? [{}, { id: 'wxid_a', displayName: '成员', ...privateFields }] }
         default: return { items: [{ id: '--server' }, { displayName: 'PRIVATE' }, chat], ...privateFields }
       }
@@ -238,6 +239,9 @@ test('wechat guidance: fresh desktop turns track login without starting WeChat o
   await f.start()
   assert.match(f.assembled, /微信已登录.*本轮.*wx_/)
   assert.match(f.assembled, /「完全权限」.*发送一次.*export_to_workspace=true.*file_path/)
+  assert.match(f.assembled, /conversation_id.*复用.*search.*wx_contacts.*wx_list_conversations.*wx_groups.*wx_get_group_members/)
+  assert.match(f.assembled, /同一目标只选一个.*未匹配.*同名.*先问备注.*不逐个.*不向用户展示或索要内部 ID/)
+  assert.match(f.assembled, /wx_get_messages.*不重复拉取/)
   assert.match(f.assembled, /只要最新附件.*wx_get_media.*latest.*不先读取或导出消息/)
   assert.match(f.tools.get('wx_get_messages')!.description, /最新附件.*wx_get_media.*不调用本工具/)
   assert.match(f.tools.get('wx_get_media')!.description, /限定人物、日期或内容.*消息 ID/)
@@ -439,6 +443,52 @@ test('wechat tools: a failed lookup does not affect another lookup in the same t
   assert.deepEqual(members, [{ id: 'wxid_a', name: '成员' }])
 })
 
+test('wechat tools: targeted conversation and member lookups use native filters and bound projected results', async t => {
+  const f = setup(t)
+  await f.start()
+  f.state.listed = [{ ...f.state.chat, unreadCount: 2, muted: false }, { id: '456@chatroom', displayName: '项目二组' }]
+  assert.deepEqual(await f.call('wx_list_conversations', { search: ' 项目 ', limit: 1 }), [
+    { ...target, name: '项目组', conversation_type: 'group', unread: 2, muted: false },
+  ])
+  f.state.listed = [{ id: 'wxid_a', roomDisplayName: '小明', ...privateFields }, { id: 'wxid_b', displayName: '明明' }]
+  assert.deepEqual(await f.call('wx_get_group_members', { ...target, search: ' 明 ', limit: 1 }), [
+    { id: 'wxid_a', name: '小明' },
+  ])
+  f.state.listed = []
+  assert.deepEqual(await f.call('wx_get_group_members', { ...target, search: '空' }), [])
+  f.state.onCommand = () => { throw new Error('PRIVATE') }
+  const failure = await f.call('wx_list_conversations', { search: '空' })
+  assert.equal(failure.status, 'denied')
+  assert.doesNotMatch(failure.message, /PRIVATE|search/)
+  assert.deepEqual(f.commands, [
+    ['chats', 'find', '项目'],
+    ['groups', 'members', 'list', room, '--search', '明', '--limit', '1'],
+    ['groups', 'members', 'list', room, '--search', '空', '--limit', '100'],
+    ['chats', 'find', '空'],
+  ])
+})
+
+test('wechat tools: query corrections identify the field without echoing inputs or broadening the search', async t => {
+  const f = setup(t)
+  await f.start()
+  for (const [name, args, hint] of [
+    ['wx_list_conversations', { search: '   ' }, /search.*非空/],
+    ['wx_get_group_members', { ...target, search: '--PRIVATE' }, /search.*关键词/],
+    ['wx_get_group_members', { conversation_id: 'wxid_PRIVATE' }, /conversation_id.*wx_groups.*群聊 ID/],
+    ['wx_get_group_members', { ...target, limit: 201 }, /limit.*1–200/],
+    ['wx_list_conversations', { limit: 51 }, /limit.*1–50/],
+    ['wx_get_messages', { ...target, limit: 0 }, /limit.*1–100/],
+    ['wx_get_messages', { conversation_id: '昵称PRIVATE' }, /conversation_id.*微信工具.*会话 ID/],
+    ['wx_get_media', { ...target, message_id: '../PRIVATE' }, /message_id.*同一会话/],
+  ] as const) {
+    const result = await f.call(name, args)
+    assert.equal(result.status, 'denied')
+    assert.match(result.message, hint)
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE/)
+  }
+  assert.deepEqual(f.commands, [])
+})
+
 test('wechat tools: strict schemas, bounded search and projected results never relay raw metadata', async t => {
   const f = setup(t)
   f.state.mode = 'read-only'
@@ -452,7 +502,6 @@ test('wechat tools: strict schemas, bounded search and projected results never r
     assert.equal((await f.call('wx_get_messages', { conversation_id: value })).status, 'denied')
     assert.equal((await f.call('wx_contacts', { search: value })).status, 'denied')
   }
-  assert.equal((await f.call('wx_list_conversations', { limit: 51 })).status, 'denied')
   assert.deepEqual(f.commands, [])
   const list = [
     await f.call('wx_list_conversations', {}), await f.call('wx_get_chat_info', target),
@@ -473,7 +522,9 @@ test('wechat tools: strict schemas, bounded search and projected results never r
   assert.match(empty.scope, /暂无已同步消息/)
   assert.equal(empty.dsh_path, undefined)
   assert.doesNotMatch(JSON.stringify(list), /PRIVATE/)
+  assert.deepEqual(f.commands[0], ['chats', 'list', '--limit', '20'])
   assert.deepEqual(f.commands[2], ['contacts', 'find', '项目'])
+  assert.deepEqual(f.commands[4], ['groups', 'members', 'list', room, '--limit', '100'])
   assert.deepEqual(f.commands[5], ['messages', 'list', room, '--limit', '100'])
 })
 

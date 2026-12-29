@@ -88,7 +88,10 @@ function guidance(ctx: Context, agent: Agent) {
     '不为此先查联系人、群或消息，不下载或展示内容，不调用工具试探或改走其他途径。'
   return 'Spark 内置微信已登录（左侧「微信」）。操作私人微信只用本轮 wx_* 工具。' + scope + restricted +
     '不用终端或电脑控制替代。仅拟稿或公开检索不操作微信。' +
-    '同名对象先澄清；只要最新附件直接用 wx_get_media 的 latest，不先读取或导出消息。' +
+    '只用微信工具返回的有效 conversation_id，已知就复用。按名称填 search：找人用 wx_contacts，找最近会话用 wx_list_conversations，' +
+    '找群用 wx_groups，群内找人用 wx_get_group_members。同一目标只选一个，未匹配才换一种定向查找；仅在用户要列表时省略搜索词。' +
+    '同名难辨先问备注等线索，不猜测、不逐个查详情或聊天，不向用户展示或索要内部 ID。' +
+    '同一会话的最近消息用 wx_get_messages 一次按需读取，不重复拉取。只要最新附件直接用 wx_get_media 的 latest，不先读取或导出消息。' +
     '只查指定范围，不额外下载，按实际回执回答。'
 }
 
