@@ -82,13 +82,14 @@ function guidance(ctx: Context, agent: Agent) {
   const allowed = policy(ctx, agent)
   const scope = allowed ? '当前会话「' + allowed.label + '」：可查询、按需私存消息和附件。' +
     (allowed.send ? sendGuidance : noSend) +
-    (allowed.export ? '本人要求导出到工作区时，读取消息或下载附件直接设 export_to_workspace=true，' +
+    (allowed.export ? '本人要求导出到工作区时，只有要导出的对象才设 export_to_workspace=true：附件用 wx_get_media，聊天记录用 wx_get_messages。' +
       '返回 file_path 即已完成，直接交付，不重复查询或检查文件。' : noExport + '，不要为导出要求「完全权限」。') : unavailable
   const restricted = allowed?.send ? '' : '先判断最终操作：若只为导出或发送且权限不足，直接说明所需权限并停止。' +
     '不为此先查联系人、群或消息，不下载或展示内容，不调用工具试探或改走其他途径。'
   return 'Spark 内置微信已登录（左侧「微信」）。操作私人微信只用本轮 wx_* 工具。' + scope + restricted +
     '不用终端或电脑控制替代。仅拟稿或公开检索不操作微信。' +
-    '同名对象先澄清；只查指定范围，不额外下载，按实际回执回答。'
+    '同名对象先澄清；只要最新附件直接用 wx_get_media 的 latest，不先读取或导出消息。' +
+    '只查指定范围，不额外下载，按实际回执回答。'
 }
 
 function desktop({ source }: UserMessage) {

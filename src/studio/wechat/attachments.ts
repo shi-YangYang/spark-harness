@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { sensitive, version, visible } from '../public-files.ts'
 import { SendCorrection, WechatDenied, type Operation } from './access.ts'
-import { oneMessage, sendTargetCorrection } from './queries.ts'
+import { attachmentMessage, sendTargetCorrection, type MediaSelection } from './queries.ts'
 import { inspect, read, type WechatStorage } from './storage.ts'
 
 const media = {
@@ -88,12 +88,12 @@ export function attachments(storage: WechatStorage) {
     })
   }
 
-  async function download(op: Operation, conversation: string, messageId: string) {
-    const message = await oneMessage(op, conversation, messageId)
-    if (!['image', 'file', 'voice', 'video', 'sticker'].includes(message.kind)) throw new Error()
+  async function download(op: Operation, conversation: string, selection: MediaSelection) {
+    const message = await attachmentMessage(op, conversation, selection)
+    if ('scope' in message) return message
     const data = await temporary(op, async dir => {
       const target = join(dir, 'attachment')
-      const result = await op.run(['messages', 'media', conversation, messageId, '--output', target, '--wait', '20'])
+      const result = await op.run(['messages', 'media', conversation, message.message_id, '--output', target, '--wait', '20'])
       if (result.state !== 'available' || result.output !== target) throw new Error()
       const { bytes } = await read(target)
       if (result.byteLength !== undefined && result.byteLength !== bytes.length) throw new Error()

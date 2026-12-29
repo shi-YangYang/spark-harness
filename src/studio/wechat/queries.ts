@@ -1,9 +1,17 @@
 import { sensitive } from '../public-files.ts'
-import { SendCorrection, type Operation } from './access.ts'
+import { SendCorrection, WechatDenied, type Operation } from './access.ts'
 import type { WechatStorage } from './storage.ts'
 
 type Row = Record<string, unknown>
 type Listing = { limit?: number; search?: string }
+export const attachmentKinds = ['image', 'file', 'voice', 'video', 'sticker'] as const
+const downloadable = new Set<string>(attachmentKinds)
+export type MediaSelection = {
+  message_id?: string
+  latest?: typeof attachmentKinds[number] | 'attachment'
+  direction?: 'incoming' | 'outgoing'
+}
+const recentLimit = 100
 const identifier = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,159}(?:@chatroom)?$/
 
 export function validId(input: unknown): input is string {
@@ -34,10 +42,17 @@ function query(input?: string) {
   return value
 }
 
-function rows(data: Row) {
+function page(data: Row): Row[] {
   if (!Array.isArray(data.items)) throw new Error()
-  return data.items.filter((item): item is Row => item && typeof item === 'object' && !Array.isArray(item) &&
-    validId(item.id))
+  return data.items
+}
+
+function validRow(item: Row) {
+  return item && typeof item === 'object' && !Array.isArray(item) && validId(item.id)
+}
+
+function rows(data: Row) {
+  return page(data).filter(validRow)
 }
 
 // Never return raw chat/profile objects, cursor, read versions, URLs or device metadata.
@@ -103,18 +118,23 @@ function kind(row: Row) {
   }
 }
 
-function message(row: Row, conversation: string) {
+function messageRef(row: Row, conversation: string) {
   if ((row.threadId ?? row.peerId) !== conversation) throw new Error()
-  const type = kind(row)
-  const body = (type === 'text' || type === 'system') && typeof row.body === 'string' ? row.body : undefined
-  const content = body && !sensitive.test(body) ? body.toWellFormed() : undefined
   return {
-    message_id: id(row.id), conversation_id: conversation, kind: type,
-    sender_id: validId(row.senderId) ? row.senderId : undefined,
-    sender_name: label(row.senderName),
+    message_id: id(row.id), conversation_id: conversation, kind: kind(row),
     direction: row.direction === 'incoming' || row.direction === 'outgoing' ? row.direction : undefined,
     created_at: Number.isSafeInteger(row.createdAt) || (typeof row.createdAt === 'string' &&
       /^[\d:T.Z+-]{10,45}$/.test(row.createdAt)) ? row.createdAt : undefined,
+  }
+}
+
+function message(row: Row, conversation: string) {
+  const { direction, created_at, ...ref } = messageRef(row, conversation)
+  const body = (ref.kind === 'text' || ref.kind === 'system') && typeof row.body === 'string' ? row.body : undefined
+  const content = body && !sensitive.test(body) ? body.toWellFormed() : undefined
+  return {
+    ...ref, sender_id: validId(row.senderId) ? row.senderId : undefined,
+    sender_name: label(row.senderName), direction, created_at,
     content, truncated: body && body !== content ? true : undefined,
   }
 }
@@ -122,31 +142,68 @@ function message(row: Row, conversation: string) {
 export async function oneMessage(op: Operation, conversation: string, messageId: string) {
   const result = await op.run(['messages', 'get', id(conversation), id(messageId)])
   if (result.id !== messageId) throw new Error()
-  return message(result, conversation)
+  return messageRef(result, conversation)
+}
+
+async function recentRows(op: Operation, conversation: string, limit: number) {
+  const result = await op.run(['messages', 'list', id(conversation), '--limit', String(limit)])
+  return page(result).slice(0, limit)
+}
+
+function scope(size: number) {
+  return size ? '本会话本次登录已同步的最近 ' + size + ' 条消息' : '本会话本次登录暂无已同步消息'
+}
+
+function noMatch(size: number) {
+  return scope(size) + (size ? '中未找到匹配项' : '') + '，历史可能不完整。请按此范围回答，不要扩大查询、下载或导出。'
+}
+
+function timestamp({ created_at }: ReturnType<typeof messageRef>) {
+  if (typeof created_at === 'number') return created_at
+  return typeof created_at === 'string' && /T.*(?:Z|[+-]\d\d:\d\d)$/.test(created_at) ? Date.parse(created_at) : NaN
+}
+
+export async function attachmentMessage(op: Operation, conversation: string, { message_id, latest, direction }: MediaSelection) {
+  if (latest === undefined) {
+    if (message_id === undefined || direction !== undefined) {
+      throw new WechatDenied('请选择 message_id 或 latest 其中一项，direction 仅用于 latest。')
+    }
+    const detail = await oneMessage(op, conversation, message_id)
+    if (!downloadable.has(detail.kind)) throw new Error()
+    return detail
+  }
+  if (message_id !== undefined) throw new WechatDenied('message_id 和 latest 不能同时指定。')
+
+  // Resolve locally without projecting bodies or invoking message storage.
+  const recent = await recentRows(op, conversation, recentLimit)
+  const matches = recent.map(row => messageRef(row, conversation)).filter(item => downloadable.has(item.kind) &&
+    (latest === 'attachment' || item.kind === latest) && (!direction || item.direction === direction))
+  if (!matches.length) return { status: 'not_found', scope: noMatch(recent.length) }
+  // Use the native order for ties or incomplete timestamps.
+  const times = matches.map(timestamp)
+  const selected = matches[times.every(Number.isFinite) ? times.indexOf(Math.max(...times)) : 0]
+  const detail = await oneMessage(op, conversation, selected.message_id)
+  if (detail.kind !== selected.kind || (direction && detail.direction !== direction)) throw new Error()
+  return detail
 }
 
 export async function messages(op: Operation, conversation: string, { limit, search }: Listing, storage: WechatStorage) {
   const word = query(search)?.toLowerCase()
   const size = count(limit)
   // messages list has no server-side search. Be explicit about the bounded window.
-  const window = word ? 100 : size
-  const result = await op.run(['messages', 'list', id(conversation), '--limit', String(window)])
-  const recent = rows(result).slice(0, window).map(row => message(row, conversation))
+  const result = await recentRows(op, conversation, word ? recentLimit : size)
+  const recent = result.filter(validRow).map(row => message(row, conversation))
   const selected = recent.filter(item =>
     !word || [item.content, item.sender_name, item.sender_id].some(field => field?.toLowerCase().includes(word))).slice(0, size)
-  const scope = recent.length ? '本会话本次登录已同步的最近 ' + recent.length + ' 条消息' : '本会话本次登录暂无已同步消息'
-  if (!selected.length) return {
-    items: [], scope: scope + (recent.length ? '中未找到匹配项' : '') +
-      '，历史可能不完整。请按此范围回答，不要扩大查询、下载或导出。',
-  }
+  if (!selected.length) return { items: [], scope: noMatch(recent.length) }
   const saved = await storage.save(op, 'messages', Buffer.from(JSON.stringify({ items: selected }, null, 2) + '\n'), 'json')
   // Only the model preview is shortened; selection and the private copy use the full safe text.
   const items = selected.map(item => item.content && item.content.length > 1000
     ? { ...item, content: item.content.slice(0, 1000).toWellFormed(), truncated: true } : item)
-  const hasMedia = items.some(item => ['image', 'file', 'voice', 'video', 'sticker'].includes(item.kind))
+  const hasMedia = items.some(item => downloadable.has(item.kind))
   return {
     items, ...saved,
-    scope: '仅限' + scope + '，历史可能不完整。相对日期以对应消息的 created_at 为准，无法确定就如实说明。' +
+    scope: '仅限' + scope(recent.length) + '，历史可能不完整。相对日期以对应消息的 created_at 为准，无法确定就如实说明。' +
       (hasMedia ? '只问文字时不要下载附件。仅在本人明确要求附件时下载，勿用通用工具打开私存的 dsh_path。' : ''),
   }
 }
