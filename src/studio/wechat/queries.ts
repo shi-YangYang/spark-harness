@@ -1,5 +1,6 @@
 import { sensitive } from '../public-files.ts'
 import { SendCorrection, WechatDenied, type Operation } from './access.ts'
+import { bodyHit, listPreview, messagePreview } from './previews.ts'
 import type { WechatStorage } from './storage.ts'
 
 type Row = Record<string, unknown>
@@ -80,7 +81,8 @@ function chat(row: Row) {
 
 export async function chats(op: Operation, { limit }: Listing) {
   const size = count(limit, 50)
-  return rows(await op.run(['chats', 'list', '--limit', String(size)])).slice(0, size).map(chat)
+  const result = await op.run(['chats', 'list', '--limit', String(size)])
+  return listPreview(rows(result).slice(0, size).map(chat))
 }
 
 export async function chatInfo(op: Operation, conversation: string) {
@@ -93,16 +95,16 @@ export async function directory(op: Operation, kind: 'contacts' | 'groups', { li
   const word = query(search)
   const size = count(limit)
   const result = await op.run(word ? [kind, 'find', word] : [kind, 'list', '--limit', String(size)])
-  return rows(result).slice(0, size).map(contact)
+  return listPreview(rows(result).slice(0, size).map(contact))
 }
 
 export async function members(op: Operation, conversation: string, limit?: number) {
   if (!id(conversation).endsWith('@chatroom')) throw new Error()
   const size = count(limit ?? 100, 200)
   const result = await op.run(['groups', 'members', 'list', conversation, '--limit', String(size)])
-  return rows(result).slice(0, size).map(row => ({
+  return listPreview(rows(result).slice(0, size).map(row => ({
     id: id(row.id), name: label(row.roomDisplayName, row.displayName, row.nickname, row.mentionName),
-  }))
+  })))
 }
 
 function kind(row: Row) {
@@ -193,17 +195,20 @@ export async function messages(op: Operation, conversation: string, { limit, sea
   // messages list has no server-side search. Be explicit about the bounded window.
   const result = await recentRows(op, conversation, word ? recentLimit : size)
   const recent = result.filter(validRow).map(row => message(row, conversation))
-  const selected = recent.filter(item =>
-    !word || [item.content, item.sender_name, item.sender_id].some(field => field?.toLowerCase().includes(word))).slice(0, size)
+  const selected = []
+  for (const item of recent) {
+    const hit = word && item.content ? bodyHit(item.content, word) : undefined
+    if (word && !hit && ![item.sender_name, item.sender_id].some(field => field?.toLowerCase().includes(word))) continue
+    selected.push({ item, hit })
+    if (selected.length === size) break
+  }
   if (!selected.length) return { items: [], scope: noMatch(recent.length) }
-  const saved = await storage.save(op, 'messages', Buffer.from(JSON.stringify({ items: selected }, null, 2) + '\n'), 'json')
-  // Only the model preview is shortened; selection and the private copy use the full safe text.
-  const items = selected.map(item => item.content && item.content.length > 1000
-    ? { ...item, content: item.content.slice(0, 1000).toWellFormed(), truncated: true } : item)
+  const items = selected.map(({ item }) => item)
+  const saved = await storage.save(op, 'messages', Buffer.from(JSON.stringify({ items }, null, 2) + '\n'), 'json')
   const hasMedia = items.some(item => downloadable.has(item.kind))
-  return {
-    items, ...saved,
+  return messagePreview(selected, {
+    ...saved,
     scope: '仅限' + scope(recent.length) + '，历史可能不完整。相对日期以对应消息的 created_at 为准，无法确定就如实说明。' +
       (hasMedia ? '只问文字时不要下载附件。仅在本人明确要求附件时下载，勿用通用工具打开私存的 dsh_path。' : ''),
-  }
+  })
 }

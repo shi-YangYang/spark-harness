@@ -90,7 +90,7 @@ function setup(t: TestContext, installed = true) {
         }
         case 'messages send': return state.send
         case 'chats get': return state.chat
-        case 'groups members': return { items: [{}, { id: 'wxid_a', displayName: '成员', ...privateFields }] }
+        case 'groups members': return { items: state.listed ?? [{}, { id: 'wxid_a', displayName: '成员', ...privateFields }] }
         default: return { items: [{ id: '--server' }, { displayName: 'PRIVATE' }, chat], ...privateFields }
       }
     },
@@ -493,7 +493,9 @@ test('wechat tools: read-only stores just the selected safe messages, not previe
   assert.deepEqual(concurrent, first)
   assert.match(first.dsh_path, /^wechat\/[a-f0-9]{64}\/messages\/wechat-[a-f0-9]{64}\.json$/)
   assert.equal(first.file_path, undefined)
-  assert.equal(first.items[0].content, body.slice(0, 1000))
+  assert.equal(first.items[0].content.length, 1000)
+  assert.match(first.items[0].content, /查找正文$/)
+  assert.ok(body.endsWith(first.items[0].content))
   assert.equal(first.items[0].truncated, true)
   const path = join(f.native, first.dsh_path)
   const folder = join(f.account, 'messages')
@@ -517,6 +519,74 @@ test('wechat tools: read-only stores just the selected safe messages, not previe
   const hidden = await f.call('wx_get_messages', target)
   assert.doesNotMatch(JSON.stringify(hidden) + readFileSync(join(f.native, hidden.dsh_path), 'utf8'), /PRIVATE/)
   assert.deepEqual(readdirSync(f.cwd), [])
+})
+
+test('wechat tools: preview 100 long messages and escaped search hits inline, save and export full text', async t => {
+  const f = setup(t)
+  f.state.mode = 'workspace-write'
+  await f.start()
+  const escaped = '📌"\\\n\u0001'.repeat(200)
+  const rows = Array.from({ length: 100 }, (_, i) => ({
+    ...f.state.message, id: 'msg-' + i, senderName: '成员' + i, direction: 'incoming', createdAt: 1234567890 + i,
+    body: (i ? '甲' : 'İ').repeat(1200) + escaped + '前段NeEdLe后段' + escaped,
+  }))
+  f.state.listed = rows
+  const recent = await f.call('wx_get_messages', { ...target, limit: 100 })
+  assert.ok(JSON.stringify(recent).length <= 40_000)
+  assert.equal(recent.items.length, rows.length)
+  const result = await f.call('wx_get_messages', { ...exportMessages, limit: 100, search: 'needle' })
+  const list = ['messages', 'list', room, '--limit', '100']
+  assert.deepEqual(f.commands, [list, list])
+  assert.equal(recent.dsh_path, result.dsh_path)
+  assert.ok(JSON.stringify(result).length <= 40_000)
+  assert.match(result.scope, /最近 100 条消息/)
+  assert.equal(result.items.length, rows.length)
+  const saved = readFileSync(join(f.native, result.dsh_path), 'utf8')
+  assert.equal(readFileSync(join(f.cwd, result.file_path), 'utf8'), saved)
+  assert.doesNotMatch(saved + JSON.stringify(result), /PRIVATE/)
+  const stored = JSON.parse(saved).items
+  assert.equal(stored.length, rows.length)
+  for (const [index, row] of rows.entries()) {
+    const prefix = recent.items[index]
+    assert.equal(prefix.message_id, row.id)
+    assert.equal(prefix.truncated, true)
+    assert.ok(prefix.content.length >= 64 && prefix.content.length <= 1000 && row.body.startsWith(prefix.content))
+    const item = result.items[index]
+    assert.equal(item.message_id, row.id)
+    assert.equal(item.sender_id, row.senderId)
+    assert.equal(item.conversation_id, room)
+    assert.equal(item.truncated, true)
+    assert.ok(item.content.length <= 1000 && item.content.isWellFormed() && row.body.includes(item.content))
+    assert.match(item.content, /📌.*前段NeEdLe后段.*📌/s)
+    assert.equal(stored[index].content, row.body)
+    assert.equal(stored[index].truncated, undefined)
+  }
+})
+
+test('wechat tools: oversized identities and member names omit whole rows with an explicit preview range', async t => {
+  const f = setup(t)
+  await f.start()
+  const rows = Array.from({ length: 200 }, (_, i) => ({
+    ...f.state.message, id: ('wxid_' + i).padEnd(160, 'x'), senderId: 'a'.repeat(160),
+    senderName: '"'.repeat(160), displayName: '"'.repeat(160),
+  }))
+  f.state.listed = rows
+  const members = await f.call('wx_get_group_members', { ...target, limit: 200 })
+  const messages = await f.call('wx_get_messages', { ...target, limit: 100 })
+  for (const [result, total] of [[members, 200], [messages, 100]] as const) {
+    assert.ok(JSON.stringify(result).length <= 40_000)
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE/)
+    assert.ok(result.items.length > 0 && result.items.length < total)
+    assert.ok(result.scope.includes('本次结果共 ' + total + ' 条，仅预览前 ' + result.items.length + ' 条，其余已省略'))
+  }
+  assert.deepEqual(members.items, rows.slice(0, members.items.length).map(row => ({ id: row.id, name: row.displayName })))
+  assert.match(messages.scope, /最近 100 条消息/)
+  for (const [index, item] of messages.items.entries()) {
+    assert.equal(item.message_id, rows[index].id)
+    assert.equal(item.sender_id, rows[index].senderId)
+    assert.equal(item.content, rows[index].body)
+  }
+  assert.equal(JSON.parse(readFileSync(join(f.native, messages.dsh_path), 'utf8')).items.length, 100)
 })
 
 test('wechat tools: only the live DSH session mode permits workspace exports and external sends', async t => {
