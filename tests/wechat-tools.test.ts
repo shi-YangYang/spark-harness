@@ -94,8 +94,9 @@ function setup(t: TestContext, installed = true) {
   }
   let login: WechatSession | undefined = session
   const header = { id: 'session', createdAt: 1, cwd, parentSession: '', isSeeded: false, origin: '', delegationDepth: 0 }
+  const inbox = { nextStep: [] as unknown[], nextTurn: [] as unknown[] }
   const agent = {
-    id: header.id, status: 'running', inbox: { nextStep: [], nextTurn: [] }, session: { header, inheritedEventCount: 0 },
+    id: header.id, status: 'running', inbox, session: { header, inheritedEventCount: 0 },
     ctx: { tools: { register(tool: ToolDefinition) {
       assert.ok(!tools.has(tool.name))
       tools.set(tool.name, tool)
@@ -147,20 +148,27 @@ function setup(t: TestContext, installed = true) {
     const toolStep = { agent, declares: (tool: ToolDefinition) => tools.get(tool.name) === tool }
     return text({ agent, session: agent.session, modelSelection: {}, toolStep, ...overrides } as unknown as AssembleContext)
   }
-  async function start(message: unknown = owner(), notices: unknown[] = []) {
-    emit('session/event', agent.session, { type: 'turn/end' })
+  function insert(message: unknown, target: keyof typeof inbox = 'nextTurn') {
+    inbox[target].push(message)
+    emit('agent/inbox/inserted', { agent, message })
+  }
+  async function claimNext() {
     const turn = ++state.turn
     const abort = new AbortController()
-    agent.status = 'idle'
-    for (const message of notices) emit('agent/inbox/inserted', { agent, message })
-    emit('agent/inbox/inserted', { agent, message })
     agent.status = 'running'
-    const messages = [...notices, message]
+    const messages = [...inbox.nextStep.splice(0), ...inbox.nextTurn.splice(0, 1)]
     for (const message of messages) emit('agent/inbox/claimed', { agent, message, turn })
     assembled = prompt({ signal: abort.signal })
     await emit('agent/pre-step', { agent, messages, turn, step: 1, signal: abort.signal },
       () => ({ kind: 'enter', messages }))
     return abort
+  }
+  async function start(message: unknown = owner(), notices: unknown[] = []) {
+    emit('session/event', agent.session, { type: 'turn/end' })
+    agent.status = 'idle'
+    for (const notice of notices) insert(notice, 'nextStep')
+    insert(message)
+    return claimNext()
   }
   function call(name: string, args: object, override: object = {}) {
     const definition = tools.get(name)
@@ -177,7 +185,7 @@ function setup(t: TestContext, installed = true) {
   const sends = () => commands.filter(args => args[1] === 'send')
   const queue = () => readFileSync(join(directory, 'queue'), 'utf8').trim().split('\n')
   return { tools, asks, cwd, home, native, account, directory, commands, state, agent, header, emit, start, call, stop, sends, queue,
-    prompt, guide, sessionOf, get assembled() { return assembled },
+    insert, claimNext, prompt, guide, sessionOf, get assembled() { return assembled },
     connected: (value: boolean) => { login = value ? session : undefined },
     replaceWechat: (key = storageKey) => { login = { ...session, storageKey: key, revision: randomUUID() } } }
 }
@@ -314,6 +322,59 @@ test('wechat tools: only one fresh local personal turn grants tools; mixed, repl
   await f.start(input)
   assert.equal(f.tools.size, 0)
   assert.deepEqual(f.commands, [])
+})
+
+test('wechat tools: a queued desktop follow-up leaves current queries and send limits intact until turn end', async t => {
+  const f = setup(t)
+  await f.start()
+  const invalid = () => f.call('wx_send_message', { ...target, text: '' })
+  assert.equal((await invalid()).attempts_remaining, 2)
+  f.state.onCommand = () => f.insert(owner())
+  const [group] = await f.call('wx_groups', {})
+  f.state.onCommand = undefined
+  assert.equal(group.conversation_id, room)
+  assert.equal(f.tools.size, 12)
+  assert.equal((await invalid()).attempts_remaining, 1)
+  assert.equal((await f.call('wx_send_message', post)).status, 'sent')
+  f.insert(owner())
+  assert.equal((await f.call('wx_send_message', post)).status, 'denied')
+  assert.equal(f.sends().length, 1)
+
+  f.emit('session/event', f.agent.session, { type: 'turn/end' })
+  assert.equal(f.tools.size, 0)
+  await f.claimNext()
+  assert.equal((await invalid()).attempts_remaining, 2)
+  f.replaceWechat()
+  f.emit('session/event', f.agent.session, { type: 'turn/end' })
+  await f.claimNext()
+  assert.equal(f.tools.size, 0)
+})
+
+test('wechat tools: steering, replay, foreign input and stale turns still revoke on insertion', async t => {
+  const current = owner()
+  const cases: ((f: ReturnType<typeof setup>) => void)[] = [
+    f => f.insert(owner(), 'nextStep'),
+    f => f.insert(current),
+    f => f.insert({ id: randomUUID(), source: { kind: 'user-approval' } }),
+    f => f.insert({ id: randomUUID(), source: { kind: 'notice' } }),
+    f => f.insert({ id: randomUUID(), source: { kind: 'user', rpcId: 'spark-mobile:test' } }),
+    f => f.emit('agent/inbox/inserted', { agent: f.agent, message: owner() }),
+    f => { f.state.owner = new AbortController().signal; f.insert(owner()) },
+    f => { f.state.workspace = f.home; f.insert(owner()) },
+    f => { f.state.preset = 'chat'; f.insert(owner()) },
+    f => { f.replaceWechat(); f.insert(owner()) },
+    f => { f.state.turn++; f.insert(owner()) },
+  ]
+  for (const interrupt of cases) {
+    const f = setup(t)
+    await f.start(current)
+    f.insert(owner())
+    assert.equal(f.tools.size, 12)
+    interrupt(f)
+    assert.equal(f.tools.size, 0)
+    f.insert(owner())
+    assert.equal(f.tools.size, 0)
+  }
 })
 
 test('wechat tools: a fresh DSH policy notice can precede, but never grant or renew, an owner turn', async t => {

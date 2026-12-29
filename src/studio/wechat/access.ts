@@ -187,17 +187,22 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
     return undefined
   }, { global: true })
   ctx.on('agent/inbox/inserted', ({ agent, message }) => {
-    revoke(agent)
     const queue = pending.get(agent)
+    const fresh = queue && !queue.has(message.id)
+    const local = desktop(message)
+    const turn = active.get(agent)
+    // DSH publishes the inserted message after splicing it into the live inbox.
+    // A separate owner follow-up cannot steer, renew or replace the running turn.
+    if (turn && (!fresh || !local || agent.inbox.nextStep.length || !agent.inbox.nextTurn.includes(message) ||
+        !live(agent, turn))) revoke(agent)
     if (!queue) return
     // DSH queues its own permission-switch notice ahead of the next user input.
     // Only a freshly observed idle notice may precede a grant; it cannot grant one.
     if (message.source.kind === 'user-approval') {
-      queue.set(message.id, agent.status === 'idle' && !queue.has(message.id) ? 'policy' : null)
+      queue.set(message.id, agent.status === 'idle' && fresh ? 'policy' : null)
       return
     }
-    if (!desktop(message)) return
-    queue.set(message.id, queue.has(message.id) ? null : grantFor(agent))
+    if (local) queue.set(message.id, fresh ? grantFor(agent) : null)
   }, { global: true })
   ctx.on('agent/inbox/discarded', ({ agent, message }) => {
     if (desktop(message) || message.source.kind === 'user-approval') pending.get(agent)?.set(message.id, null)
