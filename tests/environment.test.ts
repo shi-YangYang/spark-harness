@@ -39,18 +39,23 @@ test('environment: explicit file, process precedence and separate server/client 
   assert.throws(() => sparkEnvironment(input), /SPARK_ENV_FILE/)
   writeFileSync(file, [
     'SPARK_PUBLIC_HOST=192.0.2.1', 'SPARK_HTTPS_PORT=443', 'SPARK_INVITE=fixture',
-    'SPARK_ADMIN_TOKEN=admin-fixture', 'SPARK_DINGTALK_KEY=server-fixture', 'SPARK_API_KEY=api-fixture',
+    'SPARK_ADMIN_TOKEN=retired', "SPARK_ADMIN_PASSWORD=' 管理员@:#密 码 $2026 '",
+    'SPARK_DINGTALK_KEY=server-fixture', 'SPARK_API_KEY=api-fixture',
     'SPARK_UPDATE_PUBLIC_KEY=public-fixture', 'SPARK_RELAY_CA_FILE=/local/relay.crt',
     'SPARK_UPDATE_PRIVATE_KEY_FILE=/offline/key', 'SPARK_PERSONA="hello # world"',
     'HOME=/other', 'NODE_OPTIONS=--invalid', 'SPARK_ENV_FILE=/other/file', 'SPARK_ROUTE_TOKEN=ignored',
   ].join('\n'))
   const { relay, studio } = sparkEnvironment(input)
   assert.deepEqual(relay, {
-    SPARK_PUBLIC_HOST: '192.0.2.1', SPARK_HTTPS_PORT: '8443', SPARK_ADMIN_TOKEN: 'admin-fixture',
+    SPARK_PUBLIC_HOST: '192.0.2.1', SPARK_HTTPS_PORT: '8443', SPARK_ADMIN_PASSWORD: ' 管理员@:#密 码 $2026 ',
     SPARK_DINGTALK_KEY: 'server-fixture',
   })
-  assert.throws(() => sparkEnvironment({ ...input, SPARK_ADMIN_TOKEN: 'fixture' }), /旧邀请码/)
-  assert.throws(() => sparkEnvironment({ ...input, SPARK_ADMIN_TOKEN: 'public-fixture' }), /SPARK_ADMIN_TOKEN/)
+  const conflict = sparkEnvironment({ ...input, SPARK_ADMIN_PASSWORD: 'fixture' })
+  assert.equal(conflict.studio.SPARK_ADMIN_PASSWORD, undefined)
+  assert.throws(() => conflict.relay, /旧邀请码/)
+  assert.throws(() => sparkEnvironment({ ...input, SPARK_DINGTALK_KEY: 'fixture' }).relay, /旧邀请码/)
+  assert.throws(() => sparkEnvironment({ ...input, SPARK_ADMIN_PASSWORD: 'public-fixture' }).relay, /SPARK_ADMIN_PASSWORD/)
+  assert.equal(sparkEnvironment({ ...input, SPARK_ADMIN_PASSWORD: '' }).relay.SPARK_ADMIN_PASSWORD, '')
   assert.equal(studio.HOME, input.HOME)
   assert.equal(studio.SPARK_PERSONA, 'hello # world')
   assert.equal(studio.SPARK_API_KEY, 'api-fixture')
@@ -59,7 +64,7 @@ test('environment: explicit file, process precedence and separate server/client 
   assert.throws(() => relayAuthority('https://relay.example', 'relative.crt'), /绝对路径/)
   assert.throws(() => relayAuthority('http://127.0.0.1', file), /HTTPS/)
   assert.throws(() => relayAuthority('https://relay.example', file), /CA 证书/)
-  for (const key of ['SPARK_INVITE', 'SPARK_ADMIN_TOKEN', 'SPARK_DINGTALK_KEY', 'SPARK_UPDATE_PRIVATE_KEY_FILE',
+  for (const key of ['SPARK_INVITE', 'SPARK_ADMIN_TOKEN', 'SPARK_ADMIN_PASSWORD', 'SPARK_DINGTALK_KEY', 'SPARK_UPDATE_PRIVATE_KEY_FILE',
     'NODE_OPTIONS', 'SPARK_ENV_FILE', 'SPARK_ROUTE_TOKEN']) assert.equal(studio[key], undefined)
   assert.equal(remoteRelayUrl(studio), 'https://192.0.2.1:8443')
   assert.equal(remoteRelayUrl(sparkEnvironment({ ...input, SPARK_PUBLIC_HOST: '' }).studio), undefined)

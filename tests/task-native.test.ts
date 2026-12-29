@@ -14,7 +14,7 @@ import { TeamClient, type SendMessage } from '../src/shared/team.ts'
 import { startStudio } from '../src/studio/index.ts'
 import { taskResult } from '../src/studio/task-sessions.ts'
 import { assertProgramRule, startProvider, type Answer, type ModelCall } from './provider.ts'
-import { adminToken, createAccount, provision } from './team-account.ts'
+import { adminPassword, createAccount, provision } from './team-account.ts'
 
 test('a delegated result must belong to the only completed turn and its final native step', () => {
   const source = { kind: 'spark-friend', form: 'relay' }
@@ -63,7 +63,7 @@ test('authorized Studio task reads and writes a note directly, keeps native cont
     writeFileSync(join(workspace, 'note.txt'), note)
     writeFileSync(join(home, 'other.txt'), outside)
     symlinkSync(join(home, 'other.txt'), join(workspace, 'other.txt'))
-    const relay = createRelay({ database: ':memory:', adminToken }).listen(0, '127.0.0.1')
+    const relay = createRelay({ database: ':memory:', adminPassword }).listen(0, '127.0.0.1')
     await once(relay, 'listening')
     const url = 'http://127.0.0.1:' + (relay.address() as AddressInfo).port
     const childPrompt = '独立核对便签'

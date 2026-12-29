@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { maxHeaderSize } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,10 +12,9 @@ import { createRelay, type RelayOptions } from '../src/relay/index.ts'
 import { Releases, type ReleaseDetail, type ReleaseMetadata, type ReleaseState } from '../src/relay/releases.ts'
 import { MAX_RELEASE_BYTES, releaseId, verifyRelease } from '../src/shared/release.ts'
 import { releaseFixture } from './release-fixture.ts'
-import { provision } from './team-account.ts'
+import { adminAuthorization, adminPassword, provision } from './team-account.ts'
 
-const token = randomBytes(32).toString('hex')
-const admin = { Authorization: 'Bearer ' + token }
+const admin = { Authorization: adminAuthorization(adminPassword) }
 const endpoint = '/v1/admin/releases'
 const latest = '/v1/updates/latest'
 const packages = '/v1/updates/packages/'
@@ -53,12 +52,76 @@ async function start(t: TestContext, config: Partial<RelayOptions>) {
   }
 }
 
+test('admin password: accepts single characters, mixed punctuation and more than 256 code points', async t => {
+  for (const password of ['7', 'Z', '!', 'a:4#$', '密', '🔐', '🔐'.repeat(257)]) {
+    const { url } = await start(t, { adminPassword: password })
+    const headers = { Authorization: adminAuthorization(password) }
+    assert.equal((await fetch(url + endpoint, { headers })).status, 200)
+  }
+})
+
+test('admin password: only a long configured credential expands the relay header budget', async t => {
+  const normal = await start(t, { adminPassword })
+  const prefix = '🔐'.repeat(Math.ceil(maxHeaderSize / 4))
+  const long = await start(t, { adminPassword: prefix + '1' })
+  const request = (url: string, password: string) => fetch(url + endpoint, {
+    headers: { Authorization: adminAuthorization(password) },
+  })
+  assert.equal((await request(normal.url, prefix + '1')).status, 431)
+  assert.equal((await request(long.url, prefix + '2')).status, 401)
+  assert.equal((await request(long.url, prefix + '1')).status, 200)
+  assert.equal((await request(long.url, prefix.repeat(2))).status, 431)
+})
+
+test('admin password: reject invalid configuration and accept only exact UTF-8 Basic credentials', async t => {
+  for (const password of [' \u3000 ', 'x\n', 'x\u0085', 'x\ud800']) {
+    assert.throws(() => createRelay({ database: ':memory:', adminPassword: password }), /SPARK_ADMIN_PASSWORD/)
+  }
+  const password = ' 密码@:#🔐 ' // Both edge spaces are significant.
+  const { url } = await start(t, { adminPassword: password })
+  const request = (authorization: string) => fetch(url + endpoint, { headers: { authorization } })
+  const valid = adminAuthorization(password)
+  for (const invalid of [
+    adminAuthorization(password.trim()), adminAuthorization('wrong-password'),
+    'Basic ' + Buffer.from('member:' + password).toString('base64'),
+    valid + '!', valid.slice(0, -1), valid.replace('Basic ', 'Basic  '), 'Bearer ' + valid.slice(6),
+  ]) {
+    const denied = await request(invalid)
+    assert.equal(denied.status, 401)
+    assert.equal(denied.headers.get('www-authenticate'), null)
+    assert.equal(denied.headers.get('set-cookie'), null)
+    const body = await denied.text()
+    assert.equal(JSON.parse(body).code, 'admin_auth')
+    for (const secret of [password, valid.slice(6), invalid.slice(6)]) assert.ok(!body.includes(secret))
+  }
+  const accepted = await request(valid)
+  assert.equal(accepted.status, 200)
+  assert.equal(accepted.headers.get('set-cookie'), null)
+  assert.equal(accepted.headers.get('cache-control'), 'no-store')
+  assert.equal('token' in await accepted.json(), false)
+})
+
+test('admin password: stop comparing after 12 failures per peer, reset after one minute', async t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { url } = await start(t, { adminPassword })
+  const request = (password: string, peer: number) => fetch(url + endpoint, {
+    headers: { Authorization: adminAuthorization(password), 'X-Forwarded-For': '192.0.2.' + peer },
+  })
+  for (let attempt = 1; attempt <= 12; attempt++) {
+    assert.equal((await request(adminPassword, attempt)).status, 200)
+    assert.equal((await request('wrong-password-' + attempt, attempt)).status, 401)
+  }
+  assert.equal((await request(adminPassword, 13)).status, 429)
+  now += 60_000
+  assert.equal((await request(adminPassword, 13)).status, 200)
+})
+
 test('admin: independent credentials, closed by default, no team privileges or unbounded guesses', async t => {
   const { publicKey, pack } = releaseFixture()
-  const options = { database: ':memory:', adminToken: token }
-  assert.throws(() => createRelay({ ...options, adminToken: 'short' }), /SPARK_ADMIN_TOKEN/)
-  assert.throws(() => createRelay({ ...options, dingtalkKey: token }), /SPARK_ADMIN_TOKEN/)
-  assert.throws(() => createRelay({ ...options, updatePublicKey: token }), /SPARK_ADMIN_TOKEN/)
+  const options = { database: ':memory:', adminPassword }
+  assert.throws(() => createRelay({ ...options, dingtalkKey: adminPassword }), /SPARK_ADMIN_PASSWORD/)
+  assert.throws(() => createRelay({ ...options, updatePublicKey: adminPassword }), /SPARK_ADMIN_PASSWORD/)
   const disabled = await start(t, {})
   assert.equal((await disabled.get(latest)).status, 204)
   assert.equal((await disabled.publish(pack())).status, 401)
@@ -73,8 +136,9 @@ test('admin: independent credentials, closed by default, no team privileges or u
   assert.throws(() => verifyRelease(served, publicKey), /签名/)
   const instance = await start(t, { ...options, updatePublicKey: publicKey })
   const { url } = instance
-  const session = await provision(url, { handle: 'alice', displayName: '测试', password: 'test-password' }, token)
+  const session = await provision(url, { handle: 'alice', displayName: '测试', password: 'test-password' })
   assert.equal((await fetch(url + endpoint, { headers: { Authorization: 'Bearer ' + session.token } })).status, 401)
+  assert.equal((await fetch(url + endpoint, { headers: { Authorization: 'Bearer ' + adminPassword } })).status, 401)
   assert.equal((await fetch(url + '/v1/snapshot', { headers: admin })).status, 401)
   assert.equal((await fetch(url + endpoint, { method: 'POST', body: 'not json' })).status, 401)
   assert.equal((await fetch(url + endpoint, { method: 'POST', headers: admin, body: 'not a package' })).status, 415)
@@ -87,7 +151,7 @@ test('admin: independent credentials, closed by default, no team privileges or u
 
 test('releases: signed, bounded uploads, compare-and-swap, current package only, withdrawal and version floor', async t => {
   const { publicKey, pack } = releaseFixture()
-  const { status, publish, get, withdraw } = await start(t, { adminToken: token, updatePublicKey: publicKey })
+  const { status, publish, get, withdraw } = await start(t, { adminPassword, updatePublicKey: publicKey })
   const first = pack()
   const second = pack({ version: '0.3.0' })
   const broken = Buffer.from(first)
@@ -133,7 +197,7 @@ test('releases: bounded metadata, ignore legacy key changes but recheck persiste
   const dir = mkdtempSync(join(tmpdir(), 'spark-releases-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const { publicKey, pack } = releaseFixture()
-  const config = { database: join(dir, 'relay.sqlite'), adminToken: token, updatePublicKey: publicKey }
+  const config = { database: join(dir, 'relay.sqlite'), adminPassword, updatePublicKey: publicKey }
   const first = await start(t, config)
   let revision = 'none'
   for (let i = 0; i < 21; i++) {
@@ -187,7 +251,7 @@ function management(url: string) {
 
 test('drafts: signed replacement, private metadata, publication, deletion and redacted audit', async t => {
   const { publicKey, pack } = releaseFixture()
-  const { url, get, status, withdraw } = await start(t, { adminToken: token, updatePublicKey: publicKey })
+  const { url, get, status, withdraw } = await start(t, { adminPassword, updatePublicKey: publicKey })
   const api = management(url)
   const fields = { title: '内部 Beta', remark: '小组评审\n第二轮' }
   assert.equal((await get('/v1/admin/audit')).status, 401)
@@ -254,7 +318,7 @@ test('drafts: signed replacement, private metadata, publication, deletion and re
     ['delete', 'withdraw', 'edit', 'publish', 'draft-replace', 'draft-edit', 'draft-create'])
   assert.equal(page.items[4].previousId, draft.item.id)
   assert.equal(page.items[0].target, id)
-  for (const secret of [token, '小组', '新签名说明', fields.title]) {
+  for (const secret of [adminPassword, admin.Authorization, '小组', '新签名说明', fields.title]) {
     assert.ok(!JSON.stringify(page).includes(secret))
   }
 })
@@ -286,7 +350,7 @@ test('legacy publications: deleting newest withdrawn history cannot lower the ve
   const dir = mkdtempSync(join(tmpdir(), 'spark-legacy-releases-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const { publicKey, pack } = releaseFixture()
-  const config = { database: join(dir, 'relay.sqlite'), adminToken: token, updatePublicKey: publicKey }
+  const config = { database: join(dir, 'relay.sqlite'), adminPassword, updatePublicKey: publicKey }
   const bytes = pack({ version: '1.2.10' })
   const { id, manifest } = verifyRelease(bytes, publicKey)
   const legacy = new DatabaseSync(config.database)

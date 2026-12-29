@@ -48,21 +48,23 @@ async function start() {
     if (!process.connected) return
     process.once('disconnect', () => void stop())
   }
-  const { relay: env, studio: client } = configuration()
-  const root = resolve(env.SPARK_HOME || join(homedir(), '.spark-harness'))
+  const config = configuration()
+  const client = config.studio
+  const root = resolve(client.SPARK_HOME || join(homedir(), '.spark-harness'))
   const home = development ? join(root, 'development') : root
   const remote = mode === 'relay' ? undefined : remoteRelayUrl(client, runtime?.packagedRelayUrl)
-  let relayPort = port(env.SPARK_RELAY_PORT, 6667)
+  let relayPort = port(client.SPARK_RELAY_PORT, 6667)
   let developmentHandle: string | undefined
-  const host = !env.SPARK_RELAY_HOST || env.SPARK_RELAY_HOST === 'localhost' ? local : env.SPARK_RELAY_HOST
+  const host = !client.SPARK_RELAY_HOST || client.SPARK_RELAY_HOST === 'localhost' ? local : client.SPARK_RELAY_HOST
   if (mode === 'relay' || (mode === 'all' && !remote)) {
-    if (host !== local && host !== '::1' && !env.SPARK_ADMIN_TOKEN) {
-      throw new Error('非回环中转服务必须设置 SPARK_ADMIN_TOKEN')
+    const env = config.relay
+    if (host !== local && host !== '::1' && !env.SPARK_ADMIN_PASSWORD) {
+      throw new Error('非回环中转服务必须设置 SPARK_ADMIN_PASSWORD')
     }
     const options = {
       database: join(home, 'relay.sqlite'), publicHost: env.SPARK_PUBLIC_HOST, httpsPort: env.SPARK_HTTPS_PORT,
       dingtalkKey: env.SPARK_DINGTALK_KEY || undefined,
-      adminToken: env.SPARK_ADMIN_TOKEN || undefined,
+      adminPassword: env.SPARK_ADMIN_PASSWORD || undefined,
     }
     if (development) {
       const relay = await createDevelopmentRelay(options, host)

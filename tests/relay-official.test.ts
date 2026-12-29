@@ -13,13 +13,14 @@ import { test, type TestContext } from 'node:test'
 import { createRelay } from '../src/relay/index.ts'
 import { GO_BASE_URL, GO_DEFAULT_MODEL } from '../src/shared/model-endpoint.ts'
 import { TeamClient } from '../src/shared/team.ts'
-import { adminToken, createAccount, loginPhone, provision } from './team-account.ts'
+import { adminAuthorization, adminPassword, createAccount, loginPhone, provision } from './team-account.ts'
 
 const local = globalThis.fetch
 const alice = { handle: 'alice', displayName: '小艾', password: 'fixture-password' }
 const key = () => 'go-test-' + randomBytes(24).toString('hex')
 const dingtalkKey = randomBytes(32).toString('hex')
 const auth = (token: string) => ({ authorization: 'Bearer ' + token })
+const adminHeaders = { authorization: adminAuthorization(adminPassword) }
 const chat = { model: GO_DEFAULT_MODEL, messages: [{ role: 'user', content: 'request-private-text' }] }
 const reply = { choices: [{ message: { role: 'assistant', content: 'response-private-text' } }] }
 const result = () => Response.json(reply, { headers: { 'x-private': 'hidden', 'set-cookie': 'sensitive' } })
@@ -38,8 +39,8 @@ function intercept(t: TestContext) {
   return { calls, peer }
 }
 
-async function start(t: TestContext, database = ':memory:') {
-  const server = createRelay({ database, adminToken, dingtalkKey })
+async function start(t: TestContext, database = ':memory:', password = adminPassword) {
+  const server = createRelay({ database, adminPassword: password, dingtalkKey })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(async () => { if (server.listening) await server[Symbol.asyncDispose]() })
@@ -48,8 +49,8 @@ async function start(t: TestContext, database = ':memory:') {
   const official = origin + '/v1/official'
   const completions = official + '/chat/completions'
   const get = (token: string) => local(official, { headers: auth(token) })
-  const put = (value: string, revision = 'initial', token = adminToken) => local(admin, {
-    method: 'PUT', headers: { ...auth(token), 'if-match': '"' + revision + '"', 'content-type': 'application/json' },
+  const put = (value: string, revision = 'initial', headers = adminHeaders) => local(admin, {
+    method: 'PUT', headers: { ...headers, 'if-match': '"' + revision + '"', 'content-type': 'application/json' },
     body: JSON.stringify({ key: value }),
   })
   const post = (token: string, body: unknown = chat, headers?: Record<string, string>) => local(completions, {
@@ -72,13 +73,13 @@ test('official subscription: admin-only rotation, version checks, sealed storage
   const next = key()
   assert.equal((await local(relay.admin)).status, 401)
   assert.equal((await local(relay.admin, { headers: auth(token) })).status, 401)
-  assert.equal((await relay.put(previous, 'initial', token)).status, 401)
-  const state = await local(relay.admin, { headers: auth(adminToken) })
+  assert.equal((await relay.put(previous, 'initial', auth(token))).status, 401)
+  const state = await local(relay.admin, { headers: adminHeaders })
   assert.equal(state.headers.get('etag'), '"initial"')
   assert.deepEqual(await state.json(), { model: GO_DEFAULT_MODEL, configured: false, available: false, revision: 'initial' })
   assert.deepEqual(await (await relay.get(token)).json(), { available: false })
   assert.equal((await relay.post(token)).status, 503)
-  for (const rejected of ['', 'key with space', adminToken, dingtalkKey, token]) {
+  for (const rejected of ['', 'key with space', adminPassword, adminHeaders.authorization.slice(6), dingtalkKey, token]) {
     assert.equal((await relay.put(rejected)).status, 400)
   }
   assert.equal((await relay.put(previous, 'stale')).status, 412)
@@ -104,10 +105,11 @@ test('official subscription: admin-only rotation, version checks, sealed storage
   db.close()
   assert.equal((await relay.put(previous, saved.revision)).status, 412)
   assert.equal((await relay.post(token)).status, 200)
-  const log = await local(relay.origin + '/v1/admin/audit?category=official', { headers: auth(adminToken) })
+  const log = await local(relay.origin + '/v1/admin/audit?category=official', { headers: adminHeaders })
   const audit = await log.json()
   assert.deepEqual(audit.items.map((row: { action: string }) => row.action), ['rotate', 'configure'])
-  for (const secret of [previous, next, token, chat.messages[0].content, reply.choices[0].message.content]) {
+  for (const secret of [previous, next, token, adminPassword, adminHeaders.authorization.slice(6),
+    chat.messages[0].content, reply.choices[0].message.content]) {
     assert.ok(!JSON.stringify(audit).includes(secret))
     for (const file of [database, database + '-wal']) assert.ok(!readFileSync(file).includes(secret))
   }
@@ -140,6 +142,31 @@ test('official subscription: admin-only rotation, version checks, sealed storage
   await reopened.server[Symbol.asyncDispose]()
 })
 
+test('official subscription: a space-padded admin password blocks matching new and stored keys', async t => {
+  const { calls } = intercept(t)
+  const dir = mkdtempSync(join(tmpdir(), 'spark-official-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const database = join(dir, 'relay.sqlite')
+  const relay = await start(t, database)
+  const { token } = await provision(relay.origin, alice)
+  const credential = key()
+  const saved = await relay.put(credential)
+  assert.equal(saved.status, 200)
+  const { revision } = await saved.json()
+  await relay.server[Symbol.asyncDispose]()
+
+  const password = ' ' + credential + ' '
+  const reopened = await start(t, database, password)
+  const headers = { authorization: adminAuthorization(password) }
+  assert.equal((await reopened.put(credential, revision, { authorization: adminAuthorization(credential) })).status, 401)
+  for (const rejected of [credential, password, headers.authorization.slice(6)]) {
+    assert.equal((await reopened.put(rejected, revision, headers)).status, 400)
+  }
+  assert.deepEqual(await (await reopened.get(token)).json(), { available: false })
+  assert.equal((await reopened.post(token)).status, 503)
+  assert.equal(calls.length, 0)
+})
+
 test('official relay: strict member, model, route, private headers, multimodal inputs and streamed tools', { timeout: 15_000 }, async t => {
   const { calls, peer } = intercept(t)
   const relay = await start(t)
@@ -147,7 +174,8 @@ test('official relay: strict member, model, route, private headers, multimodal i
   const other = await provision(relay.origin, { ...alice, handle: 'bob' })
   const credential = key()
   assert.equal((await relay.put(credential)).status, 200)
-  assert.equal((await relay.get(adminToken)).status, 401)
+  assert.equal((await relay.get(adminPassword)).status, 401)
+  assert.equal((await local(relay.official, { headers: adminHeaders })).status, 401)
   assert.equal((await relay.post('unauthorized', 'bad-json')).status, 401)
   assert.equal((await relay.post(token, '{')).status, 400)
   assert.equal((await relay.post(token, chat, { 'x-opencode-session': 'raw-session' })).status, 400)
@@ -391,7 +419,7 @@ test('official relay: cancel on disconnect, logout, same-slot replacement, disab
   await loggedOut(401)
   const disabled = await local(origin + '/v1/admin/accounts/alice', {
     method: 'PATCH', body: JSON.stringify({ enabled: false }),
-    headers: { ...auth(adminToken), 'if-match': '"' + account.revision + '"', 'content-type': 'application/json' },
+    headers: { ...adminHeaders, 'if-match': '"' + account.revision + '"', 'content-type': 'application/json' },
   })
   assert.equal(disabled.status, 200)
   await phoneRequest(401)

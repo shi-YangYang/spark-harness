@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import type { Page } from '@playwright/test'
 import { join } from 'node:path'
 import { GO_BASE_URL, GO_DEFAULT_MODEL } from '../../src/shared/model-endpoint.ts'
-import { adminToken, createAccount } from '../team-account.ts'
+import { adminAuthorization, adminPassword, createAccount } from '../team-account.ts'
 import { test, expect } from './team-fixture.ts'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -54,7 +54,7 @@ test('official subscription is a fixed, login-bound first choice with an explici
   let etag = '"initial"'
   async function configure(key: string) {
     const response = await local(relay + '/v1/admin/official', {
-      method: 'PUT', headers: { authorization: 'Bearer ' + adminToken, 'if-match': etag, 'content-type': 'application/json' },
+      method: 'PUT', headers: { authorization: adminAuthorization(adminPassword), 'if-match': etag, 'content-type': 'application/json' },
       body: JSON.stringify({ key }),
     })
     expect(response.ok).toBe(true)

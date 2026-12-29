@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, get } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -12,7 +12,7 @@ import { createRelay } from '../src/relay/index.ts'
 import type { StudioState, UsageReport } from '../src/shared/studio.ts'
 import { TeamClient } from '../src/shared/team.ts'
 import { startStudio } from '../src/studio/index.ts'
-import { adminToken, createAccount, provision } from './team-account.ts'
+import { adminPassword, createAccount, provision } from './team-account.ts'
 
 test('studio reserves its home before setup and releases it on failure, abort and shutdown', { timeout: 90_000 }, async t => {
   const home = mkdtempSync(join(tmpdir(), 'spark-owner-'))
@@ -65,7 +65,7 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
   const home = mkdtempSync(join(tmpdir(), 'spark-http-'))
   const workspace = join(home, 'own')
   mkdirSync(workspace)
-  const relay = createRelay({ database: ':memory:', adminToken }).listen(0, '127.0.0.1')
+  const relay = createRelay({ database: ':memory:', adminPassword }).listen(0, '127.0.0.1')
   await once(relay, 'listening')
   const relayUrl = 'http://127.0.0.1:' + (relay.address() as AddressInfo).port
   t.after(async () => {
@@ -339,11 +339,27 @@ test('native owner login, workspace, team boundary and shutdown', { timeout: 90_
   await assert.rejects(fetch(new URL(app.url).origin))
 })
 
-test('relay mode will not listen beyond loopback without a dedicated administration token', () => {
-  const child = spawnSync(process.execPath, ['src/main.ts', 'relay'], {
-    env: { ...process.env, SPARK_RELAY_HOST: '0.0.0.0', SPARK_RELAY_PORT: '0', SPARK_ADMIN_TOKEN: '' },
-    encoding: 'utf8', timeout: 5000,
-  })
-  assert.equal(child.status, 1)
-  assert.match(child.stderr, /SPARK_ADMIN_TOKEN/)
+test('non-loopback relay requires a valid admin password even when the retired token is set', t => {
+  const home = mkdtempSync(join(tmpdir(), 'spark-relay-config-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const file = join(home, '.env')
+  const password = 'SPARK_ADMIN_PASSWORD=' + adminPassword
+  for (const [config, reason] of [
+    ['SPARK_ADMIN_TOKEN=' + adminPassword, /非回环中转服务必须设置/],
+    ['SPARK_ADMIN_PASSWORD=bad\tfixture', /控制字符/],
+    [password + '\nSPARK_INVITE=' + adminPassword, /旧邀请码/],
+    [password + '\nSPARK_UPDATE_PUBLIC_KEY=' + adminPassword, /更新公钥/],
+    [password + '\nSPARK_DINGTALK_KEY=' + adminPassword, /钉钉加密密钥/],
+  ] as const) {
+    writeFileSync(file, config)
+    const child = spawnSync(process.execPath, ['src/main.ts', 'relay'], {
+      env: { SPARK_RELAY_HOST: '0.0.0.0', SPARK_RELAY_PORT: '0', SPARK_ENV_FILE: file, SPARK_HOME: home },
+      encoding: 'utf8', timeout: 5000,
+    })
+    assert.equal(child.status, 1)
+    assert.match(child.stderr, /SPARK_ADMIN_PASSWORD/)
+    assert.match(child.stderr, reason)
+    for (const line of config.split('\n')) assert.ok(!(child.stderr + child.stdout).includes(line.split('=')[1]))
+    assert.deepEqual(readdirSync(home), ['.env'])
+  }
 })

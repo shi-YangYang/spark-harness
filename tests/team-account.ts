@@ -4,13 +4,17 @@ import type { Account } from '../src/relay/accounts.ts'
 import { fetchRelay } from '../src/shared/relay-http.ts'
 import { type Credentials, relayApiRoot, TeamClient, TeamError, type User } from '../src/shared/team.ts'
 
-export const adminToken = randomBytes(32).toString('hex')
+export const adminPassword = randomBytes(32).toString('hex')
+
+export function adminAuthorization(password: string) {
+  return 'Basic ' + Buffer.from('admin:' + password, 'utf8').toString('base64')
+}
 
 /** Tests exercise the administrator and member APIs separately, just like a real team. */
-export async function createAccount(relay: string, input: Credentials & User, token = adminToken) {
+export async function createAccount(relay: string, input: Credentials & User, password = adminPassword) {
   const response = await fetchRelay(relayApiRoot(relay) + '/admin/accounts', {
     method: 'POST', signal: AbortSignal.timeout(15_000), body: JSON.stringify(input),
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    headers: { 'Content-Type': 'application/json', Authorization: adminAuthorization(password) },
   })
   const data = await response.json()
   if (!response.ok) throw new TeamError(response.status, data.code, data.message)
@@ -31,7 +35,7 @@ export async function loginPhone(relay: string, { handle, password }: Credential
   return data as Awaited<ReturnType<TeamClient['login']>>
 }
 
-export async function provision(relay: string, input: Credentials & User, token = adminToken) {
-  await createAccount(relay, input, token)
+export async function provision(relay: string, input: Credentials & User, password = adminPassword) {
+  await createAccount(relay, input, password)
   return new TeamClient(relay).login({ handle: input.handle, password: input.password })
 }

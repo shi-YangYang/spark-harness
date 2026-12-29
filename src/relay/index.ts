@@ -14,7 +14,9 @@ import { Contacts } from './contacts.ts'
 import { createDesktopReleases } from './desktop-releases.ts'
 import { DingTalkLogin } from './dingtalk.ts'
 import { RelayServer } from './events.ts'
-import { conditionalJson, json, limitBodyTime, Limits, loginPlatform, parse, readJson, respondError, TRANSFER_TIMEOUT } from './http.ts'
+import {
+  conditionalJson, json, limitBodyTime, Limits, loginPlatform, parse, readJson, relayHeaderSize, respondError, TRANSFER_TIMEOUT,
+} from './http.ts'
 import { LoginSettings } from './login.ts'
 import { Messages } from './messages.ts'
 import { MobileRelay } from './mobile.ts'
@@ -221,7 +223,9 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
     desktop.close()
     db.close()
   }
-  const server = new RelayServer({ requestTimeout: TRANSFER_TIMEOUT, headersTimeout: 15000 }, (req, res) => {
+  const server = new RelayServer({
+    requestTimeout: TRANSFER_TIMEOUT, headersTimeout: 15000, maxHeaderSize: relayHeaderSize(options.adminPassword),
+  }, (req, res) => {
     // A keep-alive connection may still submit another request while the server drains.
     if (!server.listening) {
       res.shouldKeepAlive = false

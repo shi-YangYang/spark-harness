@@ -16,7 +16,7 @@ import { openDatabase } from '../src/shared/database.ts'
 import { connectMobile } from '../src/shared/mobile-client.ts'
 import { mobileKey, mobilePublic } from '../src/shared/mobile-crypto.ts'
 import { TeamClient, type Session } from '../src/shared/team.ts'
-import { adminToken, createAccount, loginPhone, provision } from './team-account.ts'
+import { adminAuthorization, adminPassword, createAccount, loginPhone, provision } from './team-account.ts'
 
 const alice = { handle: 'alice', displayName: '小艾', password: 'test-password' }
 const key = () => randomBytes(32).toString('hex')
@@ -33,7 +33,7 @@ function storage(t: TestContext) {
 }
 
 async function start(t: TestContext, config: Partial<RelayOptions> = {}, developmentHost?: string) {
-  const options = { database: ':memory:', adminToken, ...config }
+  const options = { database: ':memory:', adminPassword, ...config }
   const server = developmentHost ? (await createDevelopmentRelay(options, developmentHost)).server : createRelay(options)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -43,7 +43,7 @@ async function start(t: TestContext, config: Partial<RelayOptions> = {}, develop
   async function admin(path: string, method = 'GET', body?: unknown, revision?: string, status = 200) {
     const response = await fetch(api + '/admin/' + path, {
       method, body: JSON.stringify(body), headers: {
-        Authorization: 'Bearer ' + adminToken, 'Content-Type': 'application/json',
+        Authorization: adminAuthorization(adminPassword), 'Content-Type': 'application/json',
         'X-Forwarded-Host': 'malicious.example', ...(revision && { 'If-Match': '"' + revision + '"' }),
       },
     })

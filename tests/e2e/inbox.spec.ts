@@ -6,7 +6,7 @@ import type { Locator, Page } from '@playwright/test'
 import { TeamClient } from '../../src/shared/team.ts'
 import type { StudioApi } from '../../src/shared/studio.ts'
 import { assertProgramRule } from '../provider.ts'
-import { adminToken, createAccount, loginPhone, provision } from '../team-account.ts'
+import { adminAuthorization, adminPassword, createAccount, loginPhone, provision } from '../team-account.ts'
 import { presetTurn, selectPreset } from './preset-chat.ts'
 import { test, expect } from './team-fixture.ts'
 
@@ -2186,7 +2186,7 @@ test('access request: only a fresh read after the receipt unlocks a request clea
   const { friendshipId } = initial
   expect(initial.accessRequest).toEqual({})
   expect(initial.agentAccess).toMatchObject({ canAskRevision: 0, canAsk: false, allowed: false })
-  const admin = { Authorization: 'Bearer ' + adminToken }
+  const admin = { Authorization: adminAuthorization(adminPassword) }
   const accounts = await fetch(relay + '/v1/admin/accounts?q=beta', { headers: admin })
   const [{ revision }] = (await accounts.json()).items
   await agentEntry(alice, 'beta').click()

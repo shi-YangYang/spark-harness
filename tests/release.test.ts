@@ -124,7 +124,7 @@ test('publisher CLI: private, exclusive external keys and configuration failures
   const config = join(home, 'publisher.env')
   mkdirSync(cwd)
   writeFileSync(join(cwd, 'package.json'), '{"version":"0.1.0"}')
-  writeFileSync(config, 'SPARK_ADMIN_TOKEN=ignored')
+  writeFileSync(config, 'SPARK_ADMIN_PASSWORD=ignored')
   const env = { SPARK_ENV_FILE: config, HOME: home, USERPROFILE: home }
   const run = (...args: string[]) => spawnSync(process.execPath, [resolve('scripts/workbench/update.mjs'), ...args],
     { env, cwd, encoding: 'utf8' })
@@ -143,7 +143,7 @@ test('publisher CLI: private, exclusive external keys and configuration failures
   assert.match(run('keys').stderr, /不会覆盖/)
   assert.equal(publicKey(), value)
   const other = join(home, 'offline', 'publisher.pem')
-  writeFileSync(config, 'SPARK_UPDATE_PRIVATE_KEY_FILE=' + other + '\nSPARK_ADMIN_TOKEN=ignored')
+  writeFileSync(config, 'SPARK_UPDATE_PRIVATE_KEY_FILE=' + other + '\nSPARK_ADMIN_PASSWORD=ignored')
   assert.deepEqual(publisherEnvironment(env), { SPARK_UPDATE_PRIVATE_KEY_FILE: other })
   assert.equal(run('keys').status, 0)
   writeFileSync(config, 'SPARK_UPDATE_PRIVATE_KEY_FILE=' + other + '\nSPARK_UPDATE_PUBLIC_KEY=' + value)

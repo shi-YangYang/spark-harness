@@ -6,6 +6,16 @@
 
 适用于独立的 Linux x86-64 中转站：`compose.yaml` 只有一个 `relay` 服务，使用已安装的固定中转镜像、独立的 `/data` 命名卷和外部 HTTPS 代理。代理应在本机回环地址的同一端口提供有效证书，转发 `/`、`/healthz`、`/download/`、`/myadmin` 及其资源和 API。仓库的双服务 Compose 示例不是该模式，不能直接覆盖线上配置。
 
+**管理台密码**：在服务器的 `.env` 设置 `SPARK_ADMIN_PASSWORD`（见 [配置示例](../.env.example)）。支持数字、字母、中文和特殊符号，不要求组合，不设固定长度。请使用独立的长密码，不能只填空白。通过 HTTPS 打开 `/myadmin`，只填密码。修改密码后，Node 服务需重启，Compose 服务需重新创建容器以读取新值。
+
+**从旧版升级**：Deploy Relay 不会改写服务器配置。若现有 Compose 逐项传入环境变量，首次升级前在 `services.relay.environment` 中加入：
+
+```yaml
+SPARK_ADMIN_PASSWORD: "${SPARK_ADMIN_PASSWORD:?Set SPARK_ADMIN_PASSWORD in the server environment}"
+```
+
+修改 `compose.yaml` 后，核对并更新下表的 `compose_sha256`。新版不接受旧令牌。若仍需自动回退到依赖旧令牌的版本，保留旧版原有变量及映射至回退期结束，不要将新密码填入旧变量。
+
 1. 确认原服务健康，基础镜像来自本仓库 Dockerfile 固定的 Node 24.24.0（Linux/amd64）。确认主机已安装 Python 3、Docker、Compose、curl 和 OpenSSH，项目没有其他 Compose 覆盖文件。日常部署不安装工具、不拉取镜像。
 2. 在现有 `compose.yaml` 旁创建仅部署账号可访问的 `.spark-cd/`（权限 700）。将审核过的 [receive.py](../scripts/relay-cd/receive.py) 放入其中。新建 `.spark-cd/config.json`（权限 600），按下表填写字符串字段。不要把主机配置提交到仓库。
 
@@ -26,7 +36,7 @@
    restrict,command="/usr/bin/python3 -I /srv/spark-harness/.spark-cd/receive.py" ssh-ed25519 公钥内容
    ```
 
-4. 在 GitHub 创建 **spark-relay** 环境。部署规则只允许分支 `main`，不允许标签。在该环境设置以下 Secrets，不复用个人 SSH 身份、客户端签名或管理员令牌：
+4. 在 GitHub 创建 **spark-relay** 环境。部署规则只允许分支 `main`，不允许标签。在该环境设置以下 Secrets，不复用个人 SSH 身份、客户端签名或管理员密码：
 
    - `SPARK_RELAY_SSH_TARGET`：`用户名@主机`，SSH 端口 22。
    - `SPARK_RELAY_SSH_HOST_KEY`：从已核实的服务器取得主机 Ed25519 公钥，只保留 `ssh-ed25519` 和 Base64 内容，不带主机名或注释。

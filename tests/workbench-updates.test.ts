@@ -54,7 +54,7 @@ test('source studio checks once before team login, never waits for the relay, an
   const first = Promise.withResolvers<ServerResponse>()
   const { url, requests } = await relay(t, (_, res) => { first.resolve(res) })
   const app = await startStudio({ home, relay: url, port: 0, env: {
-    SPARK_UPDATE_PUBLIC_KEY: publicKey, SPARK_ADMIN_TOKEN: 'private-test-admin', SPARK_MODEL: 'local-only',
+    SPARK_UPDATE_PUBLIC_KEY: publicKey, SPARK_ADMIN_PASSWORD: 'private-test-admin', SPARK_MODEL: 'local-only',
   } })
   t.after(() => app.close())
   const origin = new URL(app.url).origin

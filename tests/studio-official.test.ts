@@ -14,7 +14,7 @@ import type { StudioApi } from '../src/shared/studio.ts'
 import { TeamClient } from '../src/shared/team.ts'
 import { startStudio } from '../src/studio/index.ts'
 import { startProvider } from './provider.ts'
-import { adminToken, createAccount, loginPhone } from './team-account.ts'
+import { adminAuthorization, adminPassword, createAccount, loginPhone } from './team-account.ts'
 
 async function launch(home: string, relay: string, overrides?: NodeJS.ProcessEnv) {
   const app = await startStudio({ home, relay, port: 0, env: { HOME: home, ...overrides } })
@@ -39,7 +39,7 @@ async function launch(home: string, relay: string, overrides?: NodeJS.ProcessEnv
 test('official default: live Studio, relay login, activation, streamed tools and persistent per-session routes',
   { timeout: 90000 }, async t => {
     const home = mkdtempSync(join(tmpdir(), 'spark-official-studio-'))
-    const relay = createRelay({ database: ':memory:', adminToken }).listen(0, '127.0.0.1')
+    const relay = createRelay({ database: ':memory:', adminPassword }).listen(0, '127.0.0.1')
     let statusReads = 0
     let legacy = true
     let events: ServerResponse | undefined
@@ -138,7 +138,7 @@ test('official default: live Studio, relay login, activation, streamed tools and
 
       // Do not refresh the model settings between admin activation and the first real turn.
       const applied = await local(origin + '/v1/admin/official', {
-        method: 'PUT', headers: { authorization: 'Bearer ' + adminToken, 'if-match': '"initial"', 'content-type': 'application/json' },
+        method: 'PUT', headers: { authorization: adminAuthorization(adminPassword), 'if-match': '"initial"', 'content-type': 'application/json' },
         body: JSON.stringify({ key: 'fixture-admin-only' }),
       })
       assert.equal(applied.status, 200)
@@ -221,7 +221,7 @@ test('official default: live Studio, relay login, activation, streamed tools and
       // The original settings window can retry after rotation, without a modelApi refresh.
       const countBeforeRotation = headers.length
       const rotated = await local(origin + '/v1/admin/official', {
-        method: 'PUT', headers: { authorization: 'Bearer ' + adminToken, 'if-match': applied.headers.get('etag')!,
+        method: 'PUT', headers: { authorization: adminAuthorization(adminPassword), 'if-match': applied.headers.get('etag')!,
           'content-type': 'application/json' },
         body: JSON.stringify({ key: 'fixture-admin-new' }),
       })

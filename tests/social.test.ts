@@ -12,14 +12,14 @@ import { installFriendContext } from '../src/studio/friend-context.ts'
 import { friendConversations, friendPresetId } from '../src/studio/friend-conversations.ts'
 import type { Responder } from '../src/studio/responder.ts'
 import { Social } from '../src/studio/social.ts'
-import { adminToken, createAccount, loginPhone, provision } from './team-account.ts'
+import { adminPassword, createAccount, loginPhone, provision } from './team-account.ts'
 
 const password = 'fixture-password'
 const alice = { handle: 'alice', displayName: '阿莉', password }
 const bob = { handle: 'bob', displayName: '鲍勃', password }
 
 async function pair(t: TestContext, respond: Responder, ownerRespond: Responder = async () => '本机助手') {
-  const server = createRelay({ database: ':memory:', adminToken })
+  const server = createRelay({ database: ':memory:', adminPassword })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const relay = 'http://127.0.0.1:' + (server.address() as AddressInfo).port

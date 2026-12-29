@@ -11,7 +11,7 @@ import type { RelayServer } from '../src/relay/events.ts'
 import { createRelay } from '../src/relay/index.ts'
 import { fetchRelay } from '../src/shared/relay-http.ts'
 import { TeamClient, TeamError, type SendMessage, type TeamChannel } from '../src/shared/team.ts'
-import { adminToken, createAccount, loginPhone, provision } from './team-account.ts'
+import { adminAuthorization, adminPassword, createAccount, loginPhone, provision } from './team-account.ts'
 
 function storage(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'spark-relay-'))
@@ -35,9 +35,9 @@ const alice = { handle: 'alice', displayName: '小艾', password: 'local-test-pa
 
 test('relay shutdown: finish accepted work, bound stalled uploads and join concurrent closes', { timeout: 6500 }, async t => {
   const database = storage(t)
-  const server = createRelay({ database, adminToken })
+  const server = createRelay({ database, adminPassword })
   const url = await start(t, server)
-  const options = { method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer ' + adminToken } }
+  const options = { method: 'POST', headers: { 'content-type': 'application/json', Authorization: adminAuthorization(adminPassword) } }
   const first = once(server, 'request')
   const slow = request(url + '/v1/admin/accounts', options)
   const interrupted = once(slow, 'error')
@@ -67,11 +67,11 @@ test('relay shutdown: finish accepted work, bound stalled uploads and join concu
 
 test('relay: refuse legacy registration, admin creation, scrypt login, token expiry and revocation survive restart', async t => {
   const database = storage(t)
-  const server = createRelay({ database, adminToken })
+  const server = createRelay({ database, adminPassword })
   const url = await start(t, server)
   const client = new TeamClient(url)
   assert.deepEqual(await (await fetch(url + '/healthz')).json(), { ok: true })
-  for (const invite of [undefined, 'test-team', adminToken]) {
+  for (const invite of [undefined, 'test-team', adminPassword]) {
     const blocked = await fetch(url + '/v1/register', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...alice, invite }),
     })
@@ -126,7 +126,7 @@ test('team client: reject insecure remote origins and do not follow redirects ca
 })
 
 test('local relay on 6667: JSON, conditional requests, SSE cancellation and public reads', async t => {
-  const server = createRelay({ database: ':memory:', adminToken })
+  const server = createRelay({ database: ':memory:', adminPassword })
   const target = await start(t, server)
   // Keep the real default port free: route only the socket destination to the isolated relay.
   const forward = http.request
@@ -161,7 +161,7 @@ test('local relay on 6667: JSON, conditional requests, SSE cancellation and publ
 })
 
 test('relay pages: fixed download redirects and a single admin entry', async t => {
-  const origin = await start(t, createRelay({ database: ':memory:', adminToken }))
+  const origin = await start(t, createRelay({ database: ':memory:', adminPassword }))
   const requestPage = (path: string, method = 'GET') => fetch(origin + path, { method, redirect: 'manual' })
   for (const method of ['GET', 'HEAD']) {
     for (const path of ['/', '/?ref=test', '/download']) {
@@ -181,7 +181,7 @@ test('relay pages: fixed download redirects and a single admin entry', async t =
 })
 
 test('relay pending: validators are private to a live session and exact page, including empty pages', async t => {
-  const url = await start(t, createRelay({ database: ':memory:', adminToken }))
+  const url = await start(t, createRelay({ database: ':memory:', adminPassword }))
   const { token } = await provision(url, alice)
   const second = await loginPhone(url, alice)
   const page = (session: string, tag?: string, after = 0, limit = 2, tasks = true) =>
@@ -212,7 +212,7 @@ test('relay pending: validators are private to a live session and exact page, in
 })
 
 test('team pending: revalidate every cursor, isolate caller edits and notice an earlier reply on this login', async t => {
-  const server = createRelay({ database: ':memory:', adminToken })
+  const server = createRelay({ database: ':memory:', adminPassword })
   const transfers: number[] = []
   server.on('request', (req, res) => {
     if (req.url?.startsWith('/v1/pending?')) res.once('finish', () => transfers.push(res.statusCode))
@@ -253,7 +253,7 @@ test('team pending: revalidate every cursor, isolate caller edits and notice an 
 
 test('relay upgrade: isolate stored private messages from Agent history, previews, grants and read receipts', async t => {
   const database = storage(t)
-  const server = createRelay({ database, adminToken })
+  const server = createRelay({ database, adminPassword })
   const url = await start(t, server)
   const owner = new TeamClient(url, (await provision(url, alice)).token)
   const { token } = await provision(url, { ...alice, handle: 'bob' })
@@ -343,7 +343,7 @@ test('relay upgrade: isolate stored private messages from Agent history, preview
 })
 
 test('access requests: one notification per direction, no chat or grant, and only desktop decisions', async t => {
-  const server = createRelay({ database: ':memory:', adminToken })
+  const server = createRelay({ database: ':memory:', adminPassword })
   const url = await start(t, server)
   const sender = new TeamClient(url, (await provision(url, alice)).token)
   const bob = { ...alice, handle: 'bob' }
@@ -420,7 +420,7 @@ test('access requests: one notification per direction, no chat or grant, and onl
 
 test('access requests: persist across restart and login, not across removal and re-add', async t => {
   const database = storage(t)
-  const server = createRelay({ database, adminToken })
+  const server = createRelay({ database, adminPassword })
   const url = await start(t, server)
   const { token } = await provision(url, alice)
   const sender = new TeamClient(url, token)
@@ -451,7 +451,7 @@ test('access requests: persist across restart and login, not across removal and 
 })
 
 test('task access: require personal consent, a new version and a current friendship in the correct direction', async t => {
-  const url = await start(t, createRelay({ database: ':memory:', adminToken }))
+  const url = await start(t, createRelay({ database: ':memory:', adminPassword }))
   const guest = new TeamClient(url)
   const senderToken = (await provision(url, alice)).token
   const sender = new TeamClient(url, senderToken)
@@ -573,7 +573,7 @@ test('task access: require personal consent, a new version and a current friends
 
 test('task login: survive restart, prevent takeover, revoke on logout and expire without replay', async t => {
   const database = storage(t)
-  const server = createRelay({ database, adminToken })
+  const server = createRelay({ database, adminPassword })
   const url = await start(t, server)
   const aliceToken = (await provision(url, alice)).token
   const bob = { handle: 'bob', password: alice.password }
@@ -667,7 +667,7 @@ test('task login: survive restart, prevent takeover, revoke on logout and expire
 
 test('upgrade: keep old answers and history without promoting question rights or queued questions to tasks', async t => {
   const database = storage(t)
-  const server = createRelay({ database, adminToken })
+  const server = createRelay({ database, adminPassword })
   const url = await start(t, server)
   const a = await provision(url, alice)
   const b = await provision(url, { ...alice, handle: 'bob' })
@@ -910,7 +910,7 @@ test('team client: oversized notifications close the stream before dispatch even
 
 test('relay social: consent, Agent conversations, assistant replies and reconnect', { timeout: 25000 }, async t => {
   const database = storage(t)
-  const server = createRelay({ database, adminToken })
+  const server = createRelay({ database, adminPassword })
   const url = await start(t, server)
   const guest = new TeamClient(url)
   const [a, b, c] = await Promise.all([alice, { ...alice, handle: 'bob', displayName: '阿布' },

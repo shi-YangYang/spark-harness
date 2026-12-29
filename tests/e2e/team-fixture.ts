@@ -12,7 +12,7 @@ import type { createRelay } from '../../src/relay/index.ts'
 import type { startStudio } from '../../src/studio/index.ts'
 import type { UsageReport } from '../../src/shared/studio.ts'
 import { startProvider, type Answer, type ModelCall } from '../provider.ts'
-import { adminToken } from '../team-account.ts'
+import { adminPassword } from '../team-account.ts'
 
 async function listen(server: Server) {
   server.listen(0, '127.0.0.1')
@@ -54,7 +54,7 @@ export const test = base.extend<{ pair: Pair }>({
     const studioModule: { startStudio: typeof startStudio } = await product('studio')
     const folder = mkdtempSync(join(tmpdir(), 'spark-ui-'))
     const relayDatabase = join(folder, 'relay.sqlite')
-    const relayServer = relayModule.createRelay({ database: relayDatabase, adminToken })
+    const relayServer = relayModule.createRelay({ database: relayDatabase, adminPassword })
     const relay = await listen(relayServer)
     let asked = false
     const calls: ModelCall[] = []

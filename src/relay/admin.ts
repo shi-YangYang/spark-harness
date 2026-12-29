@@ -11,15 +11,15 @@ import type { AdminAudit } from './audit.ts'
 import { DesktopReleases } from './desktop-releases.ts'
 import { installerChannel, type Installers, installerVersion } from './installers.ts'
 import type { DingTalkLogin } from './dingtalk.ts'
-import { json, Limits, parse, readBody, readJson } from './http.ts'
+import { adminCredentials, json, Limits, parse, readBody, readJson } from './http.ts'
 import { loginInput, type LoginOptions, type LoginSettings } from './login.ts'
 import { officialInput, type OfficialSettings } from './official-settings.ts'
 import type { createReleaseBundle } from './release-bundle.ts'
 import { releaseStatuses } from './release-catalog.ts'
 import type { Releases } from './releases.ts'
 
-// Older callers may still supply a public key. Only guard against reusing it as an admin token.
-export type AdminOptions = LoginOptions & { adminToken?: string; updatePublicKey?: string }
+// Older callers may still supply a public key. Only guard against reusing it as the admin password.
+export type AdminOptions = LoginOptions & { adminPassword?: string; updatePublicKey?: string }
 type AdminServices = {
   releases: Releases; audit: AdminAudit; accounts: Accounts; login: LoginSettings; dingtalk: DingTalkLogin
   official: OfficialSettings; officialChanged: () => void
@@ -56,6 +56,7 @@ const text = (max: number) => z.string().trim().max(max).refine(value => value.i
 const metadata = z.strictObject({ title: text(80).refine(value => !/[\r\n]/.test(value)), remark: text(512) })
 const metadataHelp = '内部标题限单行 80 字，备注限 512 字；更新内容只能通过上传整包替换'
 const digest = (value: string) => createHash('sha256').update(value).digest()
+const passwordFailureLimit = 12
 
 // Optional URI-encoded JSON in a header keeps the signed body byte-for-byte unchanged.
 function draftMetadata(req: IncomingMessage) {
@@ -143,14 +144,19 @@ async function servePage(res: ServerResponse, path: string, cache: AssetCache) {
   res.writeHead(200, headers).end(res.req.method === 'HEAD' ? undefined : data)
 }
 
-export function createAdmin({ adminToken, dingtalkKey, updatePublicKey }: AdminOptions) {
-  if (adminToken && (adminToken.length < 32 || adminToken.length > 256 || !/^[A-Za-z0-9._~+/-]+={0,2}$/.test(adminToken))) {
-    throw new Error('请用 openssl rand -hex 32 生成 SPARK_ADMIN_TOKEN（32 至 256 个 Bearer 字符）')
+function adminDigest({ adminPassword, dingtalkKey, updatePublicKey }: AdminOptions) {
+  if (!adminPassword) return
+  if (!adminPassword.trim() || !adminPassword.isWellFormed() || /\p{Cc}/u.test(adminPassword)) {
+    throw new Error('管理员密码 SPARK_ADMIN_PASSWORD 不能全为空白或包含控制字符、无效 Unicode 字符')
   }
-  if (adminToken && (adminToken.toLowerCase() === dingtalkKey?.toLowerCase() || adminToken === updatePublicKey)) {
-    throw new Error('请为 SPARK_ADMIN_TOKEN 设置独立的随机令牌，不要复用钉钉加密密钥或公钥')
+  if (adminPassword.toLowerCase() === dingtalkKey?.toLowerCase() || adminPassword === updatePublicKey) {
+    throw new Error('管理员密码 SPARK_ADMIN_PASSWORD 不得复用钉钉加密密钥或更新公钥')
   }
-  const token = adminToken && digest(adminToken)
+  return digest(adminCredentials(adminPassword))
+}
+
+export function createAdmin(options: AdminOptions) {
+  const passwordDigest = adminDigest(options)
   const limits = new Limits()
   const assetCache: AssetCache = new Map()
 
@@ -204,10 +210,16 @@ export function createAdmin({ adminToken, dingtalkKey, updatePublicKey }: AdminO
 
     // Never use forwarded client addresses or accept a team session as an administrator.
     const peer = req.socket.remoteAddress
-    const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization ?? '')?.[1]
-    if (!token || !bearer || !timingSafeEqual(token, digest(bearer))) {
-      limits.take('admin-auth:' + peer, 60)
-      throw new TeamError(401, 'admin_auth', '管理令牌无效或中转未开启管理访问')
+    // Compare the exact canonical encoding, not a permissive Base64 decode.
+    const headers = req.headersDistinct.authorization
+    const basic = headers?.length === 1 && /^Basic ([A-Za-z0-9+/]+={0,2})$/i.exec(headers[0])?.[1]
+    // Check before comparing: a correct guess must not bypass the failure limit.
+    const attempts = 'admin-password:' + peer
+    if (basic) limits.check(attempts, passwordFailureLimit)
+    if (!passwordDigest || !basic || !timingSafeEqual(passwordDigest, digest(basic))) {
+      if (basic) limits.take(attempts, passwordFailureLimit)
+      else limits.take('admin-auth:' + peer, 60)
+      throw new TeamError(401, 'admin_auth', '管理员密码错误或中转未开启管理访问')
     }
     if (req.method === 'GET') limits.take('admin-read:' + peer, 600)
     else limits.take('admin-write:' + peer, 60)

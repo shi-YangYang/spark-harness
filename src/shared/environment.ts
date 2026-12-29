@@ -47,24 +47,28 @@ export function publisherEnvironment(env: NodeJS.ProcessEnv = process.env) {
 export function sparkEnvironment(env: NodeJS.ProcessEnv = process.env, fallback?: string) {
   const pick = settings(env, fallback)
   const common = pick('SPARK_HOME', 'SPARK_RELAY_HOST', 'SPARK_RELAY_PORT', 'SPARK_PUBLIC_HOST', 'SPARK_HTTPS_PORT')
-  const relay: NodeJS.ProcessEnv = { ...common, ...pick('SPARK_ADMIN_TOKEN', 'SPARK_DINGTALK_KEY') }
-  // Retired invitations no longer authorize anything. Refuse accidental reuse
-  // of a value already shared with every member of an existing installation.
-  const legacy = pick('SPARK_INVITE').SPARK_INVITE
-  if (legacy && [relay.SPARK_ADMIN_TOKEN, relay.SPARK_DINGTALK_KEY].includes(legacy)) {
-    throw new Error('请为 SPARK_ADMIN_TOKEN 和 SPARK_DINGTALK_KEY 生成独立密钥，不要复用旧邀请码')
-  }
   const publicKey = pick('SPARK_UPDATE_PUBLIC_KEY')
-  if (publicKey.SPARK_UPDATE_PUBLIC_KEY && relay.SPARK_ADMIN_TOKEN === publicKey.SPARK_UPDATE_PUBLIC_KEY) {
-    throw new Error('请为 SPARK_ADMIN_TOKEN 设置独立的随机令牌，不要复用公钥')
-  }
   const studio: NodeJS.ProcessEnv = {
     ...common, ...publicKey,
     ...pick('SPARK_RELAY_URL', 'SPARK_RELAY_CA_FILE', 'SPARK_PORT', 'SPARK_WORKSPACE',
       'SPARK_PERSONA', 'SPARK_BASE_URL', 'SPARK_MODEL', 'SPARK_API_KEY'),
     HOME: env.HOME, USERPROFILE: env.USERPROFILE, OPENCODE_GO_API_KEY: env.OPENCODE_GO_API_KEY,
   }
-  return { relay, studio }
+  return {
+    studio,
+    // A desktop connected to a remote relay must not consume server credentials.
+    get relay(): NodeJS.ProcessEnv {
+      const secrets = pick('SPARK_ADMIN_PASSWORD', 'SPARK_DINGTALK_KEY')
+      const legacy = pick('SPARK_INVITE').SPARK_INVITE
+      if (legacy && [secrets.SPARK_ADMIN_PASSWORD, secrets.SPARK_DINGTALK_KEY].includes(legacy)) {
+        throw new Error('请勿将旧邀请码用于 SPARK_ADMIN_PASSWORD 或 SPARK_DINGTALK_KEY')
+      }
+      if (publicKey.SPARK_UPDATE_PUBLIC_KEY && secrets.SPARK_ADMIN_PASSWORD === publicKey.SPARK_UPDATE_PUBLIC_KEY) {
+        throw new Error('管理员密码 SPARK_ADMIN_PASSWORD 不得复用更新公钥')
+      }
+      return { ...common, ...secrets }
+    },
+  }
 }
 
 export function isDnsHostname(host: string) {
