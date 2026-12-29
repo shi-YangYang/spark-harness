@@ -4,8 +4,9 @@ import { accessSync, constants, lstatSync, readFileSync, unlinkSync } from 'node
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
-import { isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { claimWechat, logoutPreviousWechat } from './lease.ts'
 
 export type WechatRuntime = { root: string; launchDirectory: string }
 type Reply = Record<string, unknown>
@@ -123,21 +124,24 @@ function readCode(path: string) {
   return png
 }
 
-async function useDirectory(wx: string, home: string, signal: AbortSignal, lost: () => void,
-  use: (client: WechatClient) => Promise<void>) {
+type Operation = { use: (client: WechatClient) => Promise<void>; lost: () => void } | { logout: string }
+
+async function useDirectory(wx: string, home: string, signal: AbortSignal, operation: Operation) {
   const directory = join(home, 'files')
-  const data = join(home, 'data')
+  const data = 'logout' in operation ? operation.logout : join(home, 'data')
   const token = join(home, 'token')
   const qr = join(home, 'qr.png')
-  await mkdir(directory, { mode: 0o700 })
-  await mkdir(data, { mode: 0o700 })
+  if ('use' in operation) {
+    await mkdir(directory, { mode: 0o700 })
+    await mkdir(data, { mode: 0o700 })
+  }
   await writeFile(token, randomBytes(32).toString('hex') + '\n', { flag: 'wx', mode: 0o600 })
   const address = await loopback()
   signal.throwIfAborted()
   const server = spawn(wx, ['serve', '--exit-with-parent', '--listen', address, '--data-dir', data, '--token-file', token],
     { ...environment(home), stdio: 'ignore' })
   const stopped = closed(server)
-  void stopped.then(lost)
+  if ('lost' in operation) void stopped.then(operation.lost)
   const base = ['--json', '--server', 'http://' + address, '--token-file', token]
   const account = [...base, '--account', 'spark']
   const children = new Set<Promise<Reply>>()
@@ -148,21 +152,28 @@ async function useDirectory(wx: string, home: string, signal: AbortSignal, lost:
     finally { children.delete(task) }
   }
 
-  let created = false
+  let owned = false
   try {
     const deadline = Date.now() + 12_000
     for (;;) {
       const list = await call([...base, 'accounts', 'list'], 2000).catch(() => undefined)
       if (list) {
-        if (!Array.isArray(list.items) || list.items.length !== 0) throw failed()
+        if (!Array.isArray(list.items)) throw failed()
+        if ('logout' in operation) {
+          if (!list.items.length) return
+          if (list.items.length !== 1 || list.items[0]?.alias !== 'spark') throw failed()
+          owned = true
+          return // The same finally block logs out; never start a QR flow or open the outbox.
+        }
+        if (list.items.length !== 0) throw failed()
         break
       }
       if (Date.now() >= deadline) throw failed()
       await delay(200, undefined, { signal })
     }
     await call([...base, 'accounts', 'create', '--alias', 'spark'], 5000)
-    created = true
-    await use({
+    owned = true
+    await operation.use({
       directory,
       async login(seconds, progress) {
         const poll = setInterval(() => {
@@ -171,7 +182,7 @@ async function useDirectory(wx: string, home: string, signal: AbortSignal, lost:
             if (!png) return
             clearInterval(poll)
             progress.qr(png)
-          } catch { lost() }
+          } catch { operation.lost() }
         }, 200)
         try {
           const result = await call([...account, 'auth', 'login', '--strategy', 'qr', '--force-qr',
@@ -191,7 +202,7 @@ async function useDirectory(wx: string, home: string, signal: AbortSignal, lost:
     await Promise.allSettled(children)
     // Local authority is already revoked. Remote acknowledgement is best effort,
     // bounded by the launcher's eight-second shutdown budget.
-    if (created && server.exitCode === null && server.signalCode === null) {
+    if (owned && server.exitCode === null && server.signalCode === null) {
       await command(wx, home, [...account, 'auth', 'logout', '--wait', '8'], AbortSignal.timeout(5500)).catch(() => {})
     }
     terminate(server, 'SIGTERM')
@@ -201,12 +212,43 @@ async function useDirectory(wx: string, home: string, signal: AbortSignal, lost:
   }
 }
 
+async function logoutStore(root: string, home: string, signal: AbortSignal, data: string) {
+  signal.throwIfAborted()
+  const wx = installedWechat({ root, launchDirectory: home })
+  if (!wx) throw failed()
+  // Reuse only the interrupted account store, never an old token, endpoint or queue.
+  const temp = await mkdtemp(join(home, '.launch-'))
+  try { await useDirectory(wx, temp, signal, { logout: data }) }
+  finally { await rm(temp, { recursive: true, force: true, maxRetries: 3 }) }
+}
+
+export function logoutWechatOnStartup(root: string, home: string, signal: AbortSignal) {
+  return logoutPreviousWechat(home, data => logoutStore(root, home, signal, data))
+}
+
+export function logoutWechatOnHostExit({ root, launchDirectory }: WechatRuntime) {
+  const home = dirname(launchDirectory)
+  // Bound helper startup separately from the final logout command during desktop shutdown.
+  return logoutPreviousWechat(home, data => logoutStore(root, home, AbortSignal.timeout(3000), data), launchDirectory)
+}
+
 export async function useWechat(runtime: WechatRuntime, signal: AbortSignal, lost: () => void,
   use: (client: WechatClient) => Promise<void>) {
   signal.throwIfAborted()
   const wx = installedWechat(runtime)
   if (!wx) throw failed()
   const home = await mkdtemp(join(runtime.launchDirectory, 'wechat-'))
-  try { await useDirectory(wx, home, signal, lost, use) }
-  finally { await rm(home, { force: true, recursive: true, maxRetries: 3 }) }
+  let release: (() => void) | undefined
+  try {
+    await useDirectory(wx, home, signal, {
+      lost,
+      async use(client) {
+        release = await claimWechat(home)
+        await use(client)
+      },
+    })
+  } finally {
+    try { await rm(home, { force: true, recursive: true, maxRetries: 3 }) }
+    finally { release?.() }
+  }
 }

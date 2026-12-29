@@ -153,7 +153,7 @@ export async function apply(ctx: Context, config: HostOptions) {
   const wechat = createWechatLogin(config.wechat, () => {
     const signal = owner()
     if (signal) return { signal, relay: social.relay, handle: social.state().user?.handle }
-  })
+  }, () => http.notify())
   const local = { owner, isPeer: (id: string) => ledger.isPeerSession(id) }
   if (wechat && config.wechat) {
     installWechatTools(ctx, { ...local, runtime: config.wechat, home: config.home, session: () => wechat.session() })

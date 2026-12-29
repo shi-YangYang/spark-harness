@@ -204,16 +204,17 @@ export function seedProfile(native: string, resolve = require.resolve, migrateLo
   syncFactoryPresets(path, presets)
 }
 
+// A signed workbench can live in a temporary extraction. Only this base install supplies executables.
+export const wechatRoot = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? '../../' : '../../../', import.meta.url))
+
 /** The temporary overlay contains no credential. The native provider dictionary stays independently editable. */
 export function profile(home: string, relay: string, settings: Preferences, url: string, resolve = require.resolve,
   source?: ModelKeySource, workbench?: Workbench, desktop = false, developmentHandle?: string, launchDirectory?: string) {
-  // A signed workbench can live in a temporary extraction. Only this base install supplies executables.
-  const root = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? '../../' : '../../../', import.meta.url))
   const config: HostOptions = {
     home, relay, ...(source && { launchSource: source }), ...(settings.baseUrl === GO_BASE_URL && { goGateway: url }),
     ...(desktop ? { desktop: true } : workbench && { updates: workbench.updates }),
     ...(developmentHandle && { developmentHandle }),
-    ...(launchDirectory && { wechat: { root, launchDirectory } }),
+    ...(launchDirectory && { wechat: { root: wechatRoot, launchDirectory } }),
   }
   const host = entry('host', workbench)
   return [

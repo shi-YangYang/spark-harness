@@ -96,9 +96,9 @@ export class StudioHttp {
           const query = new URLSearchParams(req.url!.slice(path.length))
           if (query.getAll('channel').some(value => value !== 'agent')) throw agentOnly()
         }
-        // A handoff or an on-demand model/device operation belongs only to this live owner request.
+        // Stop waiting when this owner request closes, not when the underlying operation finishes.
         let signal: AbortSignal | undefined
-        if (name === 'loginDingTalk' || name === 'signedDevices' || name === 'checkModel') {
+        if (name === 'loginDingTalk' || name === 'signedDevices' || name === 'checkModel' || name === 'wechatStatus') {
           if (res.destroyed) return
           const lifetime = new AbortController()
           res.once('close', () => lifetime.abort())

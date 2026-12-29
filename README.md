@@ -82,7 +82,7 @@ Your chosen model service receives your question and the material it needs for t
 
 **Search the web:** Ask the assistant to search or read a page. No separate search key is needed. On your computer, open **Easy-Search** in the sidebar or type `/easy-search` for settings. Use `/easy-search-engine` to switch sources. Search providers receive your queries, and websites receive requests for the pages you open.
 
-**Use WeChat:** Click **WeChat** (微信) in the desktop sidebar, then **扫码登录** and scan the code with WeChat on your phone. In a personal Standard mode chat, try “Check recent messages in the project group and save the latest attachment.” Your model receives the results. Scan again after quitting the workbench.
+**Use WeChat:** Each desktop launch signs out the previous Spark WeChat connection. Click **WeChat** (微信) in the sidebar, then **扫码登录** and scan the code with WeChat on your phone. When the badge says **已登录**, try “Check recent messages in the project group and save the latest attachment” in a personal Standard mode chat. Your model receives the results.
 
 Even in Read Only mode, Spark saves the messages you retrieve and attachments you download locally, by account. The desktop app defaults to `~/.spark-harness/native/wechat/` on Mac and `%USERPROFILE%\.spark-harness\native\wechat\` on Windows. Nothing goes into your project unless you ask to export it. Exporting requires Workspace Write or higher. **Full Access lets the assistant send messages and attachments without a second prompt.**
 

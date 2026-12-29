@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { modelGateway } from '../sdk/gateway.ts'
@@ -7,8 +8,9 @@ import { GO_BASE_URL } from '../shared/model-endpoint.ts'
 import type { Preferences } from '../shared/studio.ts'
 import { TeamClient } from '../shared/team.ts'
 import { claimHome } from './home.ts'
-import { profile, seedProfile } from './profile.ts'
+import { profile, seedProfile, wechatRoot } from './profile.ts'
 import { studioModel, studioSettings } from './settings.ts'
+import { logoutWechatOnHostExit, logoutWechatOnStartup } from './wechat/native.ts'
 import { kernelRequire } from '../kernel.ts'
 import { launchWorkbench, type Workbench } from '../updates/launcher.ts'
 
@@ -69,15 +71,31 @@ export type StudioOptions = {
   signal?: AbortSignal
 }
 
-/** Standalone internal host. The desktop instead holds one reservation across logins. */
+/** The desktop holds this reservation across team logins, host restarts and port retries. */
+export function openStudioHome(home: string) {
+  const lock = claimHome(home)
+  const stop = new AbortController()
+  const wechatReady = logoutWechatOnStartup(wechatRoot, home, stop.signal).then(() => true, () => false)
+  return {
+    wechatReady,
+    async close() {
+      stop.abort()
+      await wechatReady
+      lock.close()
+    },
+  }
+}
+
+/** Standalone internal host. Only publish its direct login link after the startup logout. */
 export async function startStudio(options: StudioOptions) {
-  const lock = claimHome(resolve(options.home))
+  const lock = openStudioHome(resolve(options.home))
   try {
     const app = await startNativeStudio(options)
     void app.stopped.then(() => lock.close())
+    await lock.wechatReady
     return app
   } catch (error) {
-    lock.close()
+    await lock.close()
     throw error
   }
 }
@@ -90,10 +108,15 @@ export async function startNativeStudio({ home, relay, port, env = process.env, 
   home = resolve(home)
   let temp: string | undefined
   let gateway: Awaited<ReturnType<typeof modelGateway>> | undefined
-  const cleanup = () => {
+  const cleanup = async () => {
     gateway?.close()
+    if (!temp) return
+    // Windows termination and crashes bypass the host's own logout and release.
+    await logoutWechatOnHostExit({ root: wechatRoot, launchDirectory: temp })
+      .catch(() => console.warn('无法确认中断的微信登录。'))
     // On Windows a parent-bound helper can briefly hold its private store after the host exits.
-    if (temp) rmSync(temp, { force: true, recursive: true, maxRetries: 5 })
+    await rm(temp, { force: true, recursive: true, maxRetries: 5 })
+      .catch(() => console.warn('无法清理工作台临时目录。'))
   }
   try {
     const route = studioModel(env)
@@ -147,10 +170,11 @@ export async function startNativeStudio({ home, relay, port, env = process.env, 
     }
     const app = desktop ? await start(desktop) : await launchWorkbench(home, env.SPARK_UPDATE_PUBLIC_KEY, signal, start,
       { privateCA: !!env.SPARK_RELAY_CA_FILE })
-    void app.stopped.then(cleanup)
-    return app
+    // Both spontaneous exit and close() must drain the same launch before a relogin or unlock.
+    const stopped = app.stopped.then(cleanup)
+    return { ...app, stopped, async close() { await app.close(); await stopped } }
   } catch (error) {
-    cleanup()
+    await cleanup()
     throw error
   }
 }

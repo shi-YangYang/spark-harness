@@ -61,6 +61,8 @@ type Application = { revision: number; acknowledged?: boolean }
 type View = {
   state?: Omit<StudioState, 'team'> & { team?: TeamState }
   issue?: string
+  // Unlike a transient interruption, the previous identity is no longer usable.
+  sessionBlocked?: true
   retry?: () => void
   applying?: ReadonlyMap<string, Application>
   requestedGrants?: RequestedGrants
@@ -155,7 +157,7 @@ export function createTeam() {
       confirmations.clear()
       drafts.prune()
       publish({ state: local, applying: undefined, requestedGrants: undefined, selected: undefined,
-        alert: undefined, issue: upgrade, retry: undefined })
+        alert: undefined, issue: upgrade, sessionBlocked: true, retry: undefined })
       return
     }
     let { selected, applying, requestedGrants } = view
@@ -189,7 +191,7 @@ export function createTeam() {
     else if (!issue && !team.error && team.status === 'online' && (view.issue || current.team !== view.state?.team)) {
       requestedGrants = trackRequestedGrants(team.snapshot.friends, requestedGrants, selected)
     }
-    publish({ state: current, selected, applying, requestedGrants, issue, retry })
+    publish({ state: current, selected, applying, requestedGrants, issue, sessionBlocked: undefined, retry })
   }
 
   function connect() {
@@ -214,7 +216,7 @@ export function createTeam() {
 
     function expired() {
       disconnect()
-      publish({ issue: reopen, retry: undefined, requestedGrants: undefined })
+      publish({ issue: reopen, sessionBlocked: true, retry: undefined, requestedGrants: undefined })
     }
 
     function cancelRetry() {
