@@ -9,7 +9,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { AssembleContext, PromptContext, PromptSection } from '@deepseek-ai/dsh-system-prompt'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { ownerTurns } from '../src/studio/wechat/access.ts'
-import type { WechatSession } from '../src/studio/wechat/login.ts'
+import { WechatReadExhausted, type WechatSession } from '../src/studio/wechat/login.ts'
 import { installWechatTools } from '../src/studio/wechat/tools.ts'
 
 // A deterministic local queue boundary: no account, transport, scheduler or clock.
@@ -541,6 +541,33 @@ test('wechat tools: only the live DSH session mode permits workspace exports and
   assert.equal((await f.call('wx_send_message', post)).status, 'sent')
   assert.equal(f.sends().length, 1)
   assert.deepEqual(f.asks, [])
+})
+
+test('wechat tools: transient read exhaustion is terminal but never reopens or replays a send', async t => {
+  const f = setup(t)
+  await f.start()
+  f.state.onCommand = () => { throw new WechatReadExhausted() }
+  const query = await f.call('wx_contacts', { search: 'PRIVATE' })
+  assert.equal(query.status, 'error')
+  assert.equal(query.error, 'read_attempt_limit')
+  assert.equal(query.retryable, false)
+  assert.equal(query.attempts_remaining, 0)
+  assert.match(query.message, /3 次/)
+  assert.doesNotMatch(JSON.stringify(query), /PRIVATE/)
+  const preparation = await f.call('wx_send_message', post)
+  assert.equal(preparation.error, query.error)
+  assert.match(preparation.message, /未发送/)
+  assert.equal((await f.call('wx_send_message', post)).status, 'denied')
+  assert.deepEqual(f.sends(), [])
+  assert.deepEqual(readdirSync(f.directory), [])
+
+  await f.start()
+  f.state.onCommand = args => { if (args[1] === 'send') throw new WechatReadExhausted() }
+  const receipt = await f.call('wx_send_message', post)
+  assert.equal(receipt.status, 'unknown')
+  assert.equal(receipt.retryable, false)
+  assert.equal((await f.call('wx_send_message', post)).status, 'denied')
+  assert.equal(f.sends().length, 1)
 })
 
 test('wechat tools: queries and two corrected inputs allow exactly one verified send', async t => {

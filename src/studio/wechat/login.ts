@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { WechatLogin, WechatLoginState, WechatStatusQuery } from '../../shared/studio.ts'
-import { installedWechat, useWechat, type WechatClient, type WechatRuntime } from './native.ts'
+import { installedWechat, useWechat, WechatNoReply, type WechatClient, type WechatRuntime } from './native.ts'
 
 export type { WechatRuntime }
 
@@ -19,26 +19,55 @@ type Attempt = {
   owner: LoginOwner
   stop: AbortController
   session?: WechatSession
-  verify?: () => Promise<void>
+  verify?: (signal?: AbortSignal) => Promise<void>
   expiresAt?: number
 }
 type LoginOwner = { signal: AbortSignal; relay: string; handle?: string }
 type Owner = () => LoginOwner | undefined
 const seconds = 180
 const unavailable = () => new Error('微信操作未完成。')
+const backoff = [100, 200]
+export class WechatReadExhausted extends Error {
+  constructor() { super('微信读取连续 ' + (backoff.length + 1) + ' 次未成功，请停止重试。') }
+}
+
+function statusBudget(signal: AbortSignal) {
+  return AbortSignal.any([signal, AbortSignal.timeout(4500)])
+}
+
+async function retryRead<T>(signal: AbortSignal, read: (retry: boolean) => Promise<T>) {
+  for (let i = 0; ; i++) {
+    signal.throwIfAborted()
+    try {
+      const result = await read(i > 0)
+      signal.throwIfAborted()
+      return result
+    } catch (error) {
+      if (!(error instanceof WechatNoReply)) throw error
+      signal.throwIfAborted()
+      if (i === backoff.length) throw new WechatReadExhausted()
+      await delay(backoff[i], undefined, { signal })
+    }
+  }
+}
 
 function online(status: Record<string, unknown>) {
+  if (status.error || status.errorCode) throw unavailable()
   return status.authenticated === true && status.connection === 'online'
 }
 
 // Arguments are constructed by the host's typed readers and approved outbox only.
 // No caller can switch the server, credentials, local profile or account.
-function allowed([group, action, ...args]: readonly string[]) {
-  const known = ['chats', 'contacts', 'groups'].includes(group) && ['list', 'find', 'get'].includes(action)
+function commandKind([group, action, ...args]: readonly string[]) {
+  const read = ['chats', 'contacts', 'groups'].includes(group) && ['list', 'find', 'get'].includes(action)
     || group === 'groups' && action === 'members' && args[0] === 'list'
-    || group === 'messages' && ['list', 'get', 'media', 'send'].includes(action)
-  return known && !args.some(arg =>
-    /^--(?:server|server-name|server-config|config|data-dir|token-file|token-stdin|account|local-profile|listen|network-listen|tls-cert-file|tls-key-file|ca-cert-file)(?:=|$)/.test(arg))
+    || group === 'messages' && ['list', 'get'].includes(action)
+  const write = group === 'messages' && ['media', 'send'].includes(action)
+  if ((!read && !write) || args.some(arg =>
+    /^--(?:server|server-name|server-config|config|data-dir|token-file|token-stdin|account|local-profile|listen|network-listen|tls-cert-file|tls-key-file|ca-cert-file)(?:=|$)/.test(arg))) {
+    throw unavailable()
+  }
+  return read ? 'read' : 'write'
 }
 
 export function createWechatLogin(runtime: WechatRuntime | undefined, owner: Owner, notify?: () => void) {
@@ -89,7 +118,7 @@ export class WechatConnection implements WechatLogin {
         this.#waiters.add(wake)
         signal?.addEventListener('abort', wake, { once: true })
       })
-    } else await job?.verify?.()
+    } else await job?.verify?.(signal)
     signal?.throwIfAborted()
     return this.#state
   }
@@ -161,7 +190,8 @@ export class WechatConnection implements WechatLogin {
       // A successful QR operation is not yet an authenticated online account.
       const deadline = Date.now() + 20_000
       for (;;) {
-        status = await client.status()
+        const budget = statusBudget(signal)
+        status = await retryRead(budget, () => client.status(budget))
         signal.throwIfAborted()
         if (Date.now() >= expiresAt) return expired()
         if (online(status)) break
@@ -186,31 +216,62 @@ export class WechatConnection implements WechatLogin {
     let checking: Promise<void> | undefined
     const schedule = () => {
       clearTimeout(timer)
-      if (!signal.aborted) timer = setTimeout(() => void verify(), 15_000)
+      if (!signal.aborted) timer = setTimeout(() => void poll(), 15_000)
     }
-    const verify = () => checking ??= client.status().then(current => {
-      if (!online(current) || current.ownUsername !== identity) this.#end(job, 'failed')
-    }).catch(() => this.#end(job, 'failed')).finally(() => {
-      checking = undefined
-      schedule()
+    const verify = async (request: AbortSignal, check?: () => void) => {
+      // Share only an in-flight identity check. Each caller owns its wait and must still be authorized to retry.
+      const budget = statusBudget(signal)
+      try {
+        await retryRead(AbortSignal.any([budget, request]), retry => {
+          if (retry) check?.()
+          return checking ??= client.status(budget).then(current => {
+            if (!online(current) || current.ownUsername !== identity) this.#end(job, 'failed')
+          }).catch(error => {
+            if (error instanceof WechatNoReply) throw error
+            this.#end(job, 'failed')
+          }).finally(() => {
+            checking = undefined
+            schedule()
+          })
+        })
+      } catch (error) {
+        if (error instanceof WechatReadExhausted || budget.aborted) this.#end(job, 'failed')
+        throw error
+      }
+    }
+    const poll = (request = signal) => verify(request).catch(() => {
+      if (!request.aborted) this.#end(job, 'failed')
     })
-    job.verify = verify
+    job.verify = poll
     job.session = {
       revision, storageKey, signal, directory: client.directory,
       async run(input, caller, check) {
         const args = [...input]
-        if (!allowed(args)) throw unavailable()
+        const kind = commandKind(args)
         const request = caller ? AbortSignal.any([signal, caller]) : signal
         request.throwIfAborted()
-        await verify()
+        await verify(request, check)
         request.throwIfAborted()
         check?.()
-        const reply = await client.run(args, request).catch(() => undefined)
+        const budget = AbortSignal.any([request, AbortSignal.timeout(35_000)])
+        const execute = async (retry: boolean) => {
+          if (retry) {
+            check?.()
+            await verify(budget, check)
+            budget.throwIfAborted()
+            check?.()
+          }
+          return client.run(args, budget).catch(error => {
+            if (kind === 'read' && error instanceof WechatNoReply) throw error
+            return undefined
+          })
+        }
+        const reply = kind === 'read' ? await retryRead(budget, execute) : await execute(false)
         request.throwIfAborted()
         // Do not accept a poll that predates completion of this command.
-        if (checking) await checking
+        if (checking) await checking.catch(() => {}) // A missing reply still requires a fresh check below.
         request.throwIfAborted()
-        await verify()
+        await verify(request, check)
         request.throwIfAborted()
         if (reply === undefined) throw unavailable()
         return reply

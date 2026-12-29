@@ -10,7 +10,7 @@ import { profile } from '../src/studio/profile.ts'
 import { wechatRoutes } from '../src/studio/routes.ts'
 import { studioSettings } from '../src/studio/settings.ts'
 import { claimWechat } from '../src/studio/wechat/lease.ts'
-import { createWechatLogin, type WechatRuntime } from '../src/studio/wechat/login.ts'
+import { createWechatLogin, WechatReadExhausted, type WechatRuntime } from '../src/studio/wechat/login.ts'
 import { logoutWechatOnHostExit, logoutWechatOnStartup } from '../src/studio/wechat/native.ts'
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
@@ -64,6 +64,23 @@ if (action === 'accounts create') {
 }
 assert.ok(exists('created'))
 assert.equal(value('--account'), 'spark')
+if (exists('failures')) {
+  const failures = JSON.parse(fs.readFileSync('failures', 'utf8'))
+  if (failures[action]) {
+    const failure = failures[action].shift()
+    fs.writeFileSync('failures', JSON.stringify(failures))
+    event(action)
+    if (failure === 'switch') mark('switched')
+    if (failure === 'switch' || failure === 'silent') process.exit(7)
+    if (failure === 'empty') process.exit(0)
+    if (failure === 'malformed') { console.log('{PRIVATE'); process.exit(3) }
+    if (failure === 'business') result({ error: 'PRIVATE' }, 3)
+    if (failure) {
+      console.error(JSON.stringify({ error: { message: 'PRIVATE', retryable: failure === 'unavailable' } }))
+      process.exit(failure === 'denied' ? 4 : 3)
+    }
+  }
+}
 if (action === 'auth login') {
   assert.equal(value('--strategy'), 'qr')
   assert.equal(value('--qr-refresh'), 'manual')
@@ -91,6 +108,8 @@ if (action === 'auth login') {
   mark('reading')
   if (exists('broken')) result({ error: 'PRIVATE' }, 7)
   setInterval(() => { if (!exists('blocked')) result({ items: ['test'] }) }, 20)
+} else if (action === 'contacts find') {
+  result({ items: ['match'] })
 } else if (action === 'messages send') {
   assert.ok(args.includes('--text=example'))
   console.log(JSON.stringify({ state: 'accepted', serverId: 'fixture' }))
@@ -150,7 +169,8 @@ function harness(t: TestContext) {
       assert.equal(session.directory, join(home, 'files'))
       return session
     }
-    return { attempt: state.attempt, home, mark, connect }
+    const failures = (plan: Record<string, string[]>) => writeFileSync(join(home, 'failures'), JSON.stringify(plan))
+    return { attempt: state.attempt, home, mark, connect, failures }
   }
   return { runtime, login, owner, account, contents, events, changes, start }
 }
@@ -356,6 +376,75 @@ test('wechat: only an online login grants a session; logout revokes it and remov
   assert.deepEqual(contents(), [])
   assert.deepEqual(events(), ['serve', 'logout'])
   assert.throws(() => login.start())
+})
+
+test('wechat: retry only transient reads, refreshing identity before every dispatch and after success', posix, async t => {
+  const { start, events, changes, login } = harness(t)
+  const { connect, failures } = await start()
+  const session = await connect()
+  failures({ 'auth status': ['silent'], 'contacts find': ['unavailable', 'silent'] })
+  assert.deepEqual(await session.run(['contacts', 'find', 'PRIVATE']), { items: ['match'] })
+  assert.deepEqual(events(), ['serve', 'auth status', 'auth status', 'contacts find', 'auth status',
+    'contacts find', 'auth status', 'contacts find', 'auth status'])
+  assert.equal(login.session(), session)
+  assert.deepEqual(changes, [true])
+})
+
+test('wechat: three unanswered reads fail one command, three failed identity checks revoke the session', posix, async t => {
+  const { start, events, login } = harness(t)
+  const { connect, failures } = await start()
+  const session = await connect()
+  failures({ 'chats list': ['silent', 'unavailable', 'silent'] })
+  await assert.rejects(session.run(['chats', 'list']), WechatReadExhausted)
+  assert.deepEqual(events(), ['serve', 'chats list', 'chats list', 'chats list'])
+  assert.equal(login.session(), session)
+  failures({ 'auth status': ['unavailable', 'silent', 'silent'], 'contacts find': [] })
+  await assert.rejects(session.run(['contacts', 'find', 'PRIVATE']), WechatReadExhausted)
+  assert.equal(events().filter(event => event === 'auth status').length, 3)
+  assert.equal(events().includes('contacts find'), false)
+  assert.equal(session.signal.aborted, true)
+  assert.deepEqual(await login.status(), { status: 'disconnected' })
+})
+
+test('wechat: no retries for rejected or malformed replies, media downloads or sends', posix, async t => {
+  const { start, events } = harness(t)
+  const { connect, failures } = await start()
+  const session = await connect()
+  for (const failure of ['denied', 'permanent', 'business', 'malformed', 'empty']) {
+    failures({ 'contacts find': [failure] })
+    const before = events().length
+    await assert.rejects(session.run(['contacts', 'find', 'PRIVATE']), { message: '微信操作未完成。' })
+    assert.deepEqual(events().slice(before), ['contacts find'])
+  }
+  failures({ 'messages media': ['unavailable'], 'messages send': ['silent'] })
+  await assert.rejects(session.run(['messages', 'media']), { message: '微信操作未完成。' })
+  await assert.rejects(session.run(['messages', 'send', 'filehelper', '--text=example']), { message: '微信操作未完成。' })
+  assert.deepEqual(events().filter(event => event.startsWith('messages')), ['messages media', 'messages send'])
+})
+
+test('wechat: cancellation, revoked permissions and a changed account stop pending retries', posix, async t => {
+  const { start, events, login } = harness(t)
+  const { connect, failures } = await start()
+  const session = await connect()
+  const cancel = new AbortController()
+  failures({ 'auth status': ['silent'], 'chats list': [] })
+  const reading = assert.rejects(session.run(['chats', 'list'], cancel.signal), { name: 'AbortError' })
+  await until(() => events().includes('auth status'))
+  cancel.abort()
+  await reading
+  assert.deepEqual(events(), ['serve', 'auth status'])
+  assert.equal(login.session(), session)
+
+  failures({ 'chats list': ['silent'] })
+  await assert.rejects(session.run(['chats', 'list'], undefined, () => {
+    if (events().includes('chats list')) throw new Error('revoked')
+  }), /revoked/)
+  assert.deepEqual(events(), ['serve', 'auth status', 'chats list'])
+  assert.equal(login.session(), session)
+  failures({ 'contacts find': ['switch'] })
+  await assert.rejects(session.run(['contacts', 'find', 'PRIVATE']))
+  assert.equal(events().filter(event => event === 'contacts find').length, 1)
+  assert.deepEqual(await login.status(), { status: 'disconnected' })
 })
 
 test('wechat: cancellation, expiration and failure never reuse a code, directory or active attempt', posix, async t => {

@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, type InferArgs, type ParameterSchemaSpec, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { ownerTurns, sendGuidance, WechatDenied, type Access, type Operation, type WechatAction } from './access.ts'
 import { attachments } from './attachments.ts'
-import type { WechatRuntime } from './login.ts'
+import { WechatReadExhausted, type WechatRuntime } from './login.ts'
 import { chatInfo, chats, directory, members, messages } from './queries.ts'
 import { sender } from './send.ts'
 import { wechatStorage } from './storage.ts'
@@ -44,6 +44,11 @@ export function installWechatTools(ctx: Context, access: Required<Access> & { ru
           return JSON.stringify(result)
         } catch (error) {
           exec.signal.throwIfAborted()
+          if (error instanceof WechatReadExhausted) return JSON.stringify({
+            status: 'error', error: 'read_attempt_limit', retryable: false, attempts_remaining: 0,
+            // The outbox handles all post-dispatch exceptions as unknown, including identity loss.
+            message: (kind === 'send' ? '未发送。' : '') + error.message,
+          })
           const message = error instanceof WechatDenied ? error.message : kind === 'send'
             ? '微信发送未完成，请在本机微信核实，不要重试。'
             : '微信操作未完成，请检查连接、个人会话和参数。'

@@ -14,11 +14,25 @@ type Progress = { qr: (png: string) => void; scanned: () => void }
 export type WechatClient = {
   directory: string
   login(seconds: number, progress: Progress): Promise<'expired' | 'succeeded'>
-  status(): Promise<Reply>
+  status(signal: AbortSignal): Promise<Reply>
   run(args: readonly string[], signal: AbortSignal): Promise<unknown>
 }
 
 const failed = () => new Error('微信操作未完成。')
+export class WechatNoReply extends Error {}
+
+function launchFailure(code?: string) {
+  return code && ['EAGAIN', 'EBUSY', 'EMFILE', 'ENFILE', 'ETXTBSY'].includes(code)
+    ? new WechatNoReply() : failed()
+}
+
+function transientExit(code: number | null, diagnostic?: string) {
+  if (code === 0) return false
+  if (diagnostic === '') return true
+  if (code !== 3 || !diagnostic) return false
+  try { return JSON.parse(diagnostic)?.error?.retryable === true }
+  catch { return false }
+}
 
 // Never resolve a program through a workspace, shell, PATH, or a saved wx installation.
 export function installedWechat({ root, launchDirectory }: WechatRuntime) {
@@ -56,8 +70,10 @@ function environment(home: string) {
 
 function closed(child: ChildProcess) {
   // Spawn failures also emit close. Never forward a process error (it includes argv).
-  child.on('error', () => {})
-  return new Promise<number | null>(resolve => child.once('close', resolve))
+  let error: Error | undefined
+  child.on('error', (event: NodeJS.ErrnoException) => { error = child.pid ? failed() : launchFailure(event.code) })
+  return new Promise<{ code: number | null; error?: Error }>(resolve =>
+    child.once('close', code => resolve({ code, error })))
 }
 
 function terminate(child: ChildProcess, signal: NodeJS.Signals) {
@@ -66,7 +82,9 @@ function terminate(child: ChildProcess, signal: NodeJS.Signals) {
 
 async function command(wx: string, home: string, args: string[], signal: AbortSignal, scanned?: () => void) {
   signal.throwIfAborted()
-  const child = spawn(wx, args, { ...environment(home), stdio: ['ignore', 'pipe', scanned ? 'pipe' : 'ignore'] })
+  let child: ChildProcess
+  try { child = spawn(wx, args, { ...environment(home), stdio: ['ignore', 'pipe', 'pipe'] }) }
+  catch (error) { throw launchFailure((error as NodeJS.ErrnoException).code) }
   const done = closed(child)
   let force: NodeJS.Timeout | undefined
   function stop() {
@@ -79,14 +97,20 @@ async function command(wx: string, home: string, args: string[], signal: AbortSi
   signal.addEventListener('abort', stop, { once: true })
   const chunks: Buffer[] = []
   let bytes = 0
-  child.stdout!.on('data', (chunk: Buffer) => {
+  child.stdout?.on('data', (chunk: Buffer) => {
     bytes += chunk.length
     if (bytes <= 4 * 1024 * 1024) chunks.push(chunk)
     else terminate(child, 'SIGKILL')
   })
-  // Only this documented progress event can change the local scan prompt.
+  // wx --json can report a business error only on stderr. Never forward its diagnostics.
+  let diagnostic: string | undefined = ''
   let partial = ''
   child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+    if (!scanned) {
+      if (diagnostic !== undefined) diagnostic = diagnostic.length + chunk.length <= 4096 ? diagnostic + chunk : undefined
+      return
+    }
+    // Only this documented progress event can change the local scan prompt.
     const lines = (partial + chunk).split('\n')
     partial = lines.pop()!.slice(-4096)
     for (const line of lines) {
@@ -95,10 +119,13 @@ async function command(wx: string, home: string, args: string[], signal: AbortSi
       if (event?.event === 'login.progress' && event.state === 'awaiting_approval') scanned?.()
     }
   })
-  const code = await done
+  const { code, error } = await done
   clearTimeout(force)
   signal.removeEventListener('abort', stop)
   signal.throwIfAborted()
+  if (error) throw error
+  // Empty successful output, malformed JSON and even partial replies are not transport failures.
+  if (!scanned && bytes === 0 && transientExit(code, diagnostic)) throw new WechatNoReply()
   let reply: Reply
   let output = Buffer.concat(chunks).toString()
   // wx can append a human-readable submission receipt after a send, even in JSON mode.
@@ -145,8 +172,9 @@ async function useDirectory(wx: string, home: string, signal: AbortSignal, opera
   const base = ['--json', '--server', 'http://' + address, '--token-file', token]
   const account = [...base, '--account', 'spark']
   const children = new Set<Promise<Reply>>()
-  async function call(args: string[], timeout: number, owner = signal, scanned?: () => void) {
-    const task = command(wx, home, args, AbortSignal.any([owner, AbortSignal.timeout(timeout)]), scanned)
+  async function call(args: string[], limit: number | AbortSignal, scanned?: () => void) {
+    const budget = typeof limit === 'number' ? AbortSignal.any([signal, AbortSignal.timeout(limit)]) : limit
+    const task = command(wx, home, args, budget, scanned)
     children.add(task)
     try { return await task }
     finally { children.delete(task) }
@@ -187,7 +215,7 @@ async function useDirectory(wx: string, home: string, signal: AbortSignal, opera
         try {
           const result = await call([...account, 'auth', 'login', '--strategy', 'qr', '--force-qr',
             '--qr-refresh', 'manual', '--timeout', String(seconds), '--qr-output', qr],
-          seconds * 1000 + 1000, signal, progress.scanned)
+          seconds * 1000 + 1000, progress.scanned)
           if (result.state !== 'succeeded' && result.state !== 'expired') throw failed()
           return result.state
         } finally {
@@ -195,8 +223,8 @@ async function useDirectory(wx: string, home: string, signal: AbortSignal, opera
           await rm(qr, { force: true })
         }
       },
-      status: () => call([...account, 'auth', 'status'], 4500),
-      run: (args, owner) => call([...account, ...args], 35_000, owner),
+      status: budget => call([...account, 'auth', 'status'], budget),
+      run: (args, budget) => call([...account, ...args], budget),
     })
   } finally {
     await Promise.allSettled(children)
