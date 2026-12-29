@@ -1,12 +1,34 @@
 {
   "repository": "https://github.com/shi-YangYang/wx-bridge.git",
-  "revision": "fd33e32a563943d85558392788e7a00cd6561f0d",
+  "revision": "ad7c5206e6e89c7d7c2e337669cb9b46231bb1ab",
+  "baseRevision": "fd33e32a563943d85558392788e7a00cd6561f0d",
+  "nativeTree": "a2d24cae36c8160cc4368e08fe477e6030317791",
   "license": "MIT",
-  "origin": "Native build inputs from the matching wx-bridge working tree, omitted by its data/ ignore rule. Only the mainland boundary and the two bundled account classification tables are included, not a user profile.",
+  "origin": "Build native-core from the public base revision and the two pinned Rust sources and three static tables below. The TypeScript files are the runtime dependency closure of the Spark outbox. All inputs are unmodified blobs from revision.",
   "sha256": {
     "LICENSE": "e3cbf9377973450b51ac8a44a7eb3f742568845fc71b4603b287b7eb4a664442",
     "native-core/crates/wechat-core/src/data/mainland_china.bin": "24f27dcfb11beb3276bd4e910686ea22b3c285554843cd90952ae9f21c8bde69",
     "native-core/crates/wechat-profile/src/data/classified_accounts.bin": "a1c9131e8366f59492cd8302e7bcc2663b6f8e43b5d1086f484f8fe663c630f5",
-    "native-core/crates/wechat-profile/src/data/gh_exclusions.bin": "824431496528fc5ee5f6684cb2100cdbcefabe8bc1cc397fac3cef33b4fdd7b6"
+    "native-core/crates/wechat-profile/src/data/gh_exclusions.bin": "824431496528fc5ee5f6684cb2100cdbcefabe8bc1cc397fac3cef33b4fdd7b6",
+    "native-core/crates/wx/src/main.rs": "5bae10200df3cf7dab10304270b7553942d6e8a7ec45245ab5d8b080d0320753",
+    "native-core/crates/wx/src/run_commands.rs": "9bb62d516cde9be65dacdfdaab23acde7815bbe32ee7d698bd8ea6878f61010a",
+    "server/src/adapters/registry.ts": "e2d6f86ae605c73eba8e30704b8864fb25a27469699a4b6217118bc401dd327e",
+    "server/src/db/index.ts": "34368bc6034cc9eb74a3ff2d06c22c9c6fff69cd785d901a29772c2127c5506a",
+    "server/src/db/migrations.ts": "b81eccc95b76f9b4210199818b9dd311f62367d7d89fde8b07b7c49ae614b6ca",
+    "server/src/domain/clock.ts": "3a87a38a282b2e284477bf833a5e7cf3f0e091ef38883eaad7c7957ea794b4d1",
+    "server/src/domain/errors.ts": "8669e974b426c6f5159807b932c228499adaa0076c0e06d750afb1f421e8c773",
+    "server/src/domain/ids.ts": "bfd27f766b11bb2681aa378f75676a1832cbe076a222ff2e6108cd0ff2fd739a",
+    "server/src/domain/logger.ts": "248ca1b06df9d9f115c561f639eccfe4791e47ab479827c8fbd4cbf87611eb74",
+    "server/src/domain/time.ts": "33c5db0bf8467d34d7be4e7d13b52709c3a6583dabcaff2b8a357e611c85dcaf",
+    "server/src/domain/types.ts": "48c8b68b7dedd09cdb02e03168bd37fa6025fe0f8ef47468f87bd97230d0e237",
+    "server/src/governor/policy.ts": "81109333ae2889bec5d38ce71e800cc8bc7854794710d06cf1dadbe7ea13a2e6",
+    "server/src/governor/profiles.ts": "bf5cded47fe3f678d64b7ab8c3c86e382ef19dab7ce377c214bb734e948e36ba",
+    "server/src/governor/scheduler.ts": "f06599cde3d7368f6bbfed50ae68780cd793a4a55bb72e703eb7cc2ab011a55c",
+    "server/src/services/accounts.ts": "e114d565f53462ce0cfa95fc7a7f5864ee3a1e79a3ea5440b31c76128053728c",
+    "server/src/services/events.ts": "d1052d4c9a7966f95bc8c0757b8eff75a47d49dbb9b994e56688cdd90e9951c9",
+    "server/src/services/mappers.ts": "caebac86259c9943437eb6cd4f9ceeac9cad027910e83a294615c905361d263a",
+    "server/src/services/media.ts": "f8d494fe70945e24fae05a36bf1acd93a7a9e8bc20103b8824c050cee3b6e71e",
+    "server/src/services/messages.ts": "7590431ec88bf4e6b731b741891f215aeaf8dd4ad48ead634eec1fc5c8db4f10",
+    "server/src/services/outbox.ts": "c729fb90d9c23eb20357f91e2f1903f81f856774d8eba91e1af1c6942abba3b2"
   }
 }

@@ -1,3 +1,5 @@
 # The vendored snapshot and the kernel entry in the workbench fingerprint are byte-sensitive.
 vendor/dsh-unregulated/** text eol=lf
+vendor/wx-bridge/** text eol=lf
+vendor/wx-bridge/*.bin binary !eol
 src/kernel-plugin/unregulated.js text eol=lf

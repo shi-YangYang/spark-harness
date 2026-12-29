@@ -11,8 +11,8 @@ import { EventBus } from 'wx-bridge/services/events.ts'
 import { MessageService } from 'wx-bridge/services/messages.ts'
 import { OutboxService } from 'wx-bridge/services/outbox.ts'
 
-// One queue per authenticated session. Keep upstream's default profile,
-// warm-up and quiet hours; never load wx-bridge's environment or credentials.
+// One queue per authenticated session. Respect quiet hours and run a single
+// tick per authorized request; never load wx-bridge's environment or credentials.
 export function createOutbox(directory) {
   const config = { mediaDir: directory, agentWorkspace: directory, mediaMaxBytes: 25 * 1024 * 1024, timezone: 'Asia/Shanghai' }
   const db = openDatabase(':memory:')
@@ -20,7 +20,7 @@ export function createOutbox(directory) {
   const accounts = new AccountService(db, systemClock, config, events)
   const messages = new MessageService(db, systemClock, events)
   const outbox = new OutboxService(db, systemClock, events, accounts, config, Math.random)
-  const account = accounts.create({ name: 'spark', adapter: 'sidecar', adapterConfig: {}, profile: 'cautious', limits: null })
+  const account = accounts.create({ name: 'spark', adapter: 'native-api', adapterConfig: {}, profile: 'cautious', limits: null })
   accounts.applyAdapterStatus(account.id, true)
 
   let closed = false
@@ -72,7 +72,7 @@ export function createOutbox(directory) {
 
     active = { id: job.id, send }
     try {
-      // Apply the group policy even without a persistent contact directory.
+      // Classify group conversations without retaining a contact directory.
       messages.syncDirectoryContacts(account.id, [{ id: job.conversationId }])
       await scheduler.tick()
       const result = outbox.get(job.id)
