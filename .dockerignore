@@ -22,6 +22,9 @@
 !src/relay/login.ts
 !src/relay/messages.ts
 !src/relay/mobile.ts
+!src/relay/official.ts
+!src/relay/official-response.ts
+!src/relay/official-settings.ts
 !src/relay/release-bundle.ts
 !src/relay/release-catalog.ts
 !src/relay/releases.ts
@@ -30,6 +33,7 @@
 !src/shared/desktop-release.ts
 !src/shared/environment.ts
 !src/shared/mobile-wire.ts
+!src/shared/model-endpoint.ts
 !src/shared/notifications.ts
 !src/shared/relay-http.ts
 !src/shared/release-bundle.ts
@@ -54,5 +58,6 @@
 !web/src/admin/ReleaseDrawer.tsx
 !web/src/admin/Accounts.tsx
 !web/src/admin/Login.tsx
+!web/src/admin/Official.tsx
 !web/src/admin/Audit.tsx
 !web/src/admin/console.css

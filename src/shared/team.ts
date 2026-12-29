@@ -208,6 +208,7 @@ function notificationReader() {
   let data: string | undefined
   return (chunk: string) => {
     let refresh = false
+    let official = false
     for (const char of chunk) {
       // A CR ends a line immediately, even if the optional LF arrives in the next read.
       const pairedLF = afterCR && char === '\n'
@@ -227,14 +228,15 @@ function notificationReader() {
         line = ''
       } else {
         // Advance on every complete frame even when this read already needs a refresh.
-        if (changed(event, data, id)) refresh = true
+        if (event === 'official' && data === 'refresh') official = true
+        else if (changed(event, data, id)) refresh = true
         event = ''
         id = undefined
         data = undefined
         size = 0
       }
     }
-    return refresh
+    return { refresh, official }
   }
 }
 
@@ -263,6 +265,22 @@ export class TeamClient {
 
   readonly mobile = mobileTransport((path, schema, body, signal) =>
     this.#request('/mobile/' + path, schema, body, signal))
+
+  officialStatus(signal: AbortSignal) {
+    return this.#request('/official', z.strictObject({ available: z.boolean() }), undefined, signal)
+  }
+
+  // The relay owns the model key. Never copy the loopback request headers to this session.
+  officialCompletion(body: unknown, session: string | undefined, signal: AbortSignal) {
+    if (!this.#token) throw new TeamError(401, 'unauthenticated', '请先登录 Spark')
+    return fetchRelay(this.#base + '/official/chat/completions', {
+      method: 'POST', signal, body: JSON.stringify(body),
+      headers: {
+        'content-type': 'application/json', authorization: 'Bearer ' + this.#token,
+        ...(session && /^(?:[\w-]{43}|[\da-f]{64})$/i.test(session) && { 'x-opencode-session': session }),
+      },
+    }, this.#authority)
+  }
 
   loginMethods(signal?: AbortSignal) {
     return this.#request('/auth/methods', loginMethods, undefined, signal)
@@ -431,9 +449,9 @@ export class TeamClient {
   }
 
   /** The initial event and each reconnect invalidate snapshots, including any offline interval. */
-  subscribe(onRefresh: () => void, onState?: (state: ConnectionState) => void): () => void {
+  subscribe(onRefresh: () => void, onState?: (state: ConnectionState) => void, onOfficial?: () => void): () => void {
     const abort = new AbortController()
-    void this.#watch(abort.signal, onRefresh, onState)
+    void this.#watch(abort.signal, onRefresh, onState, onOfficial)
     return () => abort.abort()
   }
 
@@ -473,7 +491,7 @@ export class TeamClient {
     }
   }
 
-  async #watch(signal: AbortSignal, refresh: () => void, state?: (s: ConnectionState) => void) {
+  async #watch(signal: AbortSignal, refresh: () => void, state?: (s: ConnectionState) => void, official?: () => void) {
     let delay = 500
     while (!signal.aborted) {
       const idle = new AbortController()
@@ -494,7 +512,9 @@ export class TeamClient {
             if (done || signal.aborted) break
             clearTimeout(timer)
             timer = setTimeout(() => idle.abort(), 45000)
-            if (readNotifications(value)) {
+            const changed = readNotifications(value)
+            if (changed.official) official?.()
+            if (changed.refresh) {
               delay = 500
               refresh()
             }

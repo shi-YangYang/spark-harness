@@ -71,6 +71,20 @@ test('desktop Go route uses a fixed destination and one literal reference; overr
   assert.equal(studioModel({ SPARK_API_KEY: 'old-local' }).source, 'missing')
 })
 
+test('studio only omits the launch provider when personal Go has no key', t => {
+  const { home, env } = desktop(t)
+  function advertised(input: NodeJS.ProcessEnv) {
+    const route = studioModel(input)
+    const settings = studioSettings(home, input, route)
+    const overlay = profile(home, 'http://127.0.0.1:1', settings, 'http://127.0.0.1:2/v1', undefined, route.source)
+    return overlay.some(row => 'insert' in row && row.insert?.some(plugin => plugin.id === 'spark-model'))
+  }
+  assert.equal(advertised({}), false)
+  assert.equal(advertised(env), true)
+  assert.equal(advertised({ OPENCODE_GO_API_KEY: 'fixture-env' }), true)
+  assert.equal(advertised({ SPARK_BASE_URL: 'http://127.0.0.1:3/v1', SPARK_MODEL: GO_DEFAULT_MODEL }), true)
+})
+
 test('missing Go key stays offline; transport rejects upstream errors without echoing or crossing routes', async t => {
   const local = fetch
   const calls: Headers[] = []

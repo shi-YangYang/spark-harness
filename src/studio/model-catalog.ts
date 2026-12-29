@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { PiAiProviderRegistration } from '@deepseek-ai/dsh-llm-pi-ai'
 import { modelRoute } from '../sdk/model-route.ts'
-import { DEEPSEEK_BASE_URL, GO_BASE_URL, GO_DEFAULT_MODEL, normalizeModelEndpoint } from '../shared/model-endpoint.ts'
+import { DEEPSEEK_BASE_URL, GO_BASE_URL, GO_DEFAULT_MODEL, normalizeModelEndpoint, OFFICIAL_PROVIDER } from '../shared/model-endpoint.ts'
 import type { ModelApiState, ModelEndpoint, ModelTarget } from '../shared/studio.ts'
 import { TeamError } from '../shared/team.ts'
 
@@ -39,6 +39,12 @@ export function profile(route: Route, url: string) {
       : '自定义 API · ' + new URL(baseUrl).host
   const profiles = models.map(build)
   return { ...profiles[0], displayName, models: profiles.map(p => p.models[0]) }
+}
+
+// Reuse Go's wire format and limits, not its local key, address or editable model inventory.
+export function officialProfile(url: string) {
+  const go = profile({ kind: 'go', provider: OFFICIAL_PROVIDER, baseUrl: GO_BASE_URL, models: [GO_DEFAULT_MODEL] }, url)
+  return { ...go, displayName: 'spark订阅', models: [{ ...go.models[0], name: 'spark订阅 · ' + GO_DEFAULT_MODEL }] }
 }
 
 /** Public metadata only. A manual custom route can use the same URL as a built-in

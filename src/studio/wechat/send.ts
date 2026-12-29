@@ -21,7 +21,7 @@ type Bridge = { createOutbox(directory: string): Outbox }
 
 const results = {
   sent: '微信已受理，不代表对方已收到。',
-  deferred: '当前不在允许发送的时段或频率内，未发送，不会稍后自动发送。',
+  deferred: '当前时段暂不能发送。消息未发出，也不会自动补发。',
   blocked: '未发送。不要自动重试。',
   unknown: '发送结果未确认，请本人在微信中查看，不要重试。',
 }

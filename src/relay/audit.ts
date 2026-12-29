@@ -9,6 +9,7 @@ type Operation =
   | { category: 'release'; action: ReleaseAction }
   | { category: 'account'; action: AccountAction }
   | { category: 'login'; action: LoginAction }
+  | { category: 'official'; action: 'configure' | 'rotate' }
 
 export type AuditEntry = Operation & {
   seq: number; at: number; target: string; version: string | null; previousId: string | null; platform: InstallerTarget | null
@@ -50,6 +51,10 @@ export class AdminAudit {
 
   login(action: LoginAction) {
     this.#record({ category: 'login', action }, 'dingtalk')
+  }
+
+  official(action: 'configure' | 'rotate') {
+    this.#record({ category: 'official', action }, 'opencode-go')
   }
 
   list({ category, page, limit }: {

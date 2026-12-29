@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -10,7 +10,10 @@ import { parse } from 'yaml'
 import { runtimeFingerprint, wechatRevision } from '../src/updates/runtime.ts'
 import { desktopRuntime } from './desktop-runtime.ts'
 
-const { crossWindowsWechat, prepareWechatInputs } = await import(new URL('../scripts/workbench/wechat.mjs', import.meta.url).href)
+const { bundleWechatOutbox, crossWindowsWechat, prepareWechatInputs } =
+  await import(new URL('../scripts/workbench/wechat.mjs', import.meta.url).href)
+const vendor = 'vendor/wx-bridge'
+const { sha256, revision, baseRevision, nativeTree } = JSON.parse(readFileSync(join(vendor, 'SOURCE.json'), 'utf8'))
 const digest = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex')
 
 function temporary(t: TestContext) {
@@ -19,22 +22,46 @@ function temporary(t: TestContext) {
   return root
 }
 
-test('only the three pinned build inputs are added to the clean source tree', t => {
+test('public WeChat builds supply only the pinned native changes; tracked inputs are checked, not replaced', t => {
   const source = temporary(t)
-  const license = readFileSync('vendor/wx-bridge/LICENSE', 'utf8').replaceAll('\r\n', '\n')
-  writeFileSync(join(source, 'LICENSE'), 'other')
-  assert.throws(() => prepareWechatInputs(source), /许可证/)
-  writeFileSync(join(source, 'LICENSE'), license)
-  assert.equal(prepareWechatInputs(source).toString(), license)
-
-  const { sha256, revision } = JSON.parse(readFileSync('vendor/wx-bridge/SOURCE.json', 'utf8'))
+  const license = readFileSync(join(vendor, 'LICENSE'), 'utf8')
   assert.equal(revision, wechatRevision)
+  assert.equal(baseRevision, 'fd33e32a563943d85558392788e7a00cd6561f0d')
+  assert.equal(nativeTree, 'a2d24cae36c8160cc4368e08fe477e6030317791')
+  assert.throws(() => prepareWechatInputs(source, 'wrong'), /版本/)
+  writeFileSync(join(source, 'LICENSE'), 'other')
+  assert.throws(() => prepareWechatInputs(source, baseRevision), /许可证/)
+  writeFileSync(join(source, 'LICENSE'), license)
+  assert.throws(() => prepareWechatInputs(source, revision), /ENOENT/)
+  assert.equal(prepareWechatInputs(source, baseRevision).toString(), license)
+  assert.equal(prepareWechatInputs(source, revision).toString(), license)
+
   const files = readdirSync(source, { recursive: true, withFileTypes: true }).filter(file => file.isFile())
-  assert.deepEqual(files.map(file => file.name).sort(), ['LICENSE', 'classified_accounts.bin', 'gh_exclusions.bin', 'mainland_china.bin'])
-  for (const file of Object.keys(sha256)) {
+  assert.deepEqual(files.map(file => file.name).sort(),
+    ['LICENSE', 'classified_accounts.bin', 'gh_exclusions.bin', 'main.rs', 'mainland_china.bin', 'run_commands.rs'])
+  for (const file of Object.keys(sha256).filter(file => !file.startsWith('server/'))) {
     assert.equal(digest(readFileSync(join(source, file))), sha256[file], basename(file))
   }
-  assert.throws(() => prepareWechatInputs(source), /EEXIST/)
+  const table = join(source, 'native-core/crates/wechat-core/src/data/mainland_china.bin')
+  writeFileSync(table, 'changed')
+  for (const commit of [baseRevision, revision]) assert.throws(() => prepareWechatInputs(source, commit), /SHA256/)
+  assert.equal(readFileSync(table, 'utf8'), 'changed')
+  rmSync(table)
+  mkdirSync(table)
+  assert.throws(() => prepareWechatInputs(source, revision), /regular file/)
+})
+
+test('the pinned queue contains only the runtime modules and refuses a changed transitive input', async t => {
+  const source = temporary(t)
+  const modules = Object.keys(sha256).filter(file => file.startsWith('server/src/'))
+  assert.equal(modules.length, 18)
+  const files = readdirSync(join(vendor, 'server'), { recursive: true, withFileTypes: true }).filter(file => file.isFile())
+  assert.deepEqual(files.map(file => join(file.parentPath, file.name)).sort(), modules.map(file => join(vendor, file)).sort())
+  cpSync(join(vendor, 'server'), join(source, 'server'), { recursive: true })
+  writeFileSync(join(source, 'server/src/governor/policy.ts'), 'changed')
+  const outfile = join(source, 'outbox.mjs')
+  await assert.rejects(bundleWechatOutbox(source, outfile), /SHA256.*policy\.ts/)
+  assert.equal(existsSync(outfile), false)
 })
 
 test('a cross-built Windows component requires an explicit digest and a PE32+ x64 executable', t => {

@@ -10,8 +10,7 @@ import type { DesktopAccessState } from '../shared/studio.ts'
 import { TeamError } from '../shared/team.ts'
 import { DesktopAccess } from './desktop-access.ts'
 import { json, readBody } from './http.ts'
-import { claimHome } from './home.ts'
-import { startNativeStudio, type StudioOptions } from './index.ts'
+import { openStudioHome, startNativeStudio, type StudioOptions } from './index.ts'
 import { connectDevelopment, type NativeConnection } from './native-connection.ts'
 import { credentials, dingTalkAttempt, empty, updateRoutes } from './routes.ts'
 
@@ -53,7 +52,8 @@ function loginAssets() {
   return new Map(paths.map(([url, path, type]) => [url, { type, data: readFileSync(new URL(path, root)) }]))
 }
 
-function attach(server: Server, { access, workspace }: Backend, show: (view: DesktopView) => void) {
+function attach(server: Server, { access, workspace }: Backend, show: (view: DesktopView) => void,
+  wechatReady: Promise<boolean>) {
   const files = access && loginAssets()
   const updates = updateRoutes(access?.updates)
   let token: string | undefined = secret()
@@ -141,6 +141,12 @@ function attach(server: Server, { access, workspace }: Backend, show: (view: Des
       }
     }
     if (!native) throw locked()
+    // Only a new scan needs to wait. The desktop and the rest of the workbench can start immediately.
+    if (method === 'POST' && path === '/spark/wechatStart') {
+      const ready = await wechatReady
+      if (res.destroyed || !server.listening || native !== authorized(req)) throw locked()
+      if (!ready) throw new TeamError(503, 'wechat_error', '无法退出上次微信登录。')
+    }
     // Only a successful native state response can open the full window.
     // Production additionally verifies team identity in connectNative.
     if (method === 'POST' && path === '/spark/state') {
@@ -197,7 +203,7 @@ export async function startDevelopmentStudio(options: DesktopOptions) {
 async function startEntry({ onView, ...options }: DesktopOptions, mode: 'team' | 'development') {
   options.signal?.throwIfAborted()
   const home = resolve(options.home)
-  const lock = claimHome(home)
+  const lock = openStudioHome(home)
   const server = createServer()
   const stopped = Promise.withResolvers<void>()
   let db: ReturnType<typeof openDatabase> | undefined
@@ -217,7 +223,7 @@ async function startEntry({ onView, ...options }: DesktopOptions, mode: 'team' |
     try { await (backend?.access ?? backend?.workspace)?.close() }
     finally {
       db?.close()
-      lock.close()
+      await lock.close()
       stopped.resolve()
     }
   })()
@@ -235,7 +241,7 @@ async function startEntry({ onView, ...options }: DesktopOptions, mode: 'team' |
       db = openDatabase(join(home, 'studio.sqlite'))
       backend = { access: new DesktopAccess({ ...options, home }, db, show) }
     }
-    const token = attach(server, backend, show)
+    const token = attach(server, backend, show, lock.wechatReady)
     const fallbackFrom = await listen(server, options.port)
     options.signal?.throwIfAborted()
     options.signal?.addEventListener('abort', abort, { once: true })

@@ -8,7 +8,7 @@ import { isMap, isScalar, isSeq, parseDocument } from 'yaml'
 import { easySearchPackage } from '../kernel-contract.ts'
 import { modelRoute } from '../sdk/model-route.ts'
 import { vendorRows } from '../sdk/runtime.ts'
-import { GO_BASE_URL } from '../shared/model-endpoint.ts'
+import { GO_BASE_URL, GO_DEFAULT_MODEL, OFFICIAL_PROVIDER } from '../shared/model-endpoint.ts'
 import type { ModelKeySource, Preferences } from '../shared/studio.ts'
 import type { Workbench } from '../updates/launcher.ts'
 import { friendPresetId } from './friend-conversations.ts'
@@ -184,7 +184,8 @@ function syncFactoryPresets(path: string, current: Preset[]) {
 }
 
 /** An overlay would lock the native settings editor. */
-export function seedProfile(native: string, resolve = require.resolve, migrateLocalDefault = false) {
+export function seedProfile(native: string, resolve = require.resolve, migrateLocalDefault = false,
+  initial: 'official' | 'launch' = 'official') {
   const dir = join(native, 'profiles', 'web')
   const path = join(dir, 'cordis.patch.yml')
   const presets = ['standard', 'chat', 'ptc', 'minimal', 'cordis'].map(id => preset(id, resolve))
@@ -194,7 +195,9 @@ export function seedProfile(native: string, resolve = require.resolve, migrateLo
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const rows = [
-    launchModel,
+    initial === 'launch' ? launchModel : {
+      id: launchModel.id, config: { provider: OFFICIAL_PROVIDER, model: GO_DEFAULT_MODEL },
+    },
     ...(supportsComputerUse ? [computerUse] : []),
     { id: 'ui-settings-general', config: { welcomeNoticeVersion: '2026-09-28.1' } },
     { id: 'ui-settings-models', config: { credentialOnboarding: false } },
@@ -204,24 +207,29 @@ export function seedProfile(native: string, resolve = require.resolve, migrateLo
   syncFactoryPresets(path, presets)
 }
 
+// A signed workbench can live in a temporary extraction. Only this base install supplies executables.
+export const wechatRoot = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? '../../' : '../../../', import.meta.url))
+
 /** The temporary overlay contains no credential. The native provider dictionary stays independently editable. */
 export function profile(home: string, relay: string, settings: Preferences, url: string, resolve = require.resolve,
   source?: ModelKeySource, workbench?: Workbench, desktop = false, developmentHandle?: string, launchDirectory?: string) {
-  // A signed workbench can live in a temporary extraction. Only this base install supplies executables.
-  const root = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? '../../' : '../../../', import.meta.url))
+  const go = settings.baseUrl === GO_BASE_URL
   const config: HostOptions = {
-    home, relay, ...(source && { launchSource: source }), ...(settings.baseUrl === GO_BASE_URL && { goGateway: url }),
+    home, relay, ...(source && { launchSource: source }), ...(go && { goGateway: url }),
     ...(desktop ? { desktop: true } : workbench && { updates: workbench.updates }),
     ...(developmentHandle && { developmentHandle }),
-    ...(launchDirectory && { wechat: { root, launchDirectory } }),
+    ...(launchDirectory && { wechat: { root: wechatRoot, launchDirectory } }),
   }
   const host = entry('host', workbench)
   return [
     ...disabled.map(id => ({ id, disabled: true })),
     { id: 'system-prompt', config: { includeHarnessIdentity: false } },
     { insert: [
-      { id: 'spark-model', name: resolve('@deepseek-ai/dsh-llm-pi-ai/provider'),
-        config: { provider: 'spark-model', ...modelRoute(settings, url) } },
+      // The loopback token alone would make pi-ai advertise an unconfigured personal Go model.
+      ...(go && source === 'missing' ? [] : [{
+        id: 'spark-model', name: resolve('@deepseek-ai/dsh-llm-pi-ai/provider'),
+        config: { provider: 'spark-model', ...modelRoute(settings, url) },
+      }]),
       // Keep the policy in the base installation, including when starting an
       // older signed host. Protect that host's temporary tree as well.
       { id: 'spark-program-files', name: entry('../sdk/program-files'),

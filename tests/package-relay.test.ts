@@ -27,6 +27,7 @@ test('standalone relay: publish a fresh package from the Docker inputs without l
     'src/relay/desktop-files.ts', 'src/relay/desktop-releases.ts', 'src/shared/desktop-release.ts',
     'src/relay/events.ts', 'src/relay/http.ts', 'src/relay/index.ts', 'src/relay/installers.ts', 'src/relay/login.ts',
     'src/relay/messages.ts', 'src/relay/mobile.ts', 'src/relay/release-bundle.ts', 'src/relay/release-catalog.ts',
+    'src/relay/official.ts', 'src/relay/official-response.ts', 'src/relay/official-settings.ts', 'src/shared/model-endpoint.ts',
     'src/relay/releases.ts', 'src/shared/database.ts', 'src/shared/environment.ts', 'src/shared/mobile-wire.ts', 'src/shared/notifications.ts',
     'src/shared/relay-http.ts', 'src/shared/release.ts', 'src/shared/release-bundle.ts', 'src/shared/team.ts',
   ]
@@ -37,7 +38,7 @@ test('standalone relay: publish a fresh package from the Docker inputs without l
     'web/src/admin/admin.css', 'web/src/admin/admin.tsx', 'web/src/admin/api.ts', 'web/src/admin/requestDeadline.ts',
     'web/src/admin/icons.tsx', 'web/src/admin/controls.tsx', 'web/src/admin/dialogs.tsx',
     'web/src/admin/Releases.tsx', 'web/src/admin/ReleaseBundle.tsx', 'web/src/admin/ReleaseDrawer.tsx',
-    'web/src/admin/Accounts.tsx', 'web/src/admin/Login.tsx', 'web/src/admin/Audit.tsx', 'web/src/admin/console.css',
+    'web/src/admin/Accounts.tsx', 'web/src/admin/Login.tsx', 'web/src/admin/Official.tsx', 'web/src/admin/Audit.tsx', 'web/src/admin/console.css',
   ].sort())
   const docker = readFileSync('Dockerfile', 'utf8').replace(/\\\r?\n/g, ' ')
   assert.match(docker, /^COPY web\/src\/service-message\.ts web\/src\/$/m)
@@ -84,6 +85,7 @@ test('standalone relay: publish a fresh package from the Docker inputs without l
   const scriptPath = join(out, 'dist/admin/admin.js')
   const minimal = readFileSync(scriptPath)
   assert.ok(minimal.toString('utf8').startsWith('"use strict";'))
+  assert.match(minimal.toString('utf8'), /OpenCode Go API Key/)
   copyFileSync('tsconfig.json', join(cwd, 'tsconfig.json'))
   const again = build()
   assert.equal(again.status, 0, again.stderr)

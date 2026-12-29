@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { WechatLogin, WechatLoginState } from '../../shared/studio.ts'
+import type { WechatLogin, WechatLoginState, WechatStatusQuery } from '../../shared/studio.ts'
 import { installedWechat, useWechat, type WechatClient, type WechatRuntime } from './native.ts'
 
 export type { WechatRuntime }
@@ -41,40 +41,68 @@ function allowed([group, action, ...args]: readonly string[]) {
     /^--(?:server|server-name|server-config|config|data-dir|token-file|token-stdin|account|local-profile|listen|network-listen|tls-cert-file|tls-key-file|ca-cert-file)(?:=|$)/.test(arg))
 }
 
-export function createWechatLogin(runtime: WechatRuntime | undefined, owner: Owner) {
-  if (runtime && installedWechat(runtime)) return new WechatConnection(runtime, owner)
+export function createWechatLogin(runtime: WechatRuntime | undefined, owner: Owner, notify?: () => void) {
+  if (runtime && installedWechat(runtime)) return new WechatConnection(runtime, owner, notify)
 }
 
 export class WechatConnection implements WechatLogin {
   readonly #runtime: WechatRuntime
   readonly #owner: Owner
+  readonly #notify?: () => void
+  readonly #waiters = new Set<() => void>()
+  // A delayed read or cancellation must never apply to a later scan, even across owner changes.
+  readonly #usedAttempts = new Set<string>()
   #active?: Attempt
   #state: WechatLoginState = { status: 'signed-out' }
   #drain = Promise.resolve()
   #closed = false
 
-  constructor(runtime: WechatRuntime, owner: Owner) {
+  constructor(runtime: WechatRuntime, owner: Owner, notify?: () => void) {
     this.#runtime = runtime
     this.#owner = owner
+    this.#notify = notify
   }
+
+  get connected() { return !!this.#active?.session }
 
   session() { return this.#active?.session }
 
-  async status() {
+  #transition(state: WechatLoginState) {
+    this.#state = state
+    for (const wake of this.#waiters) wake()
+  }
+
+  async status({ attempt, phase, immediate }: WechatStatusQuery = {}, signal?: AbortSignal) {
+    signal?.throwIfAborted()
     const job = this.#active
     if (job?.expiresAt && Date.now() >= job.expiresAt) this.#end(job, 'expired')
-    else await job?.verify?.()
+    else if (!immediate && job && job.id === attempt && this.#state.status === phase) {
+      // Only the originating view waits. Closing its request never cancels the scan itself.
+      await new Promise<void>(resolve => {
+        const wake = () => {
+          clearTimeout(timer)
+          signal?.removeEventListener('abort', wake)
+          this.#waiters.delete(wake)
+          resolve()
+        }
+        const timer = setTimeout(wake, 7000)
+        this.#waiters.add(wake)
+        signal?.addEventListener('abort', wake, { once: true })
+      })
+    } else await job?.verify?.()
+    signal?.throwIfAborted()
     return this.#state
   }
 
-  start() {
+  start(attempt: string = randomUUID()) {
     const owner = this.#owner()
     if (this.#closed || !owner || owner.signal.aborted) throw unavailable()
     if (this.#state.status === 'connected') return this.#state
-    if (this.#active) throw unavailable()
-    const job = { id: randomUUID(), owner, stop: new AbortController() }
+    if (this.#active || this.#usedAttempts.has(attempt)) throw unavailable()
+    const job = { id: attempt, owner, stop: new AbortController() }
+    this.#usedAttempts.add(attempt)
     this.#active = job
-    this.#state = { status: 'starting', attempt: job.id }
+    this.#transition({ status: 'starting', attempt: job.id })
     owner.signal.addEventListener('abort', () => this.#end(job, 'signed-out'), { once: true, signal: job.stop.signal })
     const lost = () => this.#end(job, 'failed')
     // Wait for the old daemon and files to leave before opening an entirely new one.
@@ -104,8 +132,9 @@ export class WechatConnection implements WechatLogin {
   #end(job: Attempt, status: 'signed-out' | 'failed' | 'expired') {
     if (job !== this.#active) return
     this.#active = undefined
-    this.#state = { status }
+    this.#transition({ status: status === 'failed' && job.session ? 'disconnected' : status })
     job.stop.abort()
+    if (job.session) this.#notify?.()
   }
 
   async #login(job: Attempt, client: WechatClient) {
@@ -115,7 +144,7 @@ export class WechatConnection implements WechatLogin {
     const expired = () => this.#end(job, 'expired')
     const timer = setTimeout(expired, seconds * 1000)
     const scanned = () => {
-      if (!signal.aborted) this.#state = { status: 'scanned', attempt: job.id }
+      if (!signal.aborted && this.#state.status !== 'scanned') this.#transition({ status: 'scanned', attempt: job.id })
     }
     let status
     try {
@@ -123,7 +152,7 @@ export class WechatConnection implements WechatLogin {
         scanned,
         qr: qrPng => {
           if (!signal.aborted && this.#state.status === 'starting') {
-            this.#state = { status: 'waiting', attempt: job.id, qrPng, expiresAt }
+            this.#transition({ status: 'waiting', attempt: job.id, qrPng, expiresAt })
           }
         },
       })
@@ -187,8 +216,9 @@ export class WechatConnection implements WechatLogin {
         return reply
       },
     }
-    this.#state = { status: 'connected', revision }
+    this.#transition({ status: 'connected', revision })
     schedule()
+    this.#notify?.()
     await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
     clearTimeout(timer)
   }

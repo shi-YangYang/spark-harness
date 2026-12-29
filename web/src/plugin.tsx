@@ -23,8 +23,9 @@ import { MobileNotice, registerMobile } from './settings/MobileConnections.tsx'
 import { createInspection, RuntimeInspection } from './settings/RuntimeInspection.tsx'
 import { UpdateNotice, WorkbenchUpdates } from './settings/WorkbenchUpdates.tsx'
 import { Usage } from './usage/Usage.tsx'
-import { Wechat, WechatPanel } from './wechat/Wechat.tsx'
+import { Wechat, WechatPanel, WechatTag } from './wechat/Wechat.tsx'
 import { brandLocale } from './brand/brandLocale.ts'
+import { registerModelErrors } from './brand/modelErrors.tsx'
 import branding from './brand/brand.css'
 import styles from './friends/friends.css'
 import formStyles from './friends/friend-forms.css'
@@ -95,6 +96,7 @@ export function apply(ctx: ClientContext) {
   }
   ctx.effect(brandTitle, 'spark-harness: document title')
   brandLocale(ctx, brand)
+  registerModelErrors(ctx)
   ctx.slots.inject('sidebar.brand.mark', () =>
     ctx.slots.register({ name: 'sidebar.brand.mark' }, BrandMark))
   ctx.slots.inject('sidebar.brand.name', () =>
@@ -162,10 +164,13 @@ export function apply(ctx: ClientContext) {
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist', id: wechatPanel, order: 31, label: '微信',
   }, ({ size }) => <IconPaperPlaneOutlineRegular size={size} />))
+  ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register({
+    name: 'sidebar.panellist.trailing', id: wechatPanel,
+  }, ({ wide }) => <WechatTag client={client} wide={wide} />))
   ctx.slots.inject('plugins.item', () => ctx.slots.register({
     name: 'plugins.item', id: wechatPanel, label: '微信', order: 20,
   }, ({ view }) => view === 'summary' ? '在标准模式下查询和发送微信消息。' : <Wechat client={client} />))
-  registerSettings(ctx, id => navigate?.(id))
+  registerSettings(ctx, id => navigate?.(id), client)
   registerMobile(ctx, client, id => navigate?.(id))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: inspectionSection, order: 32, label: '运行检查',

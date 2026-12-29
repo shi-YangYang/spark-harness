@@ -870,7 +870,8 @@ test('team client: a checkpoint catches up once after lost refreshes, not on idl
   const writer = writable.getWriter()
   t.mock.method(globalThis, 'fetch', async () => new Response(readable, { headers: { 'Content-Type': 'text/event-stream' } }))
   let refreshes = 0
-  t.after(new TeamClient('http://127.0.0.1').subscribe(() => refreshes++))
+  let official = 0
+  t.after(new TeamClient('http://127.0.0.1').subscribe(() => refreshes++, undefined, () => official++))
   async function read(chunk: string) {
     await writer.write(Buffer.from(chunk))
     await new Promise<void>(resolve => setImmediate(resolve))
@@ -884,6 +885,11 @@ test('team client: a checkpoint catches up once after lost refreshes, not on idl
   assert.equal(await read('\n\r'), 2)
   assert.equal(await read('\nevent: checkpoint\ndata: 4\n\nid: 3\ndata: refresh\n\n'), 2)
   assert.equal(await read('id: 5\ndata: refresh\n\n'), 3)
+  assert.equal(official, 0)
+  assert.equal(await read('event: official\ndata: ref'), 3)
+  assert.equal(official, 0)
+  assert.equal(await read('resh\n\nevent: official\ndata: refresh\n\nevent: checkpoint\ndata: 5\n\n'), 3)
+  assert.equal(official, 1)
   await writer.close()
 })
 

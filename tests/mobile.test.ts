@@ -128,6 +128,23 @@ test('mobile: public P-256/HKDF/AES-GCM interop fixture, direction, metadata and
   ]) assert.deepEqual(mobileOutput(send, result), { action: 'error', code: 'failed' })
 })
 
+test('mobile: only negotiated failed history can include a closed official failure category', () => {
+  const legacy = { action: 'history', workspaceId: 'w', sessionId: 's' } as const
+  const request = { ...legacy, officialFailures: true } as const
+  const failed = { ...session, running: false, outcome: 'failed', officialFailure: 'balance' }
+  const result = { action: 'history', session: failed, messages: [], hasMore: false }
+  const rejected = { action: 'error', code: 'failed' }
+  assert.equal(mobileAction.safeParse({ ...legacy, officialFailures: false }).success, false)
+  assert.equal(mobileAction.safeParse({ ...send, officialFailures: true }).success, false)
+  assert.deepEqual(mobileOutput(request, result), result)
+  assert.deepEqual(mobileOutput(legacy, result), rejected)
+  assert.deepEqual(mobileOutput(send, { action: 'send', session: failed }), rejected)
+  for (const change of [
+    { running: true }, { outcome: 'stopped' }, { outcome: 'completed' },
+    { officialFailure: 'fixture-upstream' }, { message: 'fixture-upstream' },
+  ]) assert.deepEqual(mobileOutput(request, { ...result, session: { ...failed, ...change } }), rejected)
+})
+
 test('mobile: bounded history keeps its cursor, flags excerpts and never forwards tool records', () => {
   const input = { action: 'history', workspaceId: 'w', sessionId: 's' } as const
   const page = {

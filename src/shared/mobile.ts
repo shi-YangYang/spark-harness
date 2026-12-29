@@ -41,6 +41,7 @@ export const mobileAction = z.discriminatedUnion('action', [
   }),
   target.extend({
     action: z.literal('history'), before: offset.optional(), after: offset.optional(), limit,
+    officialFailures: z.literal(true).optional(),
   }).refine(input => input.before === undefined || input.after === undefined),
   workspace.extend({ action: z.literal('create'), modelId: id.optional(), presetId: id.optional() }),
   target.extend({ action: z.literal('selectModel'), modelId: id }),
@@ -79,8 +80,11 @@ const message = z.strictObject({
   index: offset, role: z.enum(['user', 'assistant']), text: z.string(),
   partial: z.boolean().optional(), truncated: z.boolean().optional(),
 })
+const historySession = session.extend({
+  officialFailure: z.enum(['login', 'missing', 'balance', 'limited', 'unavailable']).optional(),
+}).refine(row => !row.officialFailure || (!row.running && row.outcome === 'failed'))
 const history = z.strictObject({
-  action: z.literal('history'), session, messages: z.array(message).max(50), hasMore: z.boolean(),
+  action: z.literal('history'), session: historySession, messages: z.array(message).max(50), hasMore: z.boolean(),
 })
 const entry = z.strictObject({
   id, name: label, kind: z.enum(['file', 'directory']), path: z.string().min(1).max(384),
@@ -142,6 +146,7 @@ export const mobileResult = z.discriminatedUnion('action', [
 export type MobileAction = z.infer<typeof mobileAction>
 export type MobileResult = z.infer<typeof mobileResult>
 export type MobileSession = z.infer<typeof session>
+export type MobileHistorySession = z.infer<typeof historySession>
 export type MobileMessage = z.infer<typeof message>
 
 const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
@@ -192,6 +197,9 @@ export function matchesMobileResult(input: MobileAction, result: MobileResult) {
   }
   if (input.action === 'friends' && result.action === 'friends' && !input.accessRequests) {
     return result.friends.every(row => row.requestRevision === undefined && !row.accessRequest)
+  }
+  if (input.action === 'history' && result.action === 'history' && !input.officialFailures) {
+    return result.session.officialFailure === undefined
   }
   for (const key of ['workspaceId', 'fileId', 'friendId', 'requestRevision', 'clientId', 'through', 'channel', 'days', 'promptId'] as const) {
     if (key in result && Reflect.get(result, key) !== Reflect.get(input, key)) return false

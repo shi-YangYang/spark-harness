@@ -62,7 +62,7 @@ internal fun Conversation(desk: Desktop, chat: Chat, layout: EditorLayout, pick:
                             Outcome.STOPPED -> "已停止"
                             Outcome.INTERRUPTED -> "回答已中断，可以继续提问"
                             Outcome.LIMITED -> "已到输出上限，可以继续提问"
-                            Outcome.FAILED -> "生成失败，请在电脑上检查模型后重新提问"
+                            Outcome.FAILED -> item.officialFailure?.hint ?: "生成失败，请在电脑上检查模型后重新提问"
                         }
                         if (label != null) Label(label, Modifier.padding(vertical = 4.dp), lines = 3)
                     }

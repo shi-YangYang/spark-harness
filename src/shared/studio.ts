@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { GO_DEFAULT_MODEL, OFFICIAL_PROVIDER } from './model-endpoint.ts'
 import type { finishMobileCard, MobileAnswer, MobileTicket, presentMobileCard } from './mobile-prompts.ts'
 import type {
   AccessRequestInput, AgentAccessInput, ConnectionState, Credentials, FriendAction, HistoryPage, LoginMethods, Message, Snapshot,
@@ -31,6 +32,11 @@ export type ModelEndpoint = {
 export type ModelApiState = {
   modelNeedsSetup?: true
   current: { provider: string; model: string }
+  official: {
+    provider: typeof OFFICIAL_PROVIDER
+    model: typeof GO_DEFAULT_MODEL
+    status: 'signed-out' | 'missing' | 'unavailable' | 'configured' | 'conflict'
+  }
   launch: {
     provider: 'spark-model'; model: string; go: boolean; source: ModelKeySource
     additional?: { provider: string; models: string[] }
@@ -46,13 +52,15 @@ export type ModelTarget =
   | { kind: 'custom'; baseUrl: string; key?: string }
 
 export type ModelApiChange = { ifMatch: string } & (
+  | { kind: 'official'; model: typeof GO_DEFAULT_MODEL }
   | { kind: 'launch'; model?: string }
   | (Exclude<ModelTarget, { kind: 'launch' }> & { model: string })
 )
 
-export type ModelCheck = { ifMatch: string; target: ModelTarget } & (
-  | { action: 'list' }
-  | { action: 'test'; model: string }
+export type ModelCheck = { ifMatch: string } & (
+  | { action: 'list'; target: ModelTarget }
+  | { action: 'test'; model: string; target: ModelTarget }
+  | { action: 'test'; model: typeof GO_DEFAULT_MODEL; target: { kind: 'official' } }
 )
 
 export type AnswerStage =
@@ -109,6 +117,9 @@ export type StudioState = {
   mobileTickets?: MobileTicket[]
   model: string
   modelNeedsSetup?: boolean
+  officialStatus?: ModelApiState['official']['status']
+  officialProbeEpoch?: number
+  wechatConnected?: boolean
   updates?: UpdateState
   team: TeamState
 }
@@ -127,7 +138,7 @@ export type FriendRecipient =
 
 /** The local login page is the only consumer of the short-lived scan image. */
 export const wechatLoginState = z.discriminatedUnion('status', [
-  z.object({ status: z.enum(['signed-out', 'expired', 'failed']) }),
+  z.object({ status: z.enum(['signed-out', 'expired', 'failed', 'disconnected']) }),
   z.object({ status: z.enum(['starting', 'scanned']), attempt: z.uuid() }),
   z.object({
     status: z.literal('waiting'), attempt: z.uuid(), expiresAt: z.int().positive(),
@@ -137,12 +148,20 @@ export const wechatLoginState = z.discriminatedUnion('status', [
 ])
 export type WechatLoginState = z.infer<typeof wechatLoginState>
 export type WechatLoginView = WechatLoginState | { status: 'pending' }
+export const wechatStartQuery = z.strictObject({ attempt: z.uuidv4().optional() })
+export const wechatStatusQuery = z.strictObject({
+  attempt: z.uuid().optional(),
+  phase: z.enum(['starting', 'waiting', 'scanned']).optional(),
+  immediate: z.literal(true).optional(),
+}).refine(query => (!query.phase || !!query.attempt) && (!query.immediate || !!query.phase))
+export type WechatStatusQuery = z.infer<typeof wechatStatusQuery>
 type WechatResult = WechatLoginState | Promise<WechatLoginState>
 
 export interface WechatLogin {
-  status(): WechatResult
+  readonly connected: boolean
+  status(query?: WechatStatusQuery, signal?: AbortSignal): WechatResult
   /** Start a fresh attempt only. Do not return another caller's active attempt. */
-  start(): WechatResult
+  start(attempt?: string): WechatResult
   cancel(attempt: string): WechatResult
   logout(revision: string): WechatResult
 }
@@ -225,8 +244,8 @@ type Empty = Record<string, never>
 /** Local owner RPC. Manually entered model keys are write-only; responses never carry credentials. */
 export type StudioApi = {
   state: [Empty, StudioState]
-  wechatStatus: [{ attempt?: string }, WechatLoginView]
-  wechatStart: [Empty, WechatLoginView]
+  wechatStatus: [WechatStatusQuery, WechatLoginView | { status: 'unchanged' }]
+  wechatStart: [z.infer<typeof wechatStartQuery>, WechatLoginView]
   wechatCancel: [{ attempt: string }, WechatLoginView]
   wechatLogout: [{ revision: string }, WechatLoginView]
   presentMobileCard: [z.infer<typeof presentMobileCard>, { answer?: MobileAnswer; expiresAt?: number }]

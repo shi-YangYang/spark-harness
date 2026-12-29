@@ -6,6 +6,7 @@ src/studio 组装原生 Web 宿主、模型配置、用量与团队服务，src/
 桌面由 src/desktop 启动 Electron 44.8.0，固定入口 scripts/workbench/desktop/main.cjs 管理窗口和登录。锁定的 Web Profile 只用于应用内渲染；6666 由桌面主进程提供限本次会话的回环连接，保持原生宿主认证。web/src/plugin.tsx 只向原生 Client 提供界面扩展，复用宿主 React、
 UI 原语与插槽，不渲染应用外壳。src/plugins 下的模板和计量代码作为库编译，不另装插件。
 本机 SQLite 保存自定义接口与模型元数据、好友任务用量、团队授权、认领位置和受托会话指针。旧个人提示覆盖不再读写；显式启动配置和原生预设独立保留。会话内容使用原生持久化。
+spark订阅（[Decision 015](../.ai/decisions/015-model-api.md)）与个人模型分开注册。由已登录的工作台经回环网关和中转 `/v1/official/chat/completions` 调用 OpenCode Go 的 `deepseek-v4.1-flash`。管理台 `/v1/admin/official` 不回显密钥；中转用 AES-256-GCM 保存运营方凭据，保护密钥独立于数据库。不将推理正文纳入好友消息或审计。
 团队中转的聊天接口只提供 Agent 对话的历史与已读，旧私信不参与查询或模型输入。问答正文在中转由 messages 单表保存；通知使用每条 SSE 连接独立的刷新序号，心跳只校对进度。任务授权绑定收件登录、好友关系和授权版本，接收工作台还须有对应工作区的本机同意。旧问答授权不迁移。tests 使用 node:test 与 Playwright。
 web/src/team.ts 的单一事件流复用不变快照。好友历史由 web/src/friends/History.tsx 维护全量已加载消息、搜索和已读；useHistoryWindow.tsx 控制长日志挂载、滚动位置、选区及焦点，不替换上游个人会话。
 docs 存放产品资料。
@@ -14,7 +15,8 @@ scripts/workbench 负责开发准备、工作台打包和分阶段发布。根�
 npm run build 编译工作台和 SDK 到 dist/，npm start 运行编译版。开发和编译版打开同一桌面，内部工作台默认使用本机 6666，中转默认 6667。设置 SPARK_PUBLIC_HOST 或 SPARK_RELAY_URL 后直接连接指定的中转。
 npm run build:web 只更新内置界面扩展和图标，npm run build:relay 单独打包中转到 dist/relay。生产构建后 npm run studio 只启动桌面，npm run relay 只启动无窗口的中转。远程中转必须使用 TLS 反代。
 桌面微信插件（[Decision 129](../.ai/decisions/129-wechat.md)）由 src/studio/wechat、web/src/wechat 和原生侧栏、插件页组成。三档权限均可把按需查询的消息和下载的附件保存到内置 `$DSH_HOME/wechat/<账号>/{messages,attachments}`（`DSH_HOME` 为工作台数据目录下的 `native`）。工作区导出和对外发送分别需要当前会话的 `sandboxPolicy.resolve` 允许写入和完全权限，插件不另行询问。开发时首次使用先执行 `npm run build:wechat`；常规 `build`、中转、Android 不编译微信组件。桌面发行通过 scripts/workbench/wechat.mjs 将 wx、受限发送队列与许可证放入 dist/wechat，纳入桌面完整性检查。工作台更新指纹含内置源修订，旧安装先用桌面安装包升级。
-构建需 Git、Rust 1.99.0、CMake 和本机编译工具链。默认从 wx-bridge 的固定提交取源码，也可用 `SPARK_WECHAT_SOURCE` 指定含该提交的本机 Git 仓库。仅补入 vendor/wx-bridge 列出的三个静态编译资源，不读取外部仓库的用户配置。Mac 交叉打包 Windows 时须提供同修订 Windows 构建的 `SPARK_WECHAT_WINDOWS_EXE` 绝对路径及独立可信的 `SPARK_WECHAT_WINDOWS_SHA256`；CD 在对应平台原生构建。
+桌面取得独占工作台锁后执行一次微信退出，对已标记的中断会话使用内置 wx 补退，空态不启动服务。新扫码须等退出完成。侧栏通过本机工作台状态流接收连接标志，不接收二维码或账号资料。
+构建需 Git、Rust 1.99.0、CMake 和本机编译工具链。微信源版本和构建输入见 `vendor/wx-bridge/SOURCE.json`。默认从固定的公开基础提交取原生源码，合入仓库内的新版 CLI 源文件与静态表，核对完整 `native-core` 源码树。也可用 `SPARK_WECHAT_SOURCE` 指定含目标提交的本机 Git 仓库，不读取其工作区或用户配置。两条路径都从 Spark 内置的同版模块构建受限发送队列。Mac 交叉打包 Windows 时须提供同修订 Windows 构建的 `SPARK_WECHAT_WINDOWS_EXE` 绝对路径及独立可信的 `SPARK_WECHAT_WINDOWS_SHA256`；CD 在对应平台原生构建。
 
 macOS 和 Windows 本地桌面由 scripts/workbench/mac-local.mjs 和 windows-local.mjs 在项目 .spark-desktop/ 按指纹缓存独立的 Electron 运行时。Mac 使用本机临时签名的 Spark Harness.app，Windows 用 resedit 写入 Spark Harness.exe 的名称与图标，开发与安装版使用不同的任务栏标识。desktop-icon.mjs 为 ICNS 和多尺寸 ICO 提供相同底板，工作台仍使用原始透明标识。
 scripts/workbench/desktop/ 共用窗口、菜单、隔离会话及退出逻辑。每个 SPARK_HOME 只保留一个主窗口；关闭即退出，不驻留。安装版先锁定个人目录，再以 IPC 启动应用内的 Node 服务。窗口正常尺寸与最大化状态保存在 SPARK_HOME/desktop/window.json。

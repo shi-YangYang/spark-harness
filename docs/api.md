@@ -3,7 +3,11 @@
 Run `npm run build` first. Examples use ESM from this checkout. The SDK process is local;
 never forward its JSON-RPC socket or personal session history to the relay.
 
-先构建，在本仓库的 ESM 文件中使用以下示例。工作台使用本机 SDK，不向中转公开个人会话、凭据或工具接口。
+先构建，在本仓库的 ESM 文件中使用以下示例。不要把本机 SDK 的 JSON-RPC 接口或个人会话历史开放给中转。
+
+The desktop's Spark subscription forwards inference requests, including task context, through the relay to OpenCode. The relay does not store the inference bodies. Explicit SDK routes and personal keys remain separate.
+
+桌面的「spark订阅」会经中转向 OpenCode 转发模型请求及所需上下文，中转不保存推理正文。显式 SDK 路由和个人密钥独立于「spark订阅」。
 
 ## Local workspace · 个人工作区
 
@@ -183,7 +187,9 @@ The relay and the desktop each use a per-connection SSE cursor. A heartbeat ahea
 
 中转和工作台各自按连接记录刷新序号。下一次心跳发现漏通知时补拉状态，序号不变时不查询历史。两端均升级后生效。序号不代表消息 ID、已读、执行或权限。
 
-- `team.subscribe(onRefresh, onState?)` returns an unsubscribe function. Refresh the snapshot and history after notifications and reconnects. `team.snapshot()` returns each friend's latest Agent message (`friend.last`, or `null`) and `friend.unread`. With `agentAccess: true`, the optional `friend.channels.agent` repeats the same summary.
+- `team.subscribe(onRefresh, onState?, onOfficial?)` returns an unsubscribe function. Refresh the snapshot and history after `onRefresh` and reconnects. `team.snapshot()` returns each friend's latest Agent message (`friend.last`, or `null`) and `friend.unread`. With `agentAccess: true`, the optional `friend.channels.agent` repeats the same summary.
+- `onOfficial` signals a change to the Spark subscription, not a new message. If you display its status, call `team.officialStatus(signal)` after this event and on reconnect. The result is `{ available: boolean }`, not a model test. Older relays do not send this event.
+- `onOfficial` 只通知「spark订阅」配置有变化，不含密钥。显示订阅状态时，在收到通知或重新连接后调用 `team.officialStatus(signal)`，无需刷新聊天记录。返回值表示是否已配置，不会调用模型。旧版中转不发送此通知。
 - `team.history(peer, before?, limit?, friendshipId?, signal?, channel?)` returns `{ messages, hasMore }`, oldest first within each page. Omit `before` for the latest page; pass its first ID to load older messages.
 - `team.read(peer, through, friendshipId?, channel?)` marks messages as read through an Agent message ID. Both `history` and `read` default to `'agent'`, the only valid channel. Keep the displayed relationship ID for both calls and `team.friend('remove', peer, friendshipId)`. If it changes, reopen the conversation.
 - `team.pending(after = 0, limit = 100)` lists incoming tasks without a result under this login's active grants, oldest first. It doesn't report local execution status. Pass the last ID for the next page; restart at zero after a refresh. Unchanged pages can be revalidated without retransmitting the body.

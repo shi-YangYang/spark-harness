@@ -9,6 +9,7 @@ import { ReleaseBundle } from './ReleaseBundle.tsx'
 import { Releases, useArchive } from './Releases.tsx'
 import { Accounts, accountDefaults } from './Accounts.tsx'
 import { Login } from './Login.tsx'
+import { Official } from './Official.tsx'
 import { Audit } from './Audit.tsx'
 import { preventFileNavigation } from './controls.tsx'
 
@@ -17,6 +18,7 @@ const sections = {
   releases: { label: '版本管理', icon: 'package' },
   accounts: { label: '账号管理', icon: 'users' },
   login: { label: '登录管理', icon: 'shield' },
+  official: { label: 'spark订阅', icon: 'key' },
   audit: { label: '操作记录', icon: 'clock' },
 } as const
 type Section = keyof typeof sections | 'history'
@@ -65,6 +67,7 @@ function Console({ session, logout }: { session: Session; logout(): void }) {
       {section === 'history' && <Releases api={api} view={archive} back={() => navigate('releases')} />}
       {section === 'accounts' && <Accounts api={api} filters={accounts} writing={setWriting} />}
       {section === 'login' && <Login api={api} writing={setWriting} />}
+      {section === 'official' && <Official api={api} writing={setWriting} />}
       {section === 'audit' && <Audit api={api} filters={audit} lookUp={handle => {
         accounts.current = { ...accountDefaults, q: handle }
         navigate('accounts')

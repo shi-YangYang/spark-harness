@@ -65,6 +65,63 @@ class TeamClientTest {
         }
     }
 
+    private fun historyPage(reason: String? = null, outcome: String = "failed", running: Boolean = false): String {
+        val extra = reason?.let { ""","officialFailure":"$it"""" }.orEmpty()
+        val session = """{"id":"s","title":"问题","updatedAt":1,"running":$running,"outcome":"$outcome"$extra}"""
+        return """{"action":"history","session":$session,"messages":[],"hasMore":false}"""
+    }
+
+    @Test fun onlyAnEncryptedFormatRejectionDowngradesHistoryOncePerLink() = runBlocking {
+        TestRelay().use { relay ->
+            val desktop = DesktopFixture(relay)
+            relay.signIn()
+            val link = relay.client.connect(desktop.first)
+            relay.reply = { if (it.route == "mobile/call") Reply("{}", 400) else desktop.route(it) }
+            expectProblem(Problem.INVALID_INPUT) { link.history(target) }
+            assertEquals(1, relay.ledger.count { it.route == "mobile/call" })
+            relay.reply = desktop::route
+            desktop.answer = { """{"action":"error","code":"denied"}""" }
+            expectProblem(Problem.DENIED) { link.history(target) }
+            desktop.answer = {
+                if (it.has("officialFailures")) """{"action":"error","code":"invalid_input"}""" else historyPage()
+            }
+            link.history(target, after = 8, limit = 2)
+            link.history(target, before = 5)
+            assertEquals(listOf(true, true, false, false), desktop.inputs.map { it.has("officialFailures") })
+            assertEquals(desktop.inputs[1].deepCopy().apply { remove("officialFailures") }, desktop.inputs[2])
+            desktop.answer = { historyPage("balance") }
+            expectProblem(Problem.PROTOCOL) { link.history(target) }
+            val next = relay.client.connect(desktop.second)
+            val failure = next.history(target).session.officialFailure
+            assertEquals(OfficialFailure.BALANCE, failure)
+            assertEquals("spark订阅额度不足，请联系管理员", failure?.hint)
+            assertTrue(desktop.inputs.last()["officialFailures"].asBoolean)
+        }
+    }
+
+    @Test fun onlyFailedIdleHistoryAcceptsAnOfficialReasonAndNeverRetriesInvalidReplies() = runBlocking {
+        TestRelay().use { relay ->
+            val desktop = DesktopFixture(relay)
+            relay.signIn()
+            val link = relay.client.connect(desktop.first)
+            for (bad in listOf(historyPage("unknown"), historyPage("balance", "stopped"), historyPage("missing", running = true))) {
+                desktop.answer = { bad }
+                expectProblem(Problem.PROTOCOL) { link.history(target) }
+            }
+            assertEquals("本次请求因登录失效中断，请重新提问", OfficialFailure.LOGIN.hint)
+            for (reason in OfficialFailure.entries) {
+                desktop.answer = { historyPage(reason.name.lowercase()) }
+                assertEquals(reason, link.history(target).session.officialFailure)
+            }
+            desktop.answer = { historyPage() }
+            assertNull(link.history(target).session.officialFailure)
+            desktop.answer = { """{"action":"error","code":"invalid_input"}""" }
+            expectProblem(Problem.INVALID_INPUT) { link.history(target) }
+            assertEquals(5 + OfficialFailure.entries.size, desktop.inputs.size)
+            assertTrue(desktop.inputs.all { it["officialFailures"].asBoolean })
+        }
+    }
+
     @Test fun onlyAnExplicitLegacyDesktopRejectionDowngradesFriendReadsForThatLink() = runBlocking {
         TestRelay().use { relay ->
             val desktop = DesktopFixture(relay)

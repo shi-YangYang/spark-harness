@@ -3,6 +3,7 @@ import { NotificationFrames } from '../shared/notifications.ts'
 import { TeamError } from '../shared/team.ts'
 import { loginKey, type Principal } from './accounts.ts'
 import type { MobileRelay } from './mobile.ts'
+import type { OfficialRelay } from './official.ts'
 
 type Stream = { session: Principal; response: ServerResponse; frames: NotificationFrames }
 
@@ -11,6 +12,7 @@ export class RelayServer extends Server {
   readonly #streams = new Map<string, Set<Stream>>()
   #drain?: NodeJS.Timeout
   mobile?: MobileRelay
+  official?: OfficialRelay
 
   subscribe(session: Principal, response: ServerResponse, renew: () => void) {
     const streams = this.#streams.get(session.handle) ?? new Set<Stream>()
@@ -37,10 +39,17 @@ export class RelayServer extends Server {
     this.#write(stream, 'refresh')
   }
 
-  #write({ response, session, frames }: Stream, kind: 'refresh' | 'checkpoint') {
+  #write({ response, session, frames }: Stream, kind: 'refresh' | 'checkpoint' | 'official') {
     if (response.writableEnded) return
     if (Date.now() >= session.expires) response.end()
-    else if (!response.write(frames[kind]())) response.destroy()
+    else if (!response.write(kind === 'official' ? 'event: official\ndata: refresh\n\n' : frames[kind]())) response.destroy()
+  }
+
+  // Separate from the directory cursor: old clients ignore this event, including at the next checkpoint.
+  refreshOfficial() {
+    for (const streams of this.#streams.values()) {
+      for (const stream of streams) this.#write(stream, 'official')
+    }
   }
 
   refresh(...handles: string[]) {
@@ -58,6 +67,7 @@ export class RelayServer extends Server {
   }
 
   revoke(session: Principal) {
+    this.official?.revoke(session)
     this.mobile?.revoke(session)
     for (const stream of this.#streams.get(session.handle) ?? []) {
       if (Buffer.from(stream.session.hash).equals(session.hash)) stream.response.end()
@@ -65,6 +75,7 @@ export class RelayServer extends Server {
   }
 
   revokeAccount(handle: string) {
+    this.official?.revokeAccount(handle)
     this.mobile?.revokeAccount(handle)
     for (const stream of this.#streams.get(handle) ?? []) stream.response.end()
   }
@@ -82,6 +93,7 @@ export class RelayServer extends Server {
       clearTimeout(this.#drain)
       this.#drain = undefined
     })
+    this.official?.close()
     this.mobile?.close()
     for (const streams of this.#streams.values()) {
       for (const stream of streams) stream.response.end()

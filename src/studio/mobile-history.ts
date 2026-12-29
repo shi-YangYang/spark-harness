@@ -2,16 +2,25 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionLogOffset, type SessionEvent, type SessionHeader, type Session } from '@deepseek-ai/dsh-session'
 import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
-import type { MobileAction, MobileMessage, MobileSession } from '../shared/mobile.ts'
+import type { MobileAction, MobileHistorySession, MobileMessage } from '../shared/mobile.ts'
 import { MobileFailure } from './mobile-access.ts'
 
 type History = Extract<MobileAction, { action: 'history' }>
-type Outcome = MobileSession['outcome']
+// Only the managed adapter emits these codes. Never classify a personal
+// provider by the current model, HTTP status or a matching error message.
+const officialFailures = new Map<string, MobileHistorySession['officialFailure']>([
+  ['SPARK_OFFICIAL_LOGIN_REQUIRED', 'login'],
+  ['SPARK_OFFICIAL_MISSING', 'missing'],
+  ['SPARK_OFFICIAL_BALANCE', 'balance'],
+  ['SPARK_OFFICIAL_LIMITED', 'limited'],
+  ['SPARK_OFFICIAL_UNAVAILABLE', 'unavailable'],
+])
 type Transcript = {
   through: number
   /** Monotone durable event positions, not a duplicate of message contents. */
   positions: number[]
-  outcome?: Outcome
+  outcome?: MobileHistorySession['outcome']
+  officialFailure?: MobileHistorySession['officialFailure']
   answer?: number
   turn?: number
   human?: boolean
@@ -43,6 +52,7 @@ function fold(log: Transcript, event: SessionEvent) {
       log.answer = undefined
       log.human = false
       log.outcome = undefined
+      log.officialFailure = undefined
       break
     case 'user/message':
       if (body(event)) {
@@ -60,7 +70,9 @@ function fold(log: Transcript, event: SessionEvent) {
       break
     case 'turn/end': {
       if (!log.human || log.turn !== event.data.turn) return
-      const { kind } = event.data.reason
+      const { reason } = event.data
+      const { kind } = reason
+      log.officialFailure = kind === 'error' ? officialFailures.get(reason.error.code) : undefined
       log.outcome = kind === 'completed' ? 'completed' : kind === 'aborted' ? 'stopped'
         : kind === 'max-tokens' ? 'limited' : kind === 'interrupted' ? 'interrupted' : 'failed'
       if ((kind === 'completed' || kind === 'max-tokens') && log.answer !== undefined) log.positions.push(log.answer)
@@ -141,7 +153,7 @@ export function mobileHistory(ctx: Context, observer: Live) {
   }
 
   async function page(view: SessionObservation, input: History, signal: AbortSignal) {
-    const { positions, outcome, human, turn } = await index(view, signal)
+    const { positions, outcome, officialFailure, human, turn } = await index(view, signal)
     const limit = input.limit ?? 30
     const forward = input.after !== undefined
     // Only an admitted, human-authored turn may expose a transient reply.
@@ -153,7 +165,7 @@ export function mobileHistory(ctx: Context, observer: Live) {
     const selected = positions.slice(start, Math.min(start + limit, end))
     const messages = await Promise.all(selected.map(at => read(view, at)))
     if (includeDraft && messages.length < limit) messages.push(draft)
-    return { messages, outcome, hasMore: forward ? start + messages.length < end + Number(!!includeDraft) : start > 0 }
+    return { messages, outcome, officialFailure, hasMore: forward ? start + messages.length < end + Number(!!includeDraft) : start > 0 }
   }
 
   // DSH's raw full-text index also indexes injected context and tool arguments.

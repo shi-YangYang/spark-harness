@@ -153,7 +153,7 @@ export async function apply(ctx: Context, config: HostOptions) {
   const wechat = createWechatLogin(config.wechat, () => {
     const signal = owner()
     if (signal) return { signal, relay: social.relay, handle: social.state().user?.handle }
-  })
+  }, () => http.notify())
   const local = { owner, isPeer: (id: string) => ledger.isPeerSession(id) }
   if (wechat && config.wechat) {
     installWechatTools(ctx, { ...local, runtime: config.wechat, home: config.home, session: () => wechat.session() })
@@ -189,8 +189,8 @@ export async function apply(ctx: Context, config: HostOptions) {
     source: config.launchSource ?? 'missing',
   }, key, () => http.notify(), {
     url: process.env.SPARK_ROUTE_URL!, id: process.env.SPARK_ROUTE_ID!,
-  })
-  modelHeaders(ctx, { goGateway: config.goGateway, manualGoGateway: api.manualGoGateway })
+  }, social)
+  modelHeaders(ctx, { goGateway: config.goGateway, manualGoGateway: api.manualGoGateway, officialGateway: api.officialGateway })
   const peers = (since: number) => ledger.peerSamples(since)
   const report: DesktopUsage = ({ channel, days }) => channel === 'peer'
     ? ledger.report(days, channel)

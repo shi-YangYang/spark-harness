@@ -12,6 +12,7 @@ import { startAnswer, type UnfinishedAnswer } from './answer-job.ts'
 import { TeamLogin, desktopPlatform, staleLogin as stale, type SignIn } from './team-login.ts'
 import { systemBrowser, type OpenBrowser } from './dingtalk-browser.ts'
 import type { DesktopMobile } from './mobile.ts'
+import { OfficialSession } from './official-model.ts'
 import type { Responder } from './responder.ts'
 import { TaskGrants } from './task-grants.ts'
 
@@ -76,6 +77,7 @@ export class Social {
   readonly #login: TeamLogin
   readonly #handoffs = new Set<Promise<typeof ok>>()
   #owner = new AbortController()
+  #official?: OfficialSession
   #account?: Account
   #mobile?: DesktopMobile
   #closed = false
@@ -98,6 +100,7 @@ export class Social {
   // The local workspace also has an owner before a team login. Losing the relay
   // stream is not a change of identity, but attaching or detaching a login is.
   get ownerSignal() { return this.#owner.signal }
+  get official() { return this.#official }
 
   #changeOwner() {
     const previous = this.#owner
@@ -259,6 +262,7 @@ export class Social {
   #attach(s: Account) {
     this.#account = s
     this.#changeOwner()
+    this.#official = new OfficialSession(s.client, this.ownerSignal, this.#notify)
     this.#expired = false
     s.stop = s.client.subscribe(() => void this.#refresh(s), status => {
       if (s !== this.#account) return
@@ -272,6 +276,8 @@ export class Social {
         this.#interrupt(s)
       }
       this.#notify()
+    }, () => {
+      if (s === this.#account && s.connection.status === 'online') this.#official?.invalidate()
     })
     // A preloaded directory is offline only. Each new stream still rechecks inbox and permissions.
     if (!s.snapshot && !s.connection.refresh) void this.#refresh(s)
@@ -279,6 +285,7 @@ export class Social {
 
   #detach(s: Account) {
     this.#account = undefined
+    this.#official = undefined
     this.#changeOwner()
     this.#mobile?.logout()
     s.chatAccess.abort()
@@ -456,7 +463,10 @@ export class Social {
         s.snapshot = snapshot
         s.pending = pending
         const connected = connection.status === 'syncing'
-        if (connected) connection.status = 'online'
+        if (connected) {
+          connection.status = 'online'
+          this.#official?.invalidate()
+        }
         s.error = null
         if (connection.status === 'online') this.#mobile?.online(s)
         if (previous) this.#mobile?.friendsChanged(previous.friends, snapshot.friends)

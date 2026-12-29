@@ -12,11 +12,16 @@ internal fun checkedText(value: String, personal: Boolean = true, max: Int = Wor
 
 internal fun Wire.item() = Item(id("id"), label("name"))
 
-internal fun Wire.session() = Session(
-    id("id"), label("title"), long("updatedAt"), flag("running"), optional("modelId", ::id),
-    optional("pinned", ::flag) ?: false, optional("archived", ::flag) ?: false,
-    optional("outcome") { enum<Outcome>(it) },
-)
+internal fun Wire.session(officialFailures: Boolean = false): Session {
+    val running = flag("running")
+    val outcome = optional("outcome") { enum<Outcome>(it) }
+    val failed = officialFailures && !running && outcome == Outcome.FAILED
+    return Session(
+        id("id"), label("title"), long("updatedAt"), running, optional("modelId", ::id),
+        optional("pinned", ::flag) ?: false, optional("archived", ::flag) ?: false, outcome,
+        if (failed) optional("officialFailure") { enum<OfficialFailure>(it) } else null,
+    )
+}
 
 internal fun Wire.message() = Message(
     long("index"), enum("role"), text("text"),

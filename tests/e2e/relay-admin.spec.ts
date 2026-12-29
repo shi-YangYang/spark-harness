@@ -161,6 +161,56 @@ test('relay entry: admin sign-in at /myadmin and public downloads from the root'
   await expect(page.getByRole('heading', { name: '下载 Spark Harness' })).toBeVisible()
 })
 
+test('relay admin: official subscription is write-only, versioned and audited on narrow screens', async ({ page, relay }) => {
+  const { signIn, button, label, rows, capture } = controls(page)
+  await signIn()
+  await button('spark订阅').click()
+  const field = label('OpenCode Go API Key')
+  const first = randomBytes(24).toString('hex')
+  const next = randomBytes(24).toString('hex')
+  await expect(page.getByText('未配置', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'deepseek-v4.1-flash' })).toBeVisible()
+  await expect(field).toHaveAttribute('type', 'password')
+  await expect(button('保存密钥')).toBeDisabled()
+  await field.fill(first)
+  await button('保存密钥').click()
+  await expect(page.getByText('已配置', { exact: true })).toBeVisible()
+  await expect(field).toHaveValue('')
+  await page.setViewportSize({ width: 320, height: 640 })
+  await capture('official-compact')
+  const nav = page.getByRole('navigation', { name: '管理控制台' })
+  await expect(nav.getByRole('button')).toHaveCount(5)
+  expect(await nav.evaluate(el => el.scrollWidth <= el.clientWidth &&
+    Array.from(el.querySelectorAll('button')).every(button => button.scrollWidth <= button.clientWidth))).toBe(true)
+
+  const url = relay.origin + '/v1/admin/official'
+  const current = await fetch(url, { headers: admin })
+  expect(await current.text()).not.toContain(first)
+  const replaced = await fetch(url, { method: 'PUT', body: JSON.stringify({ key: randomBytes(24).toString('hex') }),
+    headers: { ...admin, 'if-match': current.headers.get('etag')!, 'content-type': 'application/json' } })
+  expect(replaced.status).toBe(200)
+  await field.fill(next)
+  await button('更换密钥').click()
+  await button('确认更换').click()
+  await expect(page.getByRole('alert')).toContainText('spark订阅已变化')
+  await expect(field).toHaveValue('')
+  await expect(field).toBeDisabled()
+  await button('重新加载').click()
+  await field.fill(next)
+  await button('更换密钥').click()
+  await button('确认更换').click()
+  await expect(page.getByRole('status')).toContainText('密钥已更换')
+  await expect(field).toHaveValue('')
+  expect(await page.content()).not.toContain(first)
+  expect(await page.content()).not.toContain(next)
+  await button('操作记录').click()
+  await label('操作类别').selectOption('official')
+  await expect(rows).toHaveCount(3)
+  await expect(rows.first()).toContainText('更换密钥')
+  await expect(rows.last()).toContainText('配置密钥')
+  await expect(rows.first()).toContainText('OpenCode Go')
+})
+
 test('relay entry: only scripts and styles negotiate gzip and revalidate the selected bytes', async ({ relay }) => {
   // Unlike fetch, node:http neither advertises gzip by default nor decodes the wire bytes.
   const read = async (path: string, options: RequestOptions = {}) => {

@@ -5,8 +5,8 @@ import { Icon } from './icons.tsx'
 
 const platformNames = { ...channelNames, android: 'Android' }
 const defaults: AuditQuery = { ...firstPage, category: 'all' }
-const categories = { all: '全部类别', release: '版本', account: '账号', login: '登录设置' }
-const icons = { release: 'package', account: 'users', login: 'shield' } as const
+const categories = { all: '全部类别', release: '版本', account: '账号', login: '登录设置', official: 'spark订阅' }
+const icons = { release: 'package', account: 'users', login: 'shield', official: 'key' } as const
 const actions = {
   release: {
     'draft-create': '创建草稿', 'draft-edit': '编辑草稿', 'draft-replace': '替换更新包', 'draft-delete': '删除草稿',
@@ -15,6 +15,7 @@ const actions = {
   },
   account: { create: '创建账号', disable: '停用账号', enable: '恢复账号', 'reset-password': '重置密码', 'dingtalk-create': '钉钉首次登录' },
   login: { configure: '配置企业应用', enable: '开启登录', disable: '关闭登录', rotate: '更换密钥', clear: '清除密钥' },
+  official: { configure: '配置密钥', rotate: '更换密钥' },
 }
 
 function action(entry: AuditEntry) {
@@ -22,11 +23,13 @@ function action(entry: AuditEntry) {
     case 'release': return actions.release[entry.action]
     case 'account': return actions.account[entry.action]
     case 'login': return actions.login[entry.action]
+    case 'official': return actions.official[entry.action]
   }
 }
 
 function Target({ entry, loading, lookUp }: { entry: AuditEntry; loading: boolean; lookUp(handle: string): void }) {
   if (entry.category === 'login') return '钉钉企业登录'
+  if (entry.category === 'official') return 'OpenCode Go'
   if (entry.category === 'account') return <button className="plain account-link" disabled={loading}
     aria-label={'查找账号 @' + entry.target} onClick={() => lookUp(entry.target)}>
     @{entry.target}<Icon name="right" size={15} />

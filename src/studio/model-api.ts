@@ -3,31 +3,63 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { credentialKey, credentialKeyId, credentialKeyScope } from '@deepseek-ai/dsh-credentials'
+import { LlmAdapter, LlmError, type GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { serveModelRoutes } from '../sdk/gateway.ts'
 import { fetchModelIds, testCompletion } from '../sdk/model-probe.ts'
+import { GO_DEFAULT_MODEL, OFFICIAL_PROVIDER } from '../shared/model-endpoint.ts'
 import type { ModelApiChange, ModelApiState, ModelCheck, ModelTarget, StudioApi } from '../shared/studio.ts'
 import { TeamError } from '../shared/team.ts'
 import { restoreLaunchModel } from './launch-model.ts'
-import { digest, go, isLaunchChoice, modelCatalog, profile, type LaunchBinding, type Route } from './model-catalog.ts'
+import { digest, go, isLaunchChoice, modelCatalog, officialProfile, profile, type LaunchBinding, type Route } from './model-catalog.ts'
+import { officialError, officialFailure, officialStream } from './official-model.ts'
+import type { Social } from './social.ts'
 
 type Launch = ModelApiState['launch']
 const record = (provider: string) => credentialKey('spark-harness', provider)
 
+// The empty catalog keeps old bindings addressable without offering a new selection.
+class MissingGoAdapter extends LlmAdapter {
+  stream({ signal }: GenerateOptions): never {
+    signal?.throwIfAborted()
+    throw LlmError.fromFailure({ code: 'SPARK_GO_MISSING', message: '请在设置中配置 OpenCode Go 或切换模型' })
+  }
+}
+
 export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Launch, token: string,
-  notify: () => void, binding?: LaunchBinding) {
+  notify: () => void, binding?: LaunchBinding, social?: Pick<Social, 'official'>) {
   const { routes, resolve, add } = modelCatalog(db, launch, binding)
   const readKey = async (id: string) => {
     const value = await ctx.credentials.readRecord(record(id))
     return value?.kind === 'api-key' ? value.key : undefined
   }
+  const registered = (id: string) => ctx.llm.listProviders().some(p => p.id === id)
+  const missingGo = launch.go && launch.source === 'missing'
+  if (missingGo && !registered(launch.provider)) ctx.llm.registerAdapter([launch.provider], new MissingGoAdapter())
+  const managed = !registered(OFFICIAL_PROVIDER)
   const gateway = await serveModelRoutes(token, async id => {
+    if (id === OFFICIAL_PROVIDER && managed) {
+      // Capture the current login before awaiting any part of the request body.
+      const session = social?.official
+      if (!session) throw officialError('signed-out')
+      return session
+    }
     const route = routes.get(id)
     if (!route?.registration || route.kind === 'launch') return
     return { baseUrl: route.baseUrl, key: await readKey(id) }
   })
   ctx.effect(() => () => gateway.close(), 'spark-harness: API provider gateway')
   const url = (id: string) => gateway.origin + '/' + id + '/v1'
-  const conflicts = (route: Route) => !route.registration && ctx.llm.listProviders().some(p => p.id === route.provider)
+  const officialGateway = url(OFFICIAL_PROVIDER)
+  if (managed) {
+    ctx.piAiProviders.register(OFFICIAL_PROVIDER, officialProfile(officialGateway))
+    ctx.on('llm/stream', ({ provider, model }, next) => {
+      if (provider !== OFFICIAL_PROVIDER || model !== GO_DEFAULT_MODEL) return next()
+      // A later native provider row can take precedence while the host is running.
+      const owned = ctx.llm.listConfigurableProviders().some(row => row.provider === provider && row.settingsNs === 'spark-harness')
+      return owned ? officialStream(next()) : next()
+    })
+  }
+  const conflicts = (route: Route) => !route.registration && registered(route.provider)
   const publish = (route: Route) => {
     const next = profile(route, route.kind === 'launch' ? binding!.url : url(route.provider))
     if (route.registration) route.registration.replace(next)
@@ -47,12 +79,18 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
     return { provider, model }
   }
   let version = randomUUID()
-  const revision = () => digest(version + JSON.stringify(current()))
+  const revision = () => digest(version + JSON.stringify(current()) + (social?.official?.id ?? ''))
   function check(expected: string) {
     if (expected !== revision()) throw new TeamError(409, 'api_changed', '模型设置已在其他窗口更改，请刷新后重试')
   }
+  function officialStatus(): ModelApiState['official']['status'] {
+    return managed ? social?.official?.status ?? 'signed-out' : 'conflict'
+  }
   function state(): ModelApiState {
-    const result: ModelApiState = { current: current(), launch, subscriptions: [], custom: [], revision: revision() }
+    const result: ModelApiState = {
+      current: current(), launch, subscriptions: [], custom: [], revision: revision(),
+      official: { provider: OFFICIAL_PROVIDER, model: GO_DEFAULT_MODEL, status: officialStatus() },
+    }
     if (!configuredModel()) result.modelNeedsSetup = true
     for (const { provider, baseUrl, models, registration, kind } of routes.values()) {
       if (kind === 'launch') {
@@ -66,10 +104,18 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
   }
   function configuredModel() {
     const { provider, model } = current()
-    if (provider === launch.provider) return model !== launch.model || launch.go && launch.source === 'missing' ? '' : model
+    if (provider === OFFICIAL_PROVIDER && managed) return model === GO_DEFAULT_MODEL && social?.official?.configured ? model : ''
+    if (provider === launch.provider) return model !== launch.model || missingGo ? '' : model
     const route = routes.get(provider)
     if (!route && isLaunchChoice(provider)) return ''
     return !route || conflicts(route) || route.registration && route.models.includes(model) ? model : ''
+  }
+  function officialSession(model: string | undefined) {
+    if (!managed) throw new TeamError(409, 'api_conflict', 'spark订阅与已有的个人提供商 ID 冲突')
+    if (model !== GO_DEFAULT_MODEL) throw officialError()
+    const session = social?.official
+    if (!session || session.status === 'signed-out') throw officialError('signed-out')
+    return session
   }
   async function select(provider: string, model: string) {
     if (provider === launch.provider) await restoreLaunchModel(ctx)
@@ -88,6 +134,26 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
   const stamp = (target: ModelTarget) => digest(revision() + (target.kind === 'launch' ? '' : target.key ?? ''))
   async function checkModel(input: ModelCheck, signal?: AbortSignal): Promise<StudioApi['checkModel'][1]> {
     const { target, ifMatch } = input
+    if (target.kind === 'official') {
+      await pending
+      check(ifMatch)
+      const session = officialSession(input.action === 'test' ? input.model : undefined)
+      const lifetime = signal ? AbortSignal.any([signal, session.signal]) : session.signal
+      lifetime.throwIfAborted()
+      const recheck = async () => {
+        await pending
+        check(ifMatch)
+        lifetime.throwIfAborted()
+      }
+      if (session.status !== 'configured') {
+        await session.refresh()
+        await recheck()
+        if (!session.configured) throw officialError(session.status)
+      }
+      await testCompletion({ baseUrl: officialGateway, key: token }, GO_DEFAULT_MODEL, lifetime, officialFailure)
+        .finally(recheck)
+      return { ok: true }
+    }
     const { route, key } = await run(async () => {
       check(ifMatch)
       const route = resolve(target)
@@ -117,9 +183,15 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
 
   async function save(change: ModelApiChange) {
     check(change.ifMatch)
+    if (change.kind === 'official') {
+      const session = officialSession(change.model)
+      if (!session.configured) throw officialError(session.status)
+      await select(OFFICIAL_PROVIDER, GO_DEFAULT_MODEL)
+      return state()
+    }
     const model = change.model ?? launch.model
     if (change.kind === 'launch' && model === launch.model) {
-      if (launch.go && launch.source === 'missing') throw missingKey()
+      if (missingGo) throw missingKey()
       await select(launch.provider, launch.model)
       return state()
     }
@@ -207,7 +279,8 @@ export async function createModelApi(ctx: Context, db: DatabaseSync, launch: Lau
     })
   })
   return {
-    manualGoGateway: url(go), configuredModel, checkModel,
+    manualGoGateway: url(go), officialGateway, officialStatus, configuredModel, checkModel,
+    isOfficial: () => managed && current().provider === OFFICIAL_PROVIDER,
     state: () => pending.then(state),
     save: (change: ModelApiChange) => run(() => save(change)),
     clear: (input: StudioApi['clearModelKey'][0]) => run(() => clear(input)),
