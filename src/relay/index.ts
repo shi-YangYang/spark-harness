@@ -18,6 +18,8 @@ import { conditionalJson, json, limitBodyTime, Limits, loginPlatform, parse, rea
 import { LoginSettings } from './login.ts'
 import { Messages } from './messages.ts'
 import { MobileRelay } from './mobile.ts'
+import { OfficialRelay } from './official.ts'
+import { OfficialSettings } from './official-settings.ts'
 import { createReleaseBundle } from './release-bundle.ts'
 import { Releases } from './releases.ts'
 
@@ -89,7 +91,13 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
       path === '/admin' || path.startsWith('/admin/') || path === '/download' || path.startsWith('/download/') ||
       path === '/v1/downloads' || path.startsWith('/v1/downloads/') ||
       path.startsWith('/v1/admin/') || path.startsWith('/v1/updates/')) {
-      return admin(req, res, url, { releases, desktop: desktop.channels, installers: desktop.installers, bundle, audit, accounts, login, dingtalk })
+      return admin(req, res, url, {
+        releases, desktop: desktop.channels, installers: desktop.installers, bundle, audit, accounts, login, dingtalk, official,
+        officialChanged: () => server.refreshOfficial(),
+      })
+    }
+    if (path === '/v1/official' || path.startsWith('/v1/official/')) {
+      return inference.route(req, res, accounts.authenticate(req.headers.authorization))
     }
     const body = req.method === 'POST' ? await readJson(req) : undefined
     if (route === 'POST /v1/login') {
@@ -229,6 +237,9 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
   const accounts = new Accounts(db, audit, server)
   const mobile = new MobileRelay(accounts)
   server.mobile = mobile
+  const official = new OfficialSettings(db, audit, accounts, options)
+  const inference = new OfficialRelay(official, accounts)
+  server.official = inference
   const contacts = new Contacts(db)
   const messages = new Messages(db, contacts)
   const login = new LoginSettings(db, audit, accounts, options)

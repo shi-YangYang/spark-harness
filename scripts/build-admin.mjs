@@ -8,7 +8,7 @@ export async function buildAdmin(stage) {
   const sources = [
     'download.html', 'download.tsx', 'download.css', 'format.ts', 'requestDeadline.ts',
     'admin.tsx', 'api.ts', 'admin.css', 'index.html', 'icons.tsx', 'controls.tsx', 'dialogs.tsx',
-    'Releases.tsx', 'ReleaseBundle.tsx', 'ReleaseDrawer.tsx', 'Accounts.tsx', 'Login.tsx', 'Audit.tsx', 'console.css',
+    'Releases.tsx', 'ReleaseBundle.tsx', 'ReleaseDrawer.tsx', 'Accounts.tsx', 'Login.tsx', 'Official.tsx', 'Audit.tsx', 'console.css',
   ].map(file => root + file)
   const icon = 'web/public/spark.svg'
   sources.push('src/shared/android-version.ts', 'web/src/service-message.ts')

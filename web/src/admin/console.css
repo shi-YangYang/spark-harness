@@ -343,7 +343,7 @@ tbody tr:hover { background: var(--paper); }
 .toggle input:checked::before { transform: translateX(17px); }
 .checkbox { font-weight: 400; margin-top: 4px; }
 .checkbox input { width: 16px; height: 16px; margin: 0; accent-color: var(--red); }
-.login-settings > footer {
+:is(.login-settings, .official-settings) > footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -352,7 +352,8 @@ tbody tr:hover { background: var(--paper); }
   border-top: 1px solid var(--line);
   gap: 16px;
 }
-.login-settings > footer p { font-size: var(--small); }
+:is(.login-settings, .official-settings) > footer p { font-size: var(--small); }
+.official-settings > footer button { flex: none; }
 
 @media (max-width: 1180px) {
   .console main { padding-inline: 28px; }
@@ -379,8 +380,8 @@ tbody tr:hover { background: var(--paper); }
   }
   .brand { padding: 0; font-size: 18px; gap: 7px; }
   .brand img { width: 30px; height: 30px; }
-  nav { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; }
-  nav button { justify-content: center; padding: 9px 4px; gap: 8px; font-size: 14px; }
+  nav { display: flex; margin: 0; }
+  nav button { flex: 1 0 auto; justify-content: center; padding: 9px 4px; gap: 8px; font-size: 14px; }
   .identity { margin: 0; border: 0; padding: 0; }
   .identity .avatar, .identity strong { display: none; }
   .identity button { width: 40px; min-height: 40px; }
@@ -469,9 +470,11 @@ tbody tr:hover { background: var(--paper); }
   .method p { font-size: 12px; }
   .empty { min-height: 250px; }
 }
+@media (max-width: 540px), (min-width: 681px) and (max-width: 800px) {
+  nav button svg { display: none; }
+}
 @media (max-width: 480px) {
-  nav button { gap: 5px; font-size: 13px; padding: 8px 1px; }
-  nav button svg { width: 16px; height: 16px; }
+  nav button { font-size: clamp(12px, 3.8vw, 14px); padding: 8px 1px; }
   .page-header { gap: 6px; }
   .bundle-history svg { display: none; }
   .toolbar .search, .toolbar:not(:has(.filter + .filter)) .filter { grid-column: 1 / -1; }
@@ -489,11 +492,8 @@ tbody tr:hover { background: var(--paper); }
   .accounts td:nth-child(3) { align-self: start; }
   .accounts .member { align-items: flex-start; }
 }
-@media (max-width: 420px) {
-  nav button { font-size: 14px; }
-  nav button svg { display: none; }
-}
 @media (max-width: 360px) {
+  nav { gap: 2px; }
   .toggle span, .summary dt { display: none; }
   .page-header h1 { font-size: 20px; }
   .pager button { padding-inline: 6px; }

@@ -13,6 +13,7 @@ import { installerChannel, type Installers, installerVersion } from './installer
 import type { DingTalkLogin } from './dingtalk.ts'
 import { json, Limits, parse, readBody, readJson } from './http.ts'
 import { loginInput, type LoginOptions, type LoginSettings } from './login.ts'
+import { officialInput, type OfficialSettings } from './official-settings.ts'
 import type { createReleaseBundle } from './release-bundle.ts'
 import { releaseStatuses } from './release-catalog.ts'
 import type { Releases } from './releases.ts'
@@ -21,6 +22,7 @@ import type { Releases } from './releases.ts'
 export type AdminOptions = LoginOptions & { adminToken?: string; updatePublicKey?: string }
 type AdminServices = {
   releases: Releases; audit: AdminAudit; accounts: Accounts; login: LoginSettings; dingtalk: DingTalkLogin
+  official: OfficialSettings; officialChanged: () => void
   desktop: Map<string, DesktopReleases>; installers: Installers; bundle: ReturnType<typeof createReleaseBundle>
 }
 const assets = new URL(import.meta.url.endsWith('.ts') ? '../../dist/admin/' : '../../admin/', import.meta.url)
@@ -42,7 +44,7 @@ const pagination = z.strictObject({
 const releaseQuery = pagination.extend({
   q: z.string().trim().max(128).default(''), status: z.enum([...releaseStatuses, 'all']).default('all'),
 })
-const auditQuery = pagination.extend({ category: z.enum(['all', 'release', 'account', 'login']).default('all') })
+const auditQuery = pagination.extend({ category: z.enum(['all', 'release', 'account', 'login', 'official']).default('all') })
 const accountQuery = pagination.extend({
   q: z.string().trim().max(128).default(''), source: z.enum(['all', 'local', 'dingtalk']).default('all'),
   status: z.enum(['all', 'enabled', 'disabled']).default('all'),
@@ -250,6 +252,15 @@ export function createAdmin({ adminToken, dingtalkKey, updatePublicKey }: AdminO
       return revisionResponse(res, login.status())
     }
     if (route === 'GET /v1/admin/login') return revisionResponse(res, login.status())
+    if (path === '/v1/admin/official' && (req.method === 'GET' || req.method === 'PUT')) {
+      if (url.search) throw new TeamError(400, 'invalid_input', 'spark订阅不接受地址参数')
+      if (req.method === 'PUT') {
+        const input = parse(officialInput, await readJson(req), '请检查 OpenCode Go API Key 格式')
+        services.official.save(input, expected)
+        services.officialChanged()
+      }
+      return revisionResponse(res, services.official.status())
+    }
     if (route === 'GET /v1/admin/audit') {
       return json(res, audit.list(parse(auditQuery, Object.fromEntries(url.searchParams))))
     }

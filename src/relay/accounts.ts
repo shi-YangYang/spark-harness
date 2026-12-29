@@ -290,6 +290,11 @@ export class Accounts {
     return this.#session(digest(token))
   }
 
+  // Reject a session accidentally pasted as a provider key, without renewing it.
+  isSessionToken(value: string) {
+    return /^[\w-]{43}$/.test(value) && !!this.#db.prepare('SELECT 1 FROM sessions WHERE hash = ?').get(digest(value))
+  }
+
   #session(hash: Uint8Array): Principal {
     const now = Date.now()
     const session = this.#db.prepare(`

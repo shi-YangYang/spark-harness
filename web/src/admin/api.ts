@@ -3,6 +3,7 @@ import type { AdminAudit, AuditPage } from '../../../src/relay/audit.ts'
 import type { InstallerTarget } from '../../../src/relay/desktop-files.ts'
 import { androidVersionCode } from '../../../src/shared/android-version.ts'
 import type { LoginSettings } from '../../../src/relay/login.ts'
+import type { OfficialSettings } from '../../../src/relay/official-settings.ts'
 import type { BundleState } from '../../../src/relay/release-bundle.ts'
 import type { DesktopTarget } from '../../../src/shared/desktop-release.ts'
 import type {
@@ -14,6 +15,7 @@ import { requestDeadline } from './requestDeadline.ts'
 export type AccountQuery = Parameters<Accounts['list']>[0]
 export type AuditQuery = Parameters<AdminAudit['list']>[0]
 export type LoginState = ReturnType<LoginSettings['status']>
+type OfficialState = ReturnType<OfficialSettings['status']>
 export type AdminAPI = ReturnType<typeof openSession>
 export type ReleaseAPI = ReturnType<AdminAPI['channel']>
 export type ReleaseChannel = 'workbench' | DesktopTarget
@@ -210,6 +212,9 @@ export function openSession(token: string, expired: () => void) {
     login: () => request<LoginState>('login'),
     saveLogin: (revision: string, json: Parameters<LoginSettings['save']>[0]) =>
       request<LoginState>('login', { method: 'PUT', revision, json }),
+    official: (_query: object, signal: AbortSignal) => request<OfficialState>('official', undefined, signal),
+    saveOfficial: (revision: string, key: string) =>
+      request<OfficialState>('official', { method: 'PUT', revision, json: { key } }),
     audit: (query: AuditQuery, signal?: AbortSignal) => request<AuditPage>('audit' + params(query), undefined, signal),
   }
 }

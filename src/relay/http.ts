@@ -68,8 +68,8 @@ export async function readBody(req: IncomingMessage, type: string, maximum: numb
   return Buffer.concat(chunks)
 }
 
-export async function readJson(req: IncomingMessage): Promise<unknown> {
-  const bytes = await readBody(req, 'application/json', 128 * 1024)
+export async function readJson(req: IncomingMessage, maximum = 128 * 1024): Promise<unknown> {
+  const bytes = await readBody(req, 'application/json', maximum)
   try {
     return JSON.parse(bytes.toString())
   } catch {
