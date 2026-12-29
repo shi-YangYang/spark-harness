@@ -22,7 +22,7 @@ export type Operation = {
   cwd: string
   session: WechatSession
   signal: AbortSignal
-  callId: string
+  ownerMessageId: string
   exportToWorkspace: boolean
   check(): void
   run(args: string[], check?: () => void): Promise<Record<string, unknown>>
@@ -287,7 +287,7 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
     }
     check()
     const result = await perform({
-      agent, signal, callId, cwd: turn.cwd, session, check, exportToWorkspace: action === 'export',
+      agent, signal, ownerMessageId: turn.id, cwd: turn.cwd, session, check, exportToWorkspace: action === 'export',
       async run(args, before) {
         check()
         const result = await session.run(args, signal, () => { check(); before?.() })

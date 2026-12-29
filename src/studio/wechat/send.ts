@@ -51,7 +51,8 @@ export function sender(root: string) {
     const queue = await outbox(op)
     op.check()
     check?.()
-    const idempotencyKey = createHash('sha256').update(JSON.stringify([op.agent.id, op.callId])).digest('hex')
+    // A model can reuse a tool call ID across turns. Only the admitted owner input authorizes a delivery.
+    const idempotencyKey = createHash('sha256').update(JSON.stringify([op.agent.id, op.ownerMessageId])).digest('hex')
     let dispatched = false
     let accepted = false
     const outcome = await queue.deliver({ ...item, idempotencyKey }, async queued => {

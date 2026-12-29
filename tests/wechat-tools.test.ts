@@ -17,10 +17,13 @@ const bridge = String.raw`import {appendFileSync} from 'node:fs'
 import {join} from 'node:path'
 export function createOutbox(dir) {
   const log = event => appendFileSync(join(dir, 'queue'), event + '\n')
+  const keys = new Set()
   log('create')
   return {
     async deliver(item, send) {
       log(item.idempotencyKey)
+      if (keys.has(item.idempotencyKey)) return 'blocked'
+      keys.add(item.idempotencyKey)
       if (item.content === 'defer') return 'deferred'
       if (item.content === 'blocked') return 'blocked'
       const queued = {...item, requestId:'server-request', content:item.content ?? '[media]'}
@@ -675,6 +678,27 @@ test('wechat tools: exhaustion is shared by all send tools, not queries or a fre
   await f.start()
   assert.equal((await f.call('wx_send_message', post)).status, 'sent')
   assert.equal(f.sends().length, 1)
+})
+
+test('wechat tools: the outbox deduplicates owner inputs, not model call IDs', async t => {
+  const f = setup(t)
+  const input = owner()
+  const send = (text: string, callId: string) => f.call('wx_send_message', { ...target, text }, { callId })
+  await f.start(input)
+  assert.equal((await send('第一条', '')).status, 'denied')
+  assert.equal((await send('第一条', 'call-1')).status, 'sent')
+  assert.equal((await send('第二条', 'call-2')).status, 'denied')
+  await f.start()
+  assert.equal((await send('第二条', 'call-1')).status, 'sent')
+
+  // After idle releases the inbox history, replaying an input still hits its original outbox key.
+  f.emit('agent/status', { agent: f.agent, status: 'idle' })
+  await f.start(input)
+  assert.equal((await send('重放', 'call-3')).status, 'blocked')
+  const [, first, second, replay] = f.queue()
+  assert.notEqual(first, second)
+  assert.equal(replay, first)
+  assert.deepEqual(f.sends().map(args => args[3]), ['--text=第一条', '--text=第二条'])
 })
 
 test('wechat tools: simultaneous calls cannot turn a pending correction or dispatch into a batch', async t => {
