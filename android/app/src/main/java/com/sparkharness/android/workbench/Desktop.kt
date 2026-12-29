@@ -96,17 +96,16 @@ internal class Desktop(
                 seat.recipient = null
                 seat.page = Page.SESSIONS
             }
-            refresh()
-            return
+        } else {
+            val address = seat.recipient
+            if (address != null) enterEditor(address)
+            else if (page == Page.PREVIEW) seat.page = Page.FILES
+            else if (page == Page.FILES && fileQuery != null) files.resumeSearch(fileQuery)
+            if (page == Page.AGENT) {
+                seat.friendTarget?.let { agent = Agent(this, it) } ?: run { seat.page = Page.FRIENDS }
+            }
         }
-        val address = seat.recipient
-        if (address != null) enterEditor(address)
-        else if (page == Page.PREVIEW) seat.page = Page.FILES
-        else if (page == Page.FILES && fileQuery != null) files.resumeSearch(fileQuery)
-        if (page == Page.AGENT) {
-            seat.friendTarget?.let { agent = Agent(this, it) } ?: run { seat.page = Page.FRIENDS }
-        }
-        refresh()
+        request(Work.OPEN) { sync(Work.OPEN, catalogFresh = true) }
     }
 
     private fun visit(target: Target): Boolean {
@@ -131,7 +130,7 @@ internal class Desktop(
         if (interrupted()) return
         request(Work.OPEN) {
             applyOverview(api.overview())
-            if (!interrupted() && visit(target)) sync(Work.OPEN)
+            if (!interrupted() && visit(target)) sync(Work.OPEN, catalogFresh = true)
         }
     }
 
@@ -241,6 +240,17 @@ internal class Desktop(
         }
     }
 
+    internal suspend fun refreshChatModels() {
+        try {
+            applyOverview(api.overview())
+        } catch (failure: SparkException) {
+            // This failure belongs to the catalog, not the chat. In particular,
+            // NOT_FOUND must not trigger another overview to check the workspace.
+            currentCoroutineContext().ensureActive()
+            failed(failure)
+        }
+    }
+
     private fun applyOverview(value: Overview) {
         catalog = value
         if (workspace != null) return
@@ -326,7 +336,7 @@ internal class Desktop(
         request(mode) {
             if (mode == Work.SEARCH) delay(350)
             if (catalog) applyOverview(api.overview())
-            sync(mode)
+            sync(mode, catalogFresh = catalog)
         }
     }
 
@@ -355,9 +365,10 @@ internal class Desktop(
 
     // Only these page reads can be completed by a later poll. In particular,
     // a catalog check and a write may share the request but not its outcome.
-    private suspend fun readPage(mode: Work, load: suspend () -> Unit) {
+    private suspend fun readPage(mode: Work, chatChange: Change? = null, load: suspend () -> Unit) {
         if (mode == Work.MORE) return load()
         val target = page
+        val source = if (chatChange != null) chat else null
         // Only a full page read consumes an invalidation. Keep a new event
         // received during that read, and restore it if pagination interrupts.
         if (target.watchesFriends) friendRefresh = null
@@ -365,6 +376,7 @@ internal class Desktop(
             load()
         } catch (cancelled: CancellationException) {
             if (target.watchesFriends && target == page) friendRefresh = FriendRefresh.CHANGED
+            if (source != null && source === chat && (dirty == null || dirty == Change.OUTPUT)) dirty = chatChange
             throw cancelled
         } catch (failure: SparkException) {
             // Keep access changes and workspace reconciliation on the normal failure path.
@@ -378,14 +390,16 @@ internal class Desktop(
         if (feedback?.readFor == target) feedback = null
     }
 
-    private suspend fun sync(mode: Work) {
+    private suspend fun sync(mode: Work, catalogFresh: Boolean = false) {
         follow(chat?.target.takeIf { page == Page.CHAT })
-        val onlyOutput = mode == Work.POLL && dirty == Change.OUTPUT
+        val chatChange = dirty.takeIf { mode == Work.POLL }
         if (mode != Work.MORE) dirty = null
         when (page) {
             Page.SESSIONS -> readPage(mode) { sessions.load(mode == Work.MORE) }
             Page.DRAFT -> firstMessage?.useDefaultIfUnset()
-            Page.CHAT -> chat?.let { readPage(mode) { it.load(mode == Work.MORE, onlyOutput) } }
+            Page.CHAT -> chat?.let {
+                readPage(mode, chatChange) { it.load(mode == Work.MORE, chatChange == Change.OUTPUT, catalogFresh) }
+            }
             Page.FILES -> files.load(mode == Work.MORE)
             Page.PREVIEW -> files.preview()
             Page.FRIENDS -> readPage(mode) { people.load(mode == Work.MORE) }

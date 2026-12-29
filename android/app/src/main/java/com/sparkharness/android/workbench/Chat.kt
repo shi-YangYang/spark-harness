@@ -28,12 +28,13 @@ internal class Chat(
     var answers by mutableStateOf<QuestionForm?>(null)
         private set
     private var answeredId: String? = null
+    private var checkedModelId: String? = null
     override val model get() = desk.overview.models.find { it.id == session?.modelId }
     override val editable get() = active && session?.archived == false
     val idle get() = editable && session?.running == false && prompt == null
     val canSend get() = idle && promptLive && validMessage
 
-    suspend fun load(earlier: Boolean, onlyOutput: Boolean = false) {
+    suspend fun load(earlier: Boolean, onlyOutput: Boolean, catalogFresh: Boolean) {
         val page = try {
             if (earlier) desk.api.history(target, before = log.oldest)
             else desk.api.history(target, after = log.newest)
@@ -54,7 +55,16 @@ internal class Chat(
             clearAttachment()
             return
         }
-        if (onlyOutput && promptLive && prompt == null) return
+        if (!onlyOutput || !promptLive || prompt != null) loadPending()
+        if (earlier) return
+
+        // Check the final selection once, even if the computer no longer offers it.
+        val id = session?.modelId
+        if (id != null && id != checkedModelId && !catalogFresh && model == null) desk.refreshChatModels()
+        checkedModelId = id
+    }
+
+    private suspend fun loadPending() {
         try {
             val pending = desk.api.pending(target)
             // Pending's summary has no outcome; history is authoritative for the completed turn.
