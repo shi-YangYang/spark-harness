@@ -24,6 +24,8 @@ import { createInspection, RuntimeInspection } from './settings/RuntimeInspectio
 import { UpdateNotice, WorkbenchUpdates } from './settings/WorkbenchUpdates.tsx'
 import { Usage } from './usage/Usage.tsx'
 import { Wechat, WechatPanel, WechatTag } from './wechat/Wechat.tsx'
+import { WechatTool } from './wechat/WechatTool.tsx'
+import { wechatActions } from './wechat/wechat-tool-progress.ts'
 import { brandLocale } from './brand/brandLocale.ts'
 import { registerModelErrors } from './brand/modelErrors.tsx'
 import branding from './brand/brand.css'
@@ -190,6 +192,9 @@ export function apply(ctx: ClientContext) {
   ctx.slots.inject('tool.call.toolview', function* () {
     for (const key of ['list_friends', 'ask_friend_agent', 'get_friend_reply']) {
       yield ctx.slots.register({ name: 'tool.call.toolview', key }, FriendTool)
+    }
+    for (const key of Object.keys(wechatActions)) {
+      yield ctx.slots.register({ name: 'tool.call.toolview', key }, WechatTool)
     }
   })
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
