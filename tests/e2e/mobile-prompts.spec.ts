@@ -76,6 +76,15 @@ test('mobile: settle native questions and one-time approvals, select a workspace
     const firstTurn = model.calls.find(call => JSON.stringify(call.messages).includes('请确认地点') &&
       call.tools?.some(tool => tool.function.name === 'ask_user_question'))
     expect(JSON.stringify(firstTurn?.messages)).toContain('问清缺项并等待')
+    // Older snapshots remain in the transcript. Only the last one governs this step.
+    const latestContext = () => {
+      const call = model.calls.findLast(c => c.tools?.some(tool => tool.function.name === 'ask_user_question'))
+      const snapshot = call?.messages.findLast(m => m.role === 'user' && JSON.stringify(m.content).includes('问清缺项并等待'))
+      expect(snapshot).toBeDefined()
+      return JSON.stringify(snapshot?.content)
+    }
+    const mobilePolicy = /本轮由手机发起或接续。.*ask_user_question.*todo_write.*单次确认.*read.*电脑上重新发起/
+    expect(latestContext()).toMatch(mobilePolicy)
     const pending = async () => link.call({ action: 'pending', ...target })
     const answer = (promptId: string, index: number) => link.call({
       action: 'respond', ...target, promptId, answer: { kind: 'question', answers: [{ selected: [index] }] },
@@ -152,6 +161,7 @@ test('mobile: settle native questions and one-time approvals, select a workspace
     await desktopSend('选择见面时间')
     await expect(page.getByRole('heading', { name: '何时见面' })).toBeVisible()
     await notice('question')
+    expect(latestContext()).not.toContain('本轮由手机发起或接续')
     const desktopQuestion = await pending()
     if (desktopQuestion.action !== 'pending' || !desktopQuestion.prompt) throw new Error('missing desktop question')
     next = { tool: 'read', args: { file_path: 'agenda.md' } }
@@ -159,6 +169,7 @@ test('mobile: settle native questions and one-time approvals, select a workspace
     const consent = page.getByText('仅允许本次手机发起的读取。', { exact: true }).first()
     await expect(consent).toBeVisible()
     await notice('approval')
+    expect(latestContext()).toMatch(mobilePolicy)
     const dialog = await pending()
     if (dialog.action !== 'pending' || !dialog.prompt) throw new Error('missing desktop consent')
     expect(await link.call({
@@ -170,6 +181,7 @@ test('mobile: settle native questions and one-time approvals, select a workspace
     await desktopSend('在电脑上重新核对地点')
     await finished('已读取活动地点。')
     await expect(consent).not.toBeVisible()
+    expect(latestContext()).not.toContain('本轮由手机发起或接续')
     const listFiles = await link.call({ action: 'files', workspaceId, query: 'AGENDA' })
     if (listFiles.action !== 'files' || !listFiles.entries.length) throw new Error('missing file')
     const preview = await link.call({ action: 'preview', workspaceId, fileId: listFiles.entries[0].id })
