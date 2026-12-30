@@ -240,6 +240,7 @@ test('wechat guidance: fresh desktop turns track login without starting WeChat o
   const channelFirst = /未指定渠道时，先问.*等待答复.*不查人、不发送、不提示登录.*登录状态都不代表选择微信.*已明确用微信则不重复确认/
   assert.match(f.assembled.split('Spark 内置微信')[0], channelFirst)
   assert.match(f.assembled, /内置微信.*未登录.*仅当.*左侧「微信」→「扫码登录」/)
+  assert.match(f.assembled, /只问入口就到此为止.*有待办才.*登录后.*回复‘继续’.*不会自动执行.*不承诺自动发送/)
   assert.match(f.assembled, /普通问答.*不要提醒/)
   assert.equal(f.tools.size, 0)
   for (const overrides of [{ session: {} }, { modelSelection: undefined }, { toolStep: undefined },

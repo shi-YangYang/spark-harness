@@ -194,7 +194,8 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
       const turn = visible(context)
       if (turn?.preset !== 'standard') return ''
       if (!turn.session) return contactChannel + 'Spark 内置微信，当前未登录。仅当用户询问微信入口或要操作私人微信时，' +
-        '只简短提醒用户点击左侧「微信」→「扫码登录」，不复述旧消息。普通问答、公开检索或仅拟稿时不要提醒。' +
+        '简短指引点击左侧「微信」→「扫码登录」。只问入口就到此为止；有待办才补一句「登录后请回到这里回复‘继续’。」' +
+        '扫码不会自动执行，不承诺自动发送，不复述旧消息。普通问答、公开检索或仅拟稿时不要提醒。' +
         '不要代登录、索取凭据、改用终端或电脑控制访问微信或编造结果。'
       if (!tools.some(tool => toolStep.declares(tool))) return ''
       return contactChannel + guidance(ctx, agent, queryRevision.get(agent) === turn.session.revision)
