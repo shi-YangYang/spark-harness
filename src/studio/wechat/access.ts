@@ -99,6 +99,7 @@ function guidance(ctx: Context, agent: Agent, queriedThisLogin: boolean) {
     (queriedThisLogin ? '' : '本次登录尚无微信查询结果。仅在明确使用微信且对象清楚后按名称重新查找，不沿用旧登录的结果或编号；对象不明先问。') +
     '只用本次登录的微信工具返回的有效 conversation_id，已知就复用。按名称填 search：找人用 wx_contacts，找最近会话用 wx_list_conversations，' +
     '找群用 wx_groups，群内找人用 wx_get_group_members。同一目标只选一个，未匹配按回执处理，不扩大查找；仅在用户要列表时省略搜索词。' +
+    '查哪些会话未读只调用一次 wx_list_conversations，设 unread_only=true，省略 search。只看最前一个未读会话填 limit=1，仍统计未读数未知的会话。按最近会话范围回答，不补查或读消息。' +
     '按用户指定的查询数量填 limit，只看第一条填 1。仅 name_is_remark=true 表示 name 是备注，否则只作显示名，不断言是否设过备注。' +
     '仅按备注定位却无法确认时，用一句话直接问用户，等本人下一条消息。不要用 ask_user_question 更改本轮条件或额外查资料、聊天；普通姓名无需确认备注。' +
     '个人和群不能互相替代。类型不符或同名难辨先问备注等线索，不猜测、不逐个查详情或聊天，不向用户展示或索要内部 ID。' +

@@ -62,6 +62,12 @@ function querySummary(tool: string, args: Fields, value: unknown) {
   const receipt = fields(value) ? value : undefined
   if (tool === 'wx_get_media' && receipt?.status === 'not_found' && hasText(receipt.scope)) return noMatch(receipt.scope)
   if (receipt && ('status' in receipt || 'error' in receipt)) return
+  if (tool === 'wx_list_conversations' && args.unread_only === true) {
+    if (!Array.isArray(receipt?.items) || !hasText(receipt.scope) || !receipt.items.every(item =>
+      fields(item) && typeof item.unread === 'number' && Number.isSafeInteger(item.unread) && item.unread > 0)) return
+    if (!receipt.items.length) return '已检查最近会话'
+    return (receipt.scope.includes('仅预览前') ? '仅预览 ' : '') + receipt.items.length + ' 个未读会话'
+  }
   switch (tool) {
     case 'wx_list_conversations':
     case 'wx_contacts':

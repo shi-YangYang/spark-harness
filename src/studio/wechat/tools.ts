@@ -3,7 +3,7 @@ import { defineTool, type InferArgs, type ParameterSchemaSpec, type ToolDefiniti
 import { ownerTurns, sendGuidance, WechatDenied, type Access, type Operation, type WechatAction } from './access.ts'
 import { attachments } from './attachments.ts'
 import { WechatReadExhausted, type WechatRuntime } from './login.ts'
-import { attachmentKinds, chatInfo, directory, members, messageDirections, messages } from './queries.ts'
+import { attachmentKinds, chatInfo, directory, members, messageDirections, messages, unreadChats } from './queries.ts'
 import { sender } from './send.ts'
 import { wechatStorage } from './storage.ts'
 
@@ -67,9 +67,10 @@ export function installWechatTools(ctx: Context, access: Required<Access> & { ru
     tools.push(definition)
   }
 
-  tool('query', 'wx_list_conversations', '按名称查找最近的微信会话，省略 search 列出最近会话。', {
-    search, limit: { type: 'integer', description: '返回数量 1–50，默认 20。' },
-  }, (op, args) => directory(op, 'chats', args))
+  tool('query', 'wx_list_conversations', '按名称查找或列出最近的微信会话。查未读概览只用 unread_only=true。', {
+    unread_only: { type: 'boolean', description: '从最近 50 个会话筛选未读，只返回名称和条数，不读消息。与 search 互斥。' },
+    search, limit: { type: 'integer', description: '匹配后展示的会话数 1–50，默认 20。未读概览默认 50，最前一个填 1；不改变检查范围和未读数未知的会话统计。' },
+  }, (op, args) => args.unread_only ? unreadChats(op, args) : directory(op, 'chats', args))
   tool('query', 'wx_get_chat_info', '查已知会话的名称、类型、未读数和免打扰状态。读消息前无需此步。', { conversation_id },
     (op, args) => chatInfo(op, args.conversation_id))
   tool('query', 'wx_get_messages', '读取并保存指定会话最近的消息。在最近 100 条已同步消息中先筛选再取 limit 条。' +

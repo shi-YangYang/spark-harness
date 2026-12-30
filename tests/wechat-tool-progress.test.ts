@@ -27,6 +27,17 @@ test('all twelve WeChat rows identify the operation without showing partial or d
   assert.equal(titles.size, 12)
 })
 
+test('unread summaries show only conversation counts without requiring contact IDs', () => {
+  const tool = 'wx_list_conversations'
+  const args = { unread_only: true }
+  const items = [{ name: 'PRIVATE', unread: 3 }]
+  assert.equal(show(tool, args, { items, scope: 'PRIVATE' }), '查看微信会话 · 1 个未读会话')
+  assert.equal(show(tool, args, { items, scope: '仅预览前 1 个' }), '查看微信会话 · 仅预览 1 个未读会话')
+  assert.equal(show(tool, args, { items: [], scope: '未读数未知' }), '查看微信会话 · 已检查最近会话')
+  assert.match(show(tool, args, { items: [{ unread: 0 }], scope: 'PRIVATE' }), /结果未确认/)
+  assert.match(show(tool, {}, { items, scope: 'PRIVATE' }), /结果未确认/)
+})
+
 test('directory receipts show only counts and distinguish an empty search from an empty list or preview', () => {
   const contact = { ...target, name: 'PRIVATE 名称' }
   const chat = { ...contact, conversation_type: 'private' }

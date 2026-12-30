@@ -494,6 +494,38 @@ test('wechat tools: a failed lookup does not affect another lookup in the same t
   assert.deepEqual(members, [{ id: 'wxid_a', name: '成员' }])
 })
 
+test('wechat tools: unread overview filters locally before limiting and keeps read and unknown chats private', async t => {
+  const f = setup(t)
+  await f.start()
+  assert.match(f.assembled, /未读只调用一次 wx_list_conversations.*unread_only=true.*省略 search.*不补查或读消息/)
+  assert.match(f.assembled, /最前一个未读会话填 limit=1，仍统计未读数未知的会话/)
+  const request = { unread_only: true }
+  const tool = 'wx_list_conversations'
+  assert.equal((await f.call(tool, { ...request, search: '未读' })).status, 'denied')
+  assert.equal((await f.call(tool, { ...request, limit: 51 })).status, 'denied')
+  assert.deepEqual(f.commands, [])
+  const other = { id: 'wxid_PRIVATE', displayName: 'PRIVATE', ...privateFields }
+  const read = { ...other, unreadCount: 0 }
+  f.state.listed = [
+    read, other, { ...f.state.chat, unreadCount: 8, muted: true }, { ...other, unreadCount: -1 },
+    { ...other, remark: '林夏', unreadCount: 3 },
+  ]
+  const overview = await f.call(tool, request)
+  assert.deepEqual(overview.items, [{ name: '项目组', unread: 8 }, { name: '林夏', unread: 3 }])
+  assert.match(overview.scope, /仅查最近 5 个会话.*不代表全部.*2 个会话有未读.*2 个会话的未读数未知/)
+  assert.doesNotMatch(JSON.stringify(overview), /PRIVATE|wxid|@chatroom/)
+  const limited = await f.call(tool, { ...request, limit: 1 })
+  assert.deepEqual(limited.items, [{ name: '项目组', unread: 8 }])
+  assert.match(limited.scope, /仅查最近 5 个会话.*2 个会话的未读数未知.*仅预览前 1 个未读会话/)
+  assert.doesNotMatch(JSON.stringify(limited), /林夏/)
+  f.state.listed = [...Array(50).fill(read), { ...f.state.chat, unreadCount: 2 }]
+  const none = await f.call(tool, request)
+  assert.deepEqual(none.items, [])
+  assert.match(none.scope, /仅查最近 50 个会话，不代表全部.*不扩大查询/)
+  assert.deepEqual(f.commands, Array(3).fill(['chats', 'list', '--limit', '50']))
+  assert.deepEqual(readdirSync(f.native), [])
+})
+
 test('wechat tools: targeted conversation and member lookups use native filters and bound projected results', async t => {
   const f = setup(t)
   await f.start()

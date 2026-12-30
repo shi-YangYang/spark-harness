@@ -18,6 +18,7 @@ export type MediaSelection = {
   direction?: Direction
 }
 const recentLimit = 100
+const chatLimit = 50
 const identifier = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,159}(?:@chatroom)?$/
 const conversationHint = 'conversation_id 请使用微信工具返回的会话 ID，不能填昵称或群名。'
 
@@ -125,9 +126,29 @@ function nameKey(entry: { name?: string; conversation_type?: string }) {
   return (entry.conversation_type ?? '') + ':' + (entry.name ?? '').normalize().toLowerCase()
 }
 
+export async function unreadChats(op: Operation, { limit, search }: Listing) {
+  if (search !== undefined) throw new WechatDenied('未读概览请只用 unread_only=true，不要同时填写 search。')
+  const size = count(limit ?? chatLimit, chatLimit)
+  const recent = page(await op.run(['chats', 'list', '--limit', String(chatLimit)])).slice(0, chatLimit)
+  const matches = []
+  let unknown = 0
+  for (const row of recent) {
+    const n = row?.unreadCount
+    if (!validRow(row) || typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) unknown++
+    else if (n > 0) matches.push({ name: contact(row).name, unread: n })
+  }
+  return {
+    items: matches.slice(0, size),
+    scope: `仅查最近 ${recent.length} 个会话，不代表全部。已确认 ${matches.length} 个会话有未读。` +
+      (unknown ? `另有 ${unknown} 个会话的未读数未知。` : '') +
+      (matches.length > size ? `仅预览前 ${size} 个未读会话。` : '') +
+      '按此范围回答，不扩大查询，不打开聊天。',
+  }
+}
+
 export async function directory(op: Operation, kind: Directory, { limit, search }: Listing) {
   const word = query(search)
-  const size = count(limit, kind === 'chats' ? 50 : 100)
+  const size = count(limit, kind === 'chats' ? chatLimit : 100)
   // Native find takes a keyword only. Bound its results here, without falling back to list.
   const result = await op.run(word ? [kind, 'find', word] : [kind, 'list', '--limit', String(size)])
   const matches = rows(result)
