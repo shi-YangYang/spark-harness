@@ -237,6 +237,8 @@ test('wechat guidance: fresh desktop turns track login without starting WeChat o
   f.connected(false)
   assert.equal(f.prompt(), '')
   await f.start()
+  const channelFirst = /未指定渠道时，先问.*等待答复.*不查人、不发送、不提示登录.*登录状态都不代表选择微信.*已明确用微信则不重复确认/
+  assert.match(f.assembled.split('Spark 内置微信')[0], channelFirst)
   assert.match(f.assembled, /内置微信.*未登录.*仅当.*左侧「微信」→「扫码登录」/)
   assert.match(f.assembled, /普通问答.*不要提醒/)
   assert.equal(f.tools.size, 0)
@@ -247,6 +249,7 @@ test('wechat guidance: fresh desktop turns track login without starting WeChat o
   assert.equal(f.prompt(), '')
   assert.equal(f.tools.size, 0)
   await f.start()
+  assert.match(f.assembled.split('Spark 内置微信')[0], channelFirst)
   assert.match(f.assembled, /微信已登录.*本轮.*wx_/)
   assert.match(f.assembled, /「完全权限」.*发送一次.*export_to_workspace=true.*file_path/)
   assert.match(f.assembled, /查找前.*通知多人.*内容相同也算多次.*一个群发一条只算一次/)
@@ -260,7 +263,7 @@ test('wechat guidance: fresh desktop turns track login without starting WeChat o
   assert.match(f.tools.get('wx_get_media')!.description, /限定人物、日期或内容.*消息 ID/)
   assert.match(f.assembled, /retryable=true.*含首次最多 3 次/)
   for (const tool of f.tools.values()) {
-    if (tool.name.startsWith('wx_send_')) assert.match(tool.description, /retryable=true.*含首次最多 3 次/)
+    if (tool.name.startsWith('wx_send_')) assert.match(tool.description, /本人已选微信并要求发送.*retryable=true.*含首次最多 3 次/)
   }
   assert.doesNotMatch(f.assembled, /扫码|未登录/)
   assert.equal(f.tools.size, 12)
@@ -281,7 +284,7 @@ test('wechat guidance: fresh requests reread messages and a new login invalidate
   await f.start()
   const fresh = f.assembled
   assert.match(fresh, /仅整理已有内容、拟稿或公开检索不操作微信/)
-  assert.match(fresh, /按名称重新查找.*不沿用旧登录的结果或编号/)
+  assert.match(fresh, /仅在明确使用微信且对象清楚后按名称重新查找.*不沿用旧登录的结果或编号/)
   assert.match(fresh, /本次登录.*conversation_id.*复用/)
   assert.match(fresh, /每次.*复查.*本轮用 wx_get_messages 重新读取.*同一请求不重复拉取.*读取失败.*不用旧消息代答/)
 
@@ -1031,6 +1034,7 @@ test('wechat tools: direct sends bind exact content, recipient, quoted message a
   const result = await f.call('wx_send_message', { ...target, text: '  ' + text.replaceAll('\n', '\r\n') + ' ',
     reply_to_message_id: 'msg-1' })
   assert.equal(result.status, 'sent')
+  assert.match(result.message, /收件方状态未知.*仅代发时，最终只回答「微信已受理。」$/)
   assert.match(result.message, /微信已受理.*不推断.*送达.*已读.*回复/)
   assert.match(result.message, /除非用户明确要求.*不要读取聊天记录/)
   assert.deepEqual(f.commands.slice(0, 2), [['messages', 'get', room, 'msg-1'], ['chats', 'get', room]])

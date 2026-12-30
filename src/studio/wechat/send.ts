@@ -20,7 +20,7 @@ type Outbox = {
 type Bridge = { createOutbox(directory: string): Outbox }
 
 const results = {
-  sent: '微信已受理。只报告受理结果，不推断是否送达、已读或有回复。除非用户明确要求，不要读取聊天记录核实。',
+  sent: '微信已受理。收件方状态未知，不推断是否送达、已读或回复。除非用户明确要求，不要读取聊天记录核实。仅代发时，最终只回答「微信已受理。」',
   deferred: '当前时段暂不能发送。消息未发出，也不会自动补发。',
   blocked: '未发送。不要自动重试。',
   unknown: '发送结果未确认，请本人在微信中查看，不要重试。',

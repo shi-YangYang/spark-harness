@@ -39,7 +39,7 @@ export type WechatAction = 'query' | 'export' | 'send'
 export class WechatDenied extends Error {}
 
 const sendLimit = 3
-export const sendGuidance = '仅在本人明确要求时发送一次，每次限一个会话、一条消息或附件。只有返回 retryable=true 才可修正参数，含首次最多 ' +
+export const sendGuidance = '仅在本人已选微信并要求发送时发送一次，每次限一个会话、一条消息或附件。只有返回 retryable=true 才可修正参数，含首次最多 ' +
   sendLimit + ' 次，不猜测收件人或重复投递。'
 
 // Only local validation can return this value. Exceptions, including cancellation
@@ -68,6 +68,9 @@ function policy(ctx: Context, agent: Agent) {
 }
 
 const unavailable = '当前会话的微信操作权限不可用。'
+const contactChannel = '代为联系前，先看用户本次请求和相关上文。只说找人、问话或转告而未指定渠道时，' +
+  '先问「想通过什么方式联系？」并等待答复，不查人、不发送、不提示登录。人名和登录状态都不代表选择微信。' +
+  '已明确用微信则不重复确认。'
 const noSend = '不能发送微信消息和附件，只有发送才需要「完全权限」。'
 const chooseSend = '查找前先判断收件人和消息数量。通知多人，即使内容相同也算多次；往一个群发一条只算一次。' +
   '需要多次发送且用户未指定本次发哪一项时，只问「这次发给哪一位？」或「这次发哪一条？」并等待答复。' +
@@ -91,7 +94,7 @@ function guidance(ctx: Context, agent: Agent, queriedThisLogin: boolean) {
     '不为此先查联系人、群或消息，不下载或展示内容，不调用工具试探或改走其他途径。'
   return 'Spark 内置微信已登录（左侧「微信」）。操作私人微信只用本轮 wx_* 工具。' + scope + restricted +
     '不用终端或电脑控制替代。仅整理已有内容、拟稿或公开检索不操作微信。' +
-    (queriedThisLogin ? '' : '本次登录尚无微信查询结果。操作指定对象时先按名称重新查找，不沿用旧登录的结果或编号；对象不明先问。') +
+    (queriedThisLogin ? '' : '本次登录尚无微信查询结果。仅在明确使用微信且对象清楚后按名称重新查找，不沿用旧登录的结果或编号；对象不明先问。') +
     '只用本次登录的微信工具返回的有效 conversation_id，已知就复用。按名称填 search：找人用 wx_contacts，找最近会话用 wx_list_conversations，' +
     '找群用 wx_groups，群内找人用 wx_get_group_members。同一目标只选一个，未匹配按回执处理，不扩大查找；仅在用户要列表时省略搜索词。' +
     '个人和群不能互相替代。类型不符或同名难辨先问备注等线索，不猜测、不逐个查详情或聊天，不向用户展示或索要内部 ID。' +
@@ -190,11 +193,11 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
       if (!access.session || !agent || toolStep?.agent !== agent) return ''
       const turn = visible(context)
       if (turn?.preset !== 'standard') return ''
-      if (!turn.session) return 'Spark 内置微信，当前未登录。仅当用户询问微信入口或要操作私人微信时，' +
+      if (!turn.session) return contactChannel + 'Spark 内置微信，当前未登录。仅当用户询问微信入口或要操作私人微信时，' +
         '只简短提醒用户点击左侧「微信」→「扫码登录」，不复述旧消息。普通问答、公开检索或仅拟稿时不要提醒。' +
         '不要代登录、索取凭据、改用终端或电脑控制访问微信或编造结果。'
       if (!tools.some(tool => toolStep.declares(tool))) return ''
-      return guidance(ctx, agent, queryRevision.get(agent) === turn.session.revision)
+      return contactChannel + guidance(ctx, agent, queryRevision.get(agent) === turn.session.revision)
     },
   })
 
