@@ -1197,6 +1197,7 @@ test('friend mode sends the named task directly once, cannot relay a reply or us
   for (const { messages } of calls) assertProgramRule(messages)
   expect(calls[0].tools?.map(t => t.function.name).sort()).toEqual(['ask_friend_agent', 'get_friend_reply', 'list_friends'])
   expect(JSON.stringify(calls[0].messages)).toContain('SPARK_TEST_PERSONAL')
+  expect(JSON.stringify(calls[0].messages)).toContain('没有提问工具时直接用文字问')
   expect(lastResult()).toContain('何知夏')
   expect(lastResult()).not.toContain('反向来信不带给模型')
   expect(lastResult()).not.toContain('另一段关系的答复')

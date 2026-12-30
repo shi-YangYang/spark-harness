@@ -73,6 +73,9 @@ test('mobile: settle native questions and one-time approvals, select a workspace
     await page.getByRole('treeitem', { name: /安排会议/ }).click()
     const question = page.getByRole('heading', { name: '选择见面地点' })
     await expect(question).toBeVisible()
+    const firstTurn = model.calls.find(call => JSON.stringify(call.messages).includes('请确认地点') &&
+      call.tools?.some(tool => tool.function.name === 'ask_user_question'))
+    expect(JSON.stringify(firstTurn?.messages)).toContain('问清缺项并等待')
     const pending = async () => link.call({ action: 'pending', ...target })
     const answer = (promptId: string, index: number) => link.call({
       action: 'respond', ...target, promptId, answer: { kind: 'question', answers: [{ selected: [index] }] },

@@ -181,6 +181,22 @@ export async function apply(ctx: Context, config: HostOptions) {
     order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX') + 1,
     text: personalTemplate(),
   })
+  // Runtime context also reaches complete presets. Keep it independent of account and tool availability.
+  ctx.systemPrompt.context({
+    name: 'spark-harness:task-flow',
+    order: ctx.systemPrompt.getContextOrder('WEB_SURFACE') + 2,
+    interpolate: false, required: true,
+    text({ agent, session, modelSelection }) {
+      if (!agent || agent.session !== session || !modelSelection || session.header.origin === 'subagent' ||
+          session.header.delegationDepth) return ''
+      return '结合当前请求和相关上文，在权限内明确就做，不重复确认。只要草稿或预览时不落盘、不发送。' +
+        '若对象、操作、范围、时间或地点不明且影响结果，先用一句话问清缺项并等待，不猜测后搜索或执行。' +
+        '可在明确范围内做必要的只读定位；有多个合理候选时先让用户选，不能按新旧、顺序或热度擅选。' +
+        '不翻查无关目录、环境或历史来猜用户意图。没有提问工具时直接用文字问；后台任务只报告缺项。' +
+        '补充后沿用未变条件，改口以最新要求为准，取消即停止。按实际结果交代完成与失败，受理不等于完成，' +
+        '不重复已成功或结果不明的写入、提交等操作。'
+    },
+  })
   const sessionUsage = createSessionUsage(ctx.get('sessionPersistence') as UsageStore, ctx.sessions, id => ledger.isPeerSession(id))
   const currentModel = () => ctx.agentDefaultModel.currentSelection().model
   ctx.on('settings/document-updated', () => http.notify())
