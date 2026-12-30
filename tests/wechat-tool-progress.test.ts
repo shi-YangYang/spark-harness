@@ -35,6 +35,9 @@ test('directory receipts show only counts and distinguish an empty search from a
   assert.equal(show('wx_list_conversations', {}, [chat]), '查看微信会话 · 1 个')
   assert.equal(show('wx_groups', {}, []), '查找微信群聊 · 列表为空')
   assert.equal(show('wx_groups', { search: 'PRIVATE' }, []), '查找微信群聊 · 无匹配项')
+  const miss = { items: [], scope: 'PRIVATE' }
+  assert.equal(show('wx_contacts', { search: 'PRIVATE' }, miss), '查找微信联系人 · 无匹配项')
+  assert.equal(show('wx_get_group_members', { ...target, search: 'PRIVATE' }, miss), '查看微信群成员 · 无匹配项')
   const members = listPreview(Array.from({ length: 200 }, (_, i) => ({
     id: 'wxid_' + 'a'.repeat(120) + i, name: 'PRIVATE'.repeat(20),
   })))

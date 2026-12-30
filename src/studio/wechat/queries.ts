@@ -6,6 +6,7 @@ import type { WechatStorage } from './storage.ts'
 
 type Row = Record<string, unknown>
 type Listing = { limit?: number; search?: string }
+type Directory = 'chats' | 'contacts' | 'groups'
 export const attachmentKinds = ['image', 'file', 'voice', 'video', 'sticker'] as const
 const downloadable = new Set<string>(attachmentKinds)
 export type MediaSelection = {
@@ -92,12 +93,32 @@ export async function chatInfo(op: Operation, conversation: string) {
   return chat(row)
 }
 
-export async function directory(op: Operation, kind: 'chats' | 'contacts' | 'groups', { limit, search }: Listing) {
+const lookupScope = {
+  contacts: ['已保存的联系人', '准确备注或姓名'],
+  groups: ['已保存的群聊', '准确群名'],
+  chats: ['最近会话', '准确备注或会话名称'],
+  members: ['指定群的成员', '群内昵称'],
+} as const
+
+function lookupPreview<T>(kind: Directory | 'members', word: string | undefined, items: T[]) {
+  if (!word || items.length) return listPreview(items)
+  const [source, clue] = lookupScope[kind]
+  const fallback = kind === 'contacts' || kind === 'groups'
+    ? '仅为联系该对象时，可用原完整关键词在 wx_list_conversations 补查一次。个人与群不可互相替代。'
+    : '停止查找。'
+  return {
+    items,
+    scope: source + '中无匹配项。单纯查询只报告结果。' + fallback +
+      '仍需定位时请用户补充' + clue + '，不要缩短关键词、遍历名单、翻阅聊天或猜测。',
+  }
+}
+
+export async function directory(op: Operation, kind: Directory, { limit, search }: Listing) {
   const word = query(search)
   const size = count(limit, kind === 'chats' ? 50 : 100)
   // Native find takes a keyword only. Bound its results here, without falling back to list.
   const result = await op.run(word ? [kind, 'find', word] : [kind, 'list', '--limit', String(size)])
-  return listPreview(rows(result).slice(0, size).map(kind === 'chats' ? chat : contact))
+  return lookupPreview(kind, word, rows(result).slice(0, size).map(kind === 'chats' ? chat : contact))
 }
 
 export async function members(op: Operation, conversation: string, { search, limit = 100 }: Listing) {
@@ -107,7 +128,7 @@ export async function members(op: Operation, conversation: string, { search, lim
   const word = query(search)
   const size = count(limit, 200)
   const result = await op.run(['groups', 'members', 'list', conversation, ...(word ? ['--search', word] : []), '--limit', String(size)])
-  return listPreview(rows(result).slice(0, size).map(row => ({
+  return lookupPreview('members', word, rows(result).slice(0, size).map(row => ({
     id: id(row.id), name: label(row.roomDisplayName, row.displayName, row.nickname, row.mentionName),
   })))
 }

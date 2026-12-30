@@ -93,7 +93,7 @@ function setup(t: TestContext, installed = true) {
         case 'chats get': return state.chat
         case 'chats find': return { items: state.listed ?? [chat], ...privateFields }
         case 'groups members': return { items: state.listed ?? [{}, { id: 'wxid_a', displayName: '成员', ...privateFields }] }
-        default: return { items: [{ id: '--server' }, { displayName: 'PRIVATE' }, chat], ...privateFields }
+        default: return { items: state.listed ?? [{ id: '--server' }, { displayName: 'PRIVATE' }, chat], ...privateFields }
       }
     },
   }
@@ -251,7 +251,8 @@ test('wechat guidance: fresh desktop turns track login without starting WeChat o
   assert.match(f.assembled, /查找前.*通知多人.*内容相同也算多次.*一个群发一条只算一次/)
   assert.match(f.assembled, /用户未指定本次.*只问.*发给哪一位.*发哪一条.*等待答复.*不查人、不发送.*不自行挑选或拆分.*不承诺补发/)
   assert.match(f.assembled, /conversation_id.*复用.*search.*wx_contacts.*wx_list_conversations.*wx_groups.*wx_get_group_members/)
-  assert.match(f.assembled, /同一目标只选一个.*未匹配.*同名.*先问备注.*不逐个.*不向用户展示或索要内部 ID/)
+  assert.match(f.assembled, /同一目标只选一个.*未匹配.*不扩大查找.*仅在用户要列表时省略搜索词/)
+  assert.match(f.assembled, /个人和群不能互相替代.*类型不符或同名.*先问备注.*不逐个.*不向用户展示或索要内部 ID/)
   assert.match(f.assembled, /wx_get_messages.*不重复拉取/)
   assert.match(f.assembled, /只要最新附件.*wx_get_media.*latest.*不先读取或导出消息/)
   assert.match(f.tools.get('wx_get_messages')!.description, /最新附件.*wx_get_media.*不调用本工具/)
@@ -466,7 +467,10 @@ test('wechat tools: targeted conversation and member lookups use native filters 
     { id: 'wxid_a', name: '小明' },
   ])
   f.state.listed = []
-  assert.deepEqual(await f.call('wx_get_group_members', { ...target, search: '空' }), [])
+  const missing = await f.call('wx_get_group_members', { ...target, search: '空' })
+  assert.deepEqual(missing.items, [])
+  assert.match(missing.scope, /指定群的成员.*无匹配项.*停止查找.*群内昵称/)
+  assert.doesNotMatch(missing.scope, /wx_list_conversations/)
   f.state.onCommand = () => { throw new Error('PRIVATE') }
   const failure = await f.call('wx_list_conversations', { search: '空' })
   assert.equal(failure.status, 'denied')
@@ -476,6 +480,30 @@ test('wechat tools: targeted conversation and member lookups use native filters 
     ['groups', 'members', 'list', room, '--search', '明', '--limit', '1'],
     ['groups', 'members', 'list', room, '--search', '空', '--limit', '100'],
     ['chats', 'find', '空'],
+  ])
+})
+
+test('wechat tools: directory misses guide clarification without broadening searches or changing explicit lists', async t => {
+  const f = setup(t)
+  await f.start()
+  f.state.listed = []
+  for (const [tool, hint] of [
+    ['wx_contacts', /联系人.*原完整关键词.*wx_list_conversations 补查一次.*准确备注或姓名/],
+    ['wx_groups', /群聊.*原完整关键词.*wx_list_conversations 补查一次.*准确群名/],
+    ['wx_list_conversations', /最近会话.*停止查找.*准确备注或会话名称/],
+  ] as const) {
+    const miss = await f.call(tool, { search: 'PRIVATE' })
+    assert.deepEqual(miss.items, [])
+    assert.match(miss.scope, hint)
+    assert.match(miss.scope, /无匹配项.*单纯查询只报告结果.*不要缩短关键词、遍历名单、翻阅聊天或猜测/)
+    assert.doesNotMatch(JSON.stringify(miss), /PRIVATE/)
+  }
+  assert.deepEqual(f.commands, [['contacts', 'find', 'PRIVATE'], ['groups', 'find', 'PRIVATE'], ['chats', 'find', 'PRIVATE']])
+  assert.deepEqual(await f.call('wx_contacts', {}), [])
+  assert.deepEqual(await f.call('wx_get_group_members', target), [])
+  f.state.listed = [{ id: 'wxid_a', displayName: '更正后的姓名', ...privateFields }]
+  assert.deepEqual(await f.call('wx_contacts', { search: '更正后的姓名' }), [
+    { conversation_id: 'wxid_a', name: '更正后的姓名' },
   ])
 })
 
