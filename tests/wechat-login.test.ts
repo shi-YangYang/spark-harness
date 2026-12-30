@@ -11,7 +11,7 @@ import { wechatRoutes } from '../src/studio/routes.ts'
 import { studioSettings } from '../src/studio/settings.ts'
 import { claimWechat } from '../src/studio/wechat/lease.ts'
 import { createWechatLogin, WechatReadExhausted, type WechatRuntime } from '../src/studio/wechat/login.ts'
-import { logoutWechatOnHostExit, logoutWechatOnStartup } from '../src/studio/wechat/native.ts'
+import { logoutWechatOnHostExit, logoutWechatOnStartup, mentionPermissionDenied } from '../src/studio/wechat/native.ts'
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
 const posix = { skip: process.platform === 'win32' && 'fixture uses a POSIX shebang' }
@@ -75,6 +75,14 @@ if (exists('failures')) {
     if (failure === 'empty') process.exit(0)
     if (failure === 'malformed') { console.log('{PRIVATE'); process.exit(3) }
     if (failure === 'business') result({ error: 'PRIVATE' }, 3)
+    if (failure && action === 'messages send') {
+      console.error('Submission receipt: /PRIVATE/permission_denied')
+      const retryable = failure === 'retryable'
+      if (failure !== 'unstructured') console.error(JSON.stringify({
+        error: { code: retryable ? 'forbidden' : failure, message: 'PRIVATE forbidden', retryable },
+      }))
+      process.exit(4)
+    }
     if (failure) {
       console.error(JSON.stringify({ error: { message: 'PRIVATE', retryable: failure === 'unavailable' } }))
       process.exit(failure === 'denied' ? 4 : 3)
@@ -435,6 +443,22 @@ test('wechat: no retries for rejected or malformed replies, media downloads or s
   await assert.rejects(session.run(['messages', 'media']), { message: '微信操作未完成。' })
   await assert.rejects(session.run(['messages', 'send', 'filehelper', '--text=example']), { message: '微信操作未完成。' })
   assert.deepEqual(events().filter(event => event.startsWith('messages')), ['messages media', 'messages send'])
+})
+
+test('wechat: only explicit permanent mention permission errors survive the private CLI boundary', posix, async t => {
+  const { start, events } = harness(t)
+  const { connect, failures } = await start()
+  const session = await connect()
+  const send = ['messages', 'send', '123@chatroom', '--text=example']
+  const all = [...send, '--mention-all']
+  const errors = ['permission_denied', 'forbidden', 'unstructured', 'unknown', 'retryable', 'forbidden']
+  failures({ 'auth status': [], 'messages send': errors })
+  assert.deepEqual(await session.run(all), { state: mentionPermissionDenied })
+  assert.deepEqual(await session.run([...send, '--mention', 'wxid_a']), { state: mentionPermissionDenied })
+  for (const args of [all, all, all, send]) {
+    await assert.rejects(session.run(args), { message: '微信操作未完成。' })
+  }
+  assert.deepEqual(events().slice(1), errors.flatMap(() => ['auth status', 'messages send', 'auth status']))
 })
 
 test('wechat: cancellation, revoked permissions and a changed account stop pending retries', posix, async t => {

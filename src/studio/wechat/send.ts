@@ -7,6 +7,7 @@ import { SendCorrection, WechatDenied, type Operation } from './access.ts'
 import type { MediaKind, Snapshot } from './attachments.ts'
 import type { WechatSession } from './login.ts'
 import type { MentionOptions } from './mention.ts'
+import { mentionPermissionDenied } from './native.ts'
 import { chatInfo, fitsMessage, id, messageTextLimit, oneMessage, resolveMention, sendTargetCorrection, validId } from './queries.ts'
 
 type Item = {
@@ -20,8 +21,9 @@ type Outbox = {
 }
 type Bridge = { createOutbox(directory: string): Outbox }
 
-export const unconfirmedSend = '发送结果未确认，不能判定成功或失败，请本人在微信核实，不要重试。' +
-  '追问状态或说“没发出去再发”时也只说明结果未确认，不查聊天、不重发。'
+const followUp = '追问状态或说“没发出去再发”时也只说明结果未确认，不查聊天、不重发。'
+export const unconfirmedSend = '发送结果未确认，不能判定成功或失败，请本人在微信核实，不要重试。' + followUp
+const restrictedMention = '微信返回权限限制。发送结果未确认，不能判定成功或失败，请本人在微信核实群提醒权限及发送结果，不要重试或改发普通消息。' + followUp
 
 const results = {
   sent: '微信已受理。收件方状态未知，不推断是否送达、已读或回复。除非用户明确要求，不要读取聊天记录核实。仅代发时，最终只回答「微信已受理。」',
@@ -78,6 +80,7 @@ export function sender(root: string) {
     const idempotencyKey = createHash('sha256').update(JSON.stringify([op.agent.id, op.ownerMessageId])).digest('hex')
     let dispatched = false
     let accepted = false
+    let restricted = false
     const outcome = await queue.deliver({ ...item, idempotencyKey }, async queued => {
       op.check()
       check?.()
@@ -89,11 +92,12 @@ export function sender(root: string) {
       const args = ['messages', 'send', queued.conversationId, ...data, ...mention, '--idempotency-key', id(queued.requestId)]
       dispatched = true
       const result = await op.run(args, check)
+      restricted = mention.length > 0 && result.state === mentionPermissionDenied
       if (result.state !== 'accepted' || typeof result.serverId !== 'string' || !result.serverId.trim()) throw new Error()
       accepted = true
     }).catch(() => 'unknown' as const)
     const status = outcome === 'sent' && accepted ? 'sent' : dispatched || outcome === 'sent' ? 'unknown' : outcome
-    return { status, message: results[status], retryable: false }
+    return { status, message: restricted ? restrictedMention : results[status], retryable: false }
   }
 
   async function text(op: Operation, conversation: string, input: string, options: MentionOptions & { reply_to_message_id?: string }) {

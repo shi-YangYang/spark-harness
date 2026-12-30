@@ -20,6 +20,8 @@ export type WechatClient = {
 
 const failed = () => new Error('微信操作未完成。')
 export class WechatNoReply extends Error {}
+// Only the host can produce this state, never a JSON response from the bridge.
+export const mentionPermissionDenied = Symbol('mentionPermissionDenied')
 
 function launchFailure(code?: string) {
   return code && ['EAGAIN', 'EBUSY', 'EMFILE', 'ENFILE', 'ETXTBSY'].includes(code)
@@ -32,6 +34,14 @@ function transientExit(code: number | null, diagnostic?: string) {
   if (code !== 3 || !diagnostic) return false
   try { return JSON.parse(diagnostic)?.error?.retryable === true }
   catch { return false }
+}
+
+function deniedMention(args: string[], diagnostic?: string) {
+  if (!diagnostic || !(args.includes('--mention') || args.includes('--mention-all'))) return false
+  try {
+    const error = JSON.parse(diagnostic.replace(/^Submission receipt: [^\r\n]+\r?\n/, ''))?.error
+    return error?.retryable === false && (error.code === 'permission_denied' || error.code === 'forbidden')
+  } catch { return false }
 }
 
 // Never resolve a program through a workspace, shell, PATH, or a saved wx installation.
@@ -130,6 +140,7 @@ async function command(wx: string, home: string, args: string[], signal: AbortSi
   let output = Buffer.concat(chunks).toString()
   // wx can append a human-readable submission receipt after a send, even in JSON mode.
   if (args[7] === 'messages' && args[8] === 'send') {
+    if (code === 4 && bytes === 0 && deniedMention(args, diagnostic)) return { state: mentionPermissionDenied }
     output = output.replace(/\r?\nSubmission receipt: [^\r\n]+\r?\n?$/, '')
   }
   try { reply = JSON.parse(output) }

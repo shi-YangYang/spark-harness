@@ -11,6 +11,7 @@ import type { AssembleContext, PromptContext, PromptSection } from '@deepseek-ai
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { ownerTurns } from '../src/studio/wechat/access.ts'
 import { WechatReadExhausted, type WechatSession } from '../src/studio/wechat/login.ts'
+import { mentionPermissionDenied } from '../src/studio/wechat/native.ts'
 import { installWechatTools } from '../src/studio/wechat/tools.ts'
 
 // A deterministic local queue boundary: no account, transport, scheduler or clock.
@@ -1690,9 +1691,21 @@ test('wechat tools: permissions, cancellation and uncertain delivery still prote
   f.state.beforeDispatch = undefined
   f.state.send = { state: 'pending' }
   await f.start(owner(text))
-  assert.equal((await f.call(tool, all)).status, 'unknown')
+  const pending = await f.call(tool, all)
+  assert.equal(pending.status, 'unknown')
+  assert.doesNotMatch(pending.message, /权限限制/)
   assert.equal((await f.call(tool, post)).status, 'denied')
   assert.equal(f.sends().length, 1)
+
+  f.state.send = { state: mentionPermissionDenied, message: 'PRIVATE' }
+  await f.start(owner(text))
+  const restricted = await f.call(tool, all)
+  assert.equal(restricted.status, 'unknown')
+  assert.equal(restricted.retryable, false)
+  assert.match(restricted.message, /权限限制.*未确认.*核实群提醒权限及发送结果.*不要重试或改发普通消息.*不查聊天、不重发/)
+  assert.doesNotMatch(JSON.stringify(restricted), /PRIVATE/)
+  assert.equal((await f.call(tool, post)).status, 'denied')
+  assert.equal(f.sends().length, 2)
 })
 
 test('wechat tools: only an adjacent owner clarification can fill an unresolved member in the same verified group', async t => {
