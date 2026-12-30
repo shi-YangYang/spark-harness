@@ -20,6 +20,7 @@ type Ask = { clientId: string; questionId: number | null }
 
 const denied = (message: string) => ({ status: 'denied', message })
 const unknown = { status: 'unconfirmed', message: '发送未确认。请稍后查收，不要自动重新发送。' }
+const submitted = '只能确认任务已提交到中转，无法确认对方是否收到、已读或执行。'
 const invalidThread = '此会话的账号或好友关系已变化，请新建好友模式会话。'
 
 // A directory lookup may precede the task, but arbitrary prose cannot introduce an address.
@@ -206,7 +207,7 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
       }
       if (ask.questionId === null) remember.run(result.id, ask.clientId)
       return result.status === 'pending'
-        ? { ...result, message: '任务已提交，还没收到回复，无法确认是否完成。可在本会话点「查看 Agent 聊天」，或稍后再查收。' }
+        ? { ...result, message: submitted + '暂无回复。可在本会话点「查看 Agent 聊天」，或稍后再查收。' }
         : result
     } catch (error) {
       signal.throwIfAborted()
@@ -241,7 +242,7 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
     const { friends, thread, check, accessSignal, taskAccessSupported } = directory(scope)
     if (thread.peer && thread.peer !== handle) return denied('一个会话只联系一位好友。请新建好友模式会话。')
     if ((turn.recipient === undefined ? thread.peer : turn.recipient) !== handle) {
-      return denied('请在消息中指定好友账号或唯一昵称。')
+      return denied('无法核对收件人。请本人回复 @账号 或唯一昵称即可，不用重写任务。不要提议代填账号。')
     }
     const friend = friends.find(f => f.handle === handle)
     if (!friend) return denied('请先在「好友」中添加这个账号。')
@@ -290,8 +291,8 @@ export function friendConversations(db: DatabaseSync, social: Social, isPeer: (i
       return await lookup(ref, { clientId, questionId: id }, AbortSignal.any([live, deadline.signal]))
     } catch {
       signal.throwIfAborted()
-      // Losing permission to read a reply cannot undo the relay's confirmed delivery.
-      return { status: 'sent', id, message: '任务已提交，暂时无法确认是否完成。请稍后再查收。' }
+      // Losing permission to read a reply cannot undo the relay's acceptance.
+      return { status: 'sent', id, message: submitted + '暂时无法核对是否有回复。请稍后再查收。' }
     } finally {
       clearTimeout(timer)
     }

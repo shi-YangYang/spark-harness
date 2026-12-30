@@ -295,6 +295,26 @@ test('friend tools: only an owner-named recipient may receive a first task; do n
   assert.deepEqual((await p.owner.history(p.toBob)).messages, [])
 })
 
+test('friend tools: a lookup does not bind a recipient; the owner can supply just the account after clarification', async t => {
+  const p = await pair(t, async () => '不应触发')
+  await p.ownerAccess()
+  const send = t.mock.method(p.peer, 'send')
+  const tools = friendConversations(p.bobDb, p.peer, () => false)
+  const named = ownerTurn(tools, '请让阿莉的 Agent 帮个忙')
+  assert.equal(named.turn.recipient, 'alice')
+  assert.equal(tools.list(named).status, 'ok')
+  const task = '项目预计周几交付？'
+  const missing = await tools.ask(ownerTurn(tools, '让她告诉我' + task), 'miss', 'alice', task)
+  assert.equal(missing.status, 'denied')
+  assert.ok('message' in missing)
+  assert.match(missing.message, /本人回复 @账号.*不用重写任务.*不要提议代填账号/)
+  assert.deepEqual(tools.friendRecipient('native'), { status: 'unbound' })
+  assert.equal(send.mock.callCount(), 0)
+  assert.equal((await tools.ask(ownerTurn(tools, '@alice'), 'submit', 'alice', task)).status, 'answered')
+  assert.equal(send.mock.callCount(), 1)
+  assert.equal(send.mock.calls[0].arguments[0].text, task)
+})
+
 test('friend tools: a natural opening names one recipient and cannot redirect a bound conversation', async t => {
   const p = await pair(t, async () => '不应触发')
   await p.ownerAccess()
@@ -532,6 +552,9 @@ for (const change of ['logout', 'remove friend', 'revoke']) {
     } finally { gate.resolve('本机助手') }
     const result = await sending
     assert.equal(result.status, 'sent')
+    assert.ok('message' in result)
+    assert.match(result.message, /只.*已提交到中转.*无法确认对方是否收到、已读或执行.*暂时无法核对是否有回复/)
+    assert.doesNotMatch(result.message, /暂无回复/)
     assert.ok('id' in result && result.id === id)
     assert.equal('text' in result, false)
     assert.equal(lookup.mock.callCount(), 0)
