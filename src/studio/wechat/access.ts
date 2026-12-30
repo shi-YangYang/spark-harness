@@ -81,7 +81,7 @@ function authorize(ctx: Context, agent: Agent, action: WechatAction) {
   if (action === 'export' && !allowed.export) throw new WechatDenied(noExport + '。')
 }
 
-function guidance(ctx: Context, agent: Agent) {
+function guidance(ctx: Context, agent: Agent, queriedThisLogin: boolean) {
   const allowed = policy(ctx, agent)
   const scope = allowed ? '当前会话「' + allowed.label + '」：可查询、按需私存消息和附件。' +
     (allowed.send ? chooseSend + sendGuidance : noSend) +
@@ -90,11 +90,13 @@ function guidance(ctx: Context, agent: Agent) {
   const restricted = allowed?.send ? '' : '先判断最终操作：若只为导出或发送且权限不足，直接说明所需权限并停止。' +
     '不为此先查联系人、群或消息，不下载或展示内容，不调用工具试探或改走其他途径。'
   return 'Spark 内置微信已登录（左侧「微信」）。操作私人微信只用本轮 wx_* 工具。' + scope + restricted +
-    '不用终端或电脑控制替代。仅拟稿或公开检索不操作微信。' +
-    '只用微信工具返回的有效 conversation_id，已知就复用。按名称填 search：找人用 wx_contacts，找最近会话用 wx_list_conversations，' +
+    '不用终端或电脑控制替代。仅整理已有内容、拟稿或公开检索不操作微信。' +
+    (queriedThisLogin ? '' : '本次登录尚无微信查询结果。操作指定对象时先按名称重新查找，不沿用旧登录的结果或编号；对象不明先问。') +
+    '只用本次登录的微信工具返回的有效 conversation_id，已知就复用。按名称填 search：找人用 wx_contacts，找最近会话用 wx_list_conversations，' +
     '找群用 wx_groups，群内找人用 wx_get_group_members。同一目标只选一个，未匹配按回执处理，不扩大查找；仅在用户要列表时省略搜索词。' +
     '个人和群不能互相替代。类型不符或同名难辨先问备注等线索，不猜测、不逐个查详情或聊天，不向用户展示或索要内部 ID。' +
-    '同一会话的最近消息用 wx_get_messages 一次按需读取，不重复拉取。只要最新附件直接用 wx_get_media 的 latest，不先读取或导出消息。' +
+    '用户每次要求查最新消息或复查，都要在本轮用 wx_get_messages 重新读取。同一请求不重复拉取；未查到或读取失败就如实说明，不用旧消息代答。' +
+    '只要最新附件直接用 wx_get_media 的 latest，不先读取或导出消息。' +
     '只查指定范围，不额外下载，按实际回执回答。'
 }
 
@@ -109,6 +111,8 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
   const pending = new WeakMap<Agent, Map<string, Grant | 'policy' | null>>()
   const claimed = new WeakMap<Agent, number>()
   const active = new WeakMap<Agent, Turn>()
+  // Prompt hint only. An unrelated turn after a new login must not make old lookups current.
+  const queryRevision = new WeakMap<Agent, string>()
   const parked = (agent: Agent) => [...agent.inbox.nextTurn, ...agent.inbox.nextStep]
   const revoke = (agent: Agent) => active.get(agent)?.stop.abort()
 
@@ -190,7 +194,7 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
         '只简短提醒用户点击左侧「微信」→「扫码登录」，不复述旧消息。普通问答、公开检索或仅拟稿时不要提醒。' +
         '不要代登录、索取凭据、改用终端或电脑控制访问微信或编造结果。'
       if (!tools.some(tool => toolStep.declares(tool))) return ''
-      return guidance(ctx, agent)
+      return guidance(ctx, agent, queryRevision.get(agent) === turn.session.revision)
     },
   })
 
@@ -329,6 +333,7 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
       },
     })
     check()
+    if (action === 'query') queryRevision.set(agent, session.revision)
     if (action === 'send' && result instanceof SendCorrection) {
       turn.sendState = 'ready'
       return sendError(sendLimit - turn.sendAttempts, result.reason)

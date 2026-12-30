@@ -276,6 +276,36 @@ test('wechat guidance: fresh desktop turns track login without starting WeChat o
   assert.deepEqual(f.commands, [])
 })
 
+test('wechat guidance: fresh requests reread messages and a new login invalidates previous lookups', async t => {
+  const f = setup(t)
+  await f.start()
+  const fresh = f.assembled
+  assert.match(fresh, /仅整理已有内容、拟稿或公开检索不操作微信/)
+  assert.match(fresh, /按名称重新查找.*不沿用旧登录的结果或编号/)
+  assert.match(fresh, /本次登录.*conversation_id.*复用/)
+  assert.match(fresh, /每次.*复查.*本轮用 wx_get_messages 重新读取.*同一请求不重复拉取.*读取失败.*不用旧消息代答/)
+
+  const lookup = () => f.call('wx_list_conversations', { search: '项目组' })
+  await lookup()
+  await f.start()
+  assert.doesNotMatch(f.assembled, /按名称重新查找/)
+  assert.match(f.assembled, /本轮用 wx_get_messages 重新读取/)
+
+  // No offline chat turn between logins. Even the same storage namespace needs a fresh lookup.
+  f.replaceWechat()
+  await f.start()
+  assert.equal(f.assembled, fresh)
+  await f.start()
+  assert.equal(f.assembled, fresh)
+  f.state.onCommand = () => { throw new Error('unavailable') }
+  assert.equal((await lookup()).status, 'denied')
+  assert.equal(f.prompt(), fresh)
+  f.state.onCommand = undefined
+  await lookup()
+  assert.doesNotMatch(f.prompt(), /按名称重新查找/)
+  assert.equal(f.commands.length, 3)
+})
+
 test('wechat guidance: an offline owner turn loses its hint on revocation, foreign steering or replay', async t => {
   const f = setup(t)
   f.connected(false)
