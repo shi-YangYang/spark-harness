@@ -1121,6 +1121,37 @@ test('wechat tools: transient read exhaustion is terminal but never reopens or r
   assert.equal(f.sends().length, 1)
 })
 
+test('wechat tools: an identical older message or a missing record cannot settle a lost send receipt', async t => {
+  const f = setup(t)
+  await f.start()
+  f.state.onCommand = args => { if (args[1] === 'send') throw new Error('lost response') }
+  const receipt = await f.call('wx_send_message', post)
+  assert.equal(receipt.status, 'unknown')
+  assert.equal(receipt.retryable, false)
+  assert.match(receipt.message, /未确认.*本人在微信核实.*没发出去再发.*不查聊天、不重发/)
+  assert.match(f.tools.get('wx_get_messages')!.description, /只问发送结果.*当次回执.*明确要求查看记录时才查/)
+  assert.deepEqual(f.commands.map(command => command[1]), ['get', 'send'])
+
+  await f.start(owner('请看群里的聊天记录，查我发的最后一条。'))
+  const request = { ...target, direction: 'outgoing', limit: 1 }
+  f.state.listed = [{ ...f.state.message, direction: 'outgoing', body: post.text, createdAt: 1798516800000 }]
+  const history = await f.call('wx_get_messages', request)
+  assert.equal(history.items[0].content, post.text)
+  assert.match(history.scope, /不是发送回执.*同文.*不能证明.*成功、失败.*收到、已读/)
+  f.state.listed = []
+  const empty = await f.call('wx_get_messages', request)
+  assert.deepEqual(empty.items, [])
+  assert.match(empty.scope, /未查到不代表发送失败.*不据此重发/)
+
+  await f.start()
+  f.state.onCommand = () => { throw new Error('PRIVATE') }
+  const failed = await f.call('wx_send_message', post)
+  assert.equal(failed.status, 'denied')
+  assert.equal(failed.retryable, false)
+  assert.match(failed.message, /^微信发送未完成.*未确认.*不查聊天、不重发/)
+  assert.equal(f.sends().length, 1)
+})
+
 test('wechat tools: queries and two corrected inputs allow exactly one verified send', async t => {
   const f = setup(t)
   await f.start()

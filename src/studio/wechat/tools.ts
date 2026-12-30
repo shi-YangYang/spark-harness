@@ -4,7 +4,7 @@ import { ownerTurns, sendGuidance, WechatDenied, type Access, type Operation, ty
 import { attachments } from './attachments.ts'
 import { WechatReadExhausted, type WechatRuntime } from './login.ts'
 import { attachmentKinds, chatInfo, directory, members, messageDirections, messages, messageTextLimit, unreadChats } from './queries.ts'
-import { sender } from './send.ts'
+import { sender, unconfirmedSend } from './send.ts'
 import { wechatStorage } from './storage.ts'
 
 const conversation_id = { type: 'string', required: true, description: '微信工具返回的会话 ID，不是昵称。' } as const
@@ -57,7 +57,7 @@ export function installWechatTools(ctx: Context, access: Required<Access> & { ru
             message: (kind === 'send' ? '未发送。' : '') + error.message,
           })
           const message = error instanceof WechatDenied ? error.message : kind === 'send'
-            ? '微信发送未完成，请在本机微信核实，不要重试。'
+            ? '微信发送未完成。' + unconfirmedSend
             : '微信操作未完成，请检查连接、个人会话和参数。'
           return JSON.stringify({ status: 'denied', message, retryable: kind === 'send' ? false : undefined })
         }
@@ -76,6 +76,7 @@ export function installWechatTools(ctx: Context, access: Required<Access> & { ru
   tool('query', 'wx_get_chat_info', '查已知会话的名称、类型、未读数和免打扰状态。读消息前无需此步。', { conversation_id },
     (op, args) => chatInfo(op, args.conversation_id))
   tool('query', 'wx_get_messages', '读取并保存指定会话最近的消息。在最近 100 条已同步消息中先筛选再取 limit 条。' +
+    '只问发送结果时依据当次回执，不查聊天；明确要求查看记录时才查。' +
     '按收发筛选用 direction，群里某人发的用 sender_name。search 查正文或发送者，指定方向或群成员时只查正文。' +
     '按日期或群成员找附件用 attachment_type，仅保存和返回附件消息信息，不含正文、不下载。' +
     '取最近一条原文用 limit=1，不填 search。truncated 或缺少正文时，不把片段当原文转述或发送。' +

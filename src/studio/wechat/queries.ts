@@ -327,7 +327,10 @@ export async function messages(op: Operation, conversation: string, filters: Mes
     selected.push({ item, hit })
     if (selected.length === size) break
   }
-  if (!selected.length) return { items: [], scope: noMatch(recent.length) }
+  if (!selected.length) return {
+    items: [],
+    scope: noMatch(recent.length) + (direction === 'incoming' ? '' : '未查到不代表发送失败，不据此重发。'),
+  }
   const items = selected.map(({ item }) => item)
   const saved = await storage.save(op, 'messages', Buffer.from(JSON.stringify({ items }, null, 2) + '\n'), 'json')
   const hasMedia = items.some(item => downloadable.has(item.kind))
@@ -351,6 +354,8 @@ export async function messages(op: Operation, conversation: string, filters: Mes
     scope: '仅限' + scope(recent.length) + '，历史可能不完整。“明天”等相对日期按该条消息的本机日期 local_time 理解，' +
       '无需终端换算；缺失时不推算。' +
       (direction === 'incoming' ? '最近收到的消息不一定是对刚发消息的回复。' : '') +
+      (items.some(item => item.direction === 'outgoing')
+        ? '历史记录不是发送回执。即使最新一条同文，也不能证明本次投递成功、失败或对方已收到、已读。' : '') +
       warning +
       (hasMedia ? '只问文字时不要下载附件。仅在本人明确要求附件时下载，勿用通用工具打开私存的 dsh_path。' : ''),
   }, wholeText)
