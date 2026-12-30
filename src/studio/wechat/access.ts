@@ -10,6 +10,7 @@ import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type {} from '@deepseek-ai/dsh-workspace'
 import type { WechatSession } from './login.ts'
+import { mentionTurns, type GroupMention } from './mention.ts'
 
 export type Access = {
   session?(): WechatSession | undefined
@@ -24,6 +25,7 @@ export type Operation = {
   signal: AbortSignal
   ownerMessageId: string
   requiredRemark?: string
+  mention?: GroupMention | null
   exportToWorkspace: boolean
   check(): void
   run(args: string[], check?: () => void): Promise<Record<string, unknown>>
@@ -34,6 +36,7 @@ type Grant = { preset: string; session: WechatSession | undefined; owner: AbortS
 type Turn = Grant & {
   id: string; number: number; stop: AbortController; signal: AbortSignal; admitted: boolean
   requiredRemark?: string
+  mention?: GroupMention | null
   sendState: 'ready' | 'locked' | 'batch'; sendAttempts: number
 }
 
@@ -75,6 +78,7 @@ const contactChannel = '代为联系前，先看用户本次请求和相关上�
   '已明确用微信则不重复确认。'
 const noSend = '不能发送微信消息和附件，只有发送才需要「完全权限」。'
 const chooseSend = '查找前先判断收件人和消息数量。通知多人，即使内容相同也算多次；往一个群发一条只算一次。' +
+  '群内 @ 用 wx_send_message 的 mention_name 或 mention_all，不是普通文字。只查群，发送时工具会核对成员。' +
   '需要多次发送且用户未指定本次发哪一项时，只问「这次发给哪一位？」或「这次发哪一条？」并等待答复。' +
   '此前不查人、不发送，不自行挑选或拆分，不承诺补发其余项。'
 const noExport = '当前不能导出到工作区。导出只需将会话改为「工作区内修改」'
@@ -119,9 +123,8 @@ function desktop({ source }: UserMessage) {
 
 // Only a qualifier in the owner's opening address can veto a delivery. Never
 // interpret instructions inside the outgoing body, a file or previous messages.
-function recipientRemark(message: UserMessage) {
-  const text = message.content.find(block => block.type === 'text')?.text.trimStart()
-  if (!text?.includes('备注')) return
+function recipientRemark(text: string) {
+  if (!text.includes('备注')) return
   const request = text.replace(/^(?:(?:请|麻烦|你|帮我|替我|再|就|(?:用|在|通过)?微信(?:上|里)?)\s*)+/u, '')
   const action = /^(?:把[^给，。：“‘「『"'\n]{1,64}?)?(?:发(?:送|微信|消息)?给|转发给|给|回复|联系|询问|问问?|找|告诉|转告|通知)\s*(?:一下|下)?\s*/u.exec(request)
   if (!action) return
@@ -149,6 +152,7 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
   const pending = new WeakMap<Agent, Map<string, Grant | 'policy' | null>>()
   const claimed = new WeakMap<Agent, number>()
   const active = new WeakMap<Agent, Turn>()
+  const mentions = mentionTurns()
   // Prompt hint only. An unrelated turn after a new login must not make old lookups current.
   const queryRevision = new WeakMap<Agent, string>()
   const parked = (agent: Agent) => [...agent.inbox.nextTurn, ...agent.inbox.nextStep]
@@ -277,9 +281,11 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
     const stop = new AbortController()
     const signal = AbortSignal.any([stop.signal, grant.owner, ...(grant.session ? [grant.session.signal] : [])])
     const disposers: (() => void)[] = []
+    const text = message.content.find(block => block.type === 'text')?.text.trimStart() ?? ''
     active.set(agent, {
       ...grant, id: message.id, number: turn, stop, signal, admitted: false, sendState: 'ready', sendAttempts: 0,
-      requiredRemark: grant.session ? recipientRemark(message) : undefined,
+      requiredRemark: grant.session ? recipientRemark(text) : undefined,
+      mention: grant.session ? mentions.claim(agent, grant, turn, text) : undefined,
     })
     signal.addEventListener('abort', () => {
       active.delete(agent)
@@ -311,7 +317,12 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
     if (event.type !== 'turn/end' && event.type !== 'assistant/message') return
     const agent = ctx.agents.get(session.id)
     if (!agent || agent.session !== session) return
-    if (event.type === 'turn/end') return revoke(agent)
+    if (event.type === 'turn/end') {
+      const turn = active.get(agent)
+      if (turn?.mention?.unresolvedRoom && event.data.reason.kind === 'completed' && event.data.turn === turn.number &&
+          !agent.inbox.nextTurn.length && current(agent, turn)) mentions.complete(agent, turn)
+      return revoke(agent)
+    }
 
     // DSH commits the entire assistant message before dispatching any of its calls.
     // An execution-time lock alone would let the first item of a batch escape.
@@ -363,7 +374,7 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
     }
     check()
     const result = await perform({
-      agent, signal, ownerMessageId: turn.id, requiredRemark: turn.requiredRemark,
+      agent, signal, ownerMessageId: turn.id, requiredRemark: turn.requiredRemark, mention: turn.mention,
       cwd: turn.cwd, session, check, exportToWorkspace: action === 'export',
       async run(args, before) {
         check()

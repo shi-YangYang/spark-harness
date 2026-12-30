@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { sensitive } from '../public-files.ts'
 import { SendCorrection, WechatDenied, type Operation } from './access.ts'
+import type { GroupMention } from './mention.ts'
 import { bodyHit, listPreview, messagePreview } from './previews.ts'
 import type { WechatStorage } from './storage.ts'
 
@@ -67,7 +68,7 @@ function page(data: Row): Row[] {
   return data.items
 }
 
-function validRow(item: Row) {
+function validRow(item: Row): item is Row & { id: string } {
   return item && typeof item === 'object' && !Array.isArray(item) && validId(item.id)
 }
 
@@ -184,16 +185,76 @@ export async function directory(op: Operation, kind: Directory, { limit, search 
   }
 }
 
+function memberName(row: Row) {
+  return label(row.roomDisplayName, row.displayName, row.nickname, row.mentionName)
+}
+
+function groupMembers(op: Operation, conversation: string, word: string | undefined, size: number) {
+  return op.run(['groups', 'members', 'list', conversation, ...(word ? ['--search', word] : []), '--limit', String(size)])
+}
+
 export async function members(op: Operation, conversation: string, { search, limit = 100 }: Listing) {
   if (!validId(conversation) || !conversation.endsWith('@chatroom')) {
     throw new WechatDenied('conversation_id 请使用 wx_groups 或 wx_list_conversations 返回的群聊 ID，不要填群名或个人 ID。')
   }
   const word = query(search)
   const size = count(limit, 200)
-  const result = await op.run(['groups', 'members', 'list', conversation, ...(word ? ['--search', word] : []), '--limit', String(size)])
+  const result = await groupMembers(op, conversation, word, size)
   return lookupPreview('members', word, rows(result).slice(0, size).map(row => ({
-    id: id(row.id), name: label(row.roomDisplayName, row.displayName, row.nickname, row.mentionName),
+    id: id(row.id), name: memberName(row),
   })))
+}
+
+// A displayed page is not evidence of a unique addressee. Keep all matching and
+// identity checks local; no list of possible recipients is passed to the model.
+function completeResults(result: Row) {
+  const items = page(result)
+  if (!result.nextCursor && !result.hasMore && items.every(validRow)) return items
+}
+
+export async function resolveMention(op: Operation, target: Awaited<ReturnType<typeof chatInfo>>, request: GroupMention) {
+  const { conversation_id: room } = target
+  const wrongGroup = '未发送。无法唯一核实目标群或存在同名群。只询问准确群名，请本人用「」标明；确实同名时请本人先在微信中区分群名。' +
+    '不能根据群主或成员区分群，不要索取这些信息，不要改发私聊或普通消息。'
+  const group = target.name?.normalize()
+  if (target.conversation_type !== 'group' || !group || !request.groups.includes(group) ||
+      (request.boundRoom && request.boundRoom !== room)) throw new WechatDenied(wrongGroup)
+  const keyword = query(request.groups[0])!
+  const find = async (kind: 'groups' | 'chats') => {
+    const entries = completeResults(await op.run([kind, 'find', keyword]))
+    if (!entries) throw new WechatDenied(wrongGroup)
+    return entries.filter(row => row.id.endsWith('@chatroom')).map(row => {
+      const title = contact(row).name?.normalize()
+      if (!title) throw new WechatDenied(wrongGroup)
+      return { id: row.id, title }
+    })
+  }
+  // A same-name group may only be in recent chats. The same room in both
+  // directories is one destination, not an ambiguity.
+  const [saved, recent] = await Promise.all([find('groups'), find('chats')])
+  const matches = [...saved, ...recent].filter(row => request.groups.includes(row.title))
+  if (new Set(matches.map(row => row.id)).size !== 1 || !matches.some(row => row.id === room && row.title === group)) {
+    throw new WechatDenied(wrongGroup)
+  }
+  if (!request.member) return ['--mention-all']
+
+  const name = query(request.member)!
+  const entries = completeResults(await groupMembers(op, room, name, 200))
+  // A space before a likely message is a hint, not proof of a name boundary.
+  // The same scoped search may reveal a longer nickname at that position.
+  const users = entries?.filter(row => {
+    const nickname = memberName(row)?.normalize()
+    return nickname === name || (nickname && nickname.length > name.length && request.nameSlot?.startsWith(nickname))
+  })
+  if (!entries || entries.length >= 200 || users?.length !== 1 || memberName(users[0])?.normalize() !== name ||
+      users[0].id.endsWith('@chatroom') ||
+      (users[0].groupId !== undefined && users[0].groupId !== room)) {
+    request.unresolvedRoom = { room, group }
+    const missing = request.boundRoom ? '准确群名和完整群昵称' : '能区分的完整群昵称'
+    throw new WechatDenied('未发送。群内未找到唯一成员或存在同名。请直接用一句话询问' + missing +
+      '，等本人下一条消息。不用提问工具，不重试，不改发普通消息。')
+  }
+  return ['--mention', users[0].id]
 }
 
 function kind(row: Row) {

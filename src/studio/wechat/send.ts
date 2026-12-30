@@ -6,7 +6,8 @@ import { sensitive } from '../public-files.ts'
 import { SendCorrection, WechatDenied, type Operation } from './access.ts'
 import type { MediaKind, Snapshot } from './attachments.ts'
 import type { WechatSession } from './login.ts'
-import { chatInfo, fitsMessage, id, messageTextLimit, oneMessage, sendTargetCorrection, validId } from './queries.ts'
+import type { MentionOptions } from './mention.ts'
+import { chatInfo, fitsMessage, id, messageTextLimit, oneMessage, resolveMention, sendTargetCorrection, validId } from './queries.ts'
 
 type Item = {
   conversationId: string; kind: MediaKind | 'text'; content?: string; quoteMessageId?: string
@@ -29,6 +30,19 @@ const results = {
   unknown: unconfirmedSend,
 }
 
+function checkMention(op: Operation, text: string, { mention_name, mention_all }: MentionOptions) {
+  const requested = op.mention
+  if (requested === undefined && mention_name === undefined && !mention_all) return
+  if (!requested || (mention_all && requested.member !== undefined) ||
+      (mention_name !== undefined && mention_name.trim().normalize() !== requested.member)) {
+    throw new WechatDenied('未发送。提醒对象必须与本人本轮的明确指令一致。请询问群名及要 @ 的成员或全体，不要重试或改发普通文字。')
+  }
+  if (!mention_all && mention_name === undefined) {
+    return new SendCorrection(requested.member ? '请用 mention_name 填写本人指定的群内全名。' : '请使用 mention_all=true。')
+  }
+  if (/^[@＠]/u.test(text)) return new SendCorrection('text 仅填写正文，去掉开头重复的 @ 提醒。')
+}
+
 export function sender(root: string) {
   const queues = new WeakMap<WechatSession, Outbox>()
 
@@ -49,10 +63,12 @@ export function sender(root: string) {
   }
 
   async function deliver(op: Operation, item: Item, check?: () => void) {
+    if (item.kind !== 'text' && op.mention !== undefined) throw new WechatDenied('未发送。群提醒只支持文字消息。')
     const target = await chatInfo(op, item.conversationId)
     if (op.requiredRemark !== undefined && (!target.name_is_remark || target.name !== op.requiredRemark)) {
       throw new WechatDenied('未发送。收件人备注无法核实。请用一句话直接问清收件人，等本人的下一条消息，不要重试。')
     }
+    const mention = op.mention ? await resolveMention(op, target, op.mention) : []
     if (!target.name || target.conversation_type === 'system') throw new Error()
     if (item.quoteMessageId) await oneMessage(op, item.conversationId, item.quoteMessageId)
     const queue = await outbox(op)
@@ -70,7 +86,7 @@ export function sender(root: string) {
           queued.fileName !== item.fileName || (item.kind === 'text' && queued.content !== item.content)) throw new Error()
       const data = item.kind === 'text' ? ['--text=' + queued.content] : ['--' + item.kind, queued.mediaPath!]
       if (queued.quoteMessageId) data.push('--quote-message-id', queued.quoteMessageId)
-      const args = ['messages', 'send', queued.conversationId, ...data, '--idempotency-key', id(queued.requestId)]
+      const args = ['messages', 'send', queued.conversationId, ...data, ...mention, '--idempotency-key', id(queued.requestId)]
       dispatched = true
       const result = await op.run(args, check)
       if (result.state !== 'accepted' || typeof result.serverId !== 'string' || !result.serverId.trim()) throw new Error()
@@ -80,12 +96,13 @@ export function sender(root: string) {
     return { status, message: results[status], retryable: false }
   }
 
-  async function text(op: Operation, conversation: string, input: string, quote?: string) {
+  async function text(op: Operation, conversation: string, input: string, options: MentionOptions & { reply_to_message_id?: string }) {
+    const quote = options.reply_to_message_id
     const content = input.replace(/\r\n/g, '\n').trim()
     if (/[^\P{Cc}\t\n]|[\u202a-\u202e\u2066-\u2069]/u.test(content) || sensitive.test(content)) {
       throw new WechatDenied('未发送。正文不符合安全要求，请勿重试。')
     }
-    const correction = sendTargetCorrection(conversation)
+    const correction = checkMention(op, content, options) ?? sendTargetCorrection(conversation)
     if (correction) return correction
     if (!content || !content.isWellFormed() || !fitsMessage(content)) {
       return new SendCorrection(`text 需为非空的有效正文，最多 ${messageTextLimit} 字，不要自行删改本人指定的内容。`)

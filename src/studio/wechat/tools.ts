@@ -106,10 +106,14 @@ export function installWechatTools(ctx: Context, access: Required<Access> & { ru
     direction: { type: 'string', enum: messageDirections, description: '仅限 latest。incoming 收到，outgoing 发出；不限则省略。' },
     export_to_workspace: exportToWorkspace('附件'),
   }, (op, args) => files.download(op, args.conversation_id, args))
-  tool('send', 'wx_send_message', '给指定微信会话发一条文字消息，可引用同一会话的消息。', {
+  tool('send', 'wx_send_message', '给指定微信会话发一条文字消息，可引用同一会话的消息。' +
+    '群内 @ 只用以下一项，正文不要重复写 @ 前缀。先确定群，工具自动核对群和成员，不需预查成员。' +
+    '群名或成员有歧义先询问，不改发普通消息。', {
     conversation_id, text: { type: 'string', required: true, description: `完整正文，最多 ${messageTextLimit} 字。` },
+    mention_name: { type: 'string', description: '群内 @ 一人：填本人指定的完整群昵称，不含 @，不填 ID。' },
+    mention_all: { type: 'boolean', description: '仅本人本轮明确在指定群 @所有人 或 @全体成员时设 true。通知大家不等于 @所有人。' },
     reply_to_message_id: { type: 'string', description: '引用的微信消息 ID。' },
-  }, (op, args) => send.text(op, args.conversation_id, args.text, args.reply_to_message_id))
+  }, (op, args) => send.text(op, args.conversation_id, args.text, args))
   const formats = {
     file: '附件（TXT、MD、CSV、PDF、DOCX、XLSX、PPTX、图片或音视频）',
     image: '图片（JPG、PNG、GIF、WebP）', voice: '语音（SILK、AMR、MP3、WAV、M4A、OGG）', video: '视频（MP4）',

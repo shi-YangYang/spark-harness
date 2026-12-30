@@ -70,6 +70,8 @@ function setup(t: TestContext, installed = true) {
     preset: 'standard', peer: false, remote: false, workspace: cwd, owner: identity.signal, turn: 0,
     mode: 'danger-full-access', chat, message: row, send: { state: 'accepted', serverId: 'srv-1' } as unknown,
     listed: undefined as unknown[] | undefined,
+    memberPage: undefined as Record<string, unknown> | undefined,
+    recentPage: undefined as Record<string, unknown> | undefined,
     beforeDispatch: undefined as ((args: readonly string[]) => void) | undefined,
     onCommand: undefined as ((args: readonly string[]) => void) | undefined,
     media: Buffer.from('test-media'), mediaOverrides: {} as Record<string, unknown>,
@@ -93,8 +95,8 @@ function setup(t: TestContext, installed = true) {
         }
         case 'messages send': return state.send
         case 'chats get': return state.chat
-        case 'chats find': return { items: state.listed ?? [chat], ...privateFields }
-        case 'groups members': return { items: state.listed ?? [{}, { id: 'wxid_a', displayName: '成员', ...privateFields }] }
+        case 'chats find': return state.recentPage ?? { items: state.listed ?? [chat], ...privateFields }
+        case 'groups members': return state.memberPage ?? { items: state.listed ?? [{}, { id: 'wxid_a', displayName: '成员', ...privateFields }] }
         default: return { items: state.listed ?? [{ id: '--server' }, { displayName: 'PRIVATE' }, chat], ...privateFields }
       }
     },
@@ -171,7 +173,7 @@ function setup(t: TestContext, installed = true) {
     return abort
   }
   async function start(message: unknown = owner(), notices: unknown[] = []) {
-    emit('session/event', agent.session, { type: 'turn/end' })
+    emit('session/event', agent.session, { type: 'turn/end', data: { turn: state.turn, reason: { kind: 'completed' } } })
     agent.status = 'idle'
     for (const notice of notices) insert(notice, 'nextStep')
     insert(message)
@@ -1423,6 +1425,352 @@ test('wechat tools: quoted instructions, ordinary names and questions about rema
     assert.equal((await f.call('wx_send_message', post)).status, 'sent')
   }
   assert.equal(f.sends().length, 4)
+})
+
+test('wechat tools: a group notification resolves only an exact member in that group and uses structured CLI flags', async t => {
+  const f = setup(t)
+  f.state.listed = [f.state.chat]
+  f.state.memberPage = { items: [
+    { id: 'wxid_b', roomDisplayName: '林夏夏', displayName: '林夏' },
+    { id: 'wxid_a', roomDisplayName: '林夏', displayName: '小林', ...privateFields },
+  ] }
+  await f.start(owner('帮我在微信项目组里 @林夏，提醒他下午三点到会议室。'))
+  const tool = 'wx_send_message'
+  assert.match(f.assembled, /群内 @.*mention_name.*mention_all.*不是普通文字/)
+  assert.match(f.tools.get(tool)!.description, /正文不要重复写 @.*核对群和成员/)
+  const single = { ...post, mention_name: '林夏' }
+  const result = await f.call(tool, single)
+  assert.equal(result.status, 'sent')
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE|wxid_/)
+  assert.deepEqual(f.commands, [
+    ['chats', 'get', room], ['groups', 'find', '项目组'], ['chats', 'find', '项目组'],
+    ['groups', 'members', 'list', room, '--search', '林夏', '--limit', '200'],
+    ['messages', 'send', room, '--text=' + post.text, '--mention', 'wxid_a', '--idempotency-key', 'server-request'],
+  ])
+  assert.equal((await f.call(tool, single)).status, 'denied')
+  await f.start(owner('微信项目组，@林夏 提醒一下开会'))
+  assert.equal((await f.call(tool, { ...post, text: '@林夏 提醒一下开会' })).retryable, true)
+  assert.equal((await f.call(tool, { ...single, text: '@林夏 提醒一下开会' })).retryable, true)
+  assert.equal((await f.call(tool, { ...single, text: '下午开会' })).status, 'sent')
+  assert.equal(f.sends().length, 2)
+  assert.equal(f.sends()[1][3], '--text=下午开会')
+  await f.start(owner('在微信项目组里@林夏 明天三点来开会'))
+  assert.equal((await f.call(tool, { ...single, text: '明天三点来开会' })).status, 'sent')
+  f.state.memberPage = { items: [{ id: 'wxid_alex', displayName: 'Alex' }, { id: 'wxid_chen', displayName: 'Alex Chen' }] }
+  await f.start(owner('在项目组里@Alex Chen 明天三点来开会'))
+  assert.equal((await f.call(tool, { ...post, mention_name: 'Alex' })).status, 'denied')
+  await f.start(owner('在项目组里@Alex Chen 明天三点来开会'))
+  assert.equal((await f.call(tool, { ...post, mention_name: 'Alex Chen' })).status, 'sent')
+  assert.equal(f.sends().at(-1)?.[5], 'wxid_chen')
+})
+
+test('wechat tools: spaced group nicknames cannot be shortened to a different member before delivery', async t => {
+  const f = setup(t)
+  f.state.listed = [f.state.chat]
+  const tool = 'wx_send_message'
+  for (const [name, body] of [['林夏 设计', '，提醒他下午三点开会。'], ['林夏 UX', ' 提醒一下开会'],
+    ['Alex 设计', ' 明天下午三点到会议室，别迟到']]) {
+    const short = name.split(' ')[0]
+    f.state.memberPage = { items: [
+      { id: 'wxid_short', roomDisplayName: short }, { id: 'wxid_full', roomDisplayName: name },
+    ] }
+    const input = '在微信项目组里 @' + name + body
+    await f.start(owner(input))
+    assert.equal((await f.call(tool, { ...post, mention_name: short })).status, 'denied', name)
+    await f.start(owner(input))
+    assert.equal((await f.call(tool, { ...post, mention_name: name })).status, 'sent', name)
+    assert.deepEqual(f.commands.at(-2), ['groups', 'members', 'list', room, '--search', name, '--limit', '200'])
+  }
+  const short = { id: 'wxid_short', roomDisplayName: '林夏' }
+  const longer = { id: 'wxid_longer', roomDisplayName: '林夏 明天' }
+  const args = { ...post, mention_name: '林夏' }
+  const request = '在微信项目组里 @林夏 明天下午三点到会议室，别迟到'
+  for (const items of [[short, longer], [longer]]) {
+    f.state.memberPage = { items }
+    await f.start(owner(request))
+    assert.match((await f.call(tool, args)).message, /未发送.*询问.*完整群昵称/)
+  }
+  await f.start(owner('群昵称是林夏 明天'))
+  assert.equal((await f.call(tool, { ...post, mention_name: '林夏 明天' })).status, 'sent')
+  f.state.memberPage = { items: [short] }
+  await f.start(owner(request))
+  assert.equal((await f.call(tool, args)).status, 'sent')
+  assert.deepEqual(f.sends().map(cmd => cmd[5]), ['wxid_full', 'wxid_full', 'wxid_full', 'wxid_longer', 'wxid_short'])
+})
+
+test('wechat tools: group-wide notification belongs to this live explicit address, not drafts, old turns or quotes', async t => {
+  const f = setup(t)
+  f.state.listed = [f.state.chat]
+  const tool = 'wx_send_message'
+  const all = { ...post, mention_all: true }
+  for (const text of ['在微信项目组里@所有人，下午开会。', '请用微信在「项目组」群里＠全体成员：下午开会。',
+    '在微信项目组里@所有人 明天不要发新版本']) {
+    await f.start(owner(text))
+    assert.equal((await f.call(tool, all)).status, 'sent')
+    assert.deepEqual(f.sends().at(-1), ['messages', 'send', room, '--text=' + post.text, '--mention-all',
+      '--idempotency-key', 'server-request'])
+  }
+  for (const text of ['继续', '用微信在项目组通知大家开会。', '请不要在微信项目组里@所有人',
+    '在微信项目组里不要@所有人，发一句普通消息。', '在微信项目组里@所有人，先写草稿别发。',
+    '在微信项目组里@所有人，先写一句，等我确认再发', '帮我在微信项目组里 @所有人 这个按钮是什么意思？',
+    '发到微信项目组，原文：“@所有人，下午开会。”', '转发这段话：在微信项目组里@所有人，下午开会。',
+    '微信项目组，@林夏 提醒开会', '在微信项目组里@所有人 设计，下午开会。',
+    '在微信项目组里@所有人和@林夏，下午开会。', '在“项目组」里@所有人，下午开会']) {
+    await f.start(owner(text))
+    const denied = await f.call(tool, all)
+    assert.equal(denied.status, 'denied', text)
+    assert.equal(denied.retryable, false)
+    assert.equal((await f.call(tool, post)).status, 'denied')
+  }
+  await f.start(owner('在微信项目组里@所有人，下午开会。'))
+  assert.equal((await f.call(tool, { ...all, mention_name: '林夏' })).status, 'denied')
+  assert.equal(f.commands.length, 12)
+  assert.equal(f.sends().length, 3)
+  const literal = '联系 mail@example.org，示例是“@所有人”。'
+  await f.start(owner('在微信项目组里发原文：“' + literal + '”'))
+  assert.equal((await f.call(tool, { ...target, text: literal })).status, 'sent')
+  assert.deepEqual(f.sends().at(-1), ['messages', 'send', room, '--text=' + literal, '--idempotency-key', 'server-request'])
+})
+
+test('wechat tools: withdrawn, preview, conditional and help requests do not authorize a group notification', async t => {
+  const f = setup(t)
+  const tool = 'wx_send_message'
+  f.state.listed = [f.state.chat]
+  f.state.memberPage = { items: [{ id: 'wxid_a', roomDisplayName: '林夏' }] }
+  for (const name of ['所有人', '林夏']) {
+    const args = name === '所有人' ? { ...post, mention_all: true } : { ...post, mention_name: name }
+    const request = '在微信项目组里 @' + name
+    for (const text of ['，通知大家明天三点开会。算了，取消。', '，下午开会。没经我同意不要发',
+      '，通知开会。先给我看看文案', ' 是什么效果', '，明天开会，确认后再发',
+      '，先看看文案', '，开会，但先别真的发这条消息', '，不要发送这条消息', '，明天开会。先别发送到群里']) {
+      await f.start(owner(request + text))
+      assert.equal((await f.call(tool, args)).status, 'denied', text)
+      assert.equal((await f.call(tool, post)).status, 'denied')
+    }
+  }
+  assert.deepEqual(f.commands, [])
+  await f.start(owner('在微信项目组里 @林夏，问他明天是否能来？'))
+  assert.equal((await f.call(tool, { ...post, mention_name: '林夏' })).status, 'sent')
+  await f.start(owner('在微信项目组里 @所有人，发原文：“先给我看看文案，不要发。”'))
+  assert.equal((await f.call(tool, { ...post, mention_all: true, text: '先给我看看文案，不要发。' })).status, 'sent')
+})
+
+test('wechat tools: saved and recent groups must agree on one exact destination for either mention', async t => {
+  const f = setup(t)
+  f.state.listed = [f.state.chat]
+  f.state.memberPage = { items: [{ id: 'wxid_a', roomDisplayName: '林夏' }] }
+  const other = { ...f.state.chat, id: '456@chatroom' }
+  for (const page of [{ items: [other] }, { items: [f.state.chat], nextCursor: 'PRIVATE' }, { items: [], hasMore: true }]) {
+    f.state.recentPage = page
+    for (const name of ['所有人', '林夏']) {
+      await f.start(owner('在微信项目组里 @' + name + '，下午开会。'))
+      const args = name === '所有人' ? { ...post, mention_all: true } : { ...post, mention_name: name }
+      const denied = await f.call('wx_send_message', args)
+      assert.equal(denied.status, 'denied')
+      assert.match(denied.message, /只询问准确群名.*先在微信中区分群名.*不能根据群主或成员/)
+      assert.equal((await f.call('wx_send_message', post)).status, 'denied')
+    }
+  }
+  assert.deepEqual(f.sends(), [])
+  assert.ok(!f.commands.some(cmd => cmd[1] === 'members'))
+  f.state.recentPage = { items: [f.state.chat, { ...other, displayName: '项目组二' }, { id: 'user', displayName: '项目组' }] }
+  await f.start(owner('在微信项目组里 @所有人，下午开会。'))
+  assert.equal((await f.call('wx_send_message', { ...post, mention_all: true })).status, 'sent')
+  assert.equal(f.sends().length, 1)
+})
+
+test('wechat tools: group boundaries cannot silently redirect mentions to a shorter title', async t => {
+  const f = setup(t)
+  const tool = 'wx_send_message'
+  const all = { ...post, mention_all: true }
+  const single = { ...post, mention_name: '林夏' }
+  f.state.chat.displayName = '幸福'
+  f.state.listed = [f.state.chat]
+  f.state.memberPage = { items: [{ id: 'wxid_a', roomDisplayName: '林夏' }] }
+  for (const title of ['幸福中', '幸福内', '微信幸福', '幸福里']) {
+    f.state.recentPage = { items: [{ id: '456@chatroom', displayName: title }] }
+    const address = title === '微信幸福' ? '在微信幸福' : '在微信' + title
+    for (const name of ['所有人', '林夏']) {
+      await f.start(owner(address + ' @' + name + '，通知大家明早九点开会。'))
+      const denied = await f.call(tool, name === '所有人' ? all : single)
+      assert.match(denied.message, /未发送.*询问准确群名/, title)
+      assert.deepEqual(f.commands.slice(-3), [
+        ['chats', 'get', room], ['groups', 'find', '幸福'], ['chats', 'find', '幸福'],
+      ])
+    }
+  }
+  assert.deepEqual(f.sends(), [])
+  await f.start(owner('在微信「幸福」群里 @所有人，通知大家明早九点开会。'))
+  assert.equal((await f.call(tool, all)).status, 'sent')
+  f.state.chat.displayName = '幸福里'
+  f.state.recentPage = { items: [{ id: '456@chatroom', displayName: '幸福' }] }
+  await f.start(owner('在微信幸福里 @林夏，明早九点开会。'))
+  assert.equal((await f.call(tool, single)).status, 'denied')
+  await f.start(owner('在微信「幸福里」 @林夏，明早九点开会。'))
+  assert.equal((await f.call(tool, single)).status, 'sent')
+  assert.deepEqual(f.sends().map(cmd => cmd[4]), ['--mention-all', '--mention'])
+})
+
+test('wechat tools: a group clarification keeps the verified full title and room, not the search term', async t => {
+  const f = setup(t)
+  const tool = 'wx_send_message'
+  f.state.listed = [f.state.chat]
+  f.state.memberPage = { items: [{ id: 'wxid_a', roomDisplayName: '林夏-设计' }] }
+  for (const title of ['幸福里', '幸福']) {
+    f.state.chat.displayName = '幸福里'
+    await f.start(owner('在微信幸福里 @林夏，提醒他明早九点开会。'))
+    assert.match((await f.call(tool, { ...post, mention_name: '林夏' })).message, /询问.*完整群昵称/)
+    f.state.chat.displayName = title
+    await f.start(owner('群昵称是林夏-设计'))
+    const result = await f.call(tool, { ...post, mention_name: '林夏-设计' })
+    assert.equal(result.status, title === '幸福里' ? 'sent' : 'denied')
+  }
+  assert.equal(f.sends().length, 1)
+  assert.equal(f.sends()[0][5], 'wxid_a')
+})
+
+test('wechat tools: an incomplete, wrong or ambiguous group or member never falls back to a plain send', async t => {
+  const f = setup(t)
+  const tool = 'wx_send_message'
+  const args = { ...post, mention_name: '林夏' }
+  const member = { id: 'wxid_a', roomDisplayName: '林夏' }
+  const other = { ...f.state.chat, id: '456@chatroom' }
+  async function rejected(command: object = args) {
+    await f.start(owner('在微信项目组里@林夏，提醒他开会'))
+    const refused = await f.call(tool, command)
+    assert.equal(refused.status, 'denied')
+    assert.equal(refused.retryable, false)
+    assert.doesNotMatch(JSON.stringify(refused), /wxid|PRIVATE|@chatroom/)
+    assert.equal((await f.call(tool, post)).status, 'denied')
+    return refused.message
+  }
+  f.state.memberPage = { items: [member] }
+  f.state.listed = [f.state.chat]
+  await rejected({ ...args, mention_name: '林夏夏' })
+  await rejected({ ...args, mention_name: member.id })
+  await rejected({ ...args, mention_all: true })
+  Object.assign(f.state.chat, { id: 'wxid_private', kind: 'private' })
+  await rejected({ ...args, conversation_id: 'wxid_private' })
+  Object.assign(f.state.chat, { id: room, kind: 'group', displayName: '其他项目组' })
+  await rejected()
+  f.state.chat.displayName = '项目组'
+  f.state.listed = [other]
+  await rejected()
+  f.state.listed = [other, f.state.chat]
+  assert.match(await rejected(), /同名群.*询问/)
+  f.state.listed = [f.state.chat]
+  for (const page of [
+    { items: [] }, { items: [{ ...member, roomDisplayName: '林夏夏' }] },
+    { items: [member, { ...member, id: 'wxid_b' }] }, { items: [member], nextCursor: 'PRIVATE' },
+    { items: [{ ...member, groupId: other.id }] }, { items: [{ ...member, id: '--server' }] },
+    { items: [member, ...Array.from({ length: 199 }, (_, i) => ({ id: 'a' + i, displayName: '林夏' + i }))] },
+  ]) {
+    f.state.memberPage = page
+    assert.match(await rejected(), /询问/)
+  }
+  assert.deepEqual(f.sends(), [])
+  assert.equal(existsSync(join(f.directory, 'queue')), false)
+})
+
+test('wechat tools: permissions, cancellation and uncertain delivery still protect group notifications', async t => {
+  const f = setup(t)
+  const tool = 'wx_send_message'
+  const text = '在微信项目组里@所有人，下午开会。'
+  const all = { ...post, mention_all: true }
+  f.state.listed = [f.state.chat]
+  f.state.mode = 'workspace-write'
+  await f.start(owner(text))
+  assert.match((await f.call(tool, all)).message, /完全权限/)
+  assert.deepEqual(f.commands, [])
+  f.state.mode = 'danger-full-access'
+  const abort = await f.start(owner(text))
+  f.state.beforeDispatch = args => { if (args[1] === 'find') abort.abort() }
+  assert.equal((await f.call(tool, all)).status, 'denied')
+  assert.deepEqual(f.sends(), [])
+  f.state.beforeDispatch = undefined
+  f.state.send = { state: 'pending' }
+  await f.start(owner(text))
+  assert.equal((await f.call(tool, all)).status, 'unknown')
+  assert.equal((await f.call(tool, post)).status, 'denied')
+  assert.equal(f.sends().length, 1)
+})
+
+test('wechat tools: only an adjacent owner clarification can fill an unresolved member in the same verified group', async t => {
+  const f = setup(t)
+  f.state.listed = [f.state.chat]
+  const member = { id: 'wxid_design', roomDisplayName: '林夏-设计' }
+  f.state.memberPage = { items: [member, { id: 'wxid_dev', roomDisplayName: '林夏-研发' }] }
+  const tool = 'wx_send_message'
+  const args = { ...post, mention_name: member.roomDisplayName }
+  const reply = '群昵称是林夏-设计，就按刚才的内容发。'
+  async function ask() {
+    const handle = await f.start(owner('微信项目组，@林夏 提醒一下下午三点开会。'))
+    const result = await f.call(tool, { ...post, mention_name: '林夏' })
+    assert.match(result.message, /未发送.*询问.*完整群昵称.*等本人下一条消息/)
+    assert.equal((await f.call(tool, args)).status, 'denied')
+    return handle
+  }
+  await ask()
+  await f.start(owner(reply))
+  assert.equal((await f.call(tool, args)).status, 'sent')
+  assert.deepEqual(f.commands.slice(-5), [
+    ['chats', 'get', room], ['groups', 'find', '项目组'], ['chats', 'find', '项目组'],
+    ['groups', 'members', 'list', room, '--search', member.roomDisplayName, '--limit', '200'],
+    ['messages', 'send', room, '--text=' + post.text, '--mention', member.id, '--idempotency-key', 'server-request'],
+  ])
+  await f.start(owner(reply))
+  assert.equal((await f.call(tool, args)).status, 'denied')
+  for (const input of ['林夏-设计', '@林夏-设计']) {
+    await ask()
+    await f.start(owner(input))
+    assert.equal((await f.call(tool, args)).status, 'sent', input)
+  }
+
+  for (const input of ['继续', '确认', '取消', '群昵称是所有人', '@所有人', '群昵称是林夏-设计，别发了']) {
+    await ask()
+    await f.start(owner(input))
+    assert.equal((await f.call(tool, post)).status, 'denied', input)
+    await f.start(owner(reply))
+    assert.equal((await f.call(tool, args)).status, 'denied')
+  }
+  await ask()
+  await f.start(owner(reply))
+  assert.equal((await f.call(tool, { ...post, mention_all: true })).status, 'denied')
+  await ask()
+  await f.start(owner(reply))
+  Object.assign(f.state.chat, { id: '456@chatroom' })
+  assert.equal((await f.call(tool, { ...args, conversation_id: f.state.chat.id })).status, 'denied')
+  Object.assign(f.state.chat, { id: room })
+  await ask()
+  await f.start(owner('说说天气。'))
+  await f.start(owner(reply))
+  assert.equal((await f.call(tool, args)).status, 'denied')
+  for (const source of [{ kind: 'user', rpcId: 'spark-mobile:test' }, { ...owner().source, principal: { user: 'peer' } }]) {
+    await ask()
+    await f.start({ ...owner(reply), source })
+    assert.equal(f.tools.size, 0)
+    await f.start(owner(reply))
+    assert.equal((await f.call(tool, args)).status, 'denied')
+  }
+  await ask()
+  await f.start(owner(reply))
+  f.state.memberPage = { items: [member, { ...member, id: 'wxid_b' }] }
+  assert.match((await f.call(tool, args)).message, /询问准确群名和完整群昵称/)
+  f.state.memberPage = { items: [member] }
+  await f.start(owner(reply))
+  assert.equal((await f.call(tool, args)).status, 'denied')
+  const cancelled = await ask()
+  cancelled.abort()
+  await f.start(owner(reply))
+  assert.equal((await f.call(tool, args)).status, 'denied')
+  for (const change of [() => f.replaceWechat(), () => { f.state.owner = new AbortController().signal }]) {
+    await ask()
+    f.emit('session/event', f.agent.session, { type: 'turn/end', data: { turn: f.state.turn, reason: { kind: 'completed' } } })
+    change()
+    await f.start(owner(reply))
+    assert.equal((await f.call(tool, args)).status, 'denied')
+  }
+  assert.equal(f.sends().length, 3)
 })
 
 test('wechat tools: direct sends bind exact content, recipient, quoted message and outbox request', async t => {
