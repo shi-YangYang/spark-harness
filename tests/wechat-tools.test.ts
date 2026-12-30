@@ -927,6 +927,8 @@ test('wechat tools: direct sends bind exact content, recipient, quoted message a
   const result = await f.call('wx_send_message', { ...target, text: '  ' + text.replaceAll('\n', '\r\n') + ' ',
     reply_to_message_id: 'msg-1' })
   assert.equal(result.status, 'sent')
+  assert.match(result.message, /微信已受理.*不推断.*送达.*已读.*回复/)
+  assert.match(result.message, /除非用户明确要求.*不要读取聊天记录/)
   assert.deepEqual(f.commands.slice(0, 2), [['messages', 'get', room, 'msg-1'], ['chats', 'get', room]])
   assert.deepEqual(f.sends(), [['messages', 'send', room, '--text=' + text,
     '--quote-message-id', 'msg-1', '--idempotency-key', 'server-request']])
