@@ -203,6 +203,7 @@ test('desktop guidance: static directions survive complete presets without readi
       await f.start()
       const guide = f.guide()
       assert.match(guide, /好友 Agent.*不是.*子智能体.*新建「好友模式」/)
+      assert.doesNotMatch(guide, /询问渠道/)
       if (installed) assert.match(guide, /登录入口在左侧「微信」面板.*新建「标准模式」/)
       else assert.doesNotMatch(guide, /微信|登录/)
       assert.doesNotMatch(guide, /已登录|未登录|扫码|wx_/)
@@ -214,9 +215,15 @@ test('desktop guidance: static directions survive complete presets without readi
     }
     assert.equal(f.sessionOf.mock.callCount(), 0)
     await f.start()
-    assert.match(f.guide(), /新建「好友模式」/)
-    assert.doesNotMatch(f.guide(), /微信/)
-    if (!installed) {
+    const guide = f.guide()
+    assert.match(guide, /新建「好友模式」/)
+    assert.doesNotMatch(guide, /微信/)
+    if (installed) {
+      assert.match(guide, /实际联系.*非拟稿.*当前请求和上文都未明确渠道.*问用户.*等待答复.*不调用工具查人或发送/)
+      assert.match(guide, /不能凭人名或登录状态.*认定对方是好友 Agent/)
+      assert.match(guide, /补充渠道后.*沿用原收件人和内容.*不重复询问渠道/)
+    } else {
+      assert.doesNotMatch(guide, /询问渠道/)
       assert.equal(f.assembled, '')
       assert.equal(f.tools.size, 0)
     }

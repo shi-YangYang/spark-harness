@@ -159,7 +159,10 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
       if (!turn) return ''
       const friends = 'Spark 好友 Agent 不是本会话的子智能体。查找好友 Agent、交办或查收好友任务时，' +
         '直接提示新建「好友模式」会话，不调用子智能体、终端、电脑控制等工具。'
-      if (!access.session || turn.preset === 'standard') return friends
+      if (!access.session) return friends
+      if (turn.preset === 'standard') return '用户要你实际联系某人（非拟稿）时，若当前请求和上文都未明确渠道，' +
+        '只用一句话问用户用什么方式联系，等待答复，不调用工具查人或发送。不能凭人名或登录状态猜渠道或认定对方是好友 Agent。' +
+        '渠道已明确或用户补充渠道后，沿用原收件人和内容继续，不重复询问渠道。' + friends
       return friends + '询问 Spark 微信入口或要操作私人微信时，只说明：登录入口在左侧「微信」面板，不在会话里；' +
         '要使用微信，请新建「标准模式」会话。' +
         '当前模式不能操作微信，不推测账号状态，不调用工具代办。拟稿、公开检索不提示切换。'
