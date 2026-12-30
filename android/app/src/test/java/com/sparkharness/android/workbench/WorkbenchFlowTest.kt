@@ -149,6 +149,26 @@ class WorkbenchFlowTest {
         assertEquals(listOf("auth/methods", "auth/dingtalk/start"), relay.ledger.map { it.route })
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun onlyACompletedHeartbeatRestartsTheReconnectBackoff() = runTest {
+        val timing = Hub.LinkTiming()
+        val waits = mutableListOf<Long>()
+        for (healthy in listOf(0, 0, 0, 0, 0, 1, 0)) {
+            val connectedAt = testScheduler.currentTime
+            var pulses = 0
+            expectProblem(Problem.NETWORK) {
+                timing.keepAlive {
+                    if (++pulses > healthy) throw SparkException(Problem.NETWORK)
+                }
+            }
+            val failedAt = testScheduler.currentTime
+            assertEquals(20_000L * (healthy + 1), failedAt - connectedAt)
+            timing.backOff()
+            waits += testScheduler.currentTime - failedAt
+        }
+        assertEquals(listOf(4_000L, 8_000L, 16_000L, 30_000L, 30_000L, 4_000L, 8_000L), waits)
+    }
+
     @Test fun waitingForTheFirstComputerConnectsWhenItSignsInWithoutManualRefresh() = exercise {
         online = emptyList()
         hub.resume()
