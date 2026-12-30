@@ -27,9 +27,10 @@ test('mobile: settle native questions and one-time approvals, select a workspace
   await createAccount(relay, { handle: 'member', displayName: '本机', password })
   const { token } = await loginPhone(relay, { handle: 'member', password })
   const phone = new TeamClient(relay, token)
-  let next: Answer | undefined = { tool: 'ask_user_question', args: {
+  const place: Answer = { tool: 'ask_user_question', args: {
     questions: [{ id: 'place', question: '选择见面地点', options: [{ label: '书店' }, { label: '咖啡馆' }] }],
   } }
+  let next: Answer | undefined = place
   const model = await startProvider(call => {
     if (JSON.stringify(call.messages).includes('Generate the session title')) return '安排会议'
     if (next) {
@@ -85,19 +86,26 @@ test('mobile: settle native questions and one-time approvals, select a workspace
     }
     const mobilePolicy = /本轮由手机发起或接续。.*ask_user_question.*todo_write.*单次确认.*read.*电脑上重新发起/
     expect(latestContext()).toMatch(mobilePolicy)
-    const pending = async () => link.call({ action: 'pending', ...target })
+    const pending = async () => link.call({ action: 'pending', ...target, draftKeys: true })
     const answer = (promptId: string, index: number) => link.call({
       action: 'respond', ...target, promptId, answer: { kind: 'question', answers: [{ selected: [index] }] },
     })
+    const legacy = await link.call({ action: 'pending', ...target })
+    if (legacy.action !== 'pending' || !legacy.prompt) throw new Error('missing legacy question')
+    expect(legacy.prompt).not.toHaveProperty('draftKey')
     const request = await pending()
     expect(request).toMatchObject({ prompt: { card: { kind: 'question', questions: [{
       question: '选择见面地点', options: [{ label: '书店' }, { label: '咖啡馆' }],
     }] } } })
-    if (request.action !== 'pending' || !request.prompt) throw new Error('missing question')
+    if (request.action !== 'pending' || !request.prompt?.draftKey) throw new Error('missing question draft key')
+    expect(request.prompt.id).toBe(legacy.prompt.id)
     link = await connectMobile(phone, computer)
     expect(await answer(request.prompt.id, 0)).toEqual({ action: 'error', code: 'not_found' })
     const resumed = await pending()
     if (resumed.action !== 'pending' || !resumed.prompt) throw new Error('lost question')
+    expect(resumed.prompt.draftKey).toBe(request.prompt.draftKey)
+    expect(resumed.prompt.id).not.toBe(request.prompt.id)
+    expect(await answer(request.prompt.draftKey, 0)).toEqual({ action: 'error', code: 'not_found' })
     expect(await answer(resumed.prompt.id, 5)).toEqual({ action: 'error', code: 'invalid_input' })
     expect(await answer(resumed.prompt.id, 0)).toMatchObject({ action: 'respond' })
     await expect(question).toHaveCount(0)
@@ -111,6 +119,7 @@ test('mobile: settle native questions and one-time approvals, select a workspace
       const dialog = await pending()
       expect(dialog).toMatchObject({ prompt: { card: { kind: 'approval', tool: 'read', reason: '读取工作区文本「agenda.md」。仅允许本次手机发起的读取。' } } })
       if (dialog.action !== 'pending' || !dialog.prompt) throw new Error('missing approval')
+      expect(dialog.prompt).not.toHaveProperty('draftKey')
       const respond = () => link.call({
         action: 'respond', ...target, promptId: dialog.prompt!.id, answer: { kind: 'approval', decision },
       })
@@ -196,11 +205,14 @@ test('mobile: settle native questions and one-time approvals, select a workspace
     expect(report).toMatchObject({ action: 'usage', channel: 'personal', days: 1, models: [{ label: 'local-test' }] })
     expect(JSON.stringify(report)).not.toMatch(/一楼大厅|agenda|session|costUsd|recent/)
     expect(await link.call({ action: 'usage', channel: 'peer', days: 0 })).toMatchObject({ totals: { requests: 0 } })
-    next = { tool: 'ask_user_question', args: {
-      questions: [{ id: 'cancel', question: '再次确认', options: [{ label: '继续' }, { label: '取消' }] }],
-    } }
+    next = place
     await desktopSend('再次确认')
     await notice('question')
+    await expect(question).toBeVisible()
+    const repeated = await pending()
+    if (repeated.action !== 'pending' || !repeated.prompt?.draftKey) throw new Error('missing repeated question')
+    expect(repeated.prompt.card).toEqual(request.prompt.card)
+    expect(repeated.prompt.draftKey).not.toBe(request.prompt.draftKey)
     expect(await link.call({ action: 'stop', ...target })).toMatchObject({ action: 'stop' })
     await notice('interrupted')
     await link.disconnect()

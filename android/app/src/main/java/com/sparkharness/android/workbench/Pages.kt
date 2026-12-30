@@ -50,9 +50,11 @@ internal class Seat {
     val friendDrafts = mutableStateMapOf<String, FriendDraft>()
     val readThrough = mutableMapOf<String, Long>()
     var picking by mutableStateOf<ImportTicket?>(null)
-    val hasDrafts get() = newDrafts.isNotEmpty() || drafts.isNotEmpty() || friendDrafts.isNotEmpty()
+    val hasDrafts get() = newDrafts.isNotEmpty() || drafts.isNotEmpty() || friendDrafts.isNotEmpty() ||
+        (recipient as? Recipient.Existing)?.answerDraft != null
 
-    fun existing(target: Target) = Recipient.Existing(target, drafts[target].orEmpty())
+    fun existing(target: Target) = (recipient as? Recipient.Existing)?.takeIf { it.target == target }
+        ?: Recipient.Existing(target, drafts[target].orEmpty())
 
     // The indexes contain only resumable drafts, never a blank editing buffer.
     fun save(address: Recipient, text: String) {

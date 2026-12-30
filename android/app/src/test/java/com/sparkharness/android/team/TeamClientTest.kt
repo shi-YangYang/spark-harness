@@ -122,6 +122,37 @@ class TeamClientTest {
         }
     }
 
+    @Test fun pendingDraftKeysFallBackOnlyForAnEncryptedFormatRejectionAndNeverOnApprovals() = runBlocking {
+        TestRelay().use { relay ->
+            val desktop = DesktopFixture(relay)
+            val normal = desktop.answer
+            relay.signIn()
+            val link = relay.client.connect(desktop.first)
+            desktop.answer = { """{"action":"error","code":"busy"}""" }
+            expectProblem(Problem.BUSY) { link.pending(target) }
+            desktop.answer = {
+                if (it.has("draftKeys")) """{"action":"error","code":"invalid_input"}""" else normal(it)
+            }
+            repeat(2) { assertNull(link.pending(target).prompt!!.draftKey) }
+            assertEquals(listOf(true, true, false, false), desktop.inputs.map { it.has("draftKeys") })
+            assertEquals(desktop.inputs[1].deepCopy().apply { remove("draftKeys") }, desktop.inputs[2])
+            desktop.answer = { input ->
+                parse(normal(input).toByteArray()).apply {
+                    getAsJsonObject("prompt").addProperty("draftKey", opaque())
+                }.toString()
+            }
+            expectProblem(Problem.PROTOCOL) { link.pending(target) }
+            val next = relay.client.connect(desktop.second)
+            assertTrue(next.pending(target).prompt!!.draftKey != null)
+            desktop.answer = {
+                """{"action":"pending","session":{"id":"s","title":"问题","updatedAt":1,"running":true},
+                    "prompt":{"id":"p","draftKey":"${opaque()}","card":{"kind":"approval","tool":"read","reason":"读取"}}}"""
+            }
+            expectProblem(Problem.PROTOCOL) { next.pending(target) }
+            assertEquals(7, desktop.inputs.size)
+        }
+    }
+
     @Test fun onlyAnExplicitLegacyDesktopRejectionDowngradesFriendReadsForThatLink() = runBlocking {
         TestRelay().use { relay ->
             val desktop = DesktopFixture(relay)

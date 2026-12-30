@@ -51,15 +51,32 @@ class Workbench internal constructor(private val link: MobileChannel) {
         Sessions(list("sessions") { session() }, count("total"))
     }
 
-    private var supportsOfficialFailures: Boolean? = null
+    // Negotiate each read option once per connection. Never retry a transport error or a write.
+    private class ReadOption {
+        private var supported: Boolean? = null
+
+        suspend fun <T> read(load: suspend (Boolean) -> T): T {
+            supported?.let { return load(it) }
+            return try {
+                load(true).also { supported = true }
+            } catch (error: SparkException) {
+                if (!error.rejectedByDesktop || error.problem != Problem.INVALID_INPUT) throw error
+                supported = false
+                load(false)
+            }
+        }
+    }
+
+    private val historyFailures = ReadOption()
+    private val questionDrafts = ReadOption()
 
     suspend fun history(
         target: Target,
         before: Long? = null,
         after: Long? = null,
         limit: Int = 30,
-    ): History {
-        suspend fun read(officialFailures: Boolean) = link.call(action("history", target).apply {
+    ): History = historyFailures.read { officialFailures ->
+        link.call(action("history", target).apply {
             input(before == null || after == null)
             cursor("before", before)
             cursor("after", after)
@@ -67,15 +84,6 @@ class Workbench internal constructor(private val link: MobileChannel) {
             if (officialFailures) addProperty("officialFailures", true)
         }, false) {
             History(obj("session") { session(officialFailures) }, list("messages") { message() }, flag("hasMore"))
-        }
-        supportsOfficialFailures?.let { return read(it) }
-        return try {
-            read(true).also { supportsOfficialFailures = true }
-        } catch (error: SparkException) {
-            // Only an older desktop's encrypted rejection of the new request shape warrants a second read.
-            if (!error.rejectedByDesktop || error.problem != Problem.INVALID_INPUT) throw error
-            supportsOfficialFailures = false
-            read(false)
         }
     }
 
@@ -152,8 +160,12 @@ class Workbench internal constructor(private val link: MobileChannel) {
             )
         }
 
-    suspend fun pending(target: Target): Pending = link.call(action("pending", target), false) {
-        Pending(obj("session") { session() }, optional("prompt") { obj(it) { prompt() } })
+    suspend fun pending(target: Target): Pending = questionDrafts.read { draftKeys ->
+        link.call(action("pending", target).apply {
+            if (draftKeys) addProperty("draftKeys", true)
+        }, false) {
+            Pending(obj("session") { session() }, optional("prompt") { obj(it) { prompt(draftKeys) } })
+        }
     }
 
     suspend fun respond(target: Target, prompt: Prompt, answer: Answer): Session =

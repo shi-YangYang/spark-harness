@@ -52,7 +52,7 @@ export const mobileAction = z.discriminatedUnion('action', [
     action: z.literal('files'), directoryId: id.optional(), query: z.string().max(160).optional(), ...page.shape,
   }),
   workspace.extend({ action: z.literal('preview'), fileId: id }),
-  target.extend({ action: z.literal('pending') }),
+  target.extend({ action: z.literal('pending'), draftKeys: z.literal(true).optional() }),
   target.extend({ action: z.literal('respond'), promptId: id, answer: mobileAnswer }),
   page.extend({
     action: z.literal('friends'), accessRequests: z.literal(true).optional(),
@@ -86,6 +86,10 @@ const historySession = session.extend({
 const history = z.strictObject({
   action: z.literal('history'), session: historySession, messages: z.array(message).max(50), hasMore: z.boolean(),
 })
+const prompt = z.strictObject({ id, card: mobileCard, draftKey: id.length(43).optional() })
+  .refine(({ id, card, draftKey }) => draftKey === undefined ||
+    (draftKey !== id && card.kind === 'question' && !card.continued))
+export type MobilePrompt = z.infer<typeof prompt>
 const entry = z.strictObject({
   id, name: label, kind: z.enum(['file', 'directory']), path: z.string().min(1).max(384),
 })
@@ -123,9 +127,7 @@ export const mobileResult = z.discriminatedUnion('action', [
     action: z.literal('preview'), fileId: id, path: entry.shape.path, bytes: offset,
     text: z.string().max(12000), truncated: z.boolean(), attachmentId: id,
   }),
-  z.strictObject({
-    action: z.literal('pending'), session, prompt: z.strictObject({ id, card: mobileCard }).optional(),
-  }),
+  z.strictObject({ action: z.literal('pending'), session, prompt: prompt.optional() }),
   z.strictObject({ action: z.literal('respond'), session, promptId: id }),
   z.strictObject({ action: z.literal('friends'), friends: z.array(contact).max(50), total: offset }),
   friendAccessRequest,
@@ -200,6 +202,9 @@ export function matchesMobileResult(input: MobileAction, result: MobileResult) {
   }
   if (input.action === 'history' && result.action === 'history' && !input.officialFailures) {
     return result.session.officialFailure === undefined
+  }
+  if (input.action === 'pending' && result.action === 'pending' && !input.draftKeys) {
+    return result.prompt?.draftKey === undefined
   }
   for (const key of ['workspaceId', 'fileId', 'friendId', 'requestRevision', 'clientId', 'through', 'channel', 'days', 'promptId'] as const) {
     if (key in result && Reflect.get(result, key) !== Reflect.get(input, key)) return false

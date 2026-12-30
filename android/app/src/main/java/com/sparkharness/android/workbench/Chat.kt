@@ -13,7 +13,7 @@ import com.sparkharness.android.team.SparkException
 
 internal class Chat(
     desk: Desktop,
-    address: Recipient.Existing,
+    private val address: Recipient.Existing,
     initial: Attachment?,
     created: Session? = null,
 ) : MessageEditor(desk, address, initial) {
@@ -68,8 +68,8 @@ internal class Chat(
         try {
             val pending = desk.api.pending(target)
             // Pending's summary has no outcome; history is authoritative for the completed turn.
-            if (pending.session.running) session = pending.session
-            show(pending.prompt?.takeUnless { it.id == answeredId })
+            if (pending.session.running || pending.session.archived) session = pending.session
+            show(pending.prompt?.takeUnless { pending.session.archived || it.id == answeredId })
             promptLive = true
         } catch (error: SparkException) {
             promptLive = false
@@ -79,9 +79,18 @@ internal class Chat(
     }
 
     private fun show(next: Prompt?) {
-        if (next == prompt) return
+        if (next != null && next == prompt) return
         prompt = next
-        answers = (next?.card as? PromptCard.Questions)?.takeUnless { it.continued }?.let(::QuestionForm)
+        val card = (next?.card as? PromptCard.Questions)?.takeUnless { it.continued }
+        val draft = address.answerDraft?.takeIf { it.key == next?.draftKey && it.choices.size == card?.questions?.size }
+        address.answerDraft = draft
+        answers = card?.let { QuestionForm(it, draft?.choices, ::saveAnswer) }
+    }
+
+    private fun saveAnswer(form: QuestionForm) {
+        val key = prompt?.draftKey ?: return
+        if (answers !== form || !editable || !promptLive) return
+        address.answerDraft = if (form.choices.any { it.filled }) QuestionDraft(key, form.choices) else null
     }
 
     fun select(modelId: String) {
@@ -108,10 +117,7 @@ internal class Chat(
 
     fun stop() {
         if (session?.running != true || !editable) return
-        desk.write {
-            session = stop(target)
-            show(null)
-        }
+        desk.write { finishPrompt { stop(target) } }
     }
 
     fun respond(expected: Prompt, answer: Answer) {
@@ -120,22 +126,44 @@ internal class Chat(
         desk.write {
             if (prompt != expected) return@write
             promptLive = false
-            try {
-                session = respond(target, expected, answer)
-                answeredId = expected.id
-                show(null)
-            } catch (error: SparkException) {
-                if (error.problem in setOf(Problem.NOT_FOUND, Problem.DENIED) || error.mayHaveCommitted) show(null)
-                throw error
-            }
+            finishPrompt { respond(target, expected, answer) }
+            answeredId = expected.id
+        }
+    }
+
+    private suspend fun finishPrompt(change: suspend () -> Session) {
+        // A disconnect after submission can leave the result unknown. Restore only a definite rejection.
+        val draft = address.answerDraft
+        address.answerDraft = null
+        try {
+            session = change()
+            show(null)
+        } catch (error: SparkException) {
+            if (error.problem in setOf(Problem.NOT_FOUND, Problem.DENIED) || error.mayHaveCommitted) show(null)
+            else address.answerDraft = draft
+            throw error
         }
     }
 }
 
-internal class QuestionForm(val card: PromptCard.Questions) {
-    var choices by mutableStateOf(List(card.questions.size) { Choice(emptyList()) })
+/** Stored on the current recipient only. Neither the question nor its submission id survives here. */
+internal class QuestionDraft(val key: String, val choices: List<Choice>)
+
+private val Choice.filled get() = selected.isNotEmpty() || !custom.isNullOrBlank()
+
+internal class QuestionForm(
+    val card: PromptCard.Questions,
+    initial: List<Choice>? = null,
+    private val edited: (QuestionForm) -> Unit = {},
+) {
+    var choices by mutableStateOf(initial ?: List(card.questions.size) { Choice(emptyList()) })
         private set
-    val complete get() = choices.all { it.selected.isNotEmpty() || !it.custom.isNullOrBlank() }
+    val complete get() = choices.all { it.filled }
+
+    private fun update(question: Int, value: Choice) {
+        choices = choices.toMutableList().apply { set(question, value) }
+        edited(this)
+    }
 
     fun select(question: Int, option: Int) {
         val old = choices[question]
@@ -146,13 +174,13 @@ internal class QuestionForm(val card: PromptCard.Questions) {
             option in old.selected -> old.copy(selected = old.selected - option)
             else -> old.copy(selected = (old.selected + option).sorted())
         }
-        choices = choices.toMutableList().apply { set(question, next) }
+        update(question, next)
     }
 
     fun custom(question: Int, value: String) {
         if (value.length > 2048) return
         val selected = if (card.questions[question].multi || value.isBlank()) choices[question].selected else emptyList()
-        choices = choices.toMutableList().apply { set(question, Choice(selected, value.takeUnless { it.isEmpty() })) }
+        update(question, Choice(selected, value.takeUnless { it.isEmpty() }))
     }
 
     fun answer() = Answer.Questions(choices.map { it.copy(custom = it.custom?.trim()?.ifEmpty { null }) })

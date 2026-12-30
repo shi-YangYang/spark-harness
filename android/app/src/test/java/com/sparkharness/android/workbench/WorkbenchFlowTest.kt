@@ -12,6 +12,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class WorkbenchFlowTest {
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -483,6 +484,170 @@ class WorkbenchFlowTest {
         chat.respond(prompt, answer)
         assertEquals(1, count("respond"))
         leave()
+    }
+
+    private fun WorkbenchFlow.draftableQuestion(): AtomicReference<String> {
+        val normal = pc.answer
+        val key = AtomicReference(opaque())
+        val session = """{"id":"s","title":"问题","updatedAt":1,"running":true}"""
+        val card = """{"kind":"question","cancellable":true,"continued":false,"questions":[
+            {"question":"地点","options":[{"label":"书店"}],"multi":true},
+            {"question":"时间","options":[],"multi":false}]}"""
+        pending = true
+        pc.answer = { input ->
+            val action = input["action"].asString
+            when {
+                action == "pending" && pending && input.has("draftKeys") -> {
+                    val id = "submit-" + relay.ledger.count { it.route == "mobile/connect" }
+                    """{"action":"pending","session":$session,"prompt":{"id":"$id","draftKey":"${key.get()}","card":$card}}"""
+                }
+                action == "respond" -> {
+                    pending = false
+                    """{"action":"respond","session":$session,"promptId":${input["promptId"]}}"""
+                }
+                else -> {
+                    if (action == "stop") pending = false
+                    normal(input)
+                }
+            }
+        }
+        return key
+    }
+
+    @Test fun questionDraftResumesOnlyOnTheFreshPromptAndNeverSendsItself() = exercise {
+        draftableQuestion()
+        open()
+        val old = chat.prompt!!
+        val form = chat.answers!!
+        form.select(0, 0)
+        form.custom(0, "  另选地点\n")
+        assertFalse(form.complete)
+        assertTrue(hub.seat.hasDrafts)
+        hub.pause()
+        assertTrue(hub.seat.hasDrafts)
+        form.custom(0, "过期输入")
+        hub.resume()
+        active()
+        val fresh = chat.prompt!!
+        assertNotEquals(old.id, fresh.id)
+        val resumed = chat.answers!!
+        assertEquals(listOf(Choice(listOf(0), "  另选地点\n"), Choice(emptyList())), resumed.choices)
+        assertFalse(resumed.complete)
+        assertTrue(pc.inputs.none { it.toString().contains("另选地点") })
+        resumed.custom(1, "周末")
+        chat.respond(old, resumed.answer())
+        assertEquals(0, count("respond"))
+        chat.respond(fresh, resumed.answer())
+        active()
+        val write = pc.inputs.single { it["action"].asString == "respond" }
+        assertEquals(setOf("action", "workspaceId", "sessionId", "promptId", "answer"), write.keySet())
+        assertEquals(fresh.id, write["promptId"].asString)
+        val answers = write.getAsJsonObject("answer").getAsJsonArray("answers")
+        assertEquals("另选地点", answers[0].asJsonObject["custom"].asString)
+        assertEquals(0, answers[0].asJsonObject["selected"].asJsonArray.single().asInt)
+        assertEquals("周末", answers[1].asJsonObject["custom"].asString)
+        assertFalse(hub.seat.hasDrafts)
+        assertNull(chat.prompt)
+        leave()
+    }
+
+    @Test fun questionDraftIsDiscardedForIdenticalReasksWithdrawalsAndLostTargets() = exercise {
+        val key = draftableQuestion()
+        open()
+        chat.answers!!.select(0, 0)
+        hub.pause()
+        key.set(opaque())
+        hub.resume()
+        active()
+        assertTrue(chat.answers!!.choices.first().selected.isEmpty())
+        assertFalse(hub.seat.hasDrafts)
+        suspend fun interrupt(invalidate: () -> Unit) {
+            chat.answers!!.custom(1, "旧回答")
+            hub.pause()
+            invalidate()
+            hub.resume()
+            active()
+            assertNull(chat.prompt)
+            assertFalse(hub.seat.hasDrafts)
+            removed = false
+            pending = true
+            desk.refresh()
+            active()
+            assertNull(chat.answers!!.choices.last().custom)
+        }
+        interrupt { pending = false }
+        interrupt { removed = true }
+        chat.answers!!.select(0, 0)
+        assertTrue(hub.seat.hasDrafts)
+        chat.respond(chat.prompt!!, Answer.Cancel)
+        active()
+        assertFalse(hub.seat.hasDrafts)
+        hub.pause()
+        key.set(opaque())
+        pending = true
+        hub.resume()
+        active()
+        chat.answers!!.select(0, 0)
+        assertTrue(hub.seat.hasDrafts)
+        chat.stop()
+        active()
+        assertFalse(hub.seat.hasDrafts)
+        assertEquals(1, count("respond"))
+        assertEquals(1, count("stop"))
+        leave()
+    }
+
+    @Test fun questionDraftSurvivesARejectedAnswerButNotAnUncertainSubmission() = exercise {
+        draftableQuestion()
+        open()
+        val normal = pc.answer
+        pc.answer = { input ->
+            if (input["action"].asString == "respond") {
+                val code = if (count("respond") == 1) "busy" else "failed"
+                """{"action":"error","code":"$code"}"""
+            } else normal(input)
+        }
+        chat.answers!!.select(0, 0)
+        chat.answers!!.custom(1, "周六")
+        chat.respond(chat.prompt!!, chat.answers!!.answer())
+        active()
+        assertTrue(hub.seat.hasDrafts)
+        hub.pause()
+        hub.resume()
+        active()
+        assertTrue(chat.answers!!.complete)
+        assertEquals(1, count("respond"))
+        chat.respond(chat.prompt!!, chat.answers!!.answer())
+        active()
+        assertTrue(hub.seat.uncertain)
+        assertFalse(hub.seat.hasDrafts)
+        hub.pause()
+        hub.resume()
+        active()
+        assertFalse(chat.answers!!.complete)
+        assertEquals(2, count("respond"))
+        leave()
+    }
+
+    @Test fun questionDraftNeverMovesToAnotherRegistrationOrOutlivesSignOut() = exercise {
+        draftableQuestion()
+        open()
+        chat.answers!!.custom(1, "只在这台电脑")
+        hub.pause()
+        online = listOf(pc.second)
+        hub.resume()
+        until { !hub.checking && hub.computers.singleOrNull()?.id == pc.second }
+        assertTrue(hub.seat.hasDrafts)
+        hub.select(hub.computers.single())
+        active()
+        desk.openChat("s")
+        active()
+        assertNull(chat.answers!!.choices.last().custom)
+        chat.answers!!.select(0, 0)
+        assertTrue(hub.seat.hasDrafts)
+        leave()
+        assertFalse(hub.seat.hasDrafts)
+        assertEquals(0, count("respond"))
     }
 
     @Test fun missingTargetsRevokeVisiblePromptsAndFriendActionsImmediately() = exercise {

@@ -145,6 +145,26 @@ test('mobile: only negotiated failed history can include a closed official failu
   ]) assert.deepEqual(mobileOutput(request, { ...result, session: { ...failed, ...change } }), rejected)
 })
 
+test('mobile: only an opted-in editable question may carry a separate draft identity', () => {
+  const legacy = { action: 'pending', workspaceId: 'w', sessionId: 's' } as const
+  const request = { ...legacy, draftKeys: true } as const
+  const card = {
+    kind: 'question', questions: [{ question: '地点', options: [], multi: false }], cancellable: true, continued: false,
+  }
+  const prompt = { id: 'submit', draftKey: 'd'.repeat(43), card }
+  const result = { action: 'pending', session, prompt }
+  const rejected = { action: 'error', code: 'failed' }
+  assert.deepEqual(mobileOutput(request, result), result)
+  assert.deepEqual(mobileOutput(legacy, result), rejected)
+  for (const change of [
+    { draftKey: 'short' }, { id: prompt.draftKey }, { card: { ...card, continued: true } },
+    { card: { kind: 'desktop' } }, { card: { kind: 'approval', tool: 'read', reason: '读取' } },
+  ]) assert.deepEqual(mobileOutput(request, { ...result, prompt: { ...prompt, ...change } }), rejected)
+  assert.equal(mobileAction.safeParse({
+    ...legacy, action: 'respond', promptId: 'submit', answer: { kind: 'cancel' }, draftKey: prompt.draftKey,
+  }).success, false)
+})
+
 test('mobile: bounded history keeps its cursor, flags excerpts and never forwards tool records', () => {
   const input = { action: 'history', workspaceId: 'w', sessionId: 's' } as const
   const page = {

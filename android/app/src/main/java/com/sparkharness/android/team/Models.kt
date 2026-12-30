@@ -60,7 +60,7 @@ data class Preview(
 )
 
 data class Pending(val session: Session, val prompt: Prompt? = null)
-data class Prompt(val id: String, val card: PromptCard)
+data class Prompt(val id: String, val card: PromptCard, val draftKey: String? = null)
 enum class ApprovalTool { READ, TODO_WRITE, ASK_USER_QUESTION }
 sealed interface PromptCard {
     data object Desktop : PromptCard
