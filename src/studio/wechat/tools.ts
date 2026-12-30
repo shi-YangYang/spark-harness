@@ -3,7 +3,7 @@ import { defineTool, type InferArgs, type ParameterSchemaSpec, type ToolDefiniti
 import { ownerTurns, sendGuidance, WechatDenied, type Access, type Operation, type WechatAction } from './access.ts'
 import { attachments } from './attachments.ts'
 import { WechatReadExhausted, type WechatRuntime } from './login.ts'
-import { attachmentKinds, chatInfo, directory, members, messageDirections, messages, unreadChats } from './queries.ts'
+import { attachmentKinds, chatInfo, directory, members, messageDirections, messages, messageTextLimit, unreadChats } from './queries.ts'
 import { sender } from './send.ts'
 import { wechatStorage } from './storage.ts'
 
@@ -75,6 +75,7 @@ export function installWechatTools(ctx: Context, access: Required<Access> & { ru
     (op, args) => chatInfo(op, args.conversation_id))
   tool('query', 'wx_get_messages', '读取并保存指定会话最近的消息。在最近 100 条已同步消息中先筛选再取 limit 条。' +
     '按收发筛选用 direction，群里某人发的用 sender_name。search 查正文或发送者，指定方向或群成员时只查正文。' +
+    '取最近一条原文用 limit=1，不填 search。truncated 或缺少正文时，不把片段当原文转述或发送。' +
     '只要最新附件时直接用 wx_get_media 的 latest，不调用本工具。不要擅自查其他会话、导出或下载附件。' + saved, {
     sender_name: { type: 'string', description: '群聊发送者完整名称，精确匹配，不含他人提及。查此人最后一条时 limit 填 1。' },
     direction: { type: 'string', enum: messageDirections,
@@ -98,7 +99,7 @@ export function installWechatTools(ctx: Context, access: Required<Access> & { ru
     export_to_workspace: exportToWorkspace('附件'),
   }, (op, args) => files.download(op, args.conversation_id, args))
   tool('send', 'wx_send_message', '给指定微信会话发一条文字消息，可引用同一会话的消息。', {
-    conversation_id, text: { type: 'string', required: true, description: '完整正文，最多 1800 字。' },
+    conversation_id, text: { type: 'string', required: true, description: `完整正文，最多 ${messageTextLimit} 字。` },
     reply_to_message_id: { type: 'string', description: '引用的微信消息 ID。' },
   }, (op, args) => send.text(op, args.conversation_id, args.text, args.reply_to_message_id))
   const formats = {

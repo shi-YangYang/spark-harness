@@ -878,6 +878,40 @@ test('wechat tools: only previews show local dates for unambiguous message times
   }
 })
 
+test('wechat tools: only an explicitly selected single text can exceed the compact preview up to the send limit', async t => {
+  const f = setup(t)
+  await f.start()
+  const body = '📌'.repeat(1795) + '原计划取消'
+  const row = { ...f.state.message, direction: 'incoming', body }
+  f.state.listed = [row]
+  const request = { ...target, direction: 'incoming', limit: 1 }
+  const full = await f.call('wx_get_messages', request)
+  assert.equal(full.items[0].content, body)
+  assert.equal(full.items[0].truncated, undefined)
+  assert.ok(JSON.stringify(full).length <= 40_000)
+  assert.deepEqual(f.commands, [['messages', 'list', room, '--limit', '100']])
+
+  for (const args of [target, { ...target, limit: 2 }, { ...request, search: '取消' }]) {
+    const preview = await f.call('wx_get_messages', args)
+    assert.equal(preview.items[0].truncated, true)
+    assert.ok(preview.items[0].content.length <= 1000)
+    assert.equal(preview.dsh_path, full.dsh_path)
+  }
+  for (const text of [body + '。', 'token=PRIVATE', '']) {
+    f.state.listed = [{ ...row, body: text }]
+    const result = await f.call('wx_get_messages', request)
+    if (text) assert.equal(result.items[0].truncated, true)
+    if (text.startsWith(body)) {
+      assert.match(result.scope, /超过.*1800 字.*只说明超长和未发送.*不复述.*重贴.*重新同步.*不承诺/)
+    } else {
+      assert.match(result.scope, /正文不完整/)
+      assert.doesNotMatch(result.scope, /超过|1800|超长/)
+    }
+    assert.match(result.scope, /不能原样发送.*停止.*拼接.*拆分.*命令.*私存/)
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE/)
+  }
+})
+
 test('wechat tools: preview 100 long messages and escaped search hits inline, save and export full text', async t => {
   const f = setup(t)
   f.state.mode = 'workspace-write'

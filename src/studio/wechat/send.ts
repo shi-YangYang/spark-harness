@@ -6,7 +6,7 @@ import { sensitive } from '../public-files.ts'
 import { SendCorrection, WechatDenied, type Operation } from './access.ts'
 import type { MediaKind, Snapshot } from './attachments.ts'
 import type { WechatSession } from './login.ts'
-import { chatInfo, id, oneMessage, sendTargetCorrection, validId } from './queries.ts'
+import { chatInfo, fitsMessage, id, messageTextLimit, oneMessage, sendTargetCorrection, validId } from './queries.ts'
 
 type Item = {
   conversationId: string; kind: MediaKind | 'text'; content?: string; quoteMessageId?: string
@@ -84,8 +84,8 @@ export function sender(root: string) {
     }
     const correction = sendTargetCorrection(conversation)
     if (correction) return correction
-    if (!content || !content.isWellFormed() || [...content].length > 1800) {
-      return new SendCorrection('text 需为非空的有效正文，最多 1800 字，不要自行删改本人指定的内容。')
+    if (!content || !content.isWellFormed() || !fitsMessage(content)) {
+      return new SendCorrection(`text 需为非空的有效正文，最多 ${messageTextLimit} 字，不要自行删改本人指定的内容。`)
     }
     if (quote !== undefined && !validId(quote)) return new SendCorrection('reply_to_message_id 需使用同一会话中的消息 ID。')
     return deliver(op, { conversationId: conversation, kind: 'text', content, quoteMessageId: quote })

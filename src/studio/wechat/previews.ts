@@ -66,11 +66,11 @@ function excerpt(text: string, hit: Hit, free: number) {
 }
 
 export function messagePreview<T extends { content?: string; truncated?: boolean }>(
-  selected: { item: T; hit?: Hit }[], details: MessageDetails,
+  selected: { item: T; hit?: Hit }[], details: MessageDetails, wholeText = false,
 ) {
   const plans = selected.map(({ item, hit = { start: 0, end: 0 } }) => {
     const text = item.content
-    if (text && text.length > textLimit) item = { ...item, content: excerpt(text, hit, Infinity), truncated: true }
+    if (!wholeText && text && text.length > textLimit) item = { ...item, content: excerpt(text, hit, Infinity), truncated: true }
     const full = JSON.stringify(item).length
     const fixed = text ? JSON.stringify({ ...item, content: '', truncated: true }).length : full
     const match = text ? JSON.stringify(text.slice(hit.start, hit.end)).length - 2 : 0

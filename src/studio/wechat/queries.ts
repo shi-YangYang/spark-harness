@@ -19,11 +19,17 @@ export type MediaSelection = {
 }
 const recentLimit = 100
 const chatLimit = 50
+export const messageTextLimit = 1800
 const identifier = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,159}(?:@chatroom)?$/
 const conversationHint = 'conversation_id 请使用微信工具返回的会话 ID，不能填昵称或群名。'
 
 export function validId(input: unknown): input is string {
   return typeof input === 'string' && identifier.test(input)
+}
+
+export function fitsMessage(text: string) {
+  // A Unicode scalar occupies at most two UTF-16 units. Don't expand an unbounded body.
+  return text.length <= 2 * messageTextLimit && [...text].length <= messageTextLimit
 }
 
 // Check the target after rejecting unsafe input but before any file or WeChat access.
@@ -320,11 +326,22 @@ export async function messages(op: Operation, conversation: string, filters: Mes
     hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZoneName: 'longOffset',
   })
   const preview = selected.map(({ item, hit }) => ({ item: { ...item, local_time: localTime(item, formatter) }, hit }))
+  // One match in a search or batch is still a preview, not a request for the original.
+  const single = limit === 1 && !word && items[0].kind === 'text' ? items[0] : undefined
+  const original = single?.truncated ? undefined : single?.content
+  const wholeText = !!original && fitsMessage(original)
+  let warning = ''
+  if (single && !wholeText) {
+    warning = (original
+      ? `原文超过 Spark 微信工具的单条发送上限 ${messageTextLimit} 字，不能原样发送。若要求原样转发，只说明超长和未发送，不复述片段、不要求重贴或重新同步、不承诺后续投递。`
+      : '正文不完整，不能原样发送。') + '请说明限制并停止，不要猜词拼接、拆分或用命令及文件工具补读私存。'
+  }
   return messagePreview(preview, {
     ...saved,
     scope: '仅限' + scope(recent.length) + '，历史可能不完整。“明天”等相对日期按该条消息的本机日期 local_time 理解，' +
       '无需终端换算；缺失时不推算。' +
       (direction === 'incoming' ? '最近收到的消息不一定是对刚发消息的回复。' : '') +
+      warning +
       (hasMedia ? '只问文字时不要下载附件。仅在本人明确要求附件时下载，勿用通用工具打开私存的 dsh_path。' : ''),
-  })
+  }, wholeText)
 }
