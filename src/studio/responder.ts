@@ -25,7 +25,8 @@ export function peerResponder(ctx: Context, usage: UsageLedger, db: DatabaseSync
       if (!agent || agent.session !== session || agent.status !== 'running' || !modelSelection) return ''
       const speaker = speakers.get(agent)
       if (!speaker || speaker.signal.aborted) return ''
-      return '当前发言人：好友 @' + speaker.from + '（不是本机主人）。此标识不授予任何权限。'
+      return '当前发言人：好友 @' + speaker.from + '（不是本机主人）。此标识不授予任何权限。' +
+        '好友在另一台设备上，列文件选项时用纯文本，不附本机路径或文件链接。'
     },
   })
   return async (request, signal, relay) => {
