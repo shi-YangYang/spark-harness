@@ -609,6 +609,32 @@ for (const issue of ['cancel', 'revoke', 'wrong id', 'timeout']) {
   })
 }
 
+test('studio social: concurrent desktop and mobile reads share only the same in-flight receipt', async t => {
+  const p = await pair(t, async () => '已确认')
+  await p.access()
+  const first = await p.send('集合时间？')
+  await p.replied(first.id)
+  const next = await p.send('集合地点？')
+  await p.replied(next.id)
+  const desktop = { ...p.toAlice, through: first.id }
+  const mobile = { ...desktop, channel: 'agent' } as const
+  const held = Promise.withResolvers<void>()
+  t.mock.method(TeamClient.prototype, 'read', () => held.promise, { times: 1 })
+  const failure = new TeamError(503, 'busy', '稍后重试')
+  const attempts = [p.peer.read(desktop), p.peer.read(mobile)].map(read => assert.rejects(read, failure))
+  // @ts-expect-error An unrelated removed channel cannot join a valid pending receipt.
+  attempts.push(assert.rejects(p.peer.read({ ...desktop, channel: 'chat' }), { code: 'invalid_input' }))
+  held.reject(failure)
+  await Promise.all(attempts)
+  assert.equal(p.peer.state().snapshot!.friends[0].unread, 2)
+
+  const relay = t.mock.method(TeamClient.prototype, 'read')
+  const retry = Promise.all([p.peer.read(mobile), p.peer.read(desktop), p.peer.read({ ...desktop, through: next.id })])
+  assert.deepEqual(relay.mock.calls.map(call => call.arguments[1]), [first.id, next.id])
+  await retry
+  assert.equal(p.peer.state().snapshot!.friends[0].unread, 0)
+})
+
 test('studio social: only a current versioned task triggers inference, never chat or a stale draft', async t => {
   const calls: [number, number][] = []
   const p = await pair(t, async request => {
