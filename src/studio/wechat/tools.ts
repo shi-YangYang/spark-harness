@@ -10,6 +10,8 @@ import { wechatStorage } from './storage.ts'
 const conversation_id = { type: 'string', required: true, description: '微信工具返回的会话 ID，不是昵称。' } as const
 const search = { type: 'string', description: '关键词，1–100 个字符。' } as const
 const limit = { type: 'integer', description: '返回数量 1–100，默认 20。' } as const
+const attachmentTypes = [...attachmentKinds, 'attachment'] as const
+const attachmentLabels = 'image 图片，file 文件，voice 语音，video 视频，sticker 表情，attachment 任意附件。'
 const exportToWorkspace = (subject: string) => ({
   type: 'boolean', description: '仅在本人明确要求将' + subject + '导出到当前工作区时设为 true，最低权限为「工作区内修改」。' +
     'file_path 是成功后返回的工作区相对路径，不是输入，不接受自定路径。',
@@ -75,11 +77,14 @@ export function installWechatTools(ctx: Context, access: Required<Access> & { ru
     (op, args) => chatInfo(op, args.conversation_id))
   tool('query', 'wx_get_messages', '读取并保存指定会话最近的消息。在最近 100 条已同步消息中先筛选再取 limit 条。' +
     '按收发筛选用 direction，群里某人发的用 sender_name。search 查正文或发送者，指定方向或群成员时只查正文。' +
+    '按日期或群成员找附件用 attachment_type，仅保存和返回附件消息信息，不含正文、不下载。' +
     '取最近一条原文用 limit=1，不填 search。truncated 或缺少正文时，不把片段当原文转述或发送。' +
     '只要最新附件时直接用 wx_get_media 的 latest，不调用本工具。不要擅自查其他会话、导出或下载附件。' + saved, {
     sender_name: { type: 'string', description: '群聊发送者完整名称，精确匹配，不含他人提及。查此人最后一条时 limit 填 1。' },
     direction: { type: 'string', enum: messageDirections,
       description: 'incoming 对方发来的，outgoing 我发出的，排除系统通知。最后一条配合 limit=1；不限则省略。' },
+    attachment_type: { type: 'string', enum: attachmentTypes,
+      description: attachmentLabels + '可结合 direction、sender_name。与 search 互斥，不能检索附件名或内容。' },
     conversation_id, search, limit, export_to_workspace: exportToWorkspace('聊天记录本身'),
   }, (op, args) => messages(op, args.conversation_id, args, storage))
   for (const kind of ['contacts', 'groups'] as const) {
@@ -90,11 +95,13 @@ export function installWechatTools(ctx: Context, access: Required<Access> & { ru
     conversation_id, search, limit: { type: 'integer', description: '返回数量 1–200，默认 100。' },
   }, (op, args) => members(op, args.conversation_id, args))
   tool('query', 'wx_get_media', '仅按本人要求下载一个微信附件，最多 25 MiB。message_id 与 latest 二选一。' +
-    '只要最新附件直接用 latest，不先读取或导出聊天记录。限定人物、日期或内容时按匹配的消息 ID 下载。' + saved, {
+    '只要最新附件直接用 latest，不先读取或导出聊天记录。限定人物、日期或内容时按匹配的消息 ID 下载。' +
+    '用 wx_get_messages 的 attachment_type 定位，无法确定时先询问。' +
+    '仅下载或保存时，拿到 file_path 直接回复文件链接，不调用 read 等工具验证。本人明确要求阅读或整理时才读取工作区的 file_path。' + saved, {
     conversation_id,
     message_id: { type: 'string', description: '该会话内的精确消息 ID。' },
-    latest: { type: 'string', enum: [...attachmentKinds, 'attachment'],
-      description: '在本次登录已同步的最近 100 条中选最新一份。image 图片，file 文件，voice 语音，video 视频，sticker 表情，attachment 任意附件。' },
+    latest: { type: 'string', enum: attachmentTypes,
+      description: '在本次登录已同步的最近 100 条中选最新一份。' + attachmentLabels },
     direction: { type: 'string', enum: messageDirections, description: '仅限 latest。incoming 收到，outgoing 发出；不限则省略。' },
     export_to_workspace: exportToWorkspace('附件'),
   }, (op, args) => files.download(op, args.conversation_id, args))

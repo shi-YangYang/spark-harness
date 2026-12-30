@@ -266,6 +266,7 @@ test('wechat guidance: fresh desktop turns track login without starting WeChat o
   assert.match(f.assembled, /只要最新附件.*wx_get_media.*latest.*不先读取或导出消息/)
   assert.match(f.tools.get('wx_get_messages')!.description, /最新附件.*wx_get_media.*不调用本工具/)
   assert.match(f.tools.get('wx_get_media')!.description, /限定人物、日期或内容.*消息 ID/)
+  assert.match(f.tools.get('wx_get_media')!.description, /仅下载或保存.*file_path.*不调用 read.*明确要求阅读或整理.*工作区.*file_path.*dsh_path.*勿用通用工具打开/)
   assert.match(f.assembled, /retryable=true.*含首次最多 3 次/)
   for (const tool of f.tools.values()) {
     if (tool.name.startsWith('wx_send_')) assert.match(tool.description, /本人已选微信并要求发送.*retryable=true.*含首次最多 3 次/)
@@ -795,6 +796,62 @@ test('wechat tools: missing and ambiguous group authors do not save, reveal or w
   assert.deepEqual(f.commands.map(args => args.slice(0, 3)), [['messages', 'list', room], ['messages', 'list', room]])
   assert.deepEqual(readdirSync(f.native), [])
   assert.deepEqual(readdirSync(f.cwd), [])
+})
+
+test('wechat tools: locating files by date only returns and saves attachment metadata before any download', async t => {
+  const f = setup(t)
+  f.state.mode = 'read-only'
+  await f.start()
+  assert.match(f.assembled, /日期或群成员.*wx_get_messages.*attachment_type.*local_time.*wx_get_media.*message_id/)
+  const request = { conversation_id: 'wxid_a', attachment_type: 'file', direction: 'incoming' }
+  const row = { ...f.state.message, threadId: request.conversation_id, direction: 'incoming', senderName: '林夏' }
+  const file = { ...row, type: 49, appMessageType: 6, body: '附件原始字段' }
+  const today = 1798603200000, yesterday = today - 86400000
+  f.state.listed = [
+    row,
+    { ...file, id: 'link', appMessageType: 5 },
+    { ...row, id: 'picture', type: 3 },
+    { ...file, id: 'today', createdAt: today },
+    { ...file, id: 'mine', direction: 'outgoing' },
+    { ...file, id: 'yesterday', createdAt: yesterday },
+  ]
+  const result = await f.call('wx_get_messages', request)
+  const expected = ['today', 'yesterday'].map((message_id, index) => ({
+    message_id, conversation_id: 'wxid_a', sender_id: 'wxid_a', sender_name: '林夏', direction: 'incoming',
+    kind: 'file', created_at: index ? yesterday : today,
+  }))
+  assert.deepEqual(result.items.map(({ local_time, ...item }: { local_time: string }) => {
+    assert.ok(local_time)
+    return item
+  }), expected)
+  assert.notEqual(result.items[0].local_time, result.items[1].local_time)
+  assert.deepEqual(JSON.parse(readFileSync(join(f.native, result.dsh_path), 'utf8')), { items: expected })
+  const first = await f.call('wx_get_messages', { conversation_id: 'wxid_a', attachment_type: 'attachment', limit: 1 })
+  assert.deepEqual(first.items.map((item: { message_id: string }) => item.message_id), ['picture'])
+  assert.deepEqual(f.commands, Array(2).fill(['messages', 'list', 'wxid_a', '--limit', '100']))
+  assert.deepEqual(readdirSync(f.account), ['messages'])
+  assert.deepEqual(readdirSync(f.cwd), [])
+})
+
+test('wechat tools: attachment filters respect group authors and do not widen unsupported or empty searches', async t => {
+  const f = setup(t)
+  await f.start()
+  const request = { ...target, attachment_type: 'image', sender_name: '林夏', direction: 'incoming', limit: 1 }
+  await assert.rejects(f.call('wx_get_messages', { ...request, attachment_type: 'text' }))
+  assert.equal((await f.call('wx_get_messages', { ...request, search: '图片' })).status, 'denied')
+  assert.equal(f.commands.length, 0)
+  const row = { ...f.state.message, senderName: '林夏', direction: 'incoming' }
+  const image = { ...row, type: 3 }
+  f.state.listed = [{ ...image, senderName: '林夏夏', senderId: 'wxid_b', id: 'other' }, row]
+  const miss = await f.call('wx_get_messages', request)
+  assert.deepEqual(miss.items, [])
+  assert.match(miss.scope, /未找到匹配项.*不要扩大查询/)
+  f.state.listed = [image, { ...row, id: 'namesake', senderId: 'wxid_b', direction: 'outgoing' }]
+  const ambiguous = await f.call('wx_get_messages', request)
+  assert.deepEqual(ambiguous.items, [])
+  assert.match(ambiguous.scope, /同名/)
+  assert.deepEqual(readdirSync(f.native), [])
+  assert.deepEqual(f.commands, Array(2).fill(['messages', 'list', room, '--limit', '100']))
 })
 
 test('wechat tools: last received or sent message excludes system notices and unknown directions before limiting', async t => {

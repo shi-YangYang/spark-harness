@@ -8,13 +8,14 @@ type Row = Record<string, unknown>
 type Listing = { limit?: number; search?: string }
 export const messageDirections = ['incoming', 'outgoing'] as const
 type Direction = typeof messageDirections[number]
-type MessageListing = Listing & { sender_name?: string; direction?: Direction }
 type Directory = 'chats' | 'contacts' | 'groups'
 export const attachmentKinds = ['image', 'file', 'voice', 'video', 'sticker'] as const
+type AttachmentType = typeof attachmentKinds[number] | 'attachment'
+type MessageListing = Listing & { sender_name?: string; direction?: Direction; attachment_type?: AttachmentType }
 const downloadable = new Set<string>(attachmentKinds)
 export type MediaSelection = {
   message_id?: string
-  latest?: typeof attachmentKinds[number] | 'attachment'
+  latest?: AttachmentType
   direction?: Direction
 }
 const recentLimit = 100
@@ -218,9 +219,10 @@ function messageRef(row: Row, conversation: string) {
   }
 }
 
-function message(row: Row, conversation: string) {
+function message(row: Row, conversation: string, includeBody: boolean) {
   const { direction, created_at, ...ref } = messageRef(row, conversation)
-  const body = (ref.kind === 'text' || ref.kind === 'system') && typeof row.body === 'string' ? row.body : undefined
+  const body = includeBody && (ref.kind === 'text' || ref.kind === 'system') && typeof row.body === 'string'
+    ? row.body : undefined
   const content = body && !sensitive.test(body) ? body.toWellFormed() : undefined
   return {
     ...ref, sender_id: validId(row.senderId) ? row.senderId : undefined,
@@ -263,6 +265,10 @@ function localTime(item: ReturnType<typeof messageRef>, formatter: Intl.DateTime
   if (Number.isFinite(date.getTime())) return formatter.format(date)
 }
 
+function matchesAttachment(kind: string, type: AttachmentType) {
+  return downloadable.has(kind) && (type === 'attachment' || kind === type)
+}
+
 export async function attachmentMessage(op: Operation, conversation: string, { message_id, latest, direction }: MediaSelection) {
   if (latest === undefined) {
     if (message_id === undefined || direction !== undefined) {
@@ -276,8 +282,8 @@ export async function attachmentMessage(op: Operation, conversation: string, { m
 
   // Resolve locally without projecting bodies or invoking message storage.
   const recent = await recentRows(op, conversation, recentLimit)
-  const matches = recent.map(row => messageRef(row, conversation)).filter(item => downloadable.has(item.kind) &&
-    (latest === 'attachment' || item.kind === latest) && (!direction || item.direction === direction))
+  const matches = recent.map(row => messageRef(row, conversation)).filter(item =>
+    matchesAttachment(item.kind, latest) && (!direction || item.direction === direction))
   if (!matches.length) return { status: 'not_found', scope: noMatch(recent.length) }
   // Use the native order for ties or incomplete timestamps.
   const times = matches.map(timestamp)
@@ -288,7 +294,10 @@ export async function attachmentMessage(op: Operation, conversation: string, { m
 }
 
 export async function messages(op: Operation, conversation: string, filters: MessageListing, storage: WechatStorage) {
-  const { limit, search, sender_name, direction } = filters
+  const { limit, search, sender_name, direction, attachment_type } = filters
+  if (attachment_type && search !== undefined) {
+    throw new WechatDenied('attachment_type 与 search 不能同时使用，不支持检索附件文件名或内容。')
+  }
   const word = query(search)?.toLowerCase()
   const size = count(limit)
   const author = label(sender_name)?.normalize()
@@ -296,12 +305,12 @@ export async function messages(op: Operation, conversation: string, filters: Mes
     throw new WechatDenied('sender_name 仅用于群聊，请填写完整的群内发送者名称。')
   }
   // messages list has no server-side search. Be explicit about the bounded window.
-  const result = await recentRows(op, conversation, word || author || direction ? recentLimit : size)
+  const result = await recentRows(op, conversation, word || author || direction || attachment_type ? recentLimit : size)
   const recent = result.filter(validRow)
   const matches = (author
     ? recent.filter(row => kind(row) !== 'system' && label(row.senderName)?.normalize() === author)
-    : recent).map(row => message(row, conversation))
-  // A direction, keyword or limit=1 must not hide another sender with the same name.
+    : recent).map(row => message(row, conversation, !attachment_type))
+  // Other filters and limit=1 must not hide another sender with the same name.
   if (author && matches.length > 1 && matches.some(item => !item.sender_id ||
     item.sender_id.endsWith('@chatroom') || item.sender_id !== matches[0].sender_id)) {
     return { items: [], scope: '群内同名发送者无法区分。请用户补充线索，不要猜测、扩大查询或读取其他聊天。' }
@@ -310,6 +319,7 @@ export async function messages(op: Operation, conversation: string, filters: Mes
   const selected = []
   for (const item of matches) {
     if (direction && (item.kind === 'system' || item.direction !== direction)) continue
+    if (attachment_type && !matchesAttachment(item.kind, attachment_type)) continue
     const hit = word && item.content ? bodyHit(item.content, word) : undefined
     if (word && !hit) {
       if (!searchSender || ![item.sender_name, item.sender_id].some(field => field?.toLowerCase().includes(word))) continue

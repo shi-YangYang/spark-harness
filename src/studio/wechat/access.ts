@@ -91,7 +91,7 @@ function guidance(ctx: Context, agent: Agent, queriedThisLogin: boolean) {
   const scope = allowed ? '当前会话「' + allowed.label + '」：可查询、按需私存消息和附件。' +
     (allowed.send ? chooseSend + sendGuidance : noSend) +
     (allowed.export ? '本人要求导出到工作区时，只有要导出的对象才设 export_to_workspace=true：附件用 wx_get_media，聊天记录用 wx_get_messages。' +
-      '返回 file_path 即已完成，直接交付，不重复查询或检查文件。' : noExport + '，不要为导出要求「完全权限」。') : unavailable
+      '返回 file_path 即已导出。仅要求保存时直接交付，不再调用工具检查文件。' : noExport + '，不要为导出要求「完全权限」。') : unavailable
   const restricted = allowed?.send ? '' : '先判断最终操作：若只为导出或发送且权限不足，直接说明所需权限并停止。' +
     '不为此先查联系人、群或消息，不下载或展示内容，不调用工具试探或改走其他途径。'
   return 'Spark 内置微信已登录（左侧「微信」）。操作私人微信只用本轮 wx_* 工具。' + scope + restricted +
@@ -107,6 +107,8 @@ function guidance(ctx: Context, agent: Agent, queriedThisLogin: boolean) {
     '查对方发来的消息用 wx_get_messages 的 direction=incoming，我发出的用 outgoing。最后一条直接配 limit=1，不按人名搜正文或先读多条。' +
     '用户每次要求查最新消息或复查，都要在本轮用 wx_get_messages 重新读取。同一请求不重复拉取；未查到或读取失败就如实说明，不用旧消息代答。' +
     '只要最新附件直接用 wx_get_media 的 latest，不先读取或导出消息。' +
+    '按日期或群成员找附件先用 wx_get_messages 的 attachment_type 筛选，不填 search。指定日期时填 limit=100，按 local_time 核对。' +
+    '目标明确且要求下载才用 wx_get_media 的 message_id。' +
     '只查指定范围，不额外下载，按实际回执回答。'
 }
 
