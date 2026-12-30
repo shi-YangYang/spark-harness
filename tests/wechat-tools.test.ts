@@ -765,6 +765,54 @@ test('wechat tools: missing and ambiguous group authors do not save, reveal or w
   assert.deepEqual(readdirSync(f.cwd), [])
 })
 
+test('wechat tools: last received or sent message excludes system notices and unknown directions before limiting', async t => {
+  const f = setup(t)
+  f.state.mode = 'workspace-write'
+  await f.start()
+  assert.match(f.assembled, /对方发来.*wx_get_messages.*direction=incoming.*outgoing.*limit=1/)
+  const request = { conversation_id: 'wxid_a', direction: 'incoming', limit: 1 }
+  const row = { ...f.state.message, threadId: request.conversation_id, direction: 'incoming' }
+  f.state.listed = [
+    { ...row, id: 'system', type: 10002, body: '撤回了一条消息' },
+    { ...row, id: 'unknown', direction: 'unknown', body: '其他记录' },
+    { ...row, id: 'my', direction: 'outgoing', body: '几点？' },
+  ]
+  await assert.rejects(f.call('wx_get_messages', { ...request, direction: 'both' }))
+  const missing = await f.call('wx_get_messages', request)
+  assert.deepEqual(missing.items, [])
+  assert.match(missing.scope, /最近 3 条消息中未找到匹配项.*不要扩大查询/)
+  assert.deepEqual(readdirSync(f.native), [])
+  f.state.listed.push(row, { ...row, id: 'earlier', body: '上一条' })
+  const latest = await f.call('wx_get_messages', { ...request, export_to_workspace: true })
+  assert.deepEqual(latest.items, [{ conversation_id: 'wxid_a', message_id: 'msg-1', kind: 'text',
+    sender_id: 'wxid_a', direction: 'incoming', content: '你好' }])
+  assert.match(latest.scope, /不一定是.*回复/)
+  for (const path of [join(f.native, latest.dsh_path), join(f.cwd, latest.file_path)]) {
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { items: latest.items })
+  }
+  const sent = await f.call('wx_get_messages', { ...request, direction: 'outgoing' })
+  assert.deepEqual(sent.items.map((item: { message_id: string }) => item.message_id), ['my'])
+  assert.deepEqual(f.commands, Array(3).fill(['messages', 'list', 'wxid_a', '--limit', '100']))
+  const all = await f.call('wx_get_messages', { conversation_id: request.conversation_id, limit: 1 })
+  assert.equal(all.items[0].kind, 'system')
+})
+
+test('wechat tools: direction constrains body search but cannot mask an ambiguous group sender', async t => {
+  const f = setup(t)
+  await f.start()
+  const row = { ...f.state.message, senderName: '林夏', direction: 'incoming' }
+  f.state.listed = [row, { ...row, id: 'other', senderId: 'wxid_b', body: '稍后', direction: 'outgoing' }]
+  const request = { ...target, direction: 'incoming', limit: 1 }
+  const body = await f.call('wx_get_messages', { ...request, search: '林夏' })
+  assert.deepEqual(body.items, [])
+  const ambiguous = await f.call('wx_get_messages', { ...request, sender_name: '林夏', search: '你好' })
+  assert.deepEqual(ambiguous.items, [])
+  assert.match(ambiguous.scope, /同名/)
+  assert.deepEqual(readdirSync(f.native), [])
+  const hit = await f.call('wx_get_messages', { ...request, search: '你好' })
+  assert.equal(hit.items[0].message_id, 'msg-1')
+})
+
 test('wechat tools: only previews show local dates for unambiguous message times', async t => {
   const f = setup(t)
   f.state.mode = 'workspace-write'

@@ -6,14 +6,16 @@ import type { WechatStorage } from './storage.ts'
 
 type Row = Record<string, unknown>
 type Listing = { limit?: number; search?: string }
-type MessageListing = Listing & { sender_name?: string }
+export const messageDirections = ['incoming', 'outgoing'] as const
+type Direction = typeof messageDirections[number]
+type MessageListing = Listing & { sender_name?: string; direction?: Direction }
 type Directory = 'chats' | 'contacts' | 'groups'
 export const attachmentKinds = ['image', 'file', 'voice', 'video', 'sticker'] as const
 const downloadable = new Set<string>(attachmentKinds)
 export type MediaSelection = {
   message_id?: string
   latest?: typeof attachmentKinds[number] | 'attachment'
-  direction?: 'incoming' | 'outgoing'
+  direction?: Direction
 }
 const recentLimit = 100
 const identifier = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,159}(?:@chatroom)?$/
@@ -258,7 +260,8 @@ export async function attachmentMessage(op: Operation, conversation: string, { m
   return detail
 }
 
-export async function messages(op: Operation, conversation: string, { limit, search, sender_name }: MessageListing, storage: WechatStorage) {
+export async function messages(op: Operation, conversation: string, filters: MessageListing, storage: WechatStorage) {
+  const { limit, search, sender_name, direction } = filters
   const word = query(search)?.toLowerCase()
   const size = count(limit)
   const author = label(sender_name)?.normalize()
@@ -266,21 +269,23 @@ export async function messages(op: Operation, conversation: string, { limit, sea
     throw new WechatDenied('sender_name 仅用于群聊，请填写完整的群内发送者名称。')
   }
   // messages list has no server-side search. Be explicit about the bounded window.
-  const result = await recentRows(op, conversation, word || author ? recentLimit : size)
+  const result = await recentRows(op, conversation, word || author || direction ? recentLimit : size)
   const recent = result.filter(validRow)
   const matches = (author
     ? recent.filter(row => kind(row) !== 'system' && label(row.senderName)?.normalize() === author)
     : recent).map(row => message(row, conversation))
-  // A body keyword or limit=1 must not hide another sender with the same name.
+  // A direction, keyword or limit=1 must not hide another sender with the same name.
   if (author && matches.length > 1 && matches.some(item => !item.sender_id ||
     item.sender_id.endsWith('@chatroom') || item.sender_id !== matches[0].sender_id)) {
     return { items: [], scope: '群内同名发送者无法区分。请用户补充线索，不要猜测、扩大查询或读取其他聊天。' }
   }
+  const searchSender = !author && !direction
   const selected = []
   for (const item of matches) {
+    if (direction && (item.kind === 'system' || item.direction !== direction)) continue
     const hit = word && item.content ? bodyHit(item.content, word) : undefined
-    if (word && !hit && (author || ![item.sender_name, item.sender_id].some(field => field?.toLowerCase().includes(word)))) {
-      continue
+    if (word && !hit) {
+      if (!searchSender || ![item.sender_name, item.sender_id].some(field => field?.toLowerCase().includes(word))) continue
     }
     selected.push({ item, hit })
     if (selected.length === size) break
@@ -298,6 +303,7 @@ export async function messages(op: Operation, conversation: string, { limit, sea
     ...saved,
     scope: '仅限' + scope(recent.length) + '，历史可能不完整。“明天”等相对日期按该条消息的本机日期 local_time 理解，' +
       '无需终端换算；缺失时不推算。' +
+      (direction === 'incoming' ? '最近收到的消息不一定是对刚发消息的回复。' : '') +
       (hasMedia ? '只问文字时不要下载附件。仅在本人明确要求附件时下载，勿用通用工具打开私存的 dsh_path。' : ''),
   })
 }

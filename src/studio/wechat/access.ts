@@ -103,6 +103,7 @@ function guidance(ctx: Context, agent: Agent, queriedThisLogin: boolean) {
     '仅按备注定位却无法确认时，用一句话直接问用户，等本人下一条消息。不要用 ask_user_question 更改本轮条件或额外查资料、聊天；普通姓名无需确认备注。' +
     '个人和群不能互相替代。类型不符或同名难辨先问备注等线索，不猜测、不逐个查详情或聊天，不向用户展示或索要内部 ID。' +
     '查群里某人发的消息，直接用 wx_get_messages 的 sender_name 填群内全名，最后一条填 limit=1。不要先查成员或读取全群消息。' +
+    '查对方发来的消息用 wx_get_messages 的 direction=incoming，我发出的用 outgoing。最后一条直接配 limit=1，不按人名搜正文或先读多条。' +
     '用户每次要求查最新消息或复查，都要在本轮用 wx_get_messages 重新读取。同一请求不重复拉取；未查到或读取失败就如实说明，不用旧消息代答。' +
     '只要最新附件直接用 wx_get_media 的 latest，不先读取或导出消息。' +
     '只查指定范围，不额外下载，按实际回执回答。'
