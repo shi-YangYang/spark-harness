@@ -221,6 +221,7 @@ test('desktop guidance: static directions survive complete presets without readi
     if (installed) {
       assert.match(guide, /实际联系.*非拟稿.*当前请求和上文.*渠道.*收件人.*代词.*意思.*附件/)
       assert.match(guide, /缺失或歧义.*一句话问清缺失项.*等待答复.*不先查人、搜文件或发送.*不列举未接入的渠道/)
+      assert.match(guide, /渠道不明.*只问怎么联系.*不预设对方身份或关系.*选项.*只写渠道名.*不加说明/)
       assert.match(guide, /不能凭人名或登录状态.*认定对方是好友 Agent/)
       assert.match(guide, /意图清楚即可转述.*改口以最新要求为准.*取消即停止.*补充后.*沿用未变的收件人和内容.*不重复询问渠道/)
     } else {

@@ -165,6 +165,7 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
       if (!access.session) return friends
       if (turn.preset === 'standard') return '实际联系他人（非拟稿）前，结合当前请求和上文判断渠道、收件人（含代词指向）、要传达的意思或要发的附件。' +
         '有缺失或歧义，只用一句话问清缺失项，等待答复，不先查人、搜文件或发送，不列举未接入的渠道。' +
+        '渠道不明时只问怎么联系，不预设对方身份或关系。若提供选项，只写渠道名，不加说明。' +
         '不能凭人名或登录状态猜渠道或认定对方是好友 Agent。意图清楚即可转述，不强求逐字文案。' +
         '改口以最新要求为准，取消即停止。补充后沿用未变的收件人和内容，不重复询问渠道或要求确认。' + friends
       return friends + '询问 Spark 微信入口或要操作私人微信时，只说明：登录入口在左侧「微信」面板，不在会话里；' +
