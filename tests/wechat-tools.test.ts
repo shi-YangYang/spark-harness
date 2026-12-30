@@ -494,7 +494,9 @@ test('wechat tools: targeted conversation and member lookups use native filters 
   const f = setup(t)
   await f.start()
   f.state.listed = [{ ...f.state.chat, unreadCount: 2, muted: false }, { id: '456@chatroom', displayName: '项目二组' }]
-  assert.deepEqual(await f.call('wx_list_conversations', { search: ' 项目 ', limit: 1 }), [
+  const result = await f.call('wx_list_conversations', { search: ' 项目 ', limit: 1 })
+  assert.match(result.scope, /共 2 条，仅预览前 1 条/)
+  assert.deepEqual(result.items, [
     { ...target, name: '项目组', conversation_type: 'group', unread: 2, muted: false },
   ])
   f.state.listed = [{ id: 'wxid_a', roomDisplayName: '小明', ...privateFields }, { id: 'wxid_b', displayName: '明明' }]
@@ -516,6 +518,49 @@ test('wechat tools: targeted conversation and member lookups use native filters 
     ['groups', 'members', 'list', room, '--search', '空', '--limit', '100'],
     ['chats', 'find', '空'],
   ])
+})
+
+test('wechat tools: clipped name searches withhold ambiguous targets without hiding distinct ones', async t => {
+  const f = setup(t)
+  await f.start()
+  const first = { id: 'wxid_first', displayName: '林夏' }
+  const other = { id: 'wxid_second', remark: ' 林夏 ', displayName: 'PRIVATE', ...privateFields }
+  f.state.listed = [first, other]
+  const request = { search: '林夏', limit: 1 }
+  const contacts = await f.call('wx_contacts', request)
+  assert.deepEqual(contacts.items, [{ name: '林夏', ambiguous: true }])
+  assert.match(contacts.scope, /共 2 条，仅预览前 1 条.*同名.*请用户补充准确备注或姓名.*不要默认第一项/)
+  assert.doesNotMatch(JSON.stringify(contacts), /wxid_|PRIVATE/)
+
+  const group = { ...first, id: room }
+  f.state.listed = [group, { ...other, id: '456@chatroom' }]
+  const groups = await f.call('wx_groups', request)
+  assert.deepEqual(groups.items, [{ name: '林夏', ambiguous: true }])
+  assert.match(groups.scope, /同名.*准确群名/)
+  f.state.listed = [first, group, other]
+  const chats = await f.call('wx_list_conversations', { ...request, limit: 2 })
+  assert.deepEqual(chats.items, [
+    { name: '林夏', conversation_type: 'private', ambiguous: true },
+    { ...target, name: '林夏', conversation_type: 'group' },
+  ])
+  assert.match(chats.scope, /共 3 条，仅预览前 2 条/)
+  assert.deepEqual(f.commands, [['contacts', 'find', '林夏'], ['groups', 'find', '林夏'], ['chats', 'find', '林夏']])
+  assert.deepEqual(await f.call('wx_contacts', { limit: 1 }), [{ conversation_id: first.id, name: '林夏' }])
+})
+
+test('wechat tools: a namesake beyond the inline budget also prevents a false single target', async t => {
+  const f = setup(t)
+  await f.start()
+  const entries = Array.from({ length: 100 }, (_, i) => ({
+    id: ('wxid_' + i).padEnd(160, 'x'), displayName: '组' + '"'.repeat(156) + (i % 99),
+  }))
+  f.state.listed = entries
+  const result = await f.call('wx_contacts', { search: '组', limit: 100 })
+  assert.ok(JSON.stringify(result).length <= 40_000)
+  assert.ok(result.items.length > 1 && result.items.length < entries.length)
+  assert.ok(result.scope.includes('本次结果共 100 条，仅预览前 ' + result.items.length + ' 条'))
+  assert.deepEqual(result.items[0], { name: entries[0].displayName, ambiguous: true })
+  assert.equal(result.items[1].conversation_id, entries[1].id)
 })
 
 test('wechat tools: directory misses guide clarification without broadening searches or changing explicit lists', async t => {

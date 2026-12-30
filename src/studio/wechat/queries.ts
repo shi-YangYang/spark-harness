@@ -113,12 +113,39 @@ function lookupPreview<T>(kind: Directory | 'members', word: string | undefined,
   }
 }
 
+function nameKey(entry: { name?: string; conversation_type?: string }) {
+  return (entry.conversation_type ?? '') + ':' + (entry.name ?? '').normalize().toLowerCase()
+}
+
 export async function directory(op: Operation, kind: Directory, { limit, search }: Listing) {
   const word = query(search)
   const size = count(limit, kind === 'chats' ? 50 : 100)
   // Native find takes a keyword only. Bound its results here, without falling back to list.
   const result = await op.run(word ? [kind, 'find', word] : [kind, 'list', '--limit', String(size)])
-  return lookupPreview(kind, word, rows(result).slice(0, size).map(kind === 'chats' ? chat : contact))
+  const matches = rows(result)
+  const project = kind === 'chats' ? chat : contact
+  const items = matches.slice(0, size).map(project)
+  if (!word || !items.length) return lookupPreview(kind, word, items)
+  const preview = listPreview(items, {
+    total: matches.length,
+    note: '预览不代表唯一。标记 ambiguous 的对象有同名匹配，联系前请用户补充' + lookupScope[kind][1] +
+      '，不要默认第一项、扩大查找或查看聊天。',
+  })
+  if (Array.isArray(preview)) return preview
+
+  // A caller limit or the inline budget can hide a namesake. Compare only
+  // projected names and types, never return details of the omitted matches.
+  const shown = new Map(preview.items.map(item => [nameKey(item), item.conversation_id]))
+  const ambiguous = new Set<string>()
+  for (const row of matches) {
+    const key = nameKey(project(row))
+    if (shown.has(key) && shown.get(key) !== row.id) ambiguous.add(key)
+  }
+  return {
+    items: preview.items.map(item => ambiguous.has(nameKey(item))
+      ? { ...item, conversation_id: undefined, ambiguous: true } : item),
+    scope: preview.scope,
+  }
 }
 
 export async function members(op: Operation, conversation: string, { search, limit = 100 }: Listing) {

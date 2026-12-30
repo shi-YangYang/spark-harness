@@ -43,8 +43,12 @@ function isChat(row: Fields) {
 function listSummary(tool: string, args: Fields, items: unknown[], clipped: boolean) {
   const member = tool === 'wx_get_group_members'
   if (member && !hasText(args.conversation_id)) return
-  if (!items.every(item => fields(item) && hasText(member ? item.id : item.conversation_id) &&
-      (tool !== 'wx_list_conversations' || isChat(item)))) return
+  if (!items.every(item => {
+    if (!fields(item) || (tool === 'wx_list_conversations' && !isChat(item))) return false
+    if (member) return hasText(item.id)
+    if (item.ambiguous === true) return clipped && hasText(args.search) && item.conversation_id === undefined
+    return hasText(item.conversation_id)
+  })) return
   if (!items.length) return args.search ? '无匹配项' : '列表为空'
   const unit = member || tool === 'wx_contacts' ? ' 位' : ' 个'
   return (clipped ? '仅预览 ' : args.search ? '找到 ' : '') + items.length + unit

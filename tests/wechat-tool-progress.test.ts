@@ -38,6 +38,11 @@ test('directory receipts show only counts and distinguish an empty search from a
   const miss = { items: [], scope: 'PRIVATE' }
   assert.equal(show('wx_contacts', { search: 'PRIVATE' }, miss), '查找微信联系人 · 无匹配项')
   assert.equal(show('wx_get_group_members', { ...target, search: 'PRIVATE' }, miss), '查看微信群成员 · 无匹配项')
+  const ambiguous = { items: [{ name: 'PRIVATE', ambiguous: true }], scope: 'PRIVATE' }
+  assert.equal(show('wx_contacts', { search: 'PRIVATE' }, ambiguous), '查找微信联系人 · 仅预览 1 位')
+  assert.match(show('wx_contacts', { search: 'PRIVATE' }, ambiguous.items), /结果未确认/)
+  assert.match(show('wx_contacts', {}, ambiguous), /结果未确认/)
+  assert.match(show('wx_get_group_members', { ...target, search: 'PRIVATE' }, ambiguous), /结果未确认/)
   const members = listPreview(Array.from({ length: 200 }, (_, i) => ({
     id: 'wxid_' + 'a'.repeat(120) + i, name: 'PRIVATE'.repeat(20),
   })))

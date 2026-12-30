@@ -4,16 +4,17 @@ const inlineLimit = 40_000
 const textLimit = 1000
 const asciiCost = Array.from({ length: 128 }, (_, i) => JSON.stringify(String.fromCharCode(i)).length - 2)
 type MessageDetails = { scope: string; dsh_path: string; file_path?: string }
+type SearchWindow = { total: number; note: string }
 
-function fit(sizes: number[], details?: MessageDetails) {
-  const total = sizes.length
+function fit(sizes: number[], details?: MessageDetails, search?: SearchWindow) {
+  const total = search?.total ?? sizes.length
   const header = details ? JSON.stringify({ items: [], ...details }).length : 2
-  const used = sizes.reduce((sum, size) => sum + size, Math.max(0, total - 1))
+  const used = sizes.reduce((sum, size) => sum + size, Math.max(0, sizes.length - 1))
   const scope = details?.scope ?? ''
-  if (header + used <= inlineLimit) return { count: total, free: inlineLimit - header - used, scope }
+  if (sizes.length === total && header + used <= inlineLimit) return { count: total, free: inlineLimit - header - used, scope }
 
   // Reserve the longest possible count before choosing a prefix of whole rows.
-  const omitted = (shown: number) => scope + `本次结果共 ${total} 条，仅预览前 ${shown} 条，其余已省略。`
+  const omitted = (shown: number) => scope + `本次结果共 ${total} 条，仅预览前 ${shown} 条，其余已省略。` + (search?.note ?? '')
   let free = inlineLimit - JSON.stringify({ items: [], ...details, scope: omitted(total) }).length
   let count = 0
   for (const size of sizes) {
@@ -25,9 +26,9 @@ function fit(sizes: number[], details?: MessageDetails) {
   return { count, free, scope: omitted(count) }
 }
 
-export function listPreview<T>(items: T[]) {
-  const { count, scope } = fit(items.map(item => JSON.stringify(item).length))
-  return count === items.length ? items : { items: items.slice(0, count), scope }
+export function listPreview<T>(items: T[], search?: SearchWindow) {
+  const { count, scope } = fit(items.map(item => JSON.stringify(item).length), undefined, search)
+  return scope ? { items: items.slice(0, count), scope } : items
 }
 
 type Hit = { start: number; end: number }
