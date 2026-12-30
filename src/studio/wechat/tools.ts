@@ -72,8 +72,10 @@ export function installWechatTools(ctx: Context, access: Required<Access> & { ru
   }, (op, args) => directory(op, 'chats', args))
   tool('query', 'wx_get_chat_info', '查已知会话的名称、类型、未读数和免打扰状态。读消息前无需此步。', { conversation_id },
     (op, args) => chatInfo(op, args.conversation_id))
-  tool('query', 'wx_get_messages', '读取并保存指定会话最近的消息。仅筛选正文或发送者时填 search，检索最近 100 条已同步消息。' +
+  tool('query', 'wx_get_messages', '读取并保存指定会话最近的消息。在最近 100 条已同步消息中先筛选再取 limit 条。' +
+    '群里某人发的用 sender_name，不是 search；search 查正文或发送者，与 sender_name 同用时只查正文。' +
     '只要最新附件时直接用 wx_get_media 的 latest，不调用本工具。不要擅自查其他会话、导出或下载附件。' + saved, {
+    sender_name: { type: 'string', description: '群聊发送者完整名称，精确匹配，不含他人提及。查此人最后一条时 limit 填 1。' },
     conversation_id, search, limit, export_to_workspace: exportToWorkspace('聊天记录本身'),
   }, (op, args) => messages(op, args.conversation_id, args, storage))
   for (const kind of ['contacts', 'groups'] as const) {

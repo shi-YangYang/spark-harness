@@ -6,6 +6,7 @@ import type { WechatStorage } from './storage.ts'
 
 type Row = Record<string, unknown>
 type Listing = { limit?: number; search?: string }
+type MessageListing = Listing & { sender_name?: string }
 type Directory = 'chats' | 'contacts' | 'groups'
 export const attachmentKinds = ['image', 'file', 'voice', 'video', 'sticker'] as const
 const downloadable = new Set<string>(attachmentKinds)
@@ -257,16 +258,30 @@ export async function attachmentMessage(op: Operation, conversation: string, { m
   return detail
 }
 
-export async function messages(op: Operation, conversation: string, { limit, search }: Listing, storage: WechatStorage) {
+export async function messages(op: Operation, conversation: string, { limit, search, sender_name }: MessageListing, storage: WechatStorage) {
   const word = query(search)?.toLowerCase()
   const size = count(limit)
+  const author = label(sender_name)?.normalize()
+  if (sender_name !== undefined && (!author || !conversation.endsWith('@chatroom'))) {
+    throw new WechatDenied('sender_name 仅用于群聊，请填写完整的群内发送者名称。')
+  }
   // messages list has no server-side search. Be explicit about the bounded window.
-  const result = await recentRows(op, conversation, word ? recentLimit : size)
-  const recent = result.filter(validRow).map(row => message(row, conversation))
+  const result = await recentRows(op, conversation, word || author ? recentLimit : size)
+  const recent = result.filter(validRow)
+  const matches = (author
+    ? recent.filter(row => kind(row) !== 'system' && label(row.senderName)?.normalize() === author)
+    : recent).map(row => message(row, conversation))
+  // A body keyword or limit=1 must not hide another sender with the same name.
+  if (author && matches.length > 1 && matches.some(item => !item.sender_id ||
+    item.sender_id.endsWith('@chatroom') || item.sender_id !== matches[0].sender_id)) {
+    return { items: [], scope: '群内同名发送者无法区分。请用户补充线索，不要猜测、扩大查询或读取其他聊天。' }
+  }
   const selected = []
-  for (const item of recent) {
+  for (const item of matches) {
     const hit = word && item.content ? bodyHit(item.content, word) : undefined
-    if (word && !hit && ![item.sender_name, item.sender_id].some(field => field?.toLowerCase().includes(word))) continue
+    if (word && !hit && (author || ![item.sender_name, item.sender_id].some(field => field?.toLowerCase().includes(word)))) {
+      continue
+    }
     selected.push({ item, hit })
     if (selected.length === size) break
   }

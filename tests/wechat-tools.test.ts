@@ -717,6 +717,54 @@ test('wechat tools: read-only stores just the selected safe messages, not previe
   assert.deepEqual(readdirSync(f.cwd), [])
 })
 
+test('wechat tools: group authors are exact, unlike mentions, before limiting, saving or exporting', async t => {
+  const f = setup(t)
+  f.state.mode = 'workspace-write'
+  await f.start()
+  assert.match(f.assembled, /群里某人发的.*wx_get_messages.*sender_name.*limit=1.*不要先查成员/)
+  const last = { ...f.state.message, id: 'last', senderName: '林夏', body: '下周见' }
+  f.state.listed = [
+    { ...last, id: 'mention', senderId: 'wxid_b', senderName: '陈青', body: '林夏，评审在哪？' },
+    { ...last, id: 'other', senderId: 'wxid_c', senderName: '林夏夏', body: '别的事' },
+    last,
+    { ...last, id: 'earlier', body: '评审在海棠厅' },
+  ]
+  const request = { ...exportMessages, sender_name: '林夏', limit: 1 }
+  const result = await f.call('wx_get_messages', request)
+  assert.deepEqual(f.commands, [['messages', 'list', room, '--limit', '100']])
+  assert.deepEqual(result.items, [{ ...target, message_id: 'last', sender_name: '林夏', sender_id: 'wxid_a',
+    kind: 'text', content: '下周见' }])
+  for (const path of [join(f.native, result.dsh_path), join(f.cwd, result.file_path)]) {
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { items: result.items })
+  }
+  const body = await f.call('wx_get_messages', { ...request, search: '评审' })
+  assert.equal(body.items[0].message_id, 'earlier')
+  assert.deepEqual((await f.call('wx_get_messages', { ...request, search: '林夏' })).items, [])
+  const broad = await f.call('wx_get_messages', { ...target, search: '林夏' })
+  assert.deepEqual(broad.items.map((item: { message_id: string }) => item.message_id), ['mention', 'other', 'last', 'earlier'])
+})
+
+test('wechat tools: missing and ambiguous group authors do not save, reveal or widen the lookup', async t => {
+  const f = setup(t)
+  await f.start()
+  const request = { ...exportMessages, sender_name: '林夏', limit: 1, search: '评审' }
+  assert.equal((await f.call('wx_get_messages', { ...request, sender_name: ' ' })).status, 'denied')
+  assert.equal((await f.call('wx_get_messages', { ...request, conversation_id: 'wxid_a' })).status, 'denied')
+  assert.equal(f.commands.length, 0)
+  const row = { ...f.state.message, senderName: '林夏', body: '评审在海棠厅' }
+  f.state.listed = [row, { ...row, id: 'namesake', senderId: 'wxid_b', body: '六点见' }]
+  const miss = await f.call('wx_get_messages', { ...request, sender_name: '林' })
+  assert.deepEqual(miss.items, [])
+  assert.match(miss.scope, /未找到匹配项.*不要扩大查询/)
+  const ambiguous = await f.call('wx_get_messages', request)
+  assert.deepEqual(ambiguous.items, [])
+  assert.match(ambiguous.scope, /同名.*请用户补充/)
+  assert.doesNotMatch(JSON.stringify([miss, ambiguous]), /海棠厅|六点见|wxid_/)
+  assert.deepEqual(f.commands.map(args => args.slice(0, 3)), [['messages', 'list', room], ['messages', 'list', room]])
+  assert.deepEqual(readdirSync(f.native), [])
+  assert.deepEqual(readdirSync(f.cwd), [])
+})
+
 test('wechat tools: only previews show local dates for unambiguous message times', async t => {
   const f = setup(t)
   f.state.mode = 'workspace-write'
