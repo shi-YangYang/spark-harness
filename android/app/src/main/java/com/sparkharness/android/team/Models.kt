@@ -43,7 +43,7 @@ data class Message(
     val partial: Boolean = false,
     val truncated: Boolean = false,
 )
-data class History(val session: Session, val messages: List<Message>, val hasMore: Boolean)
+data class History(val session: Session, val messages: List<Message>, val hasMore: Boolean, val sendReceipt: String? = null)
 data class Sessions(val sessions: List<Session>, val total: Int)
 
 enum class EntryKind { DIRECTORY, FILE }

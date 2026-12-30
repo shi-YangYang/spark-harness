@@ -646,6 +646,7 @@ class WorkbenchFlowTest {
         active()
         assertFalse(chat.answers!!.complete)
         assertEquals(2, count("respond"))
+        assertTrue(pc.inputs.none { it.has("sendReceipt") })
         leave()
     }
 

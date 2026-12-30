@@ -1,7 +1,10 @@
 package com.sparkharness.android.workbench
 
 import com.sparkharness.android.team.Model
+import com.sparkharness.android.team.Reply
 import com.sparkharness.android.team.Target
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
@@ -351,6 +354,7 @@ class FirstMessageTest {
         assertTrue(hub.seat.newDrafts.isEmpty())
         assertTrue(chat.canSend)
         assertNotNull(desk.error)
+        assertFalse(requests("history").single().has("sendReceipt"))
         computer.rejectSend = null
         desk.refresh()
         active()
@@ -540,5 +544,144 @@ class FirstMessageTest {
         assertEquals(1, count("create"))
         assertEquals(1, count("send"))
         leave()
+    }
+
+    /** Lose the response after the desktop decrypted the send; retain only its wire id. */
+    private suspend fun WorkbenchFlow.loseSend(initial: Boolean = false): String {
+        val release = CountDownLatch(1)
+        onSend = { release.await(4, TimeUnit.SECONDS) }
+        if (initial) {
+            startDraft()
+            first.selectModel("visual")
+            first.edit("仅一次")
+            assertTrue(first.beginImport(ImportKind.IMAGE))
+            val photo = hub.seat.picking!!
+            hub.document { LocalInput.Photo(byteArrayOf(-1, -40, -1, -39), 1, 1) }
+            until { photo.result != null }
+            first.insert(photo)
+            first.send()
+        } else {
+            open()
+            chat.edit("仅一次")
+            chat.send()
+        }
+        until { count("send") == 1 }
+        val id = relay.ledger.last { it.route == "mobile/call" }.body["requestId"].asString
+        hub.pause()
+        release.countDown()
+        assertTrue(hub.seat.uncertain)
+        return id
+    }
+
+    private fun WorkbenchFlow.confirmOnRead(id: String, wait: CountDownLatch? = null) {
+        val normal = pc.answer
+        pc.answer = { request ->
+            val reply = normal(request)
+            if (request["sendReceipt"]?.asString == id) {
+                wait?.await(4, TimeUnit.SECONDS)
+                reply.dropLast(1) + ""","sendReceipt":"$id"}"""
+            } else reply
+        }
+    }
+
+    @Test fun cancelledWriteKeepsItsReceiptBeforeTheViewCloses() = exercise {
+        open()
+        val normal = relay.reply
+        relay.reply = { request ->
+            val response = normal(request)
+            if (request.route == "mobile/call" && pc.inputs.last()["action"].asString == "send")
+                Reply("{}", 503)
+            else response
+        }
+        chat.edit("继续")
+        desk.write {
+            try {
+                chat.deliver(chat.draft, "m")
+            } finally {
+                // The stream cancels the writer before its transport failure reaches Requests.
+                currentCoroutineContext().cancel()
+            }
+        }
+        active()
+        val id = relay.ledger.last { it.route == "mobile/call" }.body["requestId"].asString
+        assertNull(desk.error)
+        assertEquals(id, hub.seat.unresolvedSend)
+        assertFalse(chat.canSend)
+        hub.pause()
+        confirmOnRead(id)
+        hub.resume()
+        active()
+        assertFalse(hub.seat.uncertain)
+        assertEquals("", chat.draft)
+        assertEquals(1, count("send"))
+        leave()
+    }
+
+    @Test fun reconnectConfirmsFirstAndFollowingMessagesWithoutCreatingOrSendingAgain() {
+        for (initial in listOf(true, false)) exercise {
+            val id = loseSend(initial)
+            confirmOnRead(id)
+            hub.resume()
+            active()
+            assertFalse(hub.seat.uncertain)
+            assertNull(hub.seat.notice)
+            assertNull(desk.error)
+            assertFalse(hub.seat.hasDrafts)
+            assertEquals("", chat.draft)
+            assertEquals(if (initial) "ack" else "s", chat.target.sessionId)
+            assertTrue(chat.promptLive)
+            assertFalse(chat.canSend)
+            desk.refresh()
+            active()
+            assertEquals(listOf(id), requests("history").mapNotNull { it["sendReceipt"]?.asString })
+            assertFalse(requests("send").single().has("sendReceipt"))
+            assertEquals(if (initial) 1 else 0, count("create"))
+            leave()
+        }
+    }
+
+    @Test fun legacyHistoryFallsBackOnceAndIdenticalWordsNeverConfirmDelivery() = exercise {
+        val id = loseSend()
+        val normal = pc.answer
+        pc.answer = { request ->
+            if (request.has("sendReceipt")) """{"action":"error","code":"invalid_input"}"""
+            else normal(request).replace(""""messages":[]""", """"messages":[{"index":1,"role":"user","text":"仅一次"}]""")
+        }
+        hub.resume()
+        active()
+        assertEquals("仅一次", chat.log.rows.single().text)
+        desk.refresh()
+        active()
+        assertEquals(listOf(id), requests("history").mapNotNull { it["sendReceipt"]?.asString })
+        assertTrue(hub.seat.uncertain)
+        assertEquals("仅一次", chat.draft)
+        assertFalse(chat.canSend)
+        assertEquals(1, count("send"))
+        leave()
+    }
+
+    @Test fun lateReceiptDoesNotClearAnEditedDraftOrAnUnrelatedReview() {
+        for (manual in listOf(true, false)) exercise {
+            val id = loseSend()
+            val release = CountDownLatch(1)
+            confirmOnRead(id, release)
+            hub.resume()
+            until { requests("history").any { it.has("sendReceipt") } }
+            if (manual) {
+                hub.seat.uncertain = false
+                hub.seat.uncertain = true // a different write now requires review
+            } else {
+                hub.seat.save(chat.recipient, "改写")
+                hub.seat.save(chat.recipient, "仅一次")
+            }
+            release.countDown()
+            active()
+            assertTrue(chat.log.loaded)
+            assertTrue(hub.seat.uncertain)
+            assertEquals("仅一次", chat.draft)
+            assertFalse(chat.canSend)
+            assertEquals(1, count("send"))
+            leave()
+        }
     }
 }

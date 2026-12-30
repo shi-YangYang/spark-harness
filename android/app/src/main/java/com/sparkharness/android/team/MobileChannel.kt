@@ -68,13 +68,22 @@ internal class MobileChannel(
         }
     }
 
-    suspend fun <T> call(request: JsonObject, mutation: Boolean, decode: Wire.() -> T): T {
+    suspend fun <T> call(
+        request: JsonObject,
+        mutation: Boolean,
+        onRequest: ((String) -> Unit)? = null,
+        decode: Wire.() -> T,
+    ): T {
         var sent = false
         try {
             return linked {
+                // Report the fresh envelope id on the caller's dispatcher. A caller
+                // cannot supply an id or reuse one for another write.
+                val requestId = UUID.randomUUID().toString()
+                onRequest?.invoke(requestId)
                 withContext(Dispatchers.Default) {
                     val deadline = elapsed() + 12_000
-                    val header = Header(computerId, address.channelId, UUID.randomUUID().toString(), deadline + clockOffset)
+                    val header = Header(computerId, address.channelId, requestId, deadline + clockOffset)
                     val envelope = cipher.seal(header, request)
                     currentCoroutineContext().ensureActive()
                     if (elapsed() >= deadline) fail(Problem.TIMEOUT)
@@ -107,7 +116,7 @@ internal class MobileChannel(
 }
 
 private val correlated = listOf(
-    "workspaceId", "fileId", "friendId", "requestRevision", "clientId", "through", "channel", "days", "promptId",
+    "workspaceId", "fileId", "friendId", "requestRevision", "clientId", "through", "channel", "days", "promptId", "sendReceipt",
 )
 
 internal fun <T> decodeReply(request: JsonObject, reply: JsonObject, decode: Wire.() -> T): T {

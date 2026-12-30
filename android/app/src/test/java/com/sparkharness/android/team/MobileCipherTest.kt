@@ -89,7 +89,7 @@ class MobileCipherTest {
             }
             assertEquals(Problem.PROTOCOL, error.problem)
         }
-        for (key in listOf("workspaceId", "fileId", "friendId", "clientId", "through", "channel", "days", "promptId")) {
+        for (key in listOf("workspaceId", "fileId", "friendId", "clientId", "through", "channel", "days", "promptId", "sendReceipt")) {
             val query = json { addProperty("action", "fixture"); addProperty(key, "expected") }
             val reply = query.deepCopy().apply { addProperty(key, "other") }
             assertThrows(SparkException::class.java) { decodeReply(query, reply) { text(key) } }

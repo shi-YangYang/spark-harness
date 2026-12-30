@@ -37,7 +37,7 @@ internal class Chat(
     suspend fun load(earlier: Boolean, onlyOutput: Boolean, catalogFresh: Boolean) {
         val page = try {
             if (earlier) desk.api.history(target, before = log.oldest)
-            else desk.api.history(target, after = log.newest)
+            else desk.api.history(target, after = log.newest, sendReceipt = desk.seat.unresolvedSend)
         } catch (error: SparkException) {
             promptLive = false
             if (error.problem == Problem.DENIED || error.problem == Problem.NOT_FOUND) {
@@ -50,6 +50,8 @@ internal class Chat(
         }
         log.accept(page, earlier)
         session = page.session
+        val receipt = page.sendReceipt
+        if (receipt != null && desk.confirmSend(this, receipt)) sent()
         if (page.session.archived) {
             show(null)
             clearAttachment()
@@ -109,8 +111,19 @@ internal class Chat(
     internal suspend fun deliver(message: String, selected: String) {
         val file = (attachment as? Attachment.File)?.preview
         val image = (attachment as? LocalInput.Photo)?.jpeg
-        session = desk.api.send(target, message, selected, file?.attachmentId, image)
-        if (draft == message) desk.seat.save(recipient, "")
+        try {
+            session = desk.api.send(target, message, selected, file?.attachmentId, image) {
+                address.sendRequest = it
+            }
+        } catch (failure: SparkException) {
+            if (!failure.mayHaveCommitted) address.sendRequest = null
+            throw failure
+        }
+        if (desk.chat === this && address.sendRequest != null) sent()
+    }
+
+    private fun sent() {
+        desk.seat.save(recipient, "")
         clearAttachment()
         promptLive = false
     }

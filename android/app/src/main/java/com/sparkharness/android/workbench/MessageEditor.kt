@@ -14,6 +14,7 @@ internal sealed class Recipient(val workspaceId: String, initial: String) {
     var text by mutableStateOf(initial)
 
     class Existing(val target: Target, initial: String) : Recipient(target.workspaceId, initial) {
+        var sendRequest: String? = null
         var answerDraft by mutableStateOf<QuestionDraft?>(null)
     }
     class New(workspaceId: String) : Recipient(workspaceId, "") {
