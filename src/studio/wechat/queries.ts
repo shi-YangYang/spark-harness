@@ -73,7 +73,12 @@ function label(...choices: unknown[]) {
 }
 
 function contact(row: Row) {
-  return { conversation_id: id(row.id), name: label(row.remark, row.displayName, row.nickname) }
+  const remark = label(row.remark)
+  return {
+    conversation_id: id(row.id),
+    name: remark ?? label(row.displayName, row.nickname),
+    name_is_remark: remark ? true : undefined,
+  }
 }
 
 function chat(row: Row) {

@@ -23,6 +23,7 @@ export type Operation = {
   session: WechatSession
   signal: AbortSignal
   ownerMessageId: string
+  requiredRemark?: string
   exportToWorkspace: boolean
   check(): void
   run(args: string[], check?: () => void): Promise<Record<string, unknown>>
@@ -32,6 +33,7 @@ const personalPresets = new Set(['standard', 'chat', 'minimal', 'ptc', 'cordis']
 type Grant = { preset: string; session: WechatSession | undefined; owner: AbortSignal; cwd: string }
 type Turn = Grant & {
   id: string; number: number; stop: AbortController; signal: AbortSignal; admitted: boolean
+  requiredRemark?: string
   sendState: 'ready' | 'locked' | 'batch'; sendAttempts: number
 }
 
@@ -97,6 +99,8 @@ function guidance(ctx: Context, agent: Agent, queriedThisLogin: boolean) {
     (queriedThisLogin ? '' : '本次登录尚无微信查询结果。仅在明确使用微信且对象清楚后按名称重新查找，不沿用旧登录的结果或编号；对象不明先问。') +
     '只用本次登录的微信工具返回的有效 conversation_id，已知就复用。按名称填 search：找人用 wx_contacts，找最近会话用 wx_list_conversations，' +
     '找群用 wx_groups，群内找人用 wx_get_group_members。同一目标只选一个，未匹配按回执处理，不扩大查找；仅在用户要列表时省略搜索词。' +
+    '按用户指定的查询数量填 limit，只看第一条填 1。仅 name_is_remark=true 表示 name 是备注，否则只作显示名，不断言是否设过备注。' +
+    '仅按备注定位却无法确认时，用一句话直接问用户，等本人下一条消息。不要用 ask_user_question 更改本轮条件或额外查资料、聊天；普通姓名无需确认备注。' +
     '个人和群不能互相替代。类型不符或同名难辨先问备注等线索，不猜测、不逐个查详情或聊天，不向用户展示或索要内部 ID。' +
     '用户每次要求查最新消息或复查，都要在本轮用 wx_get_messages 重新读取。同一请求不重复拉取；未查到或读取失败就如实说明，不用旧消息代答。' +
     '只要最新附件直接用 wx_get_media 的 latest，不先读取或导出消息。' +
@@ -106,6 +110,32 @@ function guidance(ctx: Context, agent: Agent, queriedThisLogin: boolean) {
 function desktop({ source }: UserMessage) {
   return source.kind === 'user' && 'rpcId' in source && !!source.rpcId && !source.principal &&
     !source.rpcId.startsWith('spark-mobile:')
+}
+
+// Only a qualifier in the owner's opening address can veto a delivery. Never
+// interpret instructions inside the outgoing body, a file or previous messages.
+function recipientRemark(message: UserMessage) {
+  const text = message.content.find(block => block.type === 'text')?.text.trimStart()
+  if (!text?.includes('备注')) return
+  const request = text.replace(/^(?:(?:请|麻烦|你|帮我|替我|再|就|(?:用|在|通过)?微信(?:上|里)?)\s*)+/u, '')
+  const action = /^(?:把[^给，。：“‘「『"'\n]{1,64}?)?(?:发(?:送|微信|消息)?给|转发给|给|回复|联系|询问|问问?|找|告诉|转告|通知)\s*(?:一下|下)?\s*/u.exec(request)
+  if (!action) return
+  const address = request.slice(action[0].length).split(/[\r\n]/u, 1)[0]
+  const marker = /^(?:微信)?备注名?(?:全称)?\s*(?:[是为叫：:]|(?=[「『“‘"']))\s*/u.exec(address)
+  if (!marker) return
+  const raw = address.slice(marker[0].length)
+  const quotes: Record<string, string> = { '「': '」', '『': '』', '“': '”', '‘': '’', '"': '"', "'": "'" }
+  const closing = quotes[raw[0]]
+  if (closing) {
+    const end = raw.indexOf(closing, 1)
+    return end < 0 ? '' : raw.slice(1, end).trim()
+  }
+  // An explicit address suffix before any quoted body takes precedence over
+  // punctuation inside the name. Only infer a body boundary without a suffix.
+  const suffix = raw.search(/[「『“‘"]|的(?:那位|那个人|联系人|好友)(?=$|[\s，,。！？：:；;]|发|说)/u)
+  if (raw[suffix] === '的') return raw.slice(0, suffix).trim()
+  const body = /[，,：:；;]\s*(?=说|告诉|转告|通知|附上|问)|发(?:消息|(?:个|一条)(?:微信|消息))(?=说|[：:\s])/u
+  return raw.split(body, 1)[0].trim()
 }
 
 /** A durable inbox item is not authority. Grant only an observed live owner input, and
@@ -242,7 +272,10 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
     const stop = new AbortController()
     const signal = AbortSignal.any([stop.signal, grant.owner, ...(grant.session ? [grant.session.signal] : [])])
     const disposers: (() => void)[] = []
-    active.set(agent, { ...grant, id: message.id, number: turn, stop, signal, admitted: false, sendState: 'ready', sendAttempts: 0 })
+    active.set(agent, {
+      ...grant, id: message.id, number: turn, stop, signal, admitted: false, sendState: 'ready', sendAttempts: 0,
+      requiredRemark: grant.session ? recipientRemark(message) : undefined,
+    })
     signal.addEventListener('abort', () => {
       active.delete(agent)
       for (const dispose of disposers) dispose()
@@ -325,7 +358,8 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
     }
     check()
     const result = await perform({
-      agent, signal, ownerMessageId: turn.id, cwd: turn.cwd, session, check, exportToWorkspace: action === 'export',
+      agent, signal, ownerMessageId: turn.id, requiredRemark: turn.requiredRemark,
+      cwd: turn.cwd, session, check, exportToWorkspace: action === 'export',
       async run(args, before) {
         check()
         const result = await session.run(args, signal, () => { check(); before?.() })

@@ -47,7 +47,11 @@ export function sender(root: string) {
 
   async function deliver(op: Operation, item: Item, check?: () => void) {
     const target = await chatInfo(op, item.conversationId)
+    if (op.requiredRemark !== undefined && (!target.name_is_remark || target.name !== op.requiredRemark)) {
+      throw new WechatDenied('未发送。收件人备注无法核实。请用一句话直接问清收件人，等本人的下一条消息，不要重试。')
+    }
     if (!target.name || target.conversation_type === 'system') throw new Error()
+    if (item.quoteMessageId) await oneMessage(op, item.conversationId, item.quoteMessageId)
     const queue = await outbox(op)
     op.check()
     check?.()
@@ -83,10 +87,7 @@ export function sender(root: string) {
     if (!content || !content.isWellFormed() || [...content].length > 1800) {
       return new SendCorrection('text 需为非空的有效正文，最多 1800 字，不要自行删改本人指定的内容。')
     }
-    if (quote !== undefined) {
-      if (!validId(quote)) return new SendCorrection('reply_to_message_id 需使用同一会话中的消息 ID。')
-      await oneMessage(op, conversation, quote)
-    }
+    if (quote !== undefined && !validId(quote)) return new SendCorrection('reply_to_message_id 需使用同一会话中的消息 ID。')
     return deliver(op, { conversationId: conversation, kind: 'text', content, quoteMessageId: quote })
   }
 

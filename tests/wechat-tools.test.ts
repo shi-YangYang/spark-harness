@@ -42,7 +42,9 @@ const message = { ...target, message_id: 'msg-1' }
 const exportMedia = { ...message, export_to_workspace: true }
 const exportMessages = { ...target, export_to_workspace: true }
 const storageKey = 'a'.repeat(64)
-const owner = () => ({ id: randomUUID(), source: { kind: 'user', rpcId: randomUUID() } })
+const owner = (text = '测试') => ({
+  id: randomUUID(), role: 'user', source: { kind: 'user', rpcId: randomUUID() }, content: [{ type: 'text', text }],
+})
 const privateFields = { token: 'PRIVATE', readStateVersion: 'PRIVATE', avatar: 'https://PRIVATE/', path: '/PRIVATE' }
 
 function setup(t: TestContext, installed = true) {
@@ -257,6 +259,8 @@ test('wechat guidance: fresh desktop turns track login without starting WeChat o
   assert.match(f.assembled, /用户未指定本次.*只问.*发给哪一位.*发哪一条.*等待答复.*不查人、不发送.*不自行挑选或拆分.*不承诺补发/)
   assert.match(f.assembled, /conversation_id.*复用.*search.*wx_contacts.*wx_list_conversations.*wx_groups.*wx_get_group_members/)
   assert.match(f.assembled, /同一目标只选一个.*未匹配.*不扩大查找.*仅在用户要列表时省略搜索词/)
+  assert.match(f.assembled, /指定的查询数量填 limit.*第一条填 1/)
+  assert.match(f.assembled, /仅 name_is_remark=true.*只作显示名.*不断言是否设过备注.*按备注定位.*一句话直接问用户.*等本人下一条消息.*不要用 ask_user_question.*普通姓名无需确认备注/)
   assert.match(f.assembled, /个人和群不能互相替代.*类型不符或同名.*先问备注.*不逐个.*不向用户展示或索要内部 ID/)
   assert.match(f.assembled, /wx_get_messages.*不重复拉取/)
   assert.match(f.assembled, /只要最新附件.*wx_get_media.*latest.*不先读取或导出消息/)
@@ -518,6 +522,28 @@ test('wechat tools: targeted conversation and member lookups use native filters 
     ['groups', 'members', 'list', room, '--search', '空', '--limit', '100'],
     ['chats', 'find', '空'],
   ])
+})
+
+test('wechat tools: mark only the displayed safe remark, never a matching display name or fallback', async t => {
+  const f = setup(t)
+  await f.start()
+  const name = '林夏-设计'
+  f.state.listed = [
+    { id: 'wxid_a', remark: ' ' + name + ' ', displayName: 'PRIVATE' },
+    { id: 'wxid_b', displayName: name },
+    { id: 'wxid_c', remark: 'https://PRIVATE/', nickname: name },
+  ]
+  assert.deepEqual(await f.call('wx_contacts', { search: '林夏' }), [
+    { conversation_id: 'wxid_a', name, name_is_remark: true },
+    { conversation_id: 'wxid_b', name },
+    { conversation_id: 'wxid_c', name },
+  ])
+  Object.assign(f.state.chat, { remark: '设计组' })
+  const expected = { ...target, name: '设计组', name_is_remark: true, conversation_type: 'group' }
+  assert.deepEqual(await f.call('wx_get_chat_info', target), expected)
+  f.state.listed = [f.state.chat]
+  assert.deepEqual(await f.call('wx_list_conversations', { search: '设计组' }), [expected])
+  assert.deepEqual(f.commands, [['contacts', 'find', '林夏'], ['chats', 'get', room], ['chats', 'find', '设计组']])
 })
 
 test('wechat tools: clipped name searches withhold ambiguous targets without hiding distinct ones', async t => {
@@ -1073,6 +1099,82 @@ test('wechat tools: unsafe content and paths take precedence over correcting an 
   assert.deepEqual(readdirSync(f.directory), [])
 })
 
+test('wechat tools: an explicit remark must match the live recipient before reading a quote or queuing a send', async t => {
+  const f = setup(t)
+  const request = owner('用微信发给备注全称为「林夏-设计」的那位，告诉他周五下午三点来评审。')
+  const recipient = 'wxid_design'
+  const text = { conversation_id: recipient, text: '周五下午三点来评审。' }
+  const file = { conversation_id: recipient, file_path: 'notes.txt' }
+  writeFileSync(join(f.cwd, file.file_path), 'safe')
+  f.state.chat = { ...f.state.chat, id: recipient, kind: 'private', displayName: '林夏-设计' }
+  f.state.message.threadId = recipient
+  await f.start(request)
+  const missing = await f.call('wx_send_message', text)
+  assert.equal(missing.status, 'denied')
+  assert.equal(missing.retryable, false)
+  assert.match(missing.message, /^未发送。.*备注.*一句话直接问清收件人.*等本人的下一条消息.*不要重试/)
+  assert.doesNotMatch(missing.message, /林夏|wxid_/)
+  assert.match((await f.call('wx_send_message', text)).message, /进行中或已结束/)
+
+  Object.assign(f.state.chat, { remark: '林夏-设计' })
+  await f.start(owner('请在微信上回复备注是“林夏-设计”的那位：收到'))
+  assert.equal((await f.call('wx_get_chat_info', { conversation_id: recipient })).name_is_remark, true)
+  Object.assign(f.state.chat, { remark: '林夏-设计部' })
+  const reply = { ...text, reply_to_message_id: 'msg-1' }
+  assert.equal((await f.call('wx_send_message', reply)).status, 'denied')
+  await f.start(owner('帮我把附件发给微信备注为林夏-设计，附上周五安排。'))
+  assert.equal((await f.call('wx_send_file', file)).status, 'denied')
+  assert.deepEqual(f.commands, Array.from({ length: 4 }, () => ['chats', 'get', recipient]))
+  assert.deepEqual(readdirSync(f.directory), [])
+
+  Object.assign(f.state.chat, { remark: '林夏-设计' })
+  await f.start(owner('微信通知备注名为「林夏-设计」的联系人：周五评审。'))
+  assert.equal((await f.call('wx_send_message', reply)).status, 'sent')
+  assert.equal(f.sends().length, 1)
+})
+
+test('wechat tools: an unquoted multiword remark cannot be shortened to another contact', async t => {
+  const f = setup(t)
+  const recipient = 'wxid_chen'
+  const text = { conversation_id: recipient, text: '明天开会。' }
+  const remarks = [['Alex Chen', 'Alex'], ['Chen, Alex', 'Chen'], ['研发消息组 · Alex', '研'], ['林夏，问卷组', '林夏']]
+  for (const [name, prefix] of remarks) {
+    const request = '用微信发给备注全称为 ' + name + ' 的那位，说明天开会'
+    Object.assign(f.state.chat, { id: recipient, kind: 'private', displayName: name, remark: prefix })
+    await f.start(owner(request))
+    assert.equal((await f.call('wx_send_message', text)).status, 'denied')
+    Object.assign(f.state.chat, { remark: name })
+    await f.start(owner(request))
+    assert.equal((await f.call('wx_send_message', text)).status, 'sent')
+  }
+  assert.equal(f.sends().length, remarks.length)
+})
+
+test('wechat tools: a recipient suffix inside a quoted or multiline body does not extend the remark', async t => {
+  const f = setup(t)
+  Object.assign(f.state.chat, { remark: '林夏' })
+  for (const input of ['发给备注为林夏，说“通知值班的那位，明天开会。”', '发给备注为林夏\n通知值班的那位，明天开会。']) {
+    await f.start(owner(input))
+    assert.equal((await f.call('wx_send_message', post)).status, 'sent')
+  }
+  assert.equal(f.sends().length, 2)
+})
+
+test('wechat tools: quoted instructions, ordinary names and questions about remarks are not recipient constraints', async t => {
+  const f = setup(t)
+  for (const input of [
+    '发微信给项目组，原文：“发给备注为「小林」的人。”',
+    '通知项目组，我的备注是什么？',
+    '微信发给项目组，内容：请把附件发给备注是小林的那位。',
+    '给备注小组发一条微信，说下午开会。',
+  ]) {
+    await f.start(owner(input))
+    f.state.chat.displayName = input.includes('备注小组') ? '备注小组' : '项目组'
+    assert.equal((await f.call('wx_send_message', post)).status, 'sent')
+  }
+  assert.equal(f.sends().length, 4)
+})
+
 test('wechat tools: direct sends bind exact content, recipient, quoted message and outbox request', async t => {
   const f = setup(t)
   await f.start()
@@ -1083,7 +1185,7 @@ test('wechat tools: direct sends bind exact content, recipient, quoted message a
   assert.match(result.message, /收件方状态未知.*仅代发时，最终只回答「微信已受理。」$/)
   assert.match(result.message, /微信已受理.*不推断.*送达.*已读.*回复/)
   assert.match(result.message, /除非用户明确要求.*不要读取聊天记录/)
-  assert.deepEqual(f.commands.slice(0, 2), [['messages', 'get', room, 'msg-1'], ['chats', 'get', room]])
+  assert.deepEqual(f.commands.slice(0, 2), [['chats', 'get', room], ['messages', 'get', room, 'msg-1']])
   assert.deepEqual(f.sends(), [['messages', 'send', room, '--text=' + text,
     '--quote-message-id', 'msg-1', '--idempotency-key', 'server-request']])
   assert.equal((await f.call('wx_send_message', post)).status, 'denied')
