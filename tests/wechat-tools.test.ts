@@ -219,9 +219,10 @@ test('desktop guidance: static directions survive complete presets without readi
     assert.match(guide, /新建「好友模式」/)
     assert.doesNotMatch(guide, /微信/)
     if (installed) {
-      assert.match(guide, /实际联系.*非拟稿.*当前请求和上文都未明确渠道.*问用户.*等待答复.*不调用工具查人或发送/)
+      assert.match(guide, /实际联系.*非拟稿.*当前请求和上文.*渠道.*收件人.*代词.*意思.*附件/)
+      assert.match(guide, /缺失或歧义.*一句话问清缺失项.*等待答复.*不先查人、搜文件或发送.*不列举未接入的渠道/)
       assert.match(guide, /不能凭人名或登录状态.*认定对方是好友 Agent/)
-      assert.match(guide, /补充渠道后.*沿用原收件人和内容.*不重复询问渠道/)
+      assert.match(guide, /意图清楚即可转述.*改口以最新要求为准.*取消即停止.*补充后.*沿用未变的收件人和内容.*不重复询问渠道/)
     } else {
       assert.doesNotMatch(guide, /询问渠道/)
       assert.equal(f.assembled, '')
@@ -247,6 +248,8 @@ test('wechat guidance: fresh desktop turns track login without starting WeChat o
   await f.start()
   assert.match(f.assembled, /微信已登录.*本轮.*wx_/)
   assert.match(f.assembled, /「完全权限」.*发送一次.*export_to_workspace=true.*file_path/)
+  assert.match(f.assembled, /查找前.*通知多人.*内容相同也算多次.*一个群发一条只算一次/)
+  assert.match(f.assembled, /用户未指定本次.*只问.*发给哪一位.*发哪一条.*等待答复.*不查人、不发送.*不自行挑选或拆分.*不承诺补发/)
   assert.match(f.assembled, /conversation_id.*复用.*search.*wx_contacts.*wx_list_conversations.*wx_groups.*wx_get_group_members/)
   assert.match(f.assembled, /同一目标只选一个.*未匹配.*同名.*先问备注.*不逐个.*不向用户展示或索要内部 ID/)
   assert.match(f.assembled, /wx_get_messages.*不重复拉取/)
@@ -861,6 +864,41 @@ test('wechat tools: the outbox deduplicates owner inputs, not model call IDs', a
   assert.notEqual(first, second)
   assert.equal(replay, first)
   assert.deepEqual(f.sends().map(args => args[3]), ['--text=第一条', '--text=第二条'])
+})
+
+test('wechat tools: a model batch of sends stops before the first dispatch until a new owner turn', async t => {
+  const f = setup(t)
+  const text = 'wx_send_message'
+  const content = (...names: string[]) => names.map(name => ({ type: 'tool-call', name, id: randomUUID(), arguments: '{}' }))
+  function commit(names: string[], turn = f.state.turn, session = f.agent.session) {
+    f.emit('session/event', session, {
+      type: 'assistant/message', surfaceOp: 'append', data: { turn, message: { content: content(...names) } },
+    })
+  }
+  for (const second of [text, 'wx_send_file']) {
+    await f.start()
+    commit([text, 'wx_contacts', second])
+    const first = await f.call(text, post)
+    const next = await f.call(second, second === text ? post : { ...target, file_path: 'missing.txt' })
+    commit([text])
+    const split = await f.call(text, post)
+    for (const result of [first, next, split]) {
+      assert.equal(result.status, 'denied')
+      assert.equal(result.retryable, false)
+      assert.match(result.message, /^未发送。.*问用户本次发给谁或发哪一条.*不拆分或重试.*不承诺补发/)
+    }
+    assert.deepEqual(f.commands, [])
+    assert.deepEqual(readdirSync(f.directory), [])
+  }
+  assert.equal((await f.call('wx_get_chat_info', target)).name, '项目组')
+  await f.start()
+  commit([text, text], f.state.turn - 1)
+  commit([text, text], f.state.turn, { ...f.agent.session })
+  commit(['wx_contacts', text, 'wx_send_unknown'])
+  assert.equal((await f.call(text, post)).status, 'sent')
+  commit([text, text])
+  assert.match((await f.call(text, post)).message, /进行中或已结束/)
+  assert.equal(f.sends().length, 1)
 })
 
 test('wechat tools: simultaneous calls cannot turn a pending correction or dispatch into a batch', async t => {

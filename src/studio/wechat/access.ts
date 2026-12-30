@@ -32,14 +32,14 @@ const personalPresets = new Set(['standard', 'chat', 'minimal', 'ptc', 'cordis']
 type Grant = { preset: string; session: WechatSession | undefined; owner: AbortSignal; cwd: string }
 type Turn = Grant & {
   id: string; number: number; stop: AbortController; signal: AbortSignal; admitted: boolean
-  sendLocked: boolean; sendAttempts: number
+  sendState: 'ready' | 'locked' | 'batch'; sendAttempts: number
 }
 
 export type WechatAction = 'query' | 'export' | 'send'
 export class WechatDenied extends Error {}
 
 const sendLimit = 3
-export const sendGuidance = '仅在本人明确要求时发送一次。只有返回 retryable=true 才可修正参数，含首次最多 ' +
+export const sendGuidance = '仅在本人明确要求时发送一次，每次限一个会话、一条消息或附件。只有返回 retryable=true 才可修正参数，含首次最多 ' +
   sendLimit + ' 次，不猜测收件人或重复投递。'
 
 // Only local validation can return this value. Exceptions, including cancellation
@@ -69,6 +69,9 @@ function policy(ctx: Context, agent: Agent) {
 
 const unavailable = '当前会话的微信操作权限不可用。'
 const noSend = '不能发送微信消息和附件，只有发送才需要「完全权限」。'
+const chooseSend = '查找前先判断收件人和消息数量。通知多人，即使内容相同也算多次；往一个群发一条只算一次。' +
+  '需要多次发送且用户未指定本次发哪一项时，只问「这次发给哪一位？」或「这次发哪一条？」并等待答复。' +
+  '此前不查人、不发送，不自行挑选或拆分，不承诺补发其余项。'
 const noExport = '当前不能导出到工作区。导出只需将会话改为「工作区内修改」'
 
 function authorize(ctx: Context, agent: Agent, action: WechatAction) {
@@ -81,7 +84,7 @@ function authorize(ctx: Context, agent: Agent, action: WechatAction) {
 function guidance(ctx: Context, agent: Agent) {
   const allowed = policy(ctx, agent)
   const scope = allowed ? '当前会话「' + allowed.label + '」：可查询、按需私存消息和附件。' +
-    (allowed.send ? sendGuidance : noSend) +
+    (allowed.send ? chooseSend + sendGuidance : noSend) +
     (allowed.export ? '本人要求导出到工作区时，只有要导出的对象才设 export_to_workspace=true：附件用 wx_get_media，聊天记录用 wx_get_messages。' +
       '返回 file_path 即已完成，直接交付，不重复查询或检查文件。' : noExport + '，不要为导出要求「完全权限」。') : unavailable
   const restricted = allowed?.send ? '' : '先判断最终操作：若只为导出或发送且权限不足，直接说明所需权限并停止。' +
@@ -160,9 +163,10 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
       const friends = 'Spark 好友 Agent 不是本会话的子智能体。查找好友 Agent、交办或查收好友任务时，' +
         '直接提示新建「好友模式」会话，不调用子智能体、终端、电脑控制等工具。'
       if (!access.session) return friends
-      if (turn.preset === 'standard') return '用户要你实际联系某人（非拟稿）时，若当前请求和上文都未明确渠道，' +
-        '只用一句话问用户用什么方式联系，等待答复，不调用工具查人或发送。不能凭人名或登录状态猜渠道或认定对方是好友 Agent。' +
-        '渠道已明确或用户补充渠道后，沿用原收件人和内容继续，不重复询问渠道。' + friends
+      if (turn.preset === 'standard') return '实际联系他人（非拟稿）前，结合当前请求和上文判断渠道、收件人（含代词指向）、要传达的意思或要发的附件。' +
+        '有缺失或歧义，只用一句话问清缺失项，等待答复，不先查人、搜文件或发送，不列举未接入的渠道。' +
+        '不能凭人名或登录状态猜渠道或认定对方是好友 Agent。意图清楚即可转述，不强求逐字文案。' +
+        '改口以最新要求为准，取消即停止。补充后沿用未变的收件人和内容，不重复询问渠道或要求确认。' + friends
       return friends + '询问 Spark 微信入口或要操作私人微信时，只说明：登录入口在左侧「微信」面板，不在会话里；' +
         '要使用微信，请新建「标准模式」会话。' +
         '当前模式不能操作微信，不推测账号状态，不调用工具代办。拟稿、公开检索不提示切换。'
@@ -229,7 +233,7 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
     const stop = new AbortController()
     const signal = AbortSignal.any([stop.signal, grant.owner, ...(grant.session ? [grant.session.signal] : [])])
     const disposers: (() => void)[] = []
-    active.set(agent, { ...grant, id: message.id, number: turn, stop, signal, admitted: false, sendLocked: false, sendAttempts: 0 })
+    active.set(agent, { ...grant, id: message.id, number: turn, stop, signal, admitted: false, sendState: 'ready', sendAttempts: 0 })
     signal.addEventListener('abort', () => {
       active.delete(agent)
       for (const dispose of disposers) dispose()
@@ -257,9 +261,24 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
   }, { global: true, prepend: true })
 
   ctx.on('session/event', (session, event) => {
-    if (event.type !== 'turn/end') return
+    if (event.type !== 'turn/end' && event.type !== 'assistant/message') return
     const agent = ctx.agents.get(session.id)
-    if (agent) revoke(agent)
+    if (!agent || agent.session !== session) return
+    if (event.type === 'turn/end') return revoke(agent)
+
+    // DSH commits the entire assistant message before dispatching any of its calls.
+    // An execution-time lock alone would let the first item of a batch escape.
+    const turn = active.get(agent)
+    if (!turn?.admitted || !turn.session || turn.sendState !== 'ready' || event.surfaceOp !== 'append' ||
+        event.data.interrupted || event.data.turn !== turn.number) return
+    let sends = 0
+    for (const part of event.data.message.content) {
+      if (part.type !== 'tool-call' || !part.name.startsWith('wx_send_') || !tools.some(tool => tool.name === part.name)) continue
+      if (++sends > 1) {
+        turn.sendState = 'batch'
+        return
+      }
+    }
   }, { global: true })
   ctx.on('agent/status', ({ agent, status }) => {
     if (status !== 'idle') return
@@ -283,12 +302,16 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
       authorize(ctx, agent, action)
     }
     if (action === 'send') {
-      if (turn.sendLocked) throw new WechatDenied('本回合的微信发送操作进行中或已结束，请勿重试。')
+      if (turn.sendState === 'locked') throw new WechatDenied('本回合的微信发送操作进行中或已结束，请勿重试。')
       if (turn.sendAttempts >= sendLimit) {
         check()
         return sendError(0)
       }
-      turn.sendLocked = true
+      if (turn.sendState === 'batch') {
+        check()
+        throw new WechatDenied('未发送。一次只能发一条。请问用户本次发给谁或发哪一条，等待新的用户消息，不拆分或重试，不承诺补发。')
+      }
+      turn.sendState = 'locked'
       turn.sendAttempts++
     }
     check()
@@ -306,7 +329,7 @@ export function ownerTurns(ctx: Context, access: Access, tools: readonly ToolDef
     })
     check()
     if (action === 'send' && result instanceof SendCorrection) {
-      turn.sendLocked = false
+      turn.sendState = 'ready'
       return sendError(sendLimit - turn.sendAttempts, result.reason)
     }
     return result
