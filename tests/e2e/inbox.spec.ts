@@ -1204,6 +1204,9 @@ test('friend mode sends the named task directly once, cannot relay a reply or us
   for (const name of ['ask_friend_agent', 'get_friend_reply']) {
     const tool = JSON.stringify(calls[0].tools?.find(t => t.function.name === name))
     expect(tool).toMatch(/pending 表示暂无回复.*sent 表示暂时无法核对.*只确认任务已提交到中转.*不能说已送达、已读或已执行/)
+    expect(tool).toContain('不能推断未送达、未读、未执行或仍停在中转')
+    expect(tool).toMatch(/只问有没有回复.*简答「暂无回复」或「暂时无法核对」.*问到进度或位置时才说明无法判断/)
+    expect(tool).toContain('「查看 Agent 聊天」可看交办和回复，不能查转出记录或进度')
     expect(tool).toContain('不自动查收、轮询、重发或转发')
   }
   expect(JSON.stringify(calls[0].messages)).toContain('SPARK_TEST_PERSONAL')
