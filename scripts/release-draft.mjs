@@ -73,7 +73,7 @@ export async function verifyInstaller(plan, directory, target, env = process.env
   const [file] = assetFiles(directory, [name])
   const digest = await sha256(file)
   if (digest !== env.SPARK_INSTALLER_SHA256) throw new Error('安装包 SHA-256 校验失败：' + name)
-  // The two matrix legs must not overwrite one another's job outputs.
+  // Pass only the final platform artifact digest to the update signer.
   const key = target === 'darwin-arm64' ? 'macos_sha256' : 'windows_sha256'
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `installer=${name}\n${key}=${digest}\n`)
   return file
@@ -98,7 +98,7 @@ export async function createDraft(plan, directory, execute = run,
   const url = execute('gh', [
     'release', 'create', plan.tag, ...assets, '--repo', plan.repository,
     '--draft', '--target', plan.sha, '--title', `Spark Harness ${plan.tag}`,
-    '--notes', `Complete Spark Harness desktop build and Android app from ${plan.sha}.\n\nmacOS arm64 DMG, Windows x64 EXE, signed Android APK and one signed .spark update.\nmacOS is ad-hoc signed, not notarized. Windows is unsigned.\nUpload the .spark file once in the relay console to publish all three desktop updates and both desktop installers. Upload the APK separately for Android.`,
+    '--notes', `Complete Spark Harness desktop build and Android app from ${plan.sha}.\n\nmacOS arm64 DMG, Windows x64 EXE, signed Android APK and one signed .spark update.\nmacOS is ad-hoc signed, not notarized. The Windows app and installer are self-signed by Spark Harness; Windows may still warn about an unknown publisher.\nUpload the .spark file once in the relay console to publish all three desktop updates and both desktop installers. Upload the APK separately for Android.`,
   ])
   const release = JSON.parse(execute('gh', [
     'release', 'view', plan.tag, '--repo', plan.repository, '--json', 'isDraft,targetCommitish,tagName,assets',

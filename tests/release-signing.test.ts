@@ -69,11 +69,18 @@ test('the hosted signer binds all three payloads to one key, one version and the
   assert.equal(mismatch.stdout, '')
   assert.equal(readFileSync(output, 'utf8'), '')
   assert.equal(readFileSync(summary, 'utf8'), '')
-  // Unset Actions variables are empty on the initial release.
+  const pin = 'A1'.repeat(32)
+  for (const missing of ['', pin.toLowerCase(), pin.slice(1)]) {
+    const result = run('release-key', key, publicKey, { SPARK_WINDOWS_CERT_SHA256: missing })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /SPARK_WINDOWS_CERT_SHA256/)
+    assert.equal(readFileSync(output, 'utf8'), '')
+  }
+  // The installer update key can be derived; the Windows identity cannot.
   for (const configured of ['', publicKey]) {
-    const prepared = run('release-key', key, configured)
+    const prepared = run('release-key', key, configured, { SPARK_WINDOWS_CERT_SHA256: pin })
     assert.equal(prepared.status, 0, prepared.stderr)
-    assert.equal(readFileSync(output, 'utf8'), 'public_key=' + publicKey + '\n')
+    assert.equal(readFileSync(output, 'utf8'), 'public_key=' + publicKey + '\nwindows_cert_sha256=' + pin + '\n')
     assert.equal(prepared.stdout, '')
     assert.equal(readFileSync(summary, 'utf8'), '')
     writeFileSync(output, '')
