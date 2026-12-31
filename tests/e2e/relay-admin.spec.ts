@@ -1,5 +1,5 @@
 import { devices, expect, test as base, type Locator, type Page } from '@playwright/test'
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { get, type IncomingMessage, type RequestOptions, type ServerResponse } from 'node:http'
@@ -25,6 +25,8 @@ const mobile = { width: 390, height: 844 }
 const passwordMarker = randomBytes(16).toString('hex')
 const adminPassword = ' 管理员@#:' + passwordMarker + '🔐 '
 const admin = { Authorization: adminAuthorization(adminPassword) }
+const macAdmin = '/v1/admin/desktop/darwin-arm64/'
+const macLatest = '/v1/updates/desktop/darwin-arm64/latest'
 const credentialInUrl = (url: string, encoded = admin.Authorization.slice(6)) =>
   url.includes(passwordMarker) || url.includes(encoded) || url.includes(encodeURIComponent(encoded))
 const test = base.extend<{ configured: boolean; relayPassword: string; relay: Relay }>({
@@ -123,9 +125,49 @@ async function dropFiles(target: Locator, ...files: { name: string; buffer: Buff
   expect(prevented).toEqual([true, true])
 }
 
+// Hold only the relay's reply: progress must reflect a real transfer, not a resolved HTTP request.
+async function verifyUpload(page: Page, relay: Relay, send: () => Promise<void>,
+  { throttle, processing }: { throttle?: boolean; processing?: () => Promise<void> } = {}) {
+  const resume = Promise.withResolvers<void>()
+  function hold(req: IncomingMessage, res: ServerResponse) {
+    if (req.headers['content-type'] !== 'application/octet-stream') return
+    const end = res.end
+    res.end = (...args: unknown[]) => {
+      void resume.promise.then(() => Reflect.apply(end, res, args))
+      return res
+    }
+  }
+  const cdp = throttle && await page.context().newCDPSession(page)
+  const progress = page.getByRole('progressbar', { name: '上传进度' })
+  relay.server.prependListener('request', hold)
+  try {
+    if (cdp) {
+      await cdp.send('Network.enable')
+      await cdp.send('Network.emulateNetworkConditions', {
+        offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: 512 * 1024,
+      })
+    }
+    await send()
+    if (cdp) {
+      await expect(progress).toHaveAttribute('value', /^[1-9]\d?$/)
+      await expect(page.getByText(/^[1-9]\d?%$/)).toBeVisible()
+    }
+    await expect(progress).toHaveAttribute('max', '100')
+    await expect(progress).toHaveAttribute('value', '100')
+    await expect(page.getByText('100%', { exact: true })).toBeVisible()
+    await expect(page.getByText('上传完成，服务器正在处理…')).toBeVisible()
+    await expect(page.getByText(/已发布到下载页|已发布，桌面安装包|草稿已保存/)).toHaveCount(0)
+    await processing?.()
+  } finally {
+    resume.resolve()
+    relay.server.off('request', hold)
+    if (cdp) await cdp.detach()
+  }
+  await expect(progress).toHaveCount(0)
+}
+
 async function seedVersions({ origin, publisher }: Relay) {
-  const root = origin + '/v1/admin/'
-  const files = new Map(publisher.files)
+  const root = origin + macAdmin
   let revision = 'none'
   for (const [version, title, notes] of [
     ['1.0.0', '桌面工作台首发', '在独立桌面应用中使用个人工作台。'],
@@ -134,9 +176,9 @@ async function seedVersions({ origin, publisher }: Relay) {
     ['1.2.1', '消息提醒修复', '修复桌面从休眠中恢复后可能错过通知的问题。'],
     ['1.3.0', '协作体验更新', '新增好友对话搜索，优化长对话加载速度与消息同步。'],
   ]) {
-    files.set('dist/web/spark.png', randomBytes(930000 + Number(version[2]) * 170000))
+    const installer = installerFixture('darwin-arm64', 930000 + Number(version[2]) * 170000)
     const created = await fetch(root + 'drafts', {
-      method: 'POST', body: new Uint8Array(publisher.pack({ version, notes }, files)),
+      method: 'POST', body: new Uint8Array(publisher.desktop('darwin-arm64', { version, notes }, installer)),
       headers: {
         ...admin, 'If-Match': '"' + revision + '"', 'Content-Type': 'application/octet-stream',
         'X-Spark-Release-Metadata': encodeURIComponent(JSON.stringify({ title, remark: '' })),
@@ -355,6 +397,7 @@ test('relay admin: one drop routes by type and only the latest valid preview can
   })
   await dropFiles(updates, bundle)
   await expect(page.getByRole('status')).toContainText('正在读取文件')
+  await expect(page.getByRole('progressbar')).toHaveCount(0)
   await dropFiles(updates, installer)
   await expect(publishInstaller).toBeEnabled()
   await finishRead.evaluate(resume => resume())
@@ -378,7 +421,7 @@ test('relay admin: one drop routes by type and only the latest valid preview can
   await expect(publishInstaller).toBeEnabled()
   await capture('direct-drop-compact')
   expect(writes).toEqual([])
-  await publishInstaller.press('Enter')
+  await verifyUpload(page, relay, () => publishInstaller.press('Enter'), { processing: () => capture('upload-compact') })
   const link = installers.getByRole('link', { name: '下载 Windows x64 安装包' })
   await expect(link).toHaveAttribute('download', installer.name)
   await dropFiles(label('选择安装包'), bundle)
@@ -386,7 +429,9 @@ test('relay admin: one drop routes by type and only the latest valid preview can
   await expect(publishInstaller).toHaveCount(0)
   expect(writes).toEqual(['/v1/admin/installers/win32-x64/1.1.0'])
   await publishUpdate.click()
-  await expect(updates).toContainText('当前版本 1.0.0')
+  await expect(page.getByRole('status')).toContainText('在线更新已发布，下载页保留了较新的桌面安装包')
+  await expect(updates).not.toContainText('当前版本')
+  expect((await (await fetch(relay.origin + macLatest)).json()).version).toBe('1.0.0')
   await expect(link).toHaveAttribute('download', installer.name)
   expect(writes).toEqual(['/v1/admin/installers/win32-x64/1.1.0', '/v1/admin/bundle'])
 })
@@ -400,14 +445,9 @@ test('relay admin: one confirmed bundle publishes online updates and both instal
   const version = '1.3.7'
   const notes = '修复登录问题。\n' + '改善消息同步体验。'.repeat(12)
   const bundle = publisher.bundle({ version, notes })
-  const resume = Promise.withResolvers<void>()
   let posts = 0
-  await page.route(origin + '/v1/admin/bundle', async route => {
-    if (route.request().method() === 'POST') {
-      posts++
-      await resume.promise
-    }
-    await route.fallback()
+  page.on('request', req => {
+    if (req.url() === origin + '/v1/admin/bundle' && req.method() === 'POST') posts++
   })
   await signIn()
   await expect(page.getByRole('heading', { name: '版本管理', exact: true })).toBeFocused()
@@ -418,9 +458,13 @@ test('relay admin: one confirmed bundle publishes online updates and both instal
   await expect(page.getByRole('link', { name: '打开下载页' })).toHaveAttribute('href', '/download/')
   await expect(confirm).toHaveCount(0)
   await capture('bundle')
-  await upload(publisher.pack())
-  await expect(page.getByRole('alert')).toContainText('合并 .spark')
-  await expect(page.getByRole('alert')).toBeFocused()
+  const mixed = Buffer.from(bundle.toString('latin1').replace('"macos":', '"workbench":null,"macos":'), 'latin1')
+  for (const old of [publisher.pack(), publisher.legacyBundle(), mixed]) {
+    await upload(old)
+    await expect(page.getByRole('alert')).toContainText('新版合并 .spark')
+    await expect(page.getByRole('alert')).toBeFocused()
+    await expect(confirm).toHaveCount(0)
+  }
   await upload(bundle.subarray(0, -1))
   await expect(page.getByRole('alert')).toContainText('无法读取')
   await expect(confirm).toHaveCount(0)
@@ -428,6 +472,8 @@ test('relay admin: one confirmed bundle publishes online updates and both instal
   await expect(updates).toContainText(version)
   await expect(updates).toContainText(notes)
   await expect(updates).toContainText('待发布')
+  await expect(updates).toContainText('macOS 和 Windows')
+  await expect(updates).not.toContainText('工作台')
   await button('移除').click()
   await expect(label('选择更新包')).toBeFocused()
   await expect(confirm).toHaveCount(0)
@@ -437,8 +483,7 @@ test('relay admin: one confirmed bundle publishes online updates and both instal
   await capture('bundle-preview-mobile')
   expect(posts).toBe(0)
   expect((await fetch(origin + '/v1/updates/latest')).status).toBe(204)
-  try {
-    await confirm.click()
+  await verifyUpload(page, relay, () => confirm.click(), { processing: async () => {
     await expect(confirm).toBeDisabled()
     await expect(button('历史版本管理')).toBeDisabled()
     await expect(label('选择更新包')).toBeDisabled()
@@ -448,13 +493,15 @@ test('relay admin: one confirmed bundle publishes online updates and both instal
     await expect(button('确认发布安装包')).toHaveCount(0)
     await expect(dialog).toHaveCount(0)
     await expect(page.getByRole('alertdialog')).toHaveCount(0)
-  } finally { resume.resolve() }
+  } })
   await expect(updates).toContainText('当前版本 ' + version)
   await expect(confirm).toHaveCount(0)
   await expect(installers.getByRole('link')).toHaveCount(2)
   expect(posts).toBe(1)
-  expect(await (await fetch(origin + '/v1/updates/latest')).json()).toMatchObject({ version, notes })
+  expect((await fetch(origin + '/v1/updates/latest')).status).toBe(204)
   for (const [platform, target] of [['macOS Apple Silicon', 'darwin-arm64'], ['Windows x64', 'win32-x64']] as const) {
+    expect(await (await fetch(origin + '/v1/updates/desktop/' + target + '/latest')).json())
+      .toMatchObject({ version, notes, target, format: 2 })
     const link = installers.getByRole('link', { name: '下载 ' + platform + ' 安装包' })
     const path = await link.getAttribute('href')
     expect(path).toMatch(new RegExp('^/v1/updates/desktop/' + target + '/packages/[a-f0-9]{64}$'))
@@ -476,6 +523,7 @@ test('relay admin: one confirmed bundle publishes online updates and both instal
   await button('返回版本管理').click()
   await expect(installers.getByRole('link')).toHaveCount(1)
   await expect(installers.getByRole('link')).toHaveAccessibleName(/Windows/)
+  await expect(updates).not.toContainText('当前版本')
   await upload(bundle)
   await expect(page.getByRole('alert')).toContainText('版本号须高于 ' + version)
   await expect(confirm).toHaveCount(0)
@@ -512,6 +560,7 @@ test('relay admin: WebView can sign in and times out a stalled upload without re
     await page.clock.fastForward(1)
     await expect(page.getByRole('alert')).toContainText('上传超时，请重新加载并核对发布结果')
     await expect(button('确认发布')).toHaveCount(0)
+    await expect(page.getByRole('progressbar')).toHaveCount(0)
   } finally { release.resolve() }
   await page.clock.resume()
   await button('重新加载').click()
@@ -531,6 +580,7 @@ test('relay admin: corrupt payload, stale revision, cancelled upload and rejecte
   await upload(damaged)
   await confirm.click()
   await expect(alert).toContainText('校验失败')
+  await expect(page.getByRole('progressbar')).toHaveCount(0)
   await expect(confirm).toHaveCount(0)
   await expect(page.getByRole('region', { name: '新版本安装包' }).getByRole('link')).toHaveCount(0)
   const next = publisher.bundle({ version: '1.0.1' })
@@ -562,6 +612,7 @@ test('relay admin: corrupt payload, stale revision, cancelled upload and rejecte
     await started.promise
     await button('取消上传').click()
     await expect(alert).toContainText('已停止上传')
+    await expect(page.getByRole('progressbar')).toHaveCount(0)
     await expect(confirm).toHaveCount(0)
   } finally { pending.resolve() }
   await button('重新加载').click()
@@ -583,7 +634,7 @@ test('relay admin: corrupt payload, stale revision, cancelled upload and rejecte
   await confirm.click()
   await expect(label('管理员密码')).toHaveValue('')
   await expect(alert).toContainText('重新登录')
-  expect((await (await fetch(origin + '/v1/updates/latest')).json()).version).toBe('1.0.0')
+  expect((await (await fetch(origin + macLatest)).json()).version).toBe('1.0.0')
 })
 
 test('relay admin: desktop channels keep drafts, filters, current versions and withdrawals separate', async ({ page, relay }) => {
@@ -597,6 +648,9 @@ test('relay admin: desktop channels keep drafts, filters, current versions and w
   await button('macOS').click()
   await button('新建版本').click()
   await expect(dialog).toContainText('Apple Silicon')
+  await upload(publisher.pack())
+  await expect(dialog.getByRole('alert')).toContainText('macOS 单平台')
+  await expect(button('保存草稿')).toBeDisabled()
   await upload(win)
   await expect(dialog.getByRole('alert')).toContainText('切换到「Windows」')
   await expect(button('保存草稿')).toBeDisabled()
@@ -642,8 +696,8 @@ test('relay admin: desktop channels keep drafts, filters, current versions and w
   await expect(current).toContainText('暂无分发')
   await button('Windows').click()
   await expect(current).toContainText('更新 Windows 桌面')
-  await button('工作台').click()
-  await expect(page.getByText('还没有版本记录')).toBeVisible()
+  await expect(page.getByRole('group', { name: '更新通道' }).getByRole('button')).toHaveCount(2)
+  await expect(button('工作台')).toHaveCount(0)
   await button('操作记录').click()
   await expect(rows.first()).toContainText('macOS')
   await expect(rows.filter({ hasText: 'Windows' })).toHaveCount(2)
@@ -655,10 +709,10 @@ test('relay admin: desktop channels keep drafts, filters, current versions and w
 test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, delete and audit pages', async ({ page, relay }) => {
   const { button, label, rows, dialog, capture, signIn, upload } = controls(page)
   const { origin, publisher } = relay
-  const versions = origin + '/v1/admin/releases'
-  const latest = () => fetch(origin + '/v1/updates/latest')
+  const versions = origin + macAdmin + 'releases'
+  const latest = () => fetch(origin + macLatest)
   const version = '1.4.0'
-  const runtime = createHash('sha256').update('isolated desktop runtime').digest('hex')
+  const installer = installerFixture('darwin-arm64', 1550000)
   const notes = '新增企业登录，优化团队成员的登录体验。'
   const revised = '支持钉钉企业登录，提升网络恢复后的消息同步速度。'
   const title = '企业登录与消息同步'
@@ -683,14 +737,13 @@ test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, d
   await upload(Buffer.from('malformed'))
   await expect(dialog.getByRole('alert')).toContainText('无法读取')
   await expect(button('保存草稿')).toBeDisabled()
-  await upload(publisher.pack({ version, notes, sha256: 'f'.repeat(64) }))
+  await upload(publisher.desktop('darwin-arm64', { version, notes, sha256: 'f'.repeat(64) }))
   await button('保存草稿').click()
   await expect(dialog.getByRole('alert')).toContainText('校验失败')
-  publisher.files.set('dist/web/spark.png', randomBytes(1550000))
-  await upload(publisher.pack({ version, notes, runtime }))
+  await upload(publisher.desktop('darwin-arm64', { version, notes }, installer))
   await label('内部标题').fill('企业登录')
   await remark.fill('仅供内部验收，不对成员展示。')
-  await button('保存草稿').click()
+  await verifyUpload(page, relay, () => button('保存草稿').click(), { throttle: true })
   await expect(dialog).toContainText('草稿已保存')
   expect((await (await latest()).json()).version).toBe('1.3.0')
   await button('编辑').click()
@@ -702,7 +755,7 @@ test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, d
   await remark.fill('陈旧输入')
   const state = await (await fetch(versions, { headers: admin })).json() as ReleaseState
   const draft = state.items.find(item => item.version === version)!
-  const other = await fetch(origin + '/v1/admin/drafts/' + draft.id, {
+  const other = await fetch(origin + macAdmin + 'drafts/' + draft.id, {
     method: 'PATCH', headers: { ...admin, 'If-Match': '"' + state.revision + '"', 'Content-Type': 'application/json' },
     body: JSON.stringify({ title, remark: '已完成桌面端回归，待团队确认发布时间。' }),
   })
@@ -717,16 +770,16 @@ test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, d
   await capture('detail')
   await button('编辑').click()
   await capture('edit')
-  await upload(publisher.pack({ version, notes: revised, runtime }))
+  await upload(publisher.desktop('darwin-arm64', { version, notes: revised }, installer))
   await button('保存更改').click()
   // Close the drawer while the saved list is still being refreshed.
   const refresh = Promise.withResolvers<void>()
-  await page.route(url => url.pathname === '/v1/admin/releases', async route => {
+  await page.route(url => url.pathname === macAdmin + 'releases', async route => {
     await refresh.promise
     await route.fallback()
   }, { times: 1 })
   try {
-    await button('确认替换').click()
+    await verifyUpload(page, relay, () => button('确认替换').click())
     await expect(dialog).toContainText('草稿已保存')
     await expect(dialog).toContainText(revised)
     await page.keyboard.press('Escape')
@@ -782,10 +835,10 @@ test('relay admin: signed drafts, stale edits, replacement, publish, withdraw, d
   await expect(page.getByRole('heading', { name: '版本管理' })).toBeFocused()
   await expect(current).toContainText('须高于 1.4.0')
   await button('新建版本').click()
-  await upload(publisher.pack({ version, notes: revised }))
+  await upload(publisher.desktop('darwin-arm64', { version, notes: revised }))
   await expect(dialog).toContainText('版本号须高于')
   await expect(button('保存草稿')).toBeDisabled()
-  await upload(publisher.pack({ version: '1.5.0', notes: revised }))
+  await upload(publisher.desktop('darwin-arm64', { version: '1.5.0', notes: revised }))
   await button('保存草稿').click()
   await button('删除').click()
   await button('确认删除').click()
@@ -888,7 +941,7 @@ test('relay admin: a new search, navigation and an audit filter cancel unfinishe
   await button('版本管理').click()
   await button('历史版本管理').click()
   await expect(button('新建版本')).toBeEnabled()
-  await interrupt('releases', () => label('搜索版本、标题或说明').fill('1.2'), () => button('操作记录').click())
+  await interrupt('desktop/darwin-arm64/releases', () => label('搜索版本、标题或说明').fill('1.2'), () => button('操作记录').click())
   await interrupt('audit', () => category.selectOption('release'), () => category.selectOption('account'))
   await expect(category).toHaveValue('account')
   await button('版本管理').click()
@@ -1010,7 +1063,7 @@ test('relay admin: history and audit filters survive failed reads and allow corr
   await expect(rows).toHaveCount(5)
   await page.setViewportSize({ width: 360, height: 740 })
   const before = await search.boundingBox()
-  await fail('releases')
+  await fail('desktop/darwin-arm64/releases')
   await search.fill('1.3')
   await status.focus()
   await expect(alert).toContainText('检查网络')
@@ -1133,7 +1186,7 @@ test('relay admin: optional nickname, account lookup and fresh filters belong to
   await button('退出登录').click()
   await signIn()
   await button('历史版本管理').click()
-  await expect(button('工作台')).toHaveAttribute('aria-pressed', 'true')
+  await expect(button('macOS')).toHaveAttribute('aria-pressed', 'true')
   await expect(historySearch).toHaveValue('')
   await button('Windows').click()
   await expect(historySearch).toHaveValue('')

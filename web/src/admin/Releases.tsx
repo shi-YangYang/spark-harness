@@ -74,9 +74,8 @@ function Records({ items, inspect, loading }: {
 }
 
 export function useArchive() {
-  const [target, select] = useState<ReleaseChannel>('workbench')
+  const [target, select] = useState<ReleaseChannel>('darwin-arm64')
   const queries = {
-    workbench: useRef(allReleases),
     'darwin-arm64': useRef(allReleases),
     'win32-x64': useRef(allReleases),
   }
@@ -133,7 +132,7 @@ function Catalog({ api, select, back, filters }: {
         <Distribution state={state} inspect={inspect} loading={loading} />
         {state.items.length ? <Records items={state.items} inspect={inspect} loading={loading} />
           : filtered ? <Empty name="search" title="没有匹配的版本" /> : <Empty name="package" title="还没有版本记录">
-            <p>单通道更新先保存为草稿，再确认发布。</p>
+            <p>单平台更新先保存为草稿，再确认发布。</p>
           </Empty>}
       </>}
     </ListPanel>

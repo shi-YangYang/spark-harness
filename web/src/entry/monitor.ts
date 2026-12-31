@@ -1,4 +1,4 @@
-// Installed by the base application, not by an optional workbench update.
+// The desktop session gate publishes locks and application update changes.
 const stream = new EventSource('/entry/live')
 
 function lock() {

@@ -12,7 +12,6 @@ import { join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { test, type TestContext } from 'node:test'
 import { desktopReleaseId, type DesktopTarget, installerName, verifyDesktopManifest } from '../src/shared/desktop-release.ts'
-import { verifyRelease } from '../src/shared/release.ts'
 import type { UpdateState } from '../src/shared/studio.ts'
 import { claimHome } from '../src/studio/home.ts'
 import { updateRoutes } from '../src/studio/routes.ts'
@@ -21,16 +20,10 @@ import { createUpdates } from '../src/updates/client.ts'
 import { desktopActions, stagePaths, type DesktopActions, type Stage } from '../src/updates/desktop.ts'
 import { takeFailure } from '../src/updates/feedback.ts'
 import { guardLocation, installation } from '../src/updates/installers.ts'
-import { launchWorkbench } from '../src/updates/launcher.ts'
-import { legacyState } from '../src/updates/legacy.ts'
-import { runtimeFingerprint } from '../src/updates/runtime.ts'
-import { builtin, installed, select } from '../src/updates/store.ts'
-import { kernelFixture } from './kernel-fixture.ts'
 import { installerFixture, releaseFixture } from './release-fixture.ts'
 
 const line = (bytes: Buffer) => bytes.subarray(0, bytes.indexOf(10))
-const base = { id: builtin, version: '0.1.1' }
-const compressed = '0'.repeat(64)
+const base = { mode: 'production', version: '0.1.1' } as const
 function temporary(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'spark update ')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -47,7 +40,6 @@ async function client(t: TestContext, target: DesktopTarget = 'darwin-arm64') {
   const calls: string[] = []
   const channel = 'desktop/' + target + '/'
   const serverState = {
-    workbench: undefined as Buffer | undefined,
     desktop: header as Buffer | number,
     download: (response: ServerResponse) => { response.end(body) },
   }
@@ -59,9 +51,6 @@ async function client(t: TestContext, target: DesktopTarget = 'darwin-arm64') {
     const path = req.url!.slice('/team/v1/updates/'.length)
     calls.push(path)
     assert.equal(req.url, '/team/v1/updates/' + path)
-    if (path === 'latest') {
-      return serverState.workbench ? res.end(serverState.workbench) : res.writeHead(204).end()
-    }
     if (path === channel + 'latest') {
       return typeof serverState.desktop === 'number' ? res.writeHead(serverState.desktop).end() : res.end(serverState.desktop)
     }
@@ -74,7 +63,7 @@ async function client(t: TestContext, target: DesktopTarget = 'darwin-arm64') {
     await server[Symbol.asyncDispose]()
   })
   const endpoint = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/team/'
-  const launch = { mode: 'production', current: base, source: { publicKey: signer.publicKey, runtime: compressed } } as const
+  const launch = { ...base, publicKey: signer.publicKey }
   const jobs: Stage[] = []
   const actions: string[] = []
   const bridge: DesktopActions = {
@@ -98,46 +87,55 @@ async function client(t: TestContext, target: DesktopTarget = 'darwin-arm64') {
   const pending = async () => {
     assert.equal((await download()).status, 'installing')
     await t.waitFor(() => assert.equal(updates.state().status, 'pending'))
-    const [name] = readdirSync(home)
+    const name = readdirSync(home).find(file => file.startsWith('.spark-desktop-'))!
     const directory = join(home, name)
     return join(directory, installerName(manifest.version, target))
   }
-  return { updates, id, launch, body, header, serverState, signer, home, jobs, actions, calls, bridge, states, download, pending }
+  return { updates, id, launch, endpoint, body, header, serverState, signer, home, jobs, actions, calls, bridge, states, download, pending }
 }
 
-test('only a packaged desktop checks its own channel and reconciles both versions after login', async t => {
-  assert.equal(desktopActions('0.1.1', async () => {}), undefined)
-  const { updates, id, serverState, signer, launch, header, calls } = await client(t)
+test('only a packaged desktop checks its own signed platform channel against one installed version', async t => {
+  assert.equal(desktopActions(base.version, async () => {}), undefined)
+  const { updates, id, serverState, signer, header, calls, body } = await client(t)
   const full = (version: string) => line(signer.desktop('darwin-arm64', { version }))
-  const small = (version: string, runtime = compressed) => line(signer.pack({ version, runtime }))
-  serverState.workbench = small('0.3.0', 'a'.repeat(64))
   const first = await updates.check()
-  assert.equal(first.desktopVersion, '0.1.1')
-  assert.equal(first.available?.kind, 'desktop')
-  assert.equal(first.available?.id, id)
-  assert.doesNotMatch(JSON.stringify(first), /signature|publicKey|sha256|spark-desktop/)
-  const active = { ...launch, current: { id: 'a'.repeat(64), version: '0.2.0' } }
-  assert.equal(updates.activate(active).available, undefined) // matching the activated version is not an upgrade
-  assert.equal('previous' in updates.state(), false)
-  assert.equal(calls.length, 2)
-  serverState.workbench = small('0.3.0')
-  assert.equal((await updates.check()).available?.version, '0.3.0')
-  serverState.desktop = full('0.3.0')
-  assert.equal((await updates.check()).available?.kind, 'desktop')
-  serverState.workbench = small('0.1.2')
-  for (const no of [full('0.1.1'), full('0.1.9'), full('0.2.0'), 404, 204]) {
+  assert.equal(first.version, base.version)
+  assert.deepEqual(first.available, { id, version: '0.2.0', notes: '整应用更新', size: body.length })
+  assert.doesNotMatch(JSON.stringify(first), /signature|publicKey|sha256|spark-desktop|desktopVersion|previous|workbench/)
+  assert.deepEqual(calls, ['desktop/darwin-arm64/latest'])
+  serverState.desktop = full('0.1.2')
+  assert.equal((await updates.check()).available?.version, '0.1.2')
+  for (const no of [full('0.0.9'), full(base.version), 404, 204]) {
     serverState.desktop = no
     assert.equal((await updates.check()).status, 'current')
+    await assert.rejects(updates.install(id), { code: 'update_changed' })
   }
-  serverState.workbench = small('0.2.1')
-  assert.equal((await updates.check()).available?.version, '0.2.1')
-  serverState.workbench = undefined
-  for (const wrong of [line(signer.desktop('win32-x64')), line(releaseFixture().desktop('darwin-arm64')),
+  for (const wrong of [line(signer.pack({ version: '7.1.2' })), line(signer.legacyBundle()), line(signer.bundle()),
+    line(signer.desktop('win32-x64')), line(releaseFixture().desktop('darwin-arm64')),
     Buffer.from(JSON.stringify({ ...JSON.parse(header.toString()), url: 'https://other.invalid/' })), Buffer.alloc(16385)]) {
     serverState.desktop = wrong
     assert.equal((await updates.check()).status, 'error')
+    await assert.rejects(updates.install(id), { code: 'update_changed' })
   }
-  assert.ok(calls.every(path => path.endsWith('latest')))
+  assert.ok(calls.every(path => path === 'desktop/darwin-arm64/latest'))
+})
+
+test('without a supported installation and valid key, checking cannot contact any release channel', async t => {
+  const { endpoint, home, launch, bridge, calls, actions, id } = await client(t)
+  for (const [config, target] of [
+    [launch, undefined], [{ ...launch, mode: 'development' }, bridge], [base, bridge], [{ ...base, publicKey: 'bad' }, bridge],
+  ] as const) {
+    const updates = createUpdates(home, endpoint, config, () => {}, target)
+    assert.equal(updates.enabled, false)
+    assert.equal(updates.state().status, 'disabled')
+    if ('publicKey' in config && config.publicKey === 'bad') assert.match(updates.state().startup!, /公钥/)
+    await assert.rejects(updates.check(), { code: 'update_disabled' })
+    await assert.rejects(updates.install(id), { code: 'update_disabled' })
+    updates.close()
+  }
+  assert.deepEqual(calls, [])
+  assert.deepEqual(actions, [])
+  assert.deepEqual(readdirSync(home), [])
 })
 
 test('desktop confirmation downloads only a verified stream; restart requires a second choice and an active login', async t => {
@@ -146,9 +144,9 @@ test('desktop confirmation downloads only a verified stream; restart requires a 
   await updates.check()
   assert.equal('rollbackUpdate' in routes, false)
   assert.throws(() => routes.installUpdate({ id: 'builtin', confirmed: true }))
-  assert.equal(legacyState(updates.state()).status, 'current')
-  assert.equal(legacyState(updates.state()).available, undefined)
-  assert.match(legacyState(updates.state()).startup!, /整应用 0\.2\.0/)
+  assert.equal(updates.state().available?.id, id)
+  assert.equal('rollback' in updates, false)
+  await assert.rejects(updates.install('0'.repeat(64)), { code: 'update_changed' })
   for (const method of [routes.installUpdate, routes.restartUpdate]) {
     for (const bad of [{ id }, { id, confirmed: false }, { id, confirmed: true, command: 'install' }]) {
       assert.throws(() => method(bad))
@@ -158,17 +156,17 @@ test('desktop confirmation downloads only a verified stream; restart requires a 
   const confirm = bridge.confirm
   bridge.confirm = async () => false
   assert.equal((await updates.install(id)).status, 'available')
-  assert.equal(calls.length, 2)
+  assert.deepEqual(calls, ['desktop/win32-x64/latest'])
   bridge.confirm = confirm
   const path = await pending()
   assert.deepEqual(readFileSync(path), body)
-  assert.equal(installed(home), undefined)
+  assert.equal(existsSync(join(home, 'updates.sqlite')), false)
   assert.ok(states.some(({ progress }) => progress === body.length))
   assert.deepEqual(actions, ['download', 'authorize'])
   assert.equal(jobs.length, 0)
-  assert.equal(updates.state().pending?.kind, 'desktop')
-  assert.equal(legacyState(updates.state()).pending, undefined)
-  assert.match(legacyState(updates.state()).startup!, /直接退出不会安装/)
+  assert.deepEqual(updates.state().pending, { id, version: '0.2.0' })
+  assert.deepEqual(states.slice(-3).map(state => state.status), ['installing', 'installing', 'pending'])
+  assert.throws(() => updates.cancel('0'.repeat(64)), { code: 'update_changed' })
   await assert.rejects(updates.check(), { code: 'update_busy' })
   await assert.rejects(updates.restart('0'.repeat(64)), { code: 'update_changed' })
   bridge.confirm = async () => false
@@ -178,6 +176,8 @@ test('desktop confirmation downloads only a verified stream; restart requires a 
   assert.equal((await routes.restartUpdate({ id, confirmed: true })).status, 'restarting')
   assert.deepEqual(actions, ['download', 'authorize', 'restart', 'authorize'])
   assert.equal(jobs.length, 1)
+  assert.deepEqual(calls, ['latest', 'latest', 'latest', 'packages/' + id, 'latest', 'latest']
+    .map(path => 'desktop/win32-x64/' + path))
   assert.equal(stagePaths(home, jobs[0]).path, path)
   await assert.rejects(updates.restart(id), { code: 'update_changed' })
   updates.close()
@@ -257,29 +257,29 @@ test('bad transfers and withdrawals never commit, and a failed check can be retr
   assert.equal(jobs.length, 0)
 })
 
-test('a base update supersedes its own workbench version without reporting a rollback', async t => {
-  const home = temporary(t)
-  const root = join(home, 'application')
-  mkdirSync(root)
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'spark-harness', version: '0.2.0', sparkRuntime: 'desktop-v1' }))
-  writeFileSync(join(root, 'package-lock.json'), JSON.stringify({ packages: kernelFixture().packages }))
-  writeFileSync(join(root, 'kernel.json'), JSON.stringify(kernelFixture().kernel))
-  const { publicKey, pack } = releaseFixture()
-  const bytes = pack({ runtime: runtimeFingerprint(root) })
-  const { id } = verifyRelease(bytes, publicKey)
-  select(home, { current: builtin, pending: id }, bytes)
-  select(home, { current: id, pending: null })
-  const tentative = await launchWorkbench(home, publicKey, undefined,
-    async ({ updates }) => ({ updates, stopped: Promise.resolve(), close: async () => {} }),
-    { root, mode: 'production', activating: true })
-  assert.equal(tentative.updates.current.id, builtin)
-  assert.equal(installed(home)!.current, id)
-  assert.equal(installed(home)!.packages.size, 1)
-  const result = await launchWorkbench(home, publicKey, undefined,
-    async ({ updates }) => ({ updates, stopped: Promise.resolve(), close: async () => {} }), { root, mode: 'production' })
-  assert.equal(result.updates.current.id, builtin)
-  assert.equal(result.updates.startup, undefined)
-  assert.equal(installed(home)!.packages.size, 0)
+test('withdrawal before download prevents any transfer, and a stale standalone selection never gates restart', async t => {
+  const { updates, serverState, header, signer, calls, jobs, home, id, pending } = await client(t)
+  const stale = join(home, 'updates.sqlite')
+  const oldBytes = Buffer.from('unreadable legacy selection')
+  writeFileSync(stale, oldBytes)
+  for (const replacement of [204, line(signer.desktop('darwin-arm64', { notes: '更改过的说明' }))]) {
+    serverState.desktop = header
+    await updates.check()
+    serverState.desktop = replacement
+    const transfer = updates.install(id)
+    await assert.rejects(updates.install(id), { code: 'update_busy' })
+    await transfer
+    await t.waitFor(() => assert.equal(updates.state().status, 'error'))
+    assert.match(updates.state().message!, /变化或撤回/)
+    assert.ok(calls.every(path => path === 'desktop/darwin-arm64/latest'))
+    assert.deepEqual(readdirSync(home), ['updates.sqlite'])
+  }
+  serverState.desktop = header
+  const path = await pending()
+  await updates.restart(id)
+  assert.equal(jobs.length, 1)
+  assert.equal(stagePaths(home, jobs[0]).path, path)
+  assert.deepEqual(readFileSync(stale), oldBytes)
 })
 
 test('after handoff a live owner prevents installation, only this stage is removed and failure is visible once', async t => {
@@ -343,6 +343,8 @@ test('native confirmations are scoped to one release; apply cannot precede conse
     child.emit('message', { sparkUpdate, id, nonce: randomUUID(), ...other })
     await setImmediate()
   }
+  await fire('menu', { primary: '下载旧工作台' })
+  assert.deepEqual(actions, [])
   await fire('restart')
   await fire('apply')
   assert.equal(pending(), undefined)

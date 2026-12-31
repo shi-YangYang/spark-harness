@@ -256,31 +256,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  workbench:
-    needs: prepare
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@v5
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci --no-audit --no-fund
-      - run: npm run build
-      - run: node scripts/workbench/workbench-payload.mjs
-      - uses: actions/upload-artifact@v4
-        with:
-          name: spark-workbench-input
-          path: dist/update-input/workbench.bin
-          if-no-files-found: error
-          retention-days: 1
-
   sign:
-    needs: [prepare, package, windows_sign, workbench]
+    needs: [prepare, package, windows_sign]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: spark-release
     runs-on: ubuntu-24.04
@@ -296,10 +273,6 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: npm ci --ignore-scripts --omit=dev --no-audit --no-fund
-      - uses: actions/download-artifact@v5
-        with:
-          name: spark-workbench-input
-          path: dist/update-input
       - uses: actions/download-artifact@v5
         with:
           pattern: spark-installer-*
@@ -370,4 +343,3 @@ jobs:
             spark-installer-darwin-arm64
             spark-installer-win32-x64
             spark-android-unsigned
-            spark-workbench-input

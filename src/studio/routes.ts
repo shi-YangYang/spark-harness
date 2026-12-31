@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { application } from '../kernel.ts'
 import {
   TeamError, accessRequestInput, channelSchema, friendRemoval, friendRequest, handleSchema, idSchema, messageInput,
   loginSchema, messageText, taskAccessInput, taskUpgradeRequired, teamMemberQuery,
@@ -63,18 +64,16 @@ type Methods = {
   [K in keyof StudioApi]: (input: unknown, signal?: AbortSignal) => StudioApi[K][1] | Promise<StudioApi[K][1]>
 }
 export function updateRoutes(updates: ReturnType<typeof createUpdates> | undefined) {
-  function updater() {
-    if (!updates) throw new TeamError(409, 'update_disabled', '请重新启动 Spark 工作台。')
-    return updates
-  }
+  const disabled = () => { throw new TeamError(409, 'update_disabled', '在线更新未启用。') }
+  const { check, install, restart, cancel } = updates ?? { check: disabled, install: disabled, restart: disabled, cancel: disabled }
   return {
     checkUpdate(input: unknown) {
       empty.parse(input)
-      return updater().check()
+      return check()
     },
-    installUpdate: (input: unknown) => updater().install(updateConfirmation.parse(input).id),
-    restartUpdate: (input: unknown) => updater().restart(updateConfirmation.parse(input).id),
-    cancelUpdate: (input: unknown) => updater().cancel(updateTarget.parse(input).id),
+    installUpdate: (input: unknown) => install(updateConfirmation.parse(input).id),
+    restartUpdate: (input: unknown) => restart(updateConfirmation.parse(input).id),
+    cancelUpdate: (input: unknown) => cancel(updateTarget.parse(input).id),
   }
 }
 
@@ -120,7 +119,7 @@ export function wechatRoutes(wechat?: WechatLogin) {
 /** Only explicitly enumerated methods are reachable; there is no generic SDK dispatch surface. */
 export function studioRoutes(social: Social, friendRecipient: (sessionId: string) => FriendRecipient,
   model: () => string, api: ModelApi,
-  inspect: ReturnType<typeof createRuntimeInspector>, updates: ReturnType<typeof createUpdates> | undefined,
+  inspect: ReturnType<typeof createRuntimeInspector>,
   usage: { report: DesktopUsage; summary: (days: number) => Promise<UsageSummary> },
   prompts: MobilePrompts, developmentHandle?: string, wechat?: WechatLogin) {
   const login = loginSchema(developmentHandle)
@@ -130,7 +129,8 @@ export function studioRoutes(social: Social, friendRecipient: (sessionId: string
       empty.parse(input)
       return { model: model(), ...(api.configuredModel() ? {} : { modelNeedsSetup: true }),
         officialStatus: api.officialStatus(), officialProbeEpoch: social.official?.probeEpoch, team: social.state(),
-        mobile: social.mobileState, mobileTickets: prompts.tickets(), wechatConnected: wechat?.connected, updates: updates?.state() }
+        mobile: social.mobileState, mobileTickets: prompts.tickets(), wechatConnected: wechat?.connected,
+        updates: { ...application, status: 'disabled' } }
     },
     presentMobileCard: input => prompts.present(presentMobileCard.parse(input)),
     finishMobileCard: input => prompts.finish(finishMobileCard.parse(input)),
@@ -139,7 +139,7 @@ export function studioRoutes(social: Social, friendRecipient: (sessionId: string
       empty.parse(input)
       return social.signedDevices(signal)
     },
-    ...updateRoutes(updates),
+    ...updateRoutes(undefined),
     ...wechatRoutes(wechat),
     async inspectRuntime(input) {
       empty.parse(input)

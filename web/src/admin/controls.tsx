@@ -1,5 +1,5 @@
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { AdminError } from './api.ts'
+import { AdminError, type UploadEvents } from './api.ts'
 import { Icon, type SymbolName } from './icons.tsx'
 
 export { time, size } from './format.ts'
@@ -158,6 +158,42 @@ export function useAction() {
   }
   const clear = () => setError(undefined)
   return { busy, error, run, clear, blocked: !!busy || !!error?.stale }
+}
+
+// useAction serializes writes; each transfer owns its progress until the response settles.
+export function useUpload() {
+  const active = useRef<AbortController | null>(null)
+  const [percent, setPercent] = useState<number>()
+  const cancel = () => active.current?.abort()
+  useLayoutEffect(() => () => active.current?.abort(), [])
+
+  async function send<T>(request: (events: UploadEvents) => Promise<T>) {
+    const controller = new AbortController()
+    active.current = controller
+    setPercent(0)
+    try {
+      return await request({
+        cancel: controller.signal,
+        progress(value) {
+          if (active.current === controller) setPercent(previous => Math.max(previous ?? 0, value))
+        },
+      })
+    } finally {
+      active.current = null
+      setPercent(undefined)
+    }
+  }
+  return { send, cancel, percent }
+}
+
+export function UploadProgress({ percent }: { percent: number }) {
+  return <div className="transfer">
+    <div>
+      <span role="status">{percent < 100 ? '正在上传' : '上传完成，服务器正在处理…'}</span>
+      <strong>{percent}%</strong>
+    </div>
+    <progress aria-label="上传进度" value={percent} max={100} />
+  </div>
 }
 
 export function FailureNotice({ error, reload, autoFocus = true }: {

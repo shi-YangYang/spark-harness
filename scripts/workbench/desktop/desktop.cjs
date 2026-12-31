@@ -16,7 +16,7 @@ function launchDesktop({ profile, icon, start, stop, ready, activation = false, 
   const lifetime = new AbortController()
   const { signal } = lifetime
   const initialView = Promise.withResolvers()
-  let window, geometry, deadline, menu, controls, view
+  let window, geometry, deadline, menu, view
   let startCalled = false
   let shown = false
   let failure = '无法打开桌面，请检查数据目录权限和应用文件。'
@@ -48,7 +48,7 @@ function launchDesktop({ profile, icon, start, stop, ready, activation = false, 
       return void finish(failure, view === 'offline' ? 31 : view === 'failed' ? 33 : 32)
     }
     geometry.setWorkspace(window, workspace)
-    menu(controls, workspace)
+    menu(workspace)
     if (!shown) geometry.show(window)
     if (activation ? workspace : !shown) {
       ready?.()
@@ -64,10 +64,6 @@ function launchDesktop({ profile, icon, start, stop, ready, activation = false, 
     initialView.resolve()
     if (shown) present()
   }
-  function updateMenu(state) {
-    controls = state
-    menu?.(state, view === 'workspace')
-  }
   const close = () => void finish()
   const fail = () => void finish(failure)
   const confirmUpdate = async ({ action, version, size, notes }) => {
@@ -75,9 +71,9 @@ function launchDesktop({ profile, icon, start, stop, ready, activation = false, 
     const restart = action === 'restart'
     const { response } = await dialog.showMessageBox(window, {
       type: 'question', title: name, defaultId: 1, cancelId: 1, noLink: true,
-      message: (restart ? '重启并安装 ' : '下载整应用更新 ') + name + ' ' + version + '？',
+      message: (restart ? '重启并安装 ' : '下载 ') + name + ' ' + version + '？',
       detail: restart ? '请先保存工作。重启将中断正在进行的任务，安装完成后会重新打开应用。'
-        : (size / 1048576).toFixed(1) + ' MB · 包含桌面应用、内置内核和工作台。下载后可选择重启时间。\n\n' + notes,
+        : (size / 1048576).toFixed(1) + ' MB · 下载后可选择重启时间。\n\n' + notes,
       buttons: [restart ? '重启并安装' : '确认下载', '取消'],
     })
     return response === 0 && !signal.aborted
@@ -121,7 +117,7 @@ function launchDesktop({ profile, icon, start, stop, ready, activation = false, 
 
     failure = '无法启动本机工作台，请检查数据目录权限和端口占用。'
     startCalled = true
-    const login = await start({ signal, close, fail, confirmUpdate, updateMenu, onView })
+    const login = await start({ signal, close, fail, confirmUpdate, onView })
     signal.throwIfAborted()
     failure = '无法加载工作台，请检查应用文件后重试。'
     const workbench = await connectWorkbench(login, signal)

@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
+import type { UpdateState } from '../../src/shared/studio.ts'
 import { test, expect } from './team-fixture.ts'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -184,7 +185,37 @@ test('settings has one Models entry, a navigation action for the config and only
   await expect(settings).toContainText('当前版本 ')
   await expect(settings).toContainText('当前版本未启用在线更新，请联系管理员获取新版。')
   await expect(alice.locator('.spark-update-notice')).toHaveCount(0)
+  await expect(button(alice, '检查更新')).toHaveCount(0)
   await expect(button(alice, '下载并安装')).toHaveCount(0)
+  await expect(button(alice, '下载更新')).toHaveCount(0)
+
+  // The test host has no Electron installer. Supply the states from the desktop bridge, not a second update UI.
+  const current = { version: '1.2.3', mode: 'production' } as const
+  const next = { id: '1'.repeat(64), version: '1.2.4' }
+  const available = { ...next, size: 2097152, notes: '优化会话加载' }
+  let updates: UpdateState = { ...current, status: 'available', available }
+  await alice.route('**/spark/state', async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...await response.json(), updates } })
+  })
+  const refresh = () => alice.evaluate(() => window.dispatchEvent(new Event('spark:update')))
+  const panel = settings.locator('.spark-updates')
+  await refresh()
+  await expect(panel.getByText('当前版本 1.2.3', { exact: true })).toBeVisible()
+  await expect(panel.getByRole('heading', { name: '新版本 1.2.4' })).toBeVisible()
+  await expect(panel).not.toContainText(/工作台|下载并安装|下次启动时生效/)
+  await expect(button(alice, '下载更新')).toHaveCount(1)
+  updates = { ...current, status: 'installing', available, progress: available.size / 2 }
+  await refresh()
+  await expect(panel.getByRole('progressbar')).toHaveJSProperty('position', 0.5)
+  await expect(button(alice, '取消下载')).toBeVisible()
+  updates = { ...current, status: 'pending', available, pending: next }
+  await refresh()
+  await expect(panel.getByRole('heading', { name: '新版本 1.2.4 已下载' })).toBeVisible()
+  await expect(button(alice, '重启并安装')).toBeVisible()
+  await expect(button(alice, '撤销更新')).toBeVisible()
+  await expect(button(alice, '下载更新')).toHaveCount(0)
+  await expect(panel).not.toContainText(/工作台|关闭并重新打开/)
   expect(calls).toHaveLength(0)
   expect(errors).toEqual([])
 })

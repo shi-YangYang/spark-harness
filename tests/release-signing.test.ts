@@ -6,13 +6,12 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { desktopTargets, installerName } from '../src/shared/desktop-release.ts'
-import { manifestBytes } from '../src/shared/release.ts'
 import { verifyBundleManifest } from '../src/shared/release-bundle.ts'
 import { installerFixture, releaseFixture } from './release-fixture.ts'
 
 const { releasePlan, verifyAssets } = await import(new URL('../scripts/release-draft.mjs', import.meta.url).href)
 
-test('the hosted signer binds all three payloads to one key, one version and the exact draft bytes', async t => {
+test('the hosted signer binds both complete installers to one key, one version and the exact draft bytes', async t => {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'spark-release-')))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   const version = '1.2.3'
@@ -25,16 +24,8 @@ test('the hosted signer binds all three payloads to one key, one version and the
   writeFileSync(join(cwd, 'package.json'), JSON.stringify(project))
   const installs = join(cwd, 'dist/installers')
   mkdirSync(installs, { recursive: true })
-  mkdirSync(join(cwd, 'dist/update-input'))
-  const path = join(cwd, 'dist/update-input/workbench.bin')
   const notes = 'Spark Harness ' + version
   const fixture = releaseFixture()
-  const packed = fixture.pack({ version, notes })
-  const end = packed.indexOf(10)
-  const metadata = JSON.parse(packed.subarray(0, end).toString())
-  delete metadata.signature
-  const unsigned = Buffer.concat([manifestBytes(metadata), packed.subarray(end)])
-  writeFileSync(path, unsigned)
   function installer(target: typeof desktopTargets[number], bytes: Buffer) {
     const name = installerName(version, target)
     writeFileSync(join(installs, name), bytes)
@@ -100,11 +91,12 @@ test('the hosted signer binds all three payloads to one key, one version and the
   installer(win, installerFixture(win))
   assert.deepEqual(readdirSync(installs).sort(), plan.installers)
   assert.equal(readFileSync(output, 'utf8'), '')
-  writeFileSync(path, Buffer.concat([manifestBytes({ ...metadata, version: '1.2.4' }), packed.subarray(end)]))
-  assert.match(sign().stderr, /版本不符/)
-  writeFileSync(path, unsigned.subarray(0, -1))
-  assert.match(sign().stderr, /摘要不符/)
-  writeFileSync(path, unsigned)
+  const extra = join(installs, 'workbench.bin')
+  writeFileSync(extra, 'unexpected file')
+  assert.match(sign().stderr, /必须只有两平台安装包/)
+  rmSync(extra)
+  rmSync(join(installs, installerName(version, win)))
+  assert.match(sign().stderr, /必须只有两平台安装包/)
   installer(win, installerFixture(mac))
   assert.match(sign(macDigest, macDigest).stderr, /格式与目标平台不符/)
   assert.equal(readFileSync(output, 'utf8'), '')
@@ -124,15 +116,16 @@ test('the hosted signer binds all three payloads to one key, one version and the
   assert.deepEqual(await verifyAssets(plan, draft, bundleDigest, apkDigest), [join(draft, plan.apk), join(draft, plan.bundle)])
   const line = bytes.indexOf(10)
   const manifest = verifyBundleManifest(JSON.parse(bytes.subarray(0, line).toString()), publicKey)
-  assert.equal(manifest.format, 3)
-  assert.equal(manifest.workbench.notes, notes)
-  assert.equal(manifest.workbench.version, version)
+  assert.equal(manifest.format, 4)
+  assert.equal('workbench' in manifest, false)
+  assert.equal(manifest.macos.notes, notes)
+  assert.equal(manifest.windows.notes, notes)
   assert.equal(manifest.macos.version, version)
   assert.equal(manifest.windows.version, version)
   assert.equal(manifest.macos.sha256, macDigest)
   assert.equal(manifest.windows.sha256, winDigest)
   assert.deepEqual(JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')), project)
-  assert.deepEqual(bytes.subarray(line + 1), Buffer.concat([packed.subarray(end + 1), installerFixture(mac), installerFixture(win)]))
+  assert.deepEqual(bytes.subarray(line + 1), Buffer.concat([installerFixture(mac), installerFixture(win)]))
   assert.match(sign().stderr, /不能覆盖/)
   assert.deepEqual(readFileSync(join(installs, plan.bundle)), bytes)
 })

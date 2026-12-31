@@ -1,12 +1,8 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync } from 'node:crypto'
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { parseArgs } from 'node:util'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { publisherEnvironment } from '../../src/shared/environment.ts'
-import { compareVersions, releaseNotes } from '../../src/shared/release.ts'
-import { signWorkbench, workbenchPayload } from './workbench-payload.mjs'
-import { directory, readSource } from './publish.mjs'
 
 const publicValue = key => key.export({ type: 'spki', format: 'der' }).toString('base64')
 const exists = path => lstatSync(path, { throwIfNoEntry: false })
@@ -50,48 +46,16 @@ function signingKey(file, publicKey) {
   return { key, actual }
 }
 
-function argumentsForPack(args) {
-  let values
-  try {
-    values = parseArgs({ args, options: { version: { type: 'string' }, notes: { type: 'string' } } }).values
-  } catch { throw new Error('用法：npm run update:pack -- --version X.Y.Z --notes "说明"') }
-  const { version, notes } = values
-  const project = JSON.parse(readSource('package.json'))
-  if (compareVersions(version, project.version) < 0) throw new Error('版本号不能低于项目版本 ' + project.version)
-  if (!releaseNotes.safeParse(notes).success) throw new Error('请用 --notes 提供 1 至 2048 字的版本说明，首尾不要留空')
-  return { version, notes }
-}
-
-async function pack(args, file, publicKey) {
-  const { version, notes } = argumentsForPack(args)
-  const { key, actual } = signingKey(file, publicKey)
-  const out = 'dist/releases/spark-harness-' + version + '.spark'
-  const collision = '发行包已存在，请更改版本号或先移走旧包：' + out
-  if (directory('dist') && directory('dist/releases') && exists(out)) throw new Error(collision)
-
-  const { prepareWorkbench } = await import('./build.mjs')
-  await prepareWorkbench({ production: true })
-  const { bytes } = signWorkbench(workbenchPayload(version, notes), { key, actual })
-  if (!directory('dist/releases')) mkdirSync('dist/releases')
-  try { writeFileSync(out, bytes, { flag: 'wx' }) }
-  catch (error) {
-    if (error.code === 'EEXIST') throw new Error(collision)
-    throw error
-  }
-  console.log('已签名并验证：' + resolve(out))
-}
-
 try {
   const [action, ...args] = process.argv.slice(2)
   const env = publisherEnvironment()
   const file = env.SPARK_UPDATE_PRIVATE_KEY_FILE || join(homedir(), '.spark-harness-signing/ed25519.pem')
   if (!isAbsolute(file)) throw new Error('请将 SPARK_UPDATE_PRIVATE_KEY_FILE 设为项目外的绝对路径')
   if (action === 'keys' && !args.length) generate(file, env.SPARK_UPDATE_PUBLIC_KEY)
-  else if (action === 'pack') await pack(args, file, env.SPARK_UPDATE_PUBLIC_KEY)
   else if (action === 'desktop') {
     const { packDesktop } = await import('./desktop-update.mjs')
     await packDesktop(args, () => signingKey(file, env.SPARK_UPDATE_PUBLIC_KEY))
-  } else throw new Error('请使用 npm run update:keys、npm run update:pack 或 npm run update:desktop')
+  } else throw new Error('请使用 npm run update:keys 或 npm run update:desktop')
 } catch (error) {
   console.error(error.message)
   process.exitCode = 1

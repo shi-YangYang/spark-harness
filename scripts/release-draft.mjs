@@ -107,7 +107,7 @@ export async function createDraft(plan, directory, execute = run,
     'release', 'create', plan.tag, ...assets, '--repo', plan.repository,
     '--draft', '--target', plan.sha, '--title', `Spark Harness ${plan.tag}`,
     '--notes', `Complete Spark Harness desktop build and Android app from ${plan.sha}.\n\n`
-      + `- ${plan.bundle}: one signed .spark update for the workbench, macOS arm64 and Windows x64. Upload it once in the relay console to publish all three updates and both desktop installers.\n`
+      + `- ${plan.bundle}: one signed .spark update for the complete macOS arm64 and Windows x64 apps. Upload it once in the relay console to publish both desktop updates and installers.\n`
       + `- ${plan.apk}: signed Android APK. Upload it separately for Android.\n\n`
       + 'macOS is ad-hoc signed, not notarized. The Windows app and installer are self-signed by Spark Harness; Windows may still warn about an unknown publisher.',
   ])

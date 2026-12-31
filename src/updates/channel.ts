@@ -5,10 +5,7 @@ import {
   desktopReleaseId, type DesktopManifest, type DesktopTarget, verifyDesktopManifest,
 } from '../shared/desktop-release.ts'
 import { fetchRelay, type RelayAuthority } from '../shared/relay-http.ts'
-import {
-  compareVersions, MAX_MANIFEST_BYTES, releaseId, releaseSize, verifyReleaseManifest, type ReleaseManifest,
-} from '../shared/release.ts'
-import type { UpdateState } from '../shared/studio.ts'
+import { MAX_MANIFEST_BYTES } from '../shared/release.ts'
 import { relayApiRoot, TeamError } from '../shared/team.ts'
 
 export const changed = () => new TeamError(409, 'update_changed', '版本已变化或撤回，请重新检查更新。')
@@ -22,10 +19,9 @@ export function updateChannel(relay: string, authority?: RelayAuthority) {
 }
 export type UpdateChannel = ReturnType<typeof updateChannel>
 
-/** No credentials or redirects. Bound both the declared length and the stream
- * (also for legacy workbench packages without a Content-Length). */
+/** No credentials or redirects. Bound both the declared length and the stream. */
 async function* receive(read: UpdateChannel, path: string, limit: number, signal: AbortSignal,
-  kind: 'manifest' | 'package' | 'installer') {
+  kind: 'manifest' | 'installer') {
   try {
     const response = await read(path, signal)
     const length = response.headers.get('content-length')
@@ -50,23 +46,11 @@ async function* receive(read: UpdateChannel, path: string, limit: number, signal
   }
 }
 
-export async function workbenchPackage(read: UpdateChannel, id: string, size: number, stop: AbortSignal) {
-  const signal = AbortSignal.any([AbortSignal.timeout(30_000), stop])
-  return buffer(receive(read, 'packages/' + id, size, signal, 'package'))
-}
-
 async function latest(read: UpdateChannel, path: string, stop: AbortSignal): Promise<unknown> {
   const signal = AbortSignal.any([AbortSignal.timeout(8000), stop])
   const bytes = await buffer(receive(read, path + 'latest', MAX_MANIFEST_BYTES, signal, 'manifest'))
   if (!bytes.length) return
   try { return JSON.parse(bytes.toString()) }
-  catch { throw invalid() }
-}
-
-export async function workbenchManifest(read: UpdateChannel, key: string, signal: AbortSignal) {
-  const raw = await latest(read, '', signal)
-  if (raw === undefined) return
-  try { return verifyReleaseManifest(raw, key) }
   catch { throw invalid() }
 }
 
@@ -104,25 +88,4 @@ export async function downloadInstaller(read: UpdateChannel, manifest: DesktopMa
     if (signal.aborted && !stop.aborted) throw new TeamError(503, 'update_timeout', '下载安装包超时，请重试。')
     throw error
   }
-}
-
-export type Channels = { workbench?: ReleaseManifest; desktop?: DesktopManifest; error?: unknown }
-
-// Both formats must advance past the installed desktop and activated
-// workbench. For equal NEW candidates prefer the complete installation.
-export function chooseUpdate(channels: Channels, current: string, runtime: string,
-  installed: string): UpdateState['available'] {
-  const { workbench, desktop, error } = channels
-  const higher = (version: string) => compareVersions(version, installed) > 0 && compareVersions(version, current) > 0
-  const small = workbench && higher(workbench.version) ? workbench : undefined
-  if (desktop && higher(desktop.version) &&
-    (!small || small.runtime !== runtime || compareVersions(desktop.version, small.version) >= 0)) {
-    const { version, notes, size } = desktop
-    return { id: desktopReleaseId(desktop), kind: 'desktop', version, notes, size }
-  }
-  if (small?.runtime === runtime) {
-    return { id: releaseId(small), version: small.version, notes: small.notes, size: releaseSize(small) }
-  }
-  if (error) throw error
-  if (small) throw new TeamError(409, 'update_runtime', '此版本需要新的运行环境，请更新完整应用。')
 }

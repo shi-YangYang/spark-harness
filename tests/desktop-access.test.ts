@@ -103,7 +103,7 @@ test('desktop login gates native HTTP, WS and event streams across logout, resta
     async function start(port = 0) {
       const relay = createRelay({ database, adminPassword, updatePublicKey: publicKey })
       relay.on('request', req => {
-        if (req.url !== '/v1/updates/latest') return
+        if (!req.url?.startsWith('/v1/updates/')) return
         checks++
         assert.equal(req.headers.authorization, undefined)
         assert.equal(req.headers.cookie, undefined)
@@ -142,7 +142,7 @@ test('desktop login gates native HTTP, WS and event streams across logout, resta
     assert.equal((await app.post('login', { ...credentials, password: 'wrong-password' })).status, 401)
     assert.equal(existsSync(join(home, 'native')), false)
     assert.equal(existsSync(join(home, 'workspace')), false)
-    assert.equal(checks, 1)
+    assert.equal(checks, 0)
     const first = await app.enter()
     assert.deepEqual(app.views, ['signin'])
     assert.equal((await app.post('modelApi')).status, 401)
@@ -154,9 +154,12 @@ test('desktop login gates native HTTP, WS and event streams across logout, resta
     const state = await (await app.post('state', {}, first)).json()
     assert.equal(state.team.user.handle, credentials.handle)
     assert.deepEqual(app.views, ['signin', 'workspace'])
-    assert.equal(state.updates.mode, 'development')
+    assert.deepEqual(state.updates, {
+      mode: 'development', status: 'disabled', version: createRequire(import.meta.url)('../package.json').version,
+    })
+    assert.equal((await app.post('checkUpdate', {}, first)).status, 409)
     assert.ok(!JSON.stringify(state).includes(String(saved())))
-    assert.equal(checks, 1)
+    assert.equal(checks, 0)
     const connected = await upgrade(app.origin, first)
     assert.equal(connected.status, 101)
     const disconnected = once(connected.socket!, 'close')
@@ -224,4 +227,5 @@ test('desktop login gates native HTTP, WS and event streams across logout, resta
     assert.deepEqual(app.views.slice(-2), ['workspace', 'expired'])
     assert.equal(saved(), undefined)
     assert.equal((await app.post('modelApi', {}, active)).status, 401)
+    assert.equal(checks, 0)
   })

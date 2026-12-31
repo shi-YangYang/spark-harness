@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ReleaseDetail, ReleaseItem, ReleaseMetadata, ReleaseState } from '../../../src/relay/releases.ts'
-import { AdminError, channelDetails, channelNames, type Preview, preview, type ReleaseAPI, type ReleaseChannel } from './api.ts'
-import { Badge, Copy, FailureNotice, Notice, size, time, useAction, useDropFiles, useFilePreview } from './controls.tsx'
+import { AdminError, channelDetails, channelNames, type Preview, preview, type ReleaseAPI } from './api.ts'
+import { Badge, Copy, FailureNotice, Notice, size, time, UploadProgress, useAction, useDropFiles, useFilePreview, useUpload } from './controls.tsx'
 import { Confirm, Drawer } from './dialogs.tsx'
 import { Icon } from './icons.tsx'
 
@@ -25,7 +25,7 @@ function Digest({ label, value }: { label: string; value: string | null }) {
   </div>
 }
 
-function Details({ item, target }: { item: ReleaseItem; target: ReleaseChannel }) {
+function Details({ item }: { item: ReleaseItem }) {
   return <>
     <div className="line version-heading">
       <Icon name="package" size={25} /><strong>{item.version}</strong>
@@ -51,7 +51,6 @@ function Details({ item, target }: { item: ReleaseItem; target: ReleaseChannel }
         <summary>版本标识与校验信息</summary>
         <dl className="facts">
           <Digest label="内容 SHA-256" value={item.sha256} />
-          {target === 'workbench' && <Digest label="运行时指纹" value={item.runtime} />}
           <Digest label="版本 ID" value={item.id} />
         </dl>
       </details>
@@ -66,7 +65,7 @@ function Editor({ state, item, fields, selection, update, choose, disabled, drag
   const canReplace = !item || item.status === 'draft'
   return <>
     {canReplace && <section data-drop="draft" className={'group upload' + (dragging ? ' dragging' : '')}>
-      <h3>{item ? '替换更新包' : '更新包'}<small>{item ? '选填 · ' : ''}单通道 .spark 文件</small></h3>
+      <h3>{item ? '替换更新包' : '更新包'}<small>{item ? '选填 · ' : ''}单平台 .spark 文件</small></h3>
       <label className="picker">
         <input type="file" aria-label="选择更新包" accept=".spark" disabled={disabled} onChange={event => {
           choose(event.currentTarget.files)
@@ -108,7 +107,7 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
   const [editing, setEditing] = useState(!id)
   const file = useFilePreview<Preview>()
   const { selection } = file
-  const [upload, setUpload] = useState<AbortController>()
+  const upload = useUpload()
   const [fields, setFields] = useState<ReleaseMetadata>(empty)
   const [question, setQuestion] = useState<Choice>()
   const [message, setMessage] = useState('')
@@ -153,11 +152,9 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
   function save() {
     if (!file.current() || !changed || (selection && old)) return
     void run(selection ? '正在上传…' : '正在保存…', async () => {
-      const transfer = selection && api.target !== 'workbench' ? new AbortController() : undefined
-      setUpload(transfer)
       try {
         const result = selection
-          ? await api.saveDraft(detail?.revision ?? state.revision, selection.file, fields, item?.id, transfer?.signal)
+          ? await upload.send(events => api.saveDraft(detail?.revision ?? state.revision, selection.file, fields, events, item?.id))
           : await api.edit(detail!, fields)
         setDetail(result)
         edit(false)
@@ -166,7 +163,7 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
       } catch (reason) {
         file.clear()
         throw reason
-      } finally { setUpload(undefined) }
+      }
     })
   }
 
@@ -174,8 +171,7 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
     if (!detail || !question) return
     if (question === 'replace') { save(); return }
     const message = { publish: '已发布 ', withdraw: '已撤回 ', remove: '已删除 ' }
-    const verifying = question === 'publish' && api.target !== 'workbench'
-    void run(verifying ? '正在复核安装包并发布…' : '正在处理…', async () => {
+    void run(question === 'publish' ? '正在复核安装包并发布…' : '正在处理…', async () => {
       await api[question](detail)
       finish(message[question] + detail.item.version)
     })
@@ -198,17 +194,14 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
       <FailureNotice error={error ?? file.error} reload={() => finish()} />
       {file.reading && <small role="status">正在读取更新包…</small>}
       {!editing && item && busy && <small role="status">{busy}</small>}
-      {upload && selection && <div className="transfer" role="status">
-        正在上传并校验 {size(selection.size)}，请保持页面打开。
-        <progress aria-label="上传并校验中" />
-      </div>}
+      {upload.percent !== undefined && <UploadProgress percent={upload.percent} />}
       <div className="buttons" key={editing ? 'edit' : 'view'}>
         {editing ? <>
-          {upload ? <button type="button" onClick={() => upload.abort()}>停止上传</button> :
+          {upload.percent !== undefined ? <button type="button" onClick={upload.cancel}>停止上传</button> :
             <button type="button" disabled={!!busy}
               onClick={() => item && !error?.stale ? edit(false) : close()}>取消</button>}
           <button className="primary" type="submit" disabled={blocked || !!file.reading || !!file.error || !changed || !!(selection && old)}>
-            {busy || (item ? '保存更改' : '保存草稿')}
+            {upload.percent === 100 ? '正在处理…' : busy || (item ? '保存更改' : '保存草稿')}
           </button>
         </> : item && <>
           {!current && <button type="button" className="danger plain remove" disabled={blocked} onClick={() => setQuestion('remove')}>
@@ -227,7 +220,7 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
     {current && item.status === 'paused' && <Notice>分发已暂停，请检查更新包是否完整。</Notice>}
     {editing ? <Editor state={state} item={item} fields={fields} selection={selection}
       disabled={blocked} dragging={dragging} invalid={!!file.error} update={setFields} choose={choose} />
-      : item ? <Details item={item} target={api.target} /> : <p role="status">{busy}</p>}
+      : item ? <Details item={item} /> : <p role="status">{busy}</p>}
     {question && <Confirm {...prompts[question]} danger={question !== 'publish'}
       cancel={() => setQuestion(undefined)} confirm={confirm} />}
   </Drawer>

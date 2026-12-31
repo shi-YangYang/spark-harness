@@ -105,8 +105,7 @@ function attach(server: Server, { access, workspace }: Backend, show: (view: Des
       if (native && Object.hasOwn(updates, name)) {
         return json(res, 200, await updates[name as keyof typeof updates](await input()))
       }
-      // Older signed hosts still implement this retired method. Do not
-      // delegate it even to a previously authenticated Web Profile.
+      // Rollback is reserved for failed activations, never a user RPC.
       if (name === 'rollbackUpdate') throw new TeamError(404, 'not_found', '接口不存在')
       if (!native) {
         if (name !== 'state' && !loginMethods.has(name)) throw locked()

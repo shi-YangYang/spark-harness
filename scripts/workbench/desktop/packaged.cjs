@@ -36,7 +36,7 @@ function packagedDesktop(resources, input = process.env) {
     icon: join(root, 'dist', 'web', 'spark.png'),
     activation: validNonce(receipt),
     ready() { if (validNonce(receipt)) reportReady(root, home, receipt) },
-    start({ signal, fail, close, confirmUpdate, updateMenu, onView }) {
+    start({ signal, fail, close, confirmUpdate, onView }) {
       signal.throwIfAborted()
       if (child) throw new Error('工作台已启动')
       verifyRuntime(root)
@@ -63,7 +63,7 @@ function packagedDesktop(resources, input = process.env) {
       child.once('disconnect', failed)
       child.once('message', message => {
         if (typeof message?.sparkLogin !== 'string') return failed()
-        pending = updates(child, { signal, close, confirmUpdate, updateMenu })
+        pending = updates(child, { signal, close, confirmUpdate })
         child.on('message', message => {
           if (!signal.aborted && message?.sparkView) onView?.(message.sparkView)
         })

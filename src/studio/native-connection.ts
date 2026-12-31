@@ -31,7 +31,6 @@ async function envelope(reply: IncomingMessage, res: ServerResponse, index: bool
   if (res.destroyed) return
   const body = Buffer.concat(chunks).toString()
   if (index) {
-    // Also cover a previously signed workbench that predates desktop login.
     const html = body.replace('<head>', '<head><script src="/entry/monitor.js"></script>')
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html)
   } else {
@@ -42,48 +41,27 @@ async function envelope(reply: IncomingMessage, res: ServerResponse, index: bool
 }
 
 export function connectNative(app: Host, agent: string, signal: AbortSignal,
-  updates: () => UpdateState, expired: () => void, failed: () => void, legacy = false) {
-  return connect(app, agent, signal, failed, { updates, expired, legacy })
+  updates: () => UpdateState, expired: () => void, failed: () => void) {
+  return connect(app, agent, signal, failed, { updates, expired })
 }
 
-// The standalone workbench owns its team session. A team 401 is a normal
+// The development host owns its team session. A team 401 is a normal
 // response for the sign-in page, not a reason to lock the personal workspace.
 export function connectDevelopment(app: Host, signal: AbortSignal, failed: () => void) {
   return connect(app, 'Spark Harness Development', signal, failed)
 }
 
 async function connect(app: Host, agent: string, signal: AbortSignal, failed: () => void,
-  gate?: { updates: () => UpdateState; expired: () => void; legacy: boolean }) {
-  const legacy = gate?.legacy
+  gate?: { updates: () => UpdateState; expired: () => void }) {
   const target = new URL(app.url)
   const stop = new AbortController()
   const observers = new Set<ServerResponse>()
-  const events = new Set<ServerResponse>()
   const peers = new Set<Duplex>()
   const requests = new Set<ServerResponse>()
   let cookie = await exchange(app.url, agent, signal)
   const renew = setInterval(() => {
     void exchange(app.url, agent, stop.signal, cookie).then(next => { cookie = next }, failed)
   }, 12 * 3600_000)
-
-  // A pre-desktop client listens only to StudioHttp's /spark/events. Keep
-  // complete LF-delimited frames intact even when TCP splits one across reads.
-  function legacyEvents(reply: IncomingMessage, res: ServerResponse) {
-    events.add(res)
-    res.once('close', () => events.delete(res))
-    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-    let partial = ''
-    reply.setEncoding('utf8').on('data', chunk => {
-      partial += chunk
-      const boundary = partial.lastIndexOf('\n\n')
-      if (boundary >= 0) {
-        if (!res.write(partial.slice(0, boundary + 2))) res.destroy()
-        partial = partial.slice(boundary + 2)
-      }
-      if (partial.length > 4096) res.destroy()
-    })
-    reply.once('end', () => res.end())
-  }
 
   function upstream(req: IncomingMessage, upgrade: boolean, modify = false) {
     const headers = { ...req.headers, host: target.host, cookie, connection: upgrade ? 'Upgrade' : 'close' }
@@ -103,8 +81,7 @@ async function connect(app: Host, agent: string, signal: AbortSignal, failed: ()
   function forward(req: IncomingMessage, res: ServerResponse, path: string) {
     const index = !!gate && req.method === 'GET' && (path === '/' || path === '/index.html')
     const state = !!gate && req.method === 'POST' && path === '/spark/state'
-    const stream = legacy && req.method === 'GET' && path === '/spark/events'
-    const remote = upstream(req, false, index || state || stream)
+    const remote = upstream(req, false, index || state)
     requests.add(res)
     res.once('close', () => {
       requests.delete(res)
@@ -122,7 +99,6 @@ async function connect(app: Host, agent: string, signal: AbortSignal, failed: ()
         void envelope(reply, res, index, gate.updates, gate.expired).catch(() => res.destroy())
         return
       }
-      if (stream && reply.statusCode === 200) return legacyEvents(reply, res)
       delete reply.headers['set-cookie']
       reply.headers['cache-control'] = 'no-store'
       res.writeHead(reply.statusCode!, reply.headers)
@@ -171,11 +147,6 @@ async function connect(app: Host, agent: string, signal: AbortSignal, failed: ()
       res.once('close', () => observers.delete(res))
     },
     notify() {
-      // An empty id is an unnumbered refresh, not a native cursor advance.
-      if (legacy) {
-        for (const res of events) if (!res.write('id:\ndata: refresh\n\n')) res.destroy()
-        return
-      }
       for (const res of observers) if (!res.write('data: update\n\n')) res.destroy()
     },
     close() {

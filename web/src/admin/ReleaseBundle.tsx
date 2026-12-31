@@ -3,7 +3,7 @@ import type { ListedInstaller } from '../../../src/relay/installers.ts'
 import type { BundleState } from '../../../src/relay/release-bundle.ts'
 import { type AdminAPI, type InstallerPreview, type Preview, previewBundle, previewInstaller } from './api.ts'
 import {
-  Badge, FailureNotice, Feedback, PageHeader, size, useAction, useData, useDropFiles, useFilePreview,
+  Badge, FailureNotice, Feedback, PageHeader, size, UploadProgress, useAction, useData, useDropFiles, useFilePreview, useUpload,
 } from './controls.tsx'
 import { Confirm } from './dialogs.tsx'
 import { Icon } from './icons.tsx'
@@ -53,8 +53,8 @@ function Installers({ installers, blocked, withdraw }: {
   </div>
 }
 
-function Pending({ selection, installers, busy, remove, publish, cancel }: {
-  selection: Selection; installers: ListedInstaller[]; busy: boolean; remove(): void; publish(): void; cancel(): void
+function Pending({ selection, installers, upload, remove, publish }: {
+  selection: Selection; installers: ListedInstaller[]; upload: ReturnType<typeof useUpload>; remove(): void; publish(): void
 }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -62,21 +62,23 @@ function Pending({ selection, installers, busy, remove, publish, cancel }: {
     ref.current?.scrollIntoView({ block: 'nearest' })
   }, [selection])
   const direct = 'target' in selection
+  const busy = upload.percent !== undefined
   const newer = !direct && installers.some(item => item.source === 'upload' && item.target !== 'android' &&
     item.version.localeCompare(selection.version, 'en', { numeric: true }) > 0)
-  const destination = direct ? platforms[selection.target] : '工作台、macOS 和 Windows'
+  const destination = direct ? platforms[selection.target] : 'macOS 和 Windows'
   return <div className="pending" ref={ref} tabIndex={-1} role="group"
     aria-label={'待发布：' + destination + ' ' + selection.version}>
     <div className="line">
-      <strong>{destination} · {selection.version}</strong><Badge tone="draft">待发布</Badge>
+      <strong>{destination} · {selection.version}</strong>{!busy && <Badge tone="draft">待发布</Badge>}
     </div>
     <small><bdi>{selection.file.name}</bdi> · {size(selection.file.size)}</small>
     {!direct && <p className="multiline" tabIndex={0}>{selection.notes}</p>}
+    {upload.percent !== undefined && <UploadProgress percent={upload.percent} />}
     <div className="line pending-actions">
-      <p>{direct ? '只更新此平台的下载，在线更新不变。'
-        : newer ? '同步桌面安装包，保留下载页上较新的版本。' : '同时更新 macOS 和 Windows 安装包。'}</p>
+      {!busy && <p>{direct ? '只更新此平台的下载，在线更新不变。'
+        : newer ? '同步桌面安装包，保留下载页上较新的版本。' : '同时更新 macOS 和 Windows 安装包。'}</p>}
       <div className="buttons">
-        {busy ? <button onClick={cancel}>取消上传</button> :
+        {busy ? <button onClick={upload.cancel}>取消上传</button> :
           <button className="plain" onClick={remove}>{direct ? '移除安装包' : '移除'}</button>}
         <button className="primary" disabled={busy} onClick={publish}>{direct ? '确认发布安装包' : '确认发布'}</button>
       </div>
@@ -96,8 +98,7 @@ export function ReleaseBundle({ api, seed, history, publishing }: {
   const installer = useRef<HTMLInputElement>(null)
   const bundle = useRef<HTMLInputElement>(null)
   const picker = panel === 'installer' ? installer : bundle
-  const upload = useRef<AbortController | null>(null)
-  useEffect(() => () => upload.current?.abort(), [])
+  const upload = useUpload()
   useEffect(() => { if (notice) picker.current?.focus() }, [notice, picker])
 
   function reset(message?: string) {
@@ -140,11 +141,10 @@ export function ReleaseBundle({ api, seed, history, publishing }: {
     const direct = 'target' in selection
     void action.run(direct ? '正在上传安装包…' : '正在上传更新包…', async () => {
       publishing(true)
-      upload.current = new AbortController()
       try {
-        const next = direct
-          ? await api.publishInstaller(data.revision, selection, upload.current.signal)
-          : await api.publishBundle(data.revision, selection.file, upload.current.signal)
+        const next = await upload.send(events => direct
+          ? api.publishInstaller(data.revision, selection, events)
+          : api.publishBundle(data.revision, selection.file, events))
         setData(next)
         setNotice(direct ? platforms[selection.target] + ' ' + selection.version + ' 已发布到下载页'
           : next.installers.some(item => item.target !== 'android' && item.source === 'upload')
@@ -152,7 +152,6 @@ export function ReleaseBundle({ api, seed, history, publishing }: {
             : selection.version + ' 已发布，桌面安装包和在线更新已同步')
       } finally {
         file.clear()
-        upload.current = null
         publishing(false)
       }
     })
@@ -174,15 +173,16 @@ export function ReleaseBundle({ api, seed, history, publishing }: {
 
   // An interrupted write may already have committed. Require a fresh snapshot before offering any action.
   const stale = action.error?.stale
-  const progress = action.busy || (file.reading ? '正在读取文件…' : '')
+  const status = file.reading ? '正在读取文件…' : !file.selection && action.busy
   const feedback = <>
     <FailureNotice error={action.error ?? file.error} reload={reload} />
-    {progress && <div className="transfer" role="status">
-      {progress}<progress aria-label={progress} />
-    </div>}
-    {data && file.selection && <Pending selection={file.selection} installers={data.installers}
-      busy={!!action.busy} publish={publish} remove={remove} cancel={() => upload.current?.abort()} />}
+    {status && <small role="status">{status}</small>}
+    {data && file.selection && <Pending selection={file.selection} installers={data.installers} upload={upload}
+      publish={publish} remove={remove} />}
   </>
+  // A withdrawal or a separate download can leave a floor without a shared live version.
+  const live = data?.installers.filter(item => item.source === 'update')
+  const version = live?.length === 2 && live[0].version === live[1].version ? live[0].version : undefined
   const panelClass = 'panel bundle-panel' + (dragging ? ' dragging' : '')
   return <>
     <PageHeader title="版本管理" reload={reload} loading={loading || !!action.busy}>
@@ -208,8 +208,8 @@ export function ReleaseBundle({ api, seed, history, publishing }: {
       <section className={panelClass} data-drop="bundle" aria-labelledby="updates">
         <div className="line">
           <h2 id="updates">在线更新</h2>
-          {data.workbench && <Badge tone="active">工作台当前版本 {data.workbench.version}</Badge>}
-          <small>工作台和桌面端，不含 Android</small>
+          {version && <Badge tone="active">当前版本 {version}</Badge>}
+          <small>macOS 和 Windows</small>
         </div>
         <Picker panel="bundle" input={bundle} disabled={blocked} choose={choose} />
         {panel === 'bundle' && feedback}
