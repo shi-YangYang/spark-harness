@@ -1,4 +1,8 @@
-# 当前 · Spec 061 · Windows 安装包自签名
+# 当前 · Spec 061 · Windows 验签超时
+EXISTING，基线 dev 52bf6f5，与 origin/dev 一致，工作区起初干净。PR #17 已合入 main，文件树相同、合并历史未同步。见 Spec 061、Plan 061 末段及 Decision 075。仅修复 Draft Release #52897881484 暴露的验签进程问题。不得更改证书、信任设置或发行策略。用户授权提交本轮修复并推送至 origin/dev，不合并、不重跑 CD、不部署。
+验签已按发版、安装前和安装后区分时限，并显式关闭无输入的验证进程标准输入。macOS 上完成进程与拒绝路径验证，尚未在 Windows Runner 上重跑。合入 main 后应手动新建 Draft Release 运行，重试旧任务不会采用新代码。
+
+# 之前 · Spec 061 · Windows 安装包自签名
 EXISTING，dev 640fb9b，工作区起初干净，与 origin/dev 相同；PR #16 已合入 main，树相同、合并历史未同步。见 Spec 061、Plan 061 的 Windows 补充，相关 Decision 031、044、075。本轮只改 Windows 发行签名及升级兼容，不动其他平台或中转。用户授权将本轮改动提交并推送至 origin/dev，不合并、不运行 CD、不部署。
 按确认直接切换，不发布过渡版。已将独立三年期自签名凭据仅配置到 GitHub 的 main 专用 spark-release，本机不留正式私钥。已接入 Windows 主程序、安装器签名与升级证书核对。开发验证使用临时证书和测试程序，正式 Windows Runner 签发待代码合入 main 后由用户手动运行 Draft Release。
 

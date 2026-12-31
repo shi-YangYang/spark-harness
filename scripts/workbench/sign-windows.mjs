@@ -58,6 +58,7 @@ export function signWindowsFile(file, version, installer, { pfx, password, pin }
 }
 
 async function checkEmbeddedApp(work, output, version, pin) {
+  console.log('Windows 安装包：解包并验证主程序签名')
   const directory = await mkdtemp(join(work, 'inspect-'))
   const file = join(directory, 'Spark Harness.exe')
   const { env } = windowsPowerShell()
@@ -70,14 +71,15 @@ async function checkEmbeddedApp(work, output, version, pin) {
   // Exercise the same untrusted-root path as the updater. The signed release
   // itself is never modified or executed. Change a covered DOS stub byte only
   // in the temporary extracted file and require TRUST_E_BAD_DIGEST.
-  await verifyWindowsFile(file, version, false, pin)
+  await verifyWindowsFile(file, version, 'releaseEmbedded', pin)
+  console.log('Windows 已解包主程序：篡改检查')
   const handle = await open(file, 'r+')
   try {
     const { buffer } = await handle.read(Buffer.alloc(1), 0, 1, 0x40)
     buffer[0] ^= 1
     await handle.write(buffer, 0, 1, 0x40)
   } finally { await handle.close() }
-  if (await windowsSignatureReport(file, version, false) !== '80096010') {
+  if (await windowsSignatureReport(file, version, 'releaseTamper') !== '80096010') {
     throw new Error('Windows 文件篡改检验未得到预期的无效摘要结果')
   }
 }
@@ -99,8 +101,9 @@ async function signWindows() {
     await copyFile(join(windowsInput, 'spark.ico'), join(work, 'spark.ico'))
     await makeExe(work, join(windowsInput, 'app'), output, version, async file => {
       const installer = file === output
+      console.log(installer ? 'Windows 安装包：签名并验签' : 'Windows 主程序：签名并验签')
       signWindowsFile(file, version, installer, identity)
-      await verifyWindowsFile(file, version, installer, identity.pin)
+      await verifyWindowsFile(file, version, installer ? 'releaseInstaller' : 'releaseApp', identity.pin)
     })
     const digest = await sha256(output)
     await checkEmbeddedApp(work, output, version, identity.pin)
