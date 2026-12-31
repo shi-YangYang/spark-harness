@@ -115,7 +115,9 @@ npm run dev
 - **`.spark`**：在「在线更新」核对版本并确认。工作台、Mac 和 Windows 一起更新，两个桌面安装包也会同时上架。
 - **`.apk`**：在「新版本安装包」上传原文件名的 Android 安装包。用户下载新版 APK 即可覆盖安装。
 
-将中转站 HTTPS 地址分享给团队，打开后会自动跳转到 `/download/`。如果反向代理按路径分流，请保留原有接口转发，另转发根路径 `/`（精确匹配）、`/download`、`/download/*`、`/myadmin` 和 `/myadmin/*`。同一版本的安装包要用同一份文件；如果重新打包，请先升版本号。GitHub 草稿不会自动公开。
+草稿和两个附件核对通过后，GitHub 会为本次构建的提交创建公开标签（如 `v0.1.1`）。Release 仍是草稿，由你决定何时公开。重新打包请使用新版本号。
+
+将中转站 HTTPS 地址分享给团队，打开后会自动跳转到 `/download/`。如果反向代理按路径分流，请保留原有接口转发，另转发根路径 `/`（精确匹配）、`/download`、`/download/*`、`/myadmin` 和 `/myadmin/*`。同一版本的安装包要用同一份文件。
 
 **首次设置**：升级中转站和电脑版后，手机才能连接。在 GitHub 创建仅允许 `main` 发布的 `spark-release` 环境，把发行私钥（Ed25519 PKCS#8 PEM）保存为环境 Secret `SPARK_UPDATE_PRIVATE_KEY`，把团队 HTTPS 地址保存为仓库变量 `SPARK_INSTALLER_RELAY_URL`。Android 另用环境 Secret `SPARK_ANDROID_SIGNING_BUNDLE_V2`（PKCS#8 私钥和对应的 X.509 证书按顺序拼接 PEM 后做一次 Base64 编码）与环境变量 `SPARK_ANDROID_CERT_SHA256_V2`（证书 SHA-256，大写、无冒号）。GitHub 签名，客户端验证更新。中转站不验签，不需要发行密钥，只上传自己确认过的正式安装包和更新包。升级请沿用各平台原签名；未配置过公钥的旧桌面客户端需先安装一次新版。
 

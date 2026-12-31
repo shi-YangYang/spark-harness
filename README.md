@@ -115,7 +115,9 @@ If an older relay doesn't support requests, your teammate can still grant access
 - **`.spark`**: Under **Online update** (在线更新), review the version and confirm. This publishes the workbench, Mac and Windows updates and both desktop installers.
 - **`.apk`**: Under **Installers** (新版本安装包), upload the Android installer without renaming it. Users can install the new APK over the existing app.
 
-Share the relay’s HTTPS address with your team. It redirects to `/download/`. If your proxy routes by path, forward the exact root `/`, `/download`, `/download/*`, `/myadmin` and `/myadmin/*` alongside the existing API routes. Use the same installer file for a given version. Bump the version before rebuilding it. The GitHub release stays in draft.
+Once the draft and both attachments are verified, the workflow creates a public Git tag (such as `v0.1.1`) on the commit it built. The release stays in draft until you publish it. Use a new version number for each rebuild.
+
+Share the relay’s HTTPS address with your team. It redirects to `/download/`. If your proxy routes by path, forward the exact root `/`, `/download`, `/download/*`, `/myadmin` and `/myadmin/*` alongside the existing API routes. Use the same installer file for a given version.
 
 **First-time setup:** Upgrade the relay and desktop app before connecting a phone. Restrict the GitHub environment `spark-release` to `main` and save the signing key (Ed25519 PKCS#8 PEM) as its `SPARK_UPDATE_PRIVATE_KEY` secret. Set the repository variable `SPARK_INSTALLER_RELAY_URL` to the team's HTTPS origin. Android uses a separate environment secret, `SPARK_ANDROID_SIGNING_BUNDLE_V2` (Base64 of the PKCS#8 private key PEM followed by the matching X.509 certificate PEM), and environment variable `SPARK_ANDROID_CERT_SHA256_V2` (uppercase certificate SHA-256 without colons). GitHub signs updates and the app verifies them. The relay doesn’t check signatures or need a release key, so upload only verified builds from your own release process. Keep each platform’s signing key for upgrades. Older desktop clients without a trusted key need a one-time reinstall.
 

@@ -347,7 +347,7 @@ jobs:
           path: dist/installers
           skip-decompress: true
           digest-mismatch: error
-      - name: Create unpublished draft with the desktop update and Android APK
+      - name: Create and verify the draft, then tag the build commit
         env:
           SPARK_ANDROID_APK_SHA256: ${{ needs.android_sign.outputs.apk_sha256 }}
           SPARK_RELEASE_BUNDLE_SHA256: ${{ needs.sign.outputs.bundle_sha256 }}

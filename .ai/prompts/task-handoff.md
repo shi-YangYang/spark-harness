@@ -1,4 +1,7 @@
-# 当前 · Spec 061 · CD 只保留合并更新和 Android 包
+# 当前 · Spec 061 · 发行草稿与 Git 版本标签
+EXISTING，dev 0cad0a0 与 origin/dev 一致，初始工作区干净。PR #19 已合入 main，文件树相同，合并历史未同步。见 Spec 061、Plan 061 和 Decision 075 末节。只改以后 CD 的行为：新草稿和 .spark、.apk 核对通过后创建指向本次提交的公开 vX.Y.Z 标签，保留草稿，不补旧标签。用户授权将本轮改动提交并推送至 origin/dev，不合并、不运行 CD、不直接创建标签。
+
+# 之前 · Spec 061 · CD 只保留合并更新和 Android 包
 EXISTING，基线 dev 752cc2b，与 origin/dev 相同，起初工作区干净。PR #18 已合入 main，文件树相同、合并历史未同步。按本轮明确决定，手动 main 的 GitHub Releases 草稿仅附签名 .spark 和 .apk，不公开；Actions 成功后也仅保留这两项。见 Spec 061、Plan 061 与 Decision 075 中的两件交付规则。用户授权将本轮微信测试与 CD 改动提交并推送至 origin/dev，不合并、不改历史版本、不运行 CD 或部署。
 独立的微信测试数据误报：仅调整 tests/wechat-maintenance.test.ts 中的模拟小程序 ID；按用户授权已将 GitHub Secret Scanning #1 标记为 used_in_tests。无需修改真实凭据、生产逻辑或扫描设置。
 
