@@ -1,6 +1,7 @@
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import {
-  DisclosureRow, IconDownloadOutlineRegular, IconSearchOutlineRegular, IconSendOutlineRegular, InspectButton,
+  DisclosureRow, IconDownloadOutlineRegular, IconEditOutlineRegular, IconSearchOutlineRegular,
+  IconSendOutlineRegular, InspectButton,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { wechatToolProgress } from './wechat-tool-progress.ts'
 
@@ -17,8 +18,9 @@ export function WechatTool(props: ToolCallViewProps) {
   const { expanded, toggle } = useDisclosure()
   const open = !inspect && expanded && phase !== 'preparing'
   const progress = wechatToolProgress(toolName, props)
-  const Icon = toolName.startsWith('wx_send_') ? IconSendOutlineRegular
-    : toolName === 'wx_get_media' ? IconDownloadOutlineRegular : IconSearchOutlineRegular
+  const Icon = progress.kind === 'send' ? IconSendOutlineRegular
+    : progress.kind === 'download' ? IconDownloadOutlineRegular
+    : progress.kind === 'query' ? IconSearchOutlineRegular : IconEditOutlineRegular
 
   return <div className="spark-wechat-tool" data-phase={phase} data-tone={progress.tone}
     data-inspect-scope aria-live="polite" aria-relevant="text">

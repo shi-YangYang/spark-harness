@@ -25,6 +25,7 @@ function temporary(t: TestContext) {
 test('public WeChat builds supply only the pinned native changes; tracked inputs are checked, not replaced', t => {
   const source = temporary(t)
   const license = readFileSync(join(vendor, 'LICENSE'), 'utf8')
+  assert.equal(revision, '38238969f1dd8938f99e4be43ac41305d5c14786')
   assert.equal(revision, wechatRevision)
   assert.equal(baseRevision, 'fd33e32a563943d85558392788e7a00cd6561f0d')
   assert.equal(nativeTree, 'a2d24cae36c8160cc4368e08fe477e6030317791')

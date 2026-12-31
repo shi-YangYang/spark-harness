@@ -2,10 +2,10 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { WechatSession } from './login.ts'
 
 export type GroupMention = {
-  groups: readonly string[]; member?: string; nameSlot?: string; boundRoom?: string
+  groups: readonly string[]; member?: string; preceding?: readonly string[]; nameSlot?: string; boundRoom?: string
   unresolvedRoom?: { room: string; group: string }
 }
-export type MentionOptions = { mention_name?: string; mention_all?: boolean }
+export type MentionOptions = { mention_name?: string; mention_all?: boolean; mentions?: string[] }
 
 const opening = /^(?:(?:请|麻烦)\s*)?(?:你\s*)?(?:(?:帮我|替我|再|直接)\s*){0,2}/u
 const destination = /^(?:(?:用|通过)?微信\s*)?(?:(?:在|到|往|向|给|去)\s*)?(?:微信\s*)?/u
@@ -32,6 +32,7 @@ function requestsDelivery(body: string) {
 // Spaces can belong to names in any script. Only split before a recognizable
 // instruction or time clause, and check for competing longer names in the group.
 const messageStart = /\s+(?=提醒|通知|告诉|转告|询问|问|请|麻烦|[今明][天早晚]|后天|(?:本|下)?(?:周|星期)[一二三四五六日天]|[上中下]午|晚上|\d{1,2}[点时])/u
+const anotherMember = /^([^，,：:。!！?？;；\r\n@＠、「」“”‘’『』"']+?)(?:(?:[，,、和及与]\s*)?(?:[@＠]|艾特(?:一下)?)|、)\s*/u
 
 // In an unquoted address, 微信 can start a title and 里/中/内 can end one.
 // Every possible title contains the first (shortest) scoped search term.
@@ -60,17 +61,43 @@ export function requestedMention(input: string): GroupMention | null | undefined
   if (!quoted && /[\r\n，,。；;：:！!？?「」“”‘’『』"'《》`]/u.test(address)) return
   if (!prefix && !quoted && !/[群组]$/u.test(address)) return
   const group = (quoted ?? address).trim()
-  const rest = request.slice(at.index + at[0].length).trimStart()
+  let rest = request.slice(at.index + at[0].length).trimStart()
   if ((/[\w.-]$/u.test(before) && /^[\w-]+(?:\.[\w-]+)+\b/u.test(rest)) ||
       /(?:原文|转发|内容|发消息|文字|不要|别|不用)$/u.test(group)) return
+  // Only a contiguous address list belongs to this instruction. A later @ in
+  // the body or a quote must not authorize an additional notification.
+  const preceding: string[] = []
+  for (;;) {
+    const next = anotherMember.exec(rest)
+    if (!next) break
+    const name = next[1].trim()
+    if (!name || everyone.test(name) || messageStart.test(name)) return null
+    preceding.push(name)
+    rest = rest.slice(next[0].length)
+  }
   const nameSlot = rest.split(/[，,：:。!！?？;；\r\n]/u, 1)[0].trim()
   const name = nameSlot.split(messageStart, 1)[0]
   if (!group || /^(?:这个|那个|该|刚才的)?群(?:聊)?$/u.test(group) || !name || /[@＠、]/u.test(name)) return null
   const body = rest.slice(name.length).replace(/^[，,：:\s]+/u, '').replace(quotes, '…')
   if (!requestsDelivery(body) || /(?:^|[\s，,、和及与或])(?:[@＠]|艾特)/u.test(body)) return null
   const groups = quoted ? [group] : groupNames(before, prefix, group)
-  if (everyone.test(name)) return { groups }
-  return { groups, member: name, nameSlot: name === nameSlot ? undefined : nameSlot }
+  if (everyone.test(name)) return preceding.length ? null : { groups }
+  return { groups, member: name, preceding: preceding.length ? preceding : undefined,
+    nameSlot: name === nameSlot ? undefined : nameSlot }
+}
+
+// Only an independently addressed follow-up can be ordinary text while the
+// opening reminder is outstanding. Never use a quote or a second @ as a grant.
+export function separateRecipients(input: string, mention: GroupMention) {
+  const names = new Set<string>()
+  const clauses = input.normalize().replace(quotes, '…').split(/[，,。；;！!\r\n]/u)
+  for (const clause of clauses.slice(1)) {
+    const address = /^\s*(?:再|另(?:外)?|同时|然后|接着|还|并)\s*(?:再)?(?:用微信)?(?:发(?:送)?给|给|回复|告诉|转告|通知)\s*(.+)$/u.exec(clause)
+    if (!address) continue
+    const name = address[1].split(/发(?:送)?(?:一条|消息|个|[：:…])|[：:…]/u, 1)[0].trim()
+    if (name && !/[@＠]|艾特|备注/u.test(name) && !mention.groups.includes(name)) names.add(name)
+  }
+  return names.size ? names : undefined
 }
 
 type Origin = { owner: AbortSignal; cwd: string; session?: WechatSession }

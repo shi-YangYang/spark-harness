@@ -4,8 +4,9 @@ import { accessSync, constants, lstatSync, readFileSync, unlinkSync } from 'node
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
-import { dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { nativeOutcome } from './commands.ts'
 import { claimWechat, logoutPreviousWechat } from './lease.ts'
 
 export type WechatRuntime = { root: string; launchDirectory: string }
@@ -21,7 +22,9 @@ export type WechatClient = {
 const failed = () => new Error('微信操作未完成。')
 export class WechatNoReply extends Error {}
 // Only the host can produce this state, never a JSON response from the bridge.
+export const chatNotFound = Symbol('chatNotFound')
 export const mentionPermissionDenied = Symbol('mentionPermissionDenied')
+export const stickerFormatRequired = Symbol('stickerFormatRequired')
 
 function launchFailure(code?: string) {
   return code && ['EAGAIN', 'EBUSY', 'EMFILE', 'ENFILE', 'ETXTBSY'].includes(code)
@@ -42,6 +45,18 @@ function deniedMention(args: string[], diagnostic?: string) {
     const error = JSON.parse(diagnostic.replace(/^Submission receipt: [^\r\n]+\r?\n/, ''))?.error
     return error?.retryable === false && (error.code === 'permission_denied' || error.code === 'forbidden')
   } catch { return false }
+}
+
+// Only after the acquisition job is available does wx check the output
+// extension. Do not expose stderr or treat this diagnostic as a saved file.
+function acquiredStickerType(diagnostic?: string) {
+  if (!diagnostic) return
+  try {
+    const error = JSON.parse(diagnostic)?.error
+    if (error?.code === 'invalid_configuration_or_input' && error.retryable === false && typeof error.message === 'string') {
+      return /^output extension must match original format (image\/(?:gif|png|jpeg|webp|x-wxgf))$/.exec(error.message)?.[1]
+    }
+  } catch { return }
 }
 
 // Never resolve a program through a workspace, shell, PATH, or a saved wx installation.
@@ -136,19 +151,43 @@ async function command(wx: string, home: string, args: string[], signal: AbortSi
   if (error) throw error
   // Empty successful output, malformed JSON and even partial replies are not transport failures.
   if (!scanned && bytes === 0 && transientExit(code, diagnostic)) throw new WechatNoReply()
+  if (bytes > 4 * 1024 * 1024) throw failed()
+  if (code === 9 && bytes === 0 && diagnostic && args.length === 10 && args[5] === '--account' &&
+      args[7] === 'chats' && args[8] === 'get') {
+    try {
+      const error = JSON.parse(diagnostic)?.error
+      if (error?.code === 'not_found' && error.retryable === false) return { state: chatNotFound }
+    } catch { throw failed() }
+  }
+  if (code === 2 && bytes === 0 && args[7] === 'stickers' && args[8] === 'download' &&
+      args[10] === '--output' && basename(args[11] ?? '') === 'download' && args.includes('--idempotency-key')) {
+    const contentType = acquiredStickerType(diagnostic)
+    if (contentType) return { state: stickerFormatRequired, contentType }
+  }
   let reply: Reply
   let output = Buffer.concat(chunks).toString()
   // wx can append a human-readable submission receipt after a send, even in JSON mode.
-  if (args[7] === 'messages' && args[8] === 'send') {
+  if ((args[7] === 'messages' && ['send', 'forward'].includes(args[8])) ||
+      (args[7] === 'stickers' && args[8] === 'send')) {
     if (code === 4 && bytes === 0 && deniedMention(args, diagnostic)) return { state: mentionPermissionDenied }
     output = output.replace(/\r?\nSubmission receipt: [^\r\n]+\r?\n?$/, '')
   }
   try { reply = JSON.parse(output) }
   catch { throw failed() }
+  // A multi-remove is the only favorites command that returns a JSON array.
+  // On exit 8/9 its last entry identifies where the native loop stopped.
+  if (Array.isArray(reply) && args[7] === 'favorites' && args[8] === 'remove' && args.length > 10) {
+    const last = reply.at(-1)?.outcome
+    if (!reply.length || reply.length > args.length - 9 ||
+        !(code === 0 || code === 8 && last === 'unconfirmed' || code === 9 && last === 'refused')) throw failed()
+    return { items: reply }
+  }
   if (!reply || typeof reply !== 'object' || Array.isArray(reply)) throw failed()
   if (scanned && (reply.state === 'expired' || reply.clientWaitExpired === true)) return { state: 'expired' }
-  if (code !== 0 || bytes > 4 * 1024 * 1024) throw failed()
-  return reply
+  if (code === 0) return reply
+  const outcome = args[5] === '--account' && nativeOutcome(args.slice(7), code, reply)
+  if (!outcome) throw failed()
+  return outcome
 }
 
 // The CLI publishes one complete PNG atomically. Refresh is manual; never reuse a previous file.
@@ -235,7 +274,10 @@ async function useDirectory(wx: string, home: string, signal: AbortSignal, opera
         }
       },
       status: budget => call([...account, 'auth', 'status'], budget),
-      run: (args, budget) => call([...account, ...args], budget),
+      run: (args, budget) => {
+        const prefix = args[0] === 'calls' && args[1] === 'devices' ? base : account
+        return call([...prefix, ...args], budget)
+      },
     })
   } finally {
     await Promise.allSettled(children)

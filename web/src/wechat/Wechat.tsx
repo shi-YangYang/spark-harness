@@ -254,7 +254,7 @@ function Login({ client }: { client: Team }) {
     </div>
     {state.status === 'waiting' && <>
       <img src={'data:image/png;base64,' + state.qrPng} draggable={false} alt="微信登录二维码" onError={invalidImage} />
-      <small className="spark-subtle">查询结果发送给当前模型，完全权限下可直接发送消息和附件。</small>
+      <small className="spark-subtle">当前模型可看到微信查询结果。开启「完全权限」后，助手会直接执行你要求的操作，包括拆红包、收款和退回转账，不再逐项确认。</small>
     </>}
   </div>
 }

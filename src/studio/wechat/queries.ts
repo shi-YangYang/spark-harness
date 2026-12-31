@@ -1,7 +1,9 @@
 import { z } from 'zod'
 import { sensitive } from '../public-files.ts'
 import { SendCorrection, WechatDenied, type Operation } from './access.ts'
+import { WechatReadExhausted } from './login.ts'
 import type { GroupMention } from './mention.ts'
+import { chatNotFound } from './native.ts'
 import { bodyHit, listPreview, messagePreview } from './previews.ts'
 import type { WechatStorage } from './storage.ts'
 
@@ -27,6 +29,11 @@ const conversationHint = 'conversation_id 请使用微信工具返回的会话 I
 
 export function validId(input: unknown): input is string {
   return typeof input === 'string' && identifier.test(input)
+}
+
+// Native message IDs encode a source record. They can be longer than chat IDs.
+export function validMessageId(input: unknown): input is string {
+  return validId(input) || (typeof input === 'string' && /^msg_[a-zA-Z0-9_-]{1,8188}$/.test(input))
 }
 
 export function fitsMessage(text: string) {
@@ -93,19 +100,49 @@ function contact(row: Row) {
   }
 }
 
+// Marking a chat unread changes its badge, not the number of new messages.
+function unreadState(row: Row) {
+  const n = row.unreadCount
+  return {
+    unread: typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : undefined,
+    marked_unread: typeof row.markedUnread === 'boolean' ? row.markedUnread : undefined,
+  }
+}
+
 function chat(row: Row) {
   const entry = contact(row)
   return {
     ...entry, conversation_type: row.kind === 'system' ? 'system'
       : entry.conversation_id.endsWith('@chatroom') ? 'group' : 'private',
-    unread: Number.isSafeInteger(row.unreadCount) ? row.unreadCount : undefined,
+    ...unreadState(row),
     muted: typeof row.muted === 'boolean' ? row.muted : undefined,
     pinned: typeof row.pinned === 'boolean' ? row.pinned : undefined,
   }
 }
 
-export async function chatInfo(op: Operation, conversation: string) {
+// A saved friend can have no thread yet. Unlike contacts find, contacts get
+// also returns non-friends, so validate the exact record in the live login.
+async function firstRecipient(op: Operation, conversation: string) {
+  const unavailable = '未发送。无法核实微信收件人，请确认联系人和连接状态，不要自动重试。'
+  if (conversation.endsWith('@chatroom') || conversation === 'filehelper' || conversation.startsWith('weixin') ||
+      op.session.isSelf?.(conversation)) throw new WechatDenied(unavailable)
+  const row = await op.run(['contacts', 'get', conversation]).catch(error => {
+    if (error instanceof WechatReadExhausted || error instanceof WechatDenied) throw error
+    throw new WechatDenied(unavailable)
+  })
+  const peer = row.classification as Row | undefined
+  if (row.id !== conversation || row.username !== conversation || row.relation !== 'friend' || row.blocked !== false ||
+      row.deleted || row.kind === 'system' || row.kind === 'group' || peer?.namespace !== 'wechat' || peer.category !== 'unknown') {
+    throw new WechatDenied(unavailable)
+  }
+  const target = chat(row)
+  if (!target.name || target.name === conversation) throw new WechatDenied(unavailable)
+  return target
+}
+
+export async function chatInfo(op: Operation, conversation: string, purpose: 'query' | 'send' = 'query') {
   const row = await op.run(['chats', 'get', conversationId(conversation)])
+  if (purpose === 'send' && row.state === chatNotFound) return firstRecipient(op, conversation)
   if (row.id !== conversation) throw new Error()
   return chat(row)
 }
@@ -141,14 +178,21 @@ export async function unreadChats(op: Operation, { limit, search }: Listing) {
   const matches = []
   let unknown = 0
   for (const row of recent) {
-    const n = row?.unreadCount
-    if (!validRow(row) || typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) unknown++
-    else if (n > 0) matches.push({ name: contact(row).name, unread: n })
+    if (!validRow(row)) {
+      unknown++
+      continue
+    }
+    const state = unreadState(row)
+    if (state.unread === undefined) unknown++
+    if (!state.unread && !state.marked_unread) continue
+    const { name } = contact(row)
+    matches.push({ name: name === row.id ? undefined : name, ...state })
   }
   return {
     items: matches.slice(0, size),
-    scope: `仅查最近 ${recent.length} 个会话，不代表全部。已确认 ${matches.length} 个会话有未读。` +
-      (unknown ? `另有 ${unknown} 个会话的未读数未知。` : '') +
+    scope: `仅查最近 ${recent.length} 个会话，不代表全部。已确认 ${matches.length} 个会话有未读状态。` +
+      (matches.some(item => item.marked_unread) ? 'marked_unread=true 表示手动标记，不增加未读消息数。' : '') +
+      (unknown ? `共 ${unknown} 个会话的未读数未知。` : '') +
       (matches.length > size ? `仅预览前 ${size} 个未读会话。` : '') +
       '按此范围回答，不扩大查询，不打开聊天。',
   }
@@ -212,7 +256,54 @@ function completeResults(result: Row) {
   if (!result.nextCursor && !result.hasMore && items.every(validRow)) return items
 }
 
-export async function resolveMention(op: Operation, target: Awaited<ReturnType<typeof chatInfo>>, request: GroupMention) {
+// An NFD character can itself have other spellings. For the scripts below,
+// the singleton aliases come from the Kelvin sign and the two CJK
+// compatibility ideograph blocks. Index those small blocks once, not per call.
+const memberAliases = new Set(['\u212A'.normalize()])
+for (const [start, end] of [[0xf900, 0xfaff], [0x2f800, 0x2fa1f]]) {
+  for (let i = start; i <= end; i++) memberAliases.add(String.fromCodePoint(i).normalize())
+}
+const literalMemberChar = /[\p{Unified_Ideograph}\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Hiragana}\p{Script=Katakana}\p{Extended_Pictographic}\p{N} _.-]/u
+
+// --search is literal. Keep the longest run shared by all canonical spellings,
+// excluding marks and the bases they may compose with. Without such a run,
+// only a complete bounded page in this room can confirm a unique member.
+function memberKeyword(name: string) {
+  let best = ''
+  let run = ''
+  for (const char of name.normalize('NFD').replace(/.?\p{M}+/gu, '|')) {
+    if (!literalMemberChar.test(char) || memberAliases.has(char)) {
+      run = ''
+      continue
+    }
+    if (!run && (char === '-' || char === ' ')) continue
+    run += char
+    if (char !== ' ' && run.length > best.length) best = run
+  }
+  return best || undefined
+}
+
+// null means a complete search found nobody; undefined means not verifiable.
+async function exactMember(op: Operation, room: string, name: string, byId = false, nameSlot?: string) {
+  const result = await groupMembers(op, room, memberKeyword(query(name)!), 200)
+  const entries = completeResults(result)
+  if (!entries || entries.length >= 200 || result.groupId !== undefined && result.groupId !== room) return
+  let member: { id: string; name?: string } | null = null
+  for (const row of entries) {
+    const display = memberName(row)
+    const nickname = display?.normalize()
+    // A space before a likely message isn't proof of a name boundary.
+    if (nickname && nickname.length > name.length && nameSlot?.startsWith(nickname)) return
+    if (nickname !== name && !(byId && row.id === name)) continue
+    if (row.id.endsWith('@chatroom') || (row.groupId !== undefined && row.groupId !== room) ||
+        (row.username !== undefined && row.username !== row.id) || (member && member.id !== row.id)) return
+    member ??= { id: row.id, name: display }
+  }
+  return member
+}
+
+export async function resolveMention(op: Operation, target: Awaited<ReturnType<typeof chatInfo>>, request: GroupMention,
+  expected?: readonly string[]) {
   const { conversation_id: room } = target
   const wrongGroup = '未发送。无法唯一核实目标群或存在同名群。只询问准确群名，请本人用「」标明；确实同名时请本人先在微信中区分群名。' +
     '不能根据群主或成员区分群，不要索取这些信息，不要改发私聊或普通消息。'
@@ -238,23 +329,21 @@ export async function resolveMention(op: Operation, target: Awaited<ReturnType<t
   }
   if (!request.member) return ['--mention-all']
 
-  const name = query(request.member)!
-  const entries = completeResults(await groupMembers(op, room, name, 200))
-  // A space before a likely message is a hint, not proof of a name boundary.
-  // The same scoped search may reveal a longer nickname at that position.
-  const users = entries?.filter(row => {
-    const nickname = memberName(row)?.normalize()
-    return nickname === name || (nickname && nickname.length > name.length && request.nameSlot?.startsWith(nickname))
-  })
-  if (!entries || entries.length >= 200 || users?.length !== 1 || memberName(users[0])?.normalize() !== name ||
-      users[0].id.endsWith('@chatroom') ||
-      (users[0].groupId !== undefined && users[0].groupId !== room)) {
-    request.unresolvedRoom = { room, group }
-    const missing = request.boundRoom ? '准确群名和完整群昵称' : '能区分的完整群昵称'
-    throw new WechatDenied('未发送。群内未找到唯一成员或存在同名。请直接用一句话询问' + missing +
-      '，等本人下一条消息。不用提问工具，不重试，不改发普通消息。')
+  const resolved = new Set<string>()
+  for (const member of new Set([...(request.preceding ?? []), request.member])) {
+    const user = await exactMember(op, room, member, !!expected, member === request.member ? request.nameSlot : undefined)
+    if (!user) {
+      if (!request.preceding) request.unresolvedRoom = { room, group }
+      const missing = request.boundRoom ? '准确群名和完整群昵称' : '能区分的完整群昵称'
+      throw new WechatDenied('未发送。群内未找到唯一成员或存在同名。请直接用一句话询问' + missing +
+        '，等本人下一条消息。不用提问工具，不重试，不改发普通消息。')
+    }
+    resolved.add(user.id)
   }
-  return ['--mention', users[0].id]
+  if (expected && (expected.length !== resolved.size || expected.some(member => !resolved.has(member)))) {
+    throw new WechatDenied('未发送。成员 ID 与本人指定的群内成员不符，请先核实，不要改发普通消息。')
+  }
+  return (expected ?? [...resolved]).flatMap(member => ['--mention', member])
 }
 
 function kind(row: Row) {
@@ -271,9 +360,9 @@ function kind(row: Row) {
 }
 
 function messageRef(row: Row, conversation: string) {
-  if ((row.threadId ?? row.peerId) !== conversation) throw new Error()
+  if (!validMessageId(row.id) || (row.threadId ?? row.peerId) !== conversation) throw new Error()
   return {
-    message_id: id(row.id), conversation_id: conversation, kind: kind(row),
+    message_id: row.id, conversation_id: conversation, kind: kind(row),
     direction: row.direction === 'incoming' || row.direction === 'outgoing' ? row.direction : undefined,
     created_at: Number.isSafeInteger(row.createdAt) || (typeof row.createdAt === 'string' &&
       /^[\d:T.Z+-]{10,45}$/.test(row.createdAt)) ? row.createdAt : undefined,
@@ -292,11 +381,15 @@ function message(row: Row, conversation: string, includeBody: boolean) {
   }
 }
 
-export async function oneMessage(op: Operation, conversation: string, messageId: string) {
-  if (!validId(messageId)) throw new WechatDenied('message_id 请使用微信工具返回的同一会话中的消息 ID。')
-  const result = await op.run(['messages', 'get', conversationId(conversation), messageId])
+export async function oneMessage(op: Operation, conversation: string | undefined, messageId: string) {
+  if (!validMessageId(messageId)) throw new WechatDenied('message_id 请使用微信工具返回的同一会话中的消息 ID。')
+  const scope = conversation === undefined ? [] : [conversationId(conversation)]
+  const result = await op.run(['messages', 'get', ...scope, messageId])
   if (result.id !== messageId) throw new Error()
-  return messageRef(result, conversation)
+  return {
+    ...messageRef(result, conversation ?? id(result.threadId)),
+    server_id: result.serverId, sender_id: result.senderId,
+  }
 }
 
 async function recentRows(op: Operation, conversation: string, limit: number) {
@@ -354,6 +447,24 @@ export async function attachmentMessage(op: Operation, conversation: string, { m
   return detail
 }
 
+// Resolve the author before applying direction, attachment, text or count
+// filters. A partial roster or contradictory IDs cannot prove uniqueness.
+async function authorRows(op: Operation, room: string, recent: Row[], author: string) {
+  const people = recent.filter(row => kind(row) !== 'system')
+  const sameName = (row: Row) => label(row.senderName)?.normalize() === author
+  const unnamed = (row: Row) => row.senderName == null || typeof row.senderName === 'string' && !row.senderName.trim()
+  const named = people.filter(sameName)
+  if (named.length > 1 && named.some(row => !validId(row.senderId) || row.senderId.endsWith('@chatroom') ||
+      row.senderId !== named[0].senderId)) return
+  if (!people.some(row => unnamed(row) && validId(row.senderId) && !row.senderId.endsWith('@chatroom'))) return named
+
+  const member = await exactMember(op, room, author)
+  if (member === null && !named.length) return []
+  if (!member || named.some(row => row.senderId !== member.id)) return
+  return people.filter(row => row.senderId === member.id && (sameName(row) || unnamed(row)))
+    .map(row => unnamed(row) ? { ...row, senderName: member.name } : row)
+}
+
 export async function messages(op: Operation, conversation: string, filters: MessageListing, storage: WechatStorage) {
   const { limit, search, sender_name, direction, attachment_type } = filters
   if (attachment_type && search !== undefined) {
@@ -367,15 +478,16 @@ export async function messages(op: Operation, conversation: string, filters: Mes
   }
   // messages list has no server-side search. Be explicit about the bounded window.
   const result = await recentRows(op, conversation, word || author || direction || attachment_type ? recentLimit : size)
-  const recent = result.filter(validRow)
-  const matches = (author
-    ? recent.filter(row => kind(row) !== 'system' && label(row.senderName)?.normalize() === author)
-    : recent).map(row => message(row, conversation, !attachment_type))
-  // Other filters and limit=1 must not hide another sender with the same name.
-  if (author && matches.length > 1 && matches.some(item => !item.sender_id ||
-    item.sender_id.endsWith('@chatroom') || item.sender_id !== matches[0].sender_id)) {
-    return { items: [], scope: '群内同名发送者无法区分。请用户补充线索，不要猜测、扩大查询或读取其他聊天。' }
+  const recent = result.filter(row => validMessageId(row?.id))
+  const rows = author ? await authorRows(op, conversation, recent, author) : recent
+  if (!rows) {
+    return {
+      items: [],
+      scope: '群内同名或成员信息不完整，无法唯一核实发送者。规范等价的写法按同一昵称处理。' +
+        '直接用一句话请用户补充能区分的完整群昵称，等本人回复。不要换写法重查、猜测、扩大查询或读取其他聊天。',
+    }
   }
+  const matches = rows.map(row => message(row, conversation, !attachment_type))
   const searchSender = !author && !direction
   const selected = []
   for (const item of matches) {

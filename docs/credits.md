@@ -14,6 +14,9 @@
   It does not modify an installed copy of DSH.
 - [Easy-Search](https://github.com/shi-YangYang/dsh-easy-search) 0.1.2:
   the desktop workbench uses the pinned npm package for search and page retrieval.
+- [wx-bridge](https://github.com/shi-YangYang/wx-bridge/tree/38238969f1dd8938f99e4be43ac41305d5c14786)
+  provides the native WeChat client, outbound queue and tool contracts.
+  See the [pinned inputs](../vendor/wx-bridge/SOURCE.json) and [MIT license](../vendor/wx-bridge/LICENSE).
 
 浏览器入口和工作台来自锁定的开源版本。品牌、好友、个人提示和用量通过原生插槽接入，不另建一套界面。
 个人偏好与用量通过原生扩展接入。内核默认采用已适配的补丁及提示，无需单独安装或启用；不改已安装的 DSH、原依赖或全局命令。同一内核处理本人和获授权的好友请求，审批与沙箱默认行为已改变，仅使用可信工作区并谨慎授权好友。

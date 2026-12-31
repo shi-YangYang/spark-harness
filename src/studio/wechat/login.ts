@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { WechatLogin, WechatLoginState, WechatStatusQuery } from '../../shared/studio.ts'
+import { commandKind, commandTimeout, type CommandKind } from './commands.ts'
 import { installedWechat, useWechat, WechatNoReply, type WechatClient, type WechatRuntime } from './native.ts'
 
 export type { WechatRuntime }
@@ -11,7 +12,9 @@ export interface WechatSession {
   readonly storageKey: string
   readonly directory: string
   readonly signal: AbortSignal
-  run(args: readonly string[], signal?: AbortSignal, check?: () => void): Promise<unknown>
+  isSelf?(wxid: string): boolean
+  verifyIdentity?(signal: AbortSignal): Promise<void>
+  run(args: readonly string[], signal?: AbortSignal, check?: (kind: CommandKind) => void): Promise<unknown>
 }
 
 type Attempt = {
@@ -54,20 +57,6 @@ async function retryRead<T>(signal: AbortSignal, read: (retry: boolean) => Promi
 function online(status: Record<string, unknown>) {
   if (status.error || status.errorCode) throw unavailable()
   return status.authenticated === true && status.connection === 'online'
-}
-
-// Arguments are constructed by the host's typed readers and approved outbox only.
-// No caller can switch the server, credentials, local profile or account.
-function commandKind([group, action, ...args]: readonly string[]) {
-  const read = ['chats', 'contacts', 'groups'].includes(group) && ['list', 'find', 'get'].includes(action)
-    || group === 'groups' && action === 'members' && args[0] === 'list'
-    || group === 'messages' && ['list', 'get'].includes(action)
-  const write = group === 'messages' && ['media', 'send'].includes(action)
-  if ((!read && !write) || args.some(arg =>
-    /^--(?:server|server-name|server-config|config|data-dir|token-file|token-stdin|account|local-profile|listen|network-listen|tls-cert-file|tls-key-file|ca-cert-file)(?:=|$)/.test(arg))) {
-    throw unavailable()
-  }
-  return read ? 'read' : 'write'
 }
 
 export function createWechatLogin(runtime: WechatRuntime | undefined, owner: Owner, notify?: () => void) {
@@ -245,15 +234,18 @@ export class WechatConnection implements WechatLogin {
     job.verify = poll
     job.session = {
       revision, storageKey, signal, directory: client.directory,
-      async run(input, caller, check) {
+      isSelf: wxid => !signal.aborted && identity === wxid,
+      verifyIdentity: verify,
+      async run(input, caller, authorize) {
         const args = [...input]
         const kind = commandKind(args)
+        const check = () => authorize?.(kind)
         const request = caller ? AbortSignal.any([signal, caller]) : signal
         request.throwIfAborted()
         await verify(request, check)
         request.throwIfAborted()
         check?.()
-        const budget = AbortSignal.any([request, AbortSignal.timeout(35_000)])
+        const budget = AbortSignal.any([request, AbortSignal.timeout(commandTimeout(args, kind))])
         const execute = async (retry: boolean) => {
           if (retry) {
             check?.()
