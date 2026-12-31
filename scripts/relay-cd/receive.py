@@ -8,11 +8,13 @@ import os
 from pathlib import Path
 import platform
 import re
+from select import select as wait_for_input
 import signal
 import stat
 import subprocess
 import sys
 import tempfile
+from time import monotonic
 from urllib.parse import urlsplit
 import zipfile
 
@@ -21,6 +23,8 @@ ROOT = CD.parent
 OVERRIDE = ROOT / "compose.override.yaml"
 BASE = "node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8"
 MAX_BYTES = 16 * 1024 * 1024
+IDLE_SECONDS = 120
+UPLOAD_SECONDS = 480
 PAGES = {
     "/myadmin": "index.html", "/myadmin/admin.js": "admin.js",
     "/myadmin/admin.css": "admin.css", "/myadmin/spark.svg": "spark.svg",
@@ -41,6 +45,34 @@ class Failure(Exception):
 def require(condition, message):
     if not condition:
         raise Failure(message)
+
+
+def receive_archive(fd):
+    # A slow upload can still make progress. Bound both silence and the time holding the lock.
+    blob = bytearray()
+    last = monotonic()
+    deadline = last + UPLOAD_SECONDS
+    while True:
+        idle = last + IDLE_SECONDS
+        timeout = max(0, min(idle, deadline) - monotonic())
+        ready, _, _ = wait_for_input([fd], [], [], timeout)
+        now = monotonic()
+        require(now < deadline, "Upload timed out: 8 minute transfer limit reached")
+        require(ready and now < idle, "Upload stalled: no data for 120 seconds")
+        chunk = os.read(fd, min(65536, MAX_BYTES + 1 - len(blob)))
+        if not chunk:
+            return blob
+        last = now
+        blob.extend(chunk)
+        require(len(blob) <= MAX_BYTES, "Application archive too large")
+
+
+def report(message):
+    try:
+        os.write(1, (message + "\n").encode("ascii"))
+    except OSError:
+        # A closed SSH channel must not interrupt cutover or rollback.
+        pass
 
 
 def decode(blob, revision):
@@ -237,13 +269,13 @@ def main():
         if not request:
             return deploy(config, None, None)
         revision, digest = request.groups()
-        signal.alarm(120)
-        blob = sys.stdin.buffer.read(MAX_BYTES + 1)
-        signal.alarm(0)
-        require(hashlib.sha256(blob).hexdigest() == digest, "Incomplete or incorrect archive")
-        files = decode(blob, revision)
+        report("Receiving relay archive")
+        blob = receive_archive(sys.stdin.fileno())
         # Once the entire artifact arrived, complete the cutover or rollback even if SSH disconnects.
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        require(hashlib.sha256(blob).hexdigest() == digest, "Incomplete or incorrect archive")
+        files = decode(blob, revision)
+        report("Relay archive verified; starting service preflight")
         return deploy(config, revision + "-" + digest, files)
     finally:
         os.close(lock)
@@ -251,10 +283,10 @@ def main():
 
 if __name__ == "__main__":
     try:
-        print(main())
+        report(main())
     except Failure as error:
-        sys.exit(str(error))
+        sys.exit("Relay: " + str(error))
     except BlockingIOError:
-        sys.exit("A deployment is already in progress")
+        sys.exit("Relay: A deployment is already in progress")
     except Exception:
-        sys.exit("Relay deployment rejected: check host configuration, package and service state")
+        sys.exit("Relay: Deployment rejected: check host configuration, package and service state")

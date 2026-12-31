@@ -73,9 +73,27 @@ jobs:
           printf '%s\n' "$SSH_KEY" > "$keys/key"
           printf 'spark-relay %s\n' "$HOST_KEY" > "$keys/known_hosts"
           unset SSH_KEY HOST_KEY
+          echo "Relay artifact verified; connecting via SSH"
+          # Older receivers did not prefix their rollback messages.
+          relay_errors() {
+            while IFS= read -r line; do
+              case "$line" in
+                'Relay: '*|'Deployment and rollback failed; check the relay immediately') printf '%s\n' "$line" ;;
+                *'; previous relay restored') echo 'Relay: Deployment failed; previous relay restored' ;;
+              esac
+            done
+          }
           ssh -F /dev/null -T -i "$keys/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none \
             -o ClearAllForwardings=yes -o ForwardAgent=no -o StrictHostKeyChecking=yes \
             -o HostKeyAlias=spark-relay -o HostKeyAlgorithms=ssh-ed25519 \
             -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$keys/known_hosts" \
             -o LogLevel=QUIET -o ConnectTimeout=15 -o ServerAliveInterval=15 \
-            "$TARGET" "deploy $GITHUB_SHA $DIGEST" < "$package"
+            "$TARGET" "deploy $GITHUB_SHA $DIGEST" < "$package" 2> >(relay_errors >&2) || {
+            status=$?
+            if [[ $status == 255 ]]; then
+              echo "::error::Relay SSH failed or disconnected. Check the active relay revision before retrying."
+            else
+              echo "::error::Relay deployment failed (exit $status). Check the receiver messages."
+            fi
+            exit "$status"
+          }

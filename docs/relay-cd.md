@@ -44,6 +44,8 @@ SPARK_ADMIN_PASSWORD: "${SPARK_ADMIN_PASSWORD:?Set SPARK_ADMIN_PASSWORD in the s
 
 5. 通过已验证主机身份的专用连接执行 `check`。显示 `Relay preflight passed` 即可。此命令只核对环境、容器、安装清单和页面，不切换版本。
 
+**已有服务器升级接收器**：接收器不在应用包内，运行 Deploy Relay 不会更新它。旧版会在上传满 120 秒时中断。请在没有部署运行时，用已审核的 [receive.py](../scripts/relay-cd/receive.py) 原子替换服务器上的 `.spark-cd/receive.py`，保留属主和权限，然后执行 `check`。无需重启中转。
+
 ## 开通「spark订阅」
 
 先部署中转，再更新桌面。在 HTTPS 管理台 `/myadmin` 打开「spark订阅」，填写 OpenCode Go API Key 并保存。更换也在这里完成，后续请求使用新密钥，不必重新打包。所有登录成员共享该密钥的额度，模型固定为 `deepseek-v4.1-flash`。反向代理需允许 `/v1/official` 及其子路径，保留流式响应。
@@ -52,6 +54,7 @@ SPARK_ADMIN_PASSWORD: "${SPARK_ADMIN_PASSWORD:?Set SPARK_ADMIN_PASSWORD in the s
 
 ## 失败与回退
 
+- 新接收器允许持续上传最多 8 分钟，连续 120 秒没收到数据才判定传输停滞。若提示接收超时，应用尚未切换。若只看到 SSH 退出码 `255`，单凭该状态无法判断是否切换，先按下方步骤核实线上版本。
 - 工作流绑定运行时选中的提交。构建或传输失败不会切换应用。基础工具、镜像或 Compose 配置有变化时，先由管理员单独核准更新，不能跳过检查。
 - 接收器把应用保存在 `.spark-cd/releases/`，使用受管的 `compose.override.yaml` 只读挂载到 `/app`。请在原目录使用默认的 `docker compose`，不要用 `-f compose.yaml` 绕过覆盖文件。
 - 切换后检查服务健康、页面资源、管理接口权限和安装清单。失败会恢复上一版挂载（首次回退使用原镜像），再次验证并让工作流失败。SSH 在完整上传后断开时，先执行 `check` 并核对覆盖文件中的 `x-spark-relay`（提交与制品摘要），再决定是否重试。

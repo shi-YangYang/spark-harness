@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { parse } from 'yaml'
 
@@ -60,6 +63,46 @@ test('only the pinned application artifact crosses into the isolated deployment 
   assert.match(send.run, /"deploy \$GITHUB_SHA \$DIGEST" < "\$package"/)
   assert.doesNotMatch(send.run, /ssh-keyscan|\beval\b|\bset -x\b/)
 })
+
+test('SSH disconnects and receiver failures remain failures without leaking connection details or replaying the upload',
+  { skip: process.platform === 'win32' && 'The deployment job uses Bash' }, t => {
+    const dir = mkdtempSync(join(tmpdir(), 'spark-relay-send-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    mkdirSync(join(dir, 'delivery'))
+    writeFileSync(join(dir, 'delivery', 'relay.zip'), 'fixture')
+    const script = `
+      ssh() {
+        echo "mock upload"
+        echo "connection to $TARGET lost" >&2
+        if [[ $RESULT == 1 ]]; then
+          echo "Relay: Upload stalled" >&2
+          echo "Deployment and rollback failed; check the relay immediately" >&2
+          echo "Failure on $TARGET; previous relay restored" >&2
+        fi
+        return "$RESULT"
+      }
+      ${deploy.steps[1].run}`
+    for (const code of [255, 1, 0]) {
+      const result = spawnSync('bash', ['-ec', script], {
+        encoding: 'utf8', timeout: 5000, env: {
+          PATH: process.env.PATH, RUNNER_TEMP: dir, TMPDIR: dir, TARGET: 'operator@relay.invalid',
+          SSH_KEY: 'fake-identity', HOST_KEY: 'ssh-ed25519 Zml4dHVyZQ==', GITHUB_SHA: 'a'.repeat(40),
+          DIGEST: createHash('sha256').update('fixture').digest('hex'), RESULT: String(code),
+        },
+      })
+      assert.ifError(result.error)
+      const log = result.stdout + result.stderr
+      assert.equal(result.status, code, log)
+      assert.equal(log.match(/mock upload/g)?.length, 1)
+      assert.doesNotMatch(log, /operator|relay\.invalid|fake-identity|Zml4dHVyZQ/)
+      if (code === 255) assert.match(log, /::error::Relay SSH .*active relay revision/)
+      else if (code === 1) {
+        assert.match(log, /Relay: Upload stalled/)
+        assert.match(log, /Deployment and rollback failed; check the relay immediately/)
+        assert.match(log, /; previous relay restored/)
+      } else assert.doesNotMatch(log, /::error::/)
+    }
+  })
 
 test('relay receiver validates the application and restores the previous service on failure',
   { skip: process.platform === 'win32' && 'The deployment target uses POSIX file locks' }, () => {

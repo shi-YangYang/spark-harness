@@ -1,5 +1,6 @@
 """Exercise the SSH boundary and local cutover without a server or deployment secrets."""
 
+from contextlib import ExitStack
 import fcntl
 import hashlib
 import io
@@ -63,6 +64,59 @@ class RelayCD(unittest.TestCase):
             self.assertIn(b"already in progress", self.call(command, self.blob))
         finally:
             os.close(fd)
+
+    def upload(self, events, failure=None, disconnect=False):
+        # Feed a real stdin pipe, advancing the clock by the time between arrivals.
+        now = 0
+        arrivals = iter(events)
+
+        def wait(readers, _, __, timeout):
+            nonlocal now
+            delay, chunk = next(arrivals)
+            now += min(delay, timeout)
+            if delay >= timeout:
+                return [], [], []
+            if chunk:
+                writer.write(chunk)
+            else:
+                writer.close()
+            return readers, [], []
+
+        with ExitStack() as stack:
+            read, write = os.pipe()
+            reader = stack.enter_context(os.fdopen(read, "rb"))
+            writer = stack.enter_context(os.fdopen(write, "wb", buffering=0))
+            stack.enter_context(patch.dict(os.environ, SSH_ORIGINAL_COMMAND=f"deploy {self.sha} {self.digest}"))
+            stack.enter_context(patch.object(cd.sys, "stdin", reader))
+            stack.enter_context(patch.object(cd.os, "umask"))
+            stack.enter_context(patch.object(cd.signal, "signal"))
+            stack.enter_context(patch.object(cd, "wait_for_input", wait))
+            stack.enter_context(patch.object(cd, "monotonic", lambda: now))
+            output = stack.enter_context(patch.object(cd.os, "write"))
+            if disconnect:
+                output.side_effect = [None, BrokenPipeError()]
+            deploy = stack.enter_context(patch.object(cd, "deploy", return_value="ok"))
+            if failure:
+                with self.assertRaisesRegex(cd.Failure, failure):
+                    cd.main()
+                deploy.assert_not_called()
+            else:
+                self.assertEqual(cd.main(), "ok")
+                deploy.assert_called_once_with(self.config, self.release, cd.decode(self.blob, self.sha))
+            self.assertEqual(output.call_args_list[0].args[1], b"Receiving relay archive\n")
+            self.assertEqual(output.call_count, 1 if failure else 2)
+        return now
+
+    def test_progress_refreshes_idle_budget_and_diagnostic_disconnect_does_not_cancel_deploy(self):
+        with patch.object(cd, "MAX_BYTES", len(self.blob)):
+            events = [(100, self.blob[:10]), (34, self.blob[10:]), (1, b"")]
+            self.assertEqual(self.upload(events, disconnect=True), 135)
+            self.upload([(0, self.blob), (0, b"x")], "archive too large")
+
+    def test_stalled_incomplete_and_slow_drip_transfers_never_switch_service(self):
+        self.assertEqual(self.upload([(0, b"x"), (130, b"")], "no data for 120 seconds"), 120)
+        self.assertEqual(self.upload([(91, b"x")] * 6, "8 minute transfer limit"), 480)
+        self.upload([(0, self.blob[:-1]), (0, b"")], "incorrect archive")
 
     def test_archive_is_bound_to_revision_and_both_pages(self):
         self.assertEqual(self.blob, pack.pack(self.app, self.sha))
