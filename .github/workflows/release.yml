@@ -129,7 +129,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: spark-release
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 60
     outputs:
       windows_sha256: ${{ steps.verify.outputs.windows_sha256 }}
     steps:
@@ -147,7 +147,9 @@ jobs:
           choco install nsis --version=3.12.0 --yes --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "${env:ProgramFiles(x86)}\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - uses: actions/download-artifact@v5
+      - name: Download the Windows signing input
+        uses: actions/download-artifact@v5
+        timeout-minutes: 30
         with:
           name: spark-windows-input
           path: dist/windows-input
