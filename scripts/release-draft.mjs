@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { appendFileSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { androidRelease } from './release-version.mjs'
@@ -14,12 +13,6 @@ export const bundleName = version => 'Spark-Harness-' + version + '.spark'
 
 export function apkName(version) {
   return 'Spark-Harness-' + version + '-android.apk'
-}
-
-// A digest sent directly through the signing job's output, not through the
-// uploaded artifact. The list order is fixed: Mac, Windows, combined update.
-export function assetFingerprint(version, hashes) {
-  return createHash('sha256').update(JSON.stringify({ version, hashes })).digest('hex')
 }
 
 export function releasePlan(project, env, execute = run) {
@@ -79,32 +72,32 @@ export async function verifyInstaller(plan, directory, target, env = process.env
   return file
 }
 
-export async function verifyAssets(plan, directory, fingerprint, apkDigest) {
-  if (!/^[a-f0-9]{64}$/.test(fingerprint ?? '')) throw new Error('缺少签名作业的制品摘要')
+export async function verifyAssets(plan, directory, bundleDigest, apkDigest) {
+  if (!/^[a-f0-9]{64}$/.test(bundleDigest ?? '')) throw new Error('缺少签名作业的合并更新包摘要')
   if (!/^[a-f0-9]{64}$/.test(apkDigest ?? '')) throw new Error('缺少 Android 签名作业的 APK 摘要')
-  const desktop = [...plan.installers, plan.bundle]
-  const files = assetFiles(directory, [...desktop, plan.apk])
-  const hashes = []
-  for (const name of desktop) hashes.push(await sha256(join(directory, name)))
-  if (assetFingerprint(plan.version, hashes) !== fingerprint) throw new Error('制品与签名作业的摘要不一致')
+  const files = assetFiles(directory, [plan.bundle, plan.apk])
+  if (await sha256(join(directory, plan.bundle)) !== bundleDigest) throw new Error('合并更新包与签名作业的摘要不一致')
   if (await sha256(join(directory, plan.apk)) !== apkDigest) throw new Error('APK 与 Android 签名作业的摘要不一致')
   return files
 }
 
 export async function createDraft(plan, directory, execute = run,
-  fingerprint = process.env.SPARK_RELEASE_ASSETS_SHA256, apkDigest = process.env.SPARK_ANDROID_APK_SHA256) {
-  const assets = await verifyAssets(plan, directory, fingerprint, apkDigest)
+  bundleDigest = process.env.SPARK_RELEASE_BUNDLE_SHA256, apkDigest = process.env.SPARK_ANDROID_APK_SHA256) {
+  const assets = await verifyAssets(plan, directory, bundleDigest, apkDigest)
   assertUnusedRelease(plan, execute)
   const url = execute('gh', [
     'release', 'create', plan.tag, ...assets, '--repo', plan.repository,
     '--draft', '--target', plan.sha, '--title', `Spark Harness ${plan.tag}`,
-    '--notes', `Complete Spark Harness desktop build and Android app from ${plan.sha}.\n\nmacOS arm64 DMG, Windows x64 EXE, signed Android APK and one signed .spark update.\nmacOS is ad-hoc signed, not notarized. The Windows app and installer are self-signed by Spark Harness; Windows may still warn about an unknown publisher.\nUpload the .spark file once in the relay console to publish all three desktop updates and both desktop installers. Upload the APK separately for Android.`,
+    '--notes', `Complete Spark Harness desktop build and Android app from ${plan.sha}.\n\n`
+      + `- ${plan.bundle}: one signed .spark update for the workbench, macOS arm64 and Windows x64. Upload it once in the relay console to publish all three updates and both desktop installers.\n`
+      + `- ${plan.apk}: signed Android APK. Upload it separately for Android.\n\n`
+      + 'macOS is ad-hoc signed, not notarized. The Windows app and installer are self-signed by Spark Harness; Windows may still warn about an unknown publisher.',
   ])
   const release = JSON.parse(execute('gh', [
     'release', 'view', plan.tag, '--repo', plan.repository, '--json', 'isDraft,targetCommitish,tagName,assets',
   ]))
   const expected = assets.map(file => basename(file))
-  if (!release.isDraft || release.targetCommitish !== plan.sha || release.tagName !== plan.tag
+  if (release.isDraft !== true || release.targetCommitish !== plan.sha || release.tagName !== plan.tag
       || release.assets.length !== expected.length || release.assets.map(asset => asset.name).sort().some((name, i) => name !== expected[i])
       || release.assets.some(asset => asset.size !== lstatSync(join(directory, asset.name)).size)) {
     throw new Error('GitHub 草稿回读与预期不符；请检查草稿，不会自动发布或覆盖')

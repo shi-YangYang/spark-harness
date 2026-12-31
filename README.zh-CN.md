@@ -110,10 +110,10 @@ npm run dev
 
 **只更新中转站**：在 GitHub 选择 **Actions → Deploy Relay → main → Run workflow**，一次更新中转服务、下载页和管理台。不需要填写版本，也不会发布客户端。[首次配置与回退](docs/relay-cd.md)。
 
-**发布客户端**：合入 `main` 后，在 GitHub **Actions → Draft Release** 选择 `main`，手动填写 `version` 和 `android_version_code`，两项必填。首版填 `0.1.0` 和 `1`，以后每次升级都要提高两项，例如 `0.1.1` 和 `2`。运行一次，从草稿下载文件，打开中转站 `/myadmin` 的「版本管理」：
+**发布客户端**：合入 `main` 后，在 GitHub **Actions → Draft Release** 选择 `main`，手动填写 `version` 和 `android_version_code`，两项必填。首版填 `0.1.0` 和 `1`，以后每次升级都要提高两项，例如 `0.1.1` 和 `2`。打包成功后，在 GitHub **Releases** 中打开对应版本的草稿，下载仅有的两个附件，在中转站 `/myadmin` 的「版本管理」分别上传：
 
-- **桌面安装包和在线更新**：在「在线更新」选择一个 `.spark`，核对版本并确认。Mac 和 Windows 安装包会一起上架，不用再单独上传。已有用户可在应用内检查更新。
-- **单独发布安装包**：在「新版本安装包」上传原文件名的 `.dmg`、`.exe` 或 `.apk`，只更改对应平台的下载。Android 不在 `.spark` 内，升级时下载新版 APK 覆盖安装。
+- **`.spark`**：在「在线更新」核对版本并确认。工作台、Mac 和 Windows 一起更新，两个桌面安装包也会同时上架。
+- **`.apk`**：在「新版本安装包」上传原文件名的 Android 安装包。用户下载新版 APK 即可覆盖安装。
 
 将中转站 HTTPS 地址分享给团队，打开后会自动跳转到 `/download/`。如果反向代理按路径分流，请保留原有接口转发，另转发根路径 `/`（精确匹配）、`/download`、`/download/*`、`/myadmin` 和 `/myadmin/*`。同一版本的安装包要用同一份文件；如果重新打包，请先升版本号。GitHub 草稿不会自动公开。
 
