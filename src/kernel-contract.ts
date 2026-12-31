@@ -11,13 +11,13 @@ export const scholarCitationsFile = `node_modules/${easySearchPackage}/lib/schol
 // The source digest pins the vendored kernel runtime, its bundled prompt and
 // host patch core. The launcher rejects any manifest from another build.
 export const kernelIdentity = {
-  dsh: '0.4.0-rc.1', unregulated: '1.6.0', unregulatedScope: 'kernel-runtime',
-  easySearch: '0.1.1',
+  dsh: '0.4.0-rc.2', unregulated: '1.6.1', unregulatedScope: 'kernel-runtime',
+  easySearch: '0.1.2',
   // Original filtered package, then the one module adapted for DSH 0.4.
-  easySearchSha256: '11399cc7ef927c3b8e519322bb829631841de81b118d297b20511ca25040214e',
+  easySearchSha256: '0c0e5e9a19d0ba653ed4760219e0ef6c9025d7f640db57c0aff31a1146117e56',
   scholarCitationsSha256: '670ae63fb9a691ee91986d981ffbdb6dbacf8619a83ec6288e3591c93012b9d2',
-  unregulatedCommit: '30baedb7f75f31efc4eafded54b9ef00e04ab859',
-  sourceSha256: 'c3cfd341a2be94c5faec942ad7ddecd4ca829f69b6aee7856b9a5df6c71d5c24',
+  unregulatedCommit: '7bf4f1ad05632698c4b2ad830342d72e6384c574',
+  sourceSha256: 'ce249dc889b4ce32c8260c12baf46542836a10e39bccc7474ae2fa38f1357661',
   promptSha256: 'ea97d8d2bf1fbfe9b019267157b3f7d07567523b02a069945789fdac3042ddb9',
   patches: 82,
 } as const

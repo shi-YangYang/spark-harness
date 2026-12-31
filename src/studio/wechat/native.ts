@@ -4,8 +4,9 @@ import { accessSync, constants, lstatSync, readFileSync, unlinkSync } from 'node
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
-import { dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { nativeOutcome } from './commands.ts'
 import { claimWechat, logoutPreviousWechat } from './lease.ts'
 
 export type WechatRuntime = { root: string; launchDirectory: string }
@@ -14,11 +15,49 @@ type Progress = { qr: (png: string) => void; scanned: () => void }
 export type WechatClient = {
   directory: string
   login(seconds: number, progress: Progress): Promise<'expired' | 'succeeded'>
-  status(): Promise<Reply>
+  status(signal: AbortSignal): Promise<Reply>
   run(args: readonly string[], signal: AbortSignal): Promise<unknown>
 }
 
 const failed = () => new Error('微信操作未完成。')
+export class WechatNoReply extends Error {}
+// Only the host can produce this state, never a JSON response from the bridge.
+export const chatNotFound = Symbol('chatNotFound')
+export const mentionPermissionDenied = Symbol('mentionPermissionDenied')
+export const stickerFormatRequired = Symbol('stickerFormatRequired')
+
+function launchFailure(code?: string) {
+  return code && ['EAGAIN', 'EBUSY', 'EMFILE', 'ENFILE', 'ETXTBSY'].includes(code)
+    ? new WechatNoReply() : failed()
+}
+
+function transientExit(code: number | null, diagnostic?: string) {
+  if (code === 0) return false
+  if (diagnostic === '') return true
+  if (code !== 3 || !diagnostic) return false
+  try { return JSON.parse(diagnostic)?.error?.retryable === true }
+  catch { return false }
+}
+
+function deniedMention(args: string[], diagnostic?: string) {
+  if (!diagnostic || !(args.includes('--mention') || args.includes('--mention-all'))) return false
+  try {
+    const error = JSON.parse(diagnostic.replace(/^Submission receipt: [^\r\n]+\r?\n/, ''))?.error
+    return error?.retryable === false && (error.code === 'permission_denied' || error.code === 'forbidden')
+  } catch { return false }
+}
+
+// Only after the acquisition job is available does wx check the output
+// extension. Do not expose stderr or treat this diagnostic as a saved file.
+function acquiredStickerType(diagnostic?: string) {
+  if (!diagnostic) return
+  try {
+    const error = JSON.parse(diagnostic)?.error
+    if (error?.code === 'invalid_configuration_or_input' && error.retryable === false && typeof error.message === 'string') {
+      return /^output extension must match original format (image\/(?:gif|png|jpeg|webp|x-wxgf))$/.exec(error.message)?.[1]
+    }
+  } catch { return }
+}
 
 // Never resolve a program through a workspace, shell, PATH, or a saved wx installation.
 export function installedWechat({ root, launchDirectory }: WechatRuntime) {
@@ -56,8 +95,10 @@ function environment(home: string) {
 
 function closed(child: ChildProcess) {
   // Spawn failures also emit close. Never forward a process error (it includes argv).
-  child.on('error', () => {})
-  return new Promise<number | null>(resolve => child.once('close', resolve))
+  let error: Error | undefined
+  child.on('error', (event: NodeJS.ErrnoException) => { error = child.pid ? failed() : launchFailure(event.code) })
+  return new Promise<{ code: number | null; error?: Error }>(resolve =>
+    child.once('close', code => resolve({ code, error })))
 }
 
 function terminate(child: ChildProcess, signal: NodeJS.Signals) {
@@ -66,7 +107,9 @@ function terminate(child: ChildProcess, signal: NodeJS.Signals) {
 
 async function command(wx: string, home: string, args: string[], signal: AbortSignal, scanned?: () => void) {
   signal.throwIfAborted()
-  const child = spawn(wx, args, { ...environment(home), stdio: ['ignore', 'pipe', scanned ? 'pipe' : 'ignore'] })
+  let child: ChildProcess
+  try { child = spawn(wx, args, { ...environment(home), stdio: ['ignore', 'pipe', 'pipe'] }) }
+  catch (error) { throw launchFailure((error as NodeJS.ErrnoException).code) }
   const done = closed(child)
   let force: NodeJS.Timeout | undefined
   function stop() {
@@ -79,14 +122,20 @@ async function command(wx: string, home: string, args: string[], signal: AbortSi
   signal.addEventListener('abort', stop, { once: true })
   const chunks: Buffer[] = []
   let bytes = 0
-  child.stdout!.on('data', (chunk: Buffer) => {
+  child.stdout?.on('data', (chunk: Buffer) => {
     bytes += chunk.length
     if (bytes <= 4 * 1024 * 1024) chunks.push(chunk)
     else terminate(child, 'SIGKILL')
   })
-  // Only this documented progress event can change the local scan prompt.
+  // wx --json can report a business error only on stderr. Never forward its diagnostics.
+  let diagnostic: string | undefined = ''
   let partial = ''
   child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+    if (!scanned) {
+      if (diagnostic !== undefined) diagnostic = diagnostic.length + chunk.length <= 4096 ? diagnostic + chunk : undefined
+      return
+    }
+    // Only this documented progress event can change the local scan prompt.
     const lines = (partial + chunk).split('\n')
     partial = lines.pop()!.slice(-4096)
     for (const line of lines) {
@@ -95,22 +144,50 @@ async function command(wx: string, home: string, args: string[], signal: AbortSi
       if (event?.event === 'login.progress' && event.state === 'awaiting_approval') scanned?.()
     }
   })
-  const code = await done
+  const { code, error } = await done
   clearTimeout(force)
   signal.removeEventListener('abort', stop)
   signal.throwIfAborted()
+  if (error) throw error
+  // Empty successful output, malformed JSON and even partial replies are not transport failures.
+  if (!scanned && bytes === 0 && transientExit(code, diagnostic)) throw new WechatNoReply()
+  if (bytes > 4 * 1024 * 1024) throw failed()
+  if (code === 9 && bytes === 0 && diagnostic && args.length === 10 && args[5] === '--account' &&
+      args[7] === 'chats' && args[8] === 'get') {
+    try {
+      const error = JSON.parse(diagnostic)?.error
+      if (error?.code === 'not_found' && error.retryable === false) return { state: chatNotFound }
+    } catch { throw failed() }
+  }
+  if (code === 2 && bytes === 0 && args[7] === 'stickers' && args[8] === 'download' &&
+      args[10] === '--output' && basename(args[11] ?? '') === 'download' && args.includes('--idempotency-key')) {
+    const contentType = acquiredStickerType(diagnostic)
+    if (contentType) return { state: stickerFormatRequired, contentType }
+  }
   let reply: Reply
   let output = Buffer.concat(chunks).toString()
   // wx can append a human-readable submission receipt after a send, even in JSON mode.
-  if (args[7] === 'messages' && args[8] === 'send') {
+  if ((args[7] === 'messages' && ['send', 'forward'].includes(args[8])) ||
+      (args[7] === 'stickers' && args[8] === 'send')) {
+    if (code === 4 && bytes === 0 && deniedMention(args, diagnostic)) return { state: mentionPermissionDenied }
     output = output.replace(/\r?\nSubmission receipt: [^\r\n]+\r?\n?$/, '')
   }
   try { reply = JSON.parse(output) }
   catch { throw failed() }
+  // A multi-remove is the only favorites command that returns a JSON array.
+  // On exit 8/9 its last entry identifies where the native loop stopped.
+  if (Array.isArray(reply) && args[7] === 'favorites' && args[8] === 'remove' && args.length > 10) {
+    const last = reply.at(-1)?.outcome
+    if (!reply.length || reply.length > args.length - 9 ||
+        !(code === 0 || code === 8 && last === 'unconfirmed' || code === 9 && last === 'refused')) throw failed()
+    return { items: reply }
+  }
   if (!reply || typeof reply !== 'object' || Array.isArray(reply)) throw failed()
   if (scanned && (reply.state === 'expired' || reply.clientWaitExpired === true)) return { state: 'expired' }
-  if (code !== 0 || bytes > 4 * 1024 * 1024) throw failed()
-  return reply
+  if (code === 0) return reply
+  const outcome = args[5] === '--account' && nativeOutcome(args.slice(7), code, reply)
+  if (!outcome) throw failed()
+  return outcome
 }
 
 // The CLI publishes one complete PNG atomically. Refresh is manual; never reuse a previous file.
@@ -145,8 +222,9 @@ async function useDirectory(wx: string, home: string, signal: AbortSignal, opera
   const base = ['--json', '--server', 'http://' + address, '--token-file', token]
   const account = [...base, '--account', 'spark']
   const children = new Set<Promise<Reply>>()
-  async function call(args: string[], timeout: number, owner = signal, scanned?: () => void) {
-    const task = command(wx, home, args, AbortSignal.any([owner, AbortSignal.timeout(timeout)]), scanned)
+  async function call(args: string[], limit: number | AbortSignal, scanned?: () => void) {
+    const budget = typeof limit === 'number' ? AbortSignal.any([signal, AbortSignal.timeout(limit)]) : limit
+    const task = command(wx, home, args, budget, scanned)
     children.add(task)
     try { return await task }
     finally { children.delete(task) }
@@ -187,7 +265,7 @@ async function useDirectory(wx: string, home: string, signal: AbortSignal, opera
         try {
           const result = await call([...account, 'auth', 'login', '--strategy', 'qr', '--force-qr',
             '--qr-refresh', 'manual', '--timeout', String(seconds), '--qr-output', qr],
-          seconds * 1000 + 1000, signal, progress.scanned)
+          seconds * 1000 + 1000, progress.scanned)
           if (result.state !== 'succeeded' && result.state !== 'expired') throw failed()
           return result.state
         } finally {
@@ -195,8 +273,11 @@ async function useDirectory(wx: string, home: string, signal: AbortSignal, opera
           await rm(qr, { force: true })
         }
       },
-      status: () => call([...account, 'auth', 'status'], 4500),
-      run: (args, owner) => call([...account, ...args], 35_000, owner),
+      status: budget => call([...account, 'auth', 'status'], budget),
+      run: (args, budget) => {
+        const prefix = args[0] === 'calls' && args[1] === 'devices' ? base : account
+        return call([...prefix, ...args], budget)
+      },
     })
   } finally {
     await Promise.allSettled(children)

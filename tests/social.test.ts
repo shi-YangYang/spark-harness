@@ -295,6 +295,26 @@ test('friend tools: only an owner-named recipient may receive a first task; do n
   assert.deepEqual((await p.owner.history(p.toBob)).messages, [])
 })
 
+test('friend tools: a lookup does not bind a recipient; the owner can supply just the account after clarification', async t => {
+  const p = await pair(t, async () => '不应触发')
+  await p.ownerAccess()
+  const send = t.mock.method(p.peer, 'send')
+  const tools = friendConversations(p.bobDb, p.peer, () => false)
+  const named = ownerTurn(tools, '请让阿莉的 Agent 帮个忙')
+  assert.equal(named.turn.recipient, 'alice')
+  assert.equal(tools.list(named).status, 'ok')
+  const task = '项目预计周几交付？'
+  const missing = await tools.ask(ownerTurn(tools, '让她告诉我' + task), 'miss', 'alice', task)
+  assert.equal(missing.status, 'denied')
+  assert.ok('message' in missing)
+  assert.match(missing.message, /本人回复 @账号.*不用重写任务.*不要提议代填账号/)
+  assert.deepEqual(tools.friendRecipient('native'), { status: 'unbound' })
+  assert.equal(send.mock.callCount(), 0)
+  assert.equal((await tools.ask(ownerTurn(tools, '@alice'), 'submit', 'alice', task)).status, 'answered')
+  assert.equal(send.mock.callCount(), 1)
+  assert.equal(send.mock.calls[0].arguments[0].text, task)
+})
+
 test('friend tools: a natural opening names one recipient and cannot redirect a bound conversation', async t => {
   const p = await pair(t, async () => '不应触发')
   await p.ownerAccess()
@@ -532,6 +552,9 @@ for (const change of ['logout', 'remove friend', 'revoke']) {
     } finally { gate.resolve('本机助手') }
     const result = await sending
     assert.equal(result.status, 'sent')
+    assert.ok('message' in result)
+    assert.match(result.message, /只.*已提交到中转.*无法确认对方是否收到、已读或执行.*暂时无法核对是否有回复/)
+    assert.doesNotMatch(result.message, /暂无回复/)
     assert.ok('id' in result && result.id === id)
     assert.equal('text' in result, false)
     assert.equal(lookup.mock.callCount(), 0)
@@ -585,6 +608,32 @@ for (const issue of ['cancel', 'revoke', 'wrong id', 'timeout']) {
     assert.deepEqual(await tools.reply(ownerTurn(tools)), { id: messages[0].id, status: 'answered', text: '本机助手' })
   })
 }
+
+test('studio social: concurrent desktop and mobile reads share only the same in-flight receipt', async t => {
+  const p = await pair(t, async () => '已确认')
+  await p.access()
+  const first = await p.send('集合时间？')
+  await p.replied(first.id)
+  const next = await p.send('集合地点？')
+  await p.replied(next.id)
+  const desktop = { ...p.toAlice, through: first.id }
+  const mobile = { ...desktop, channel: 'agent' } as const
+  const held = Promise.withResolvers<void>()
+  t.mock.method(TeamClient.prototype, 'read', () => held.promise, { times: 1 })
+  const failure = new TeamError(503, 'busy', '稍后重试')
+  const attempts = [p.peer.read(desktop), p.peer.read(mobile)].map(read => assert.rejects(read, failure))
+  // @ts-expect-error An unrelated removed channel cannot join a valid pending receipt.
+  attempts.push(assert.rejects(p.peer.read({ ...desktop, channel: 'chat' }), { code: 'invalid_input' }))
+  held.reject(failure)
+  await Promise.all(attempts)
+  assert.equal(p.peer.state().snapshot!.friends[0].unread, 2)
+
+  const relay = t.mock.method(TeamClient.prototype, 'read')
+  const retry = Promise.all([p.peer.read(mobile), p.peer.read(desktop), p.peer.read({ ...desktop, through: next.id })])
+  assert.deepEqual(relay.mock.calls.map(call => call.arguments[1]), [first.id, next.id])
+  await retry
+  assert.equal(p.peer.state().snapshot!.friends[0].unread, 0)
+})
 
 test('studio social: only a current versioned task triggers inference, never chat or a stale draft', async t => {
   const calls: [number, number][] = []

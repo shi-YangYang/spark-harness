@@ -2,21 +2,20 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { MobileAnswer, MobileCard, MobileTicket } from '../shared/mobile-prompts.ts'
-import type { MobileAction } from '../shared/mobile.ts'
+import type { MobileAction, MobilePrompt } from '../shared/mobile.ts'
 import type { DesktopMobileState, StudioApi } from '../shared/studio.ts'
 import { MobileFailure, reference } from './mobile-access.ts'
 import { approvalDetails, safeQuestion } from './mobile-approval.ts'
 import type { mobileFiles } from './mobile-files.ts'
 import { mobileTurns } from './mobile-turns.ts'
 
-type Prompt = { id: string; card: MobileCard }
 type Action = Extract<MobileAction, { action: 'pending' | 'respond' }>
 type Job = {
   ticket: MobileTicket
   input: Action
   channel: string
   check: () => void
-  resolve: (result?: Prompt) => void
+  resolve: (result?: MobilePrompt) => void
   reject: (error: unknown) => void
   claimed: boolean
   offered?: number
@@ -56,7 +55,7 @@ export function mobilePrompts(ctx: Context, files: ReturnType<typeof mobileFiles
     if (Array.from(jobs.values()).some(job => job.ticket.sessionId === sessionId)) throw new MobileFailure('busy')
     const { revision } = mobile
     const ticket = randomUUID()
-    const { promise, resolve, reject } = Promise.withResolvers<Prompt | undefined>()
+    const { promise, resolve, reject } = Promise.withResolvers<MobilePrompt | undefined>()
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)])
     const check = () => {
       valid()
@@ -84,7 +83,7 @@ export function mobilePrompts(ctx: Context, files: ReturnType<typeof mobileFiles
     job.claimed = true
     try {
       job.check()
-      let prompt: Prompt | undefined
+      let prompt: MobilePrompt | undefined
       let answerQuestion: ReturnType<typeof turns.question>
       if (card) {
         const sessionId = job.ticket.sessionId as SessionId
@@ -96,7 +95,12 @@ export function mobilePrompts(ctx: Context, files: ReturnType<typeof mobileFiles
           if (answerQuestion) value = question
         }
         job.check()
-        prompt = { id: reference('prompt', job.channel, sessionId, seat, JSON.stringify(value)), card: value }
+        const content = JSON.stringify(value)
+        prompt = { id: reference('prompt', job.channel, sessionId, seat, content), card: value }
+        if (job.input.action === 'pending' && job.input.draftKeys && value.kind === 'question' && !value.continued) {
+          // The native seat changes even for an identical follow-up. Only the channel-bound id can submit.
+          prompt.draftKey = reference('question-draft', job.input.workspaceId, sessionId, seat, content)
+        }
       }
       if (job.input.action === 'pending') {
         job.resolve(prompt)

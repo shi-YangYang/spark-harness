@@ -275,6 +275,7 @@ test('a stale manifest, mixed packages or invalid patch report cannot be reused'
     }
     writeFileSync(report, JSON.stringify(realReport))
     for (const stale of [
+      { dsh: '0.4.0-rc.1' }, { unregulated: '1.6.0' }, { easySearch: '0.1.1' },
       { dsh: '0.3.0-rc.5' }, { unregulated: '1.5.5' }, { easySearch: '0.1.0' }, { scholarCitationsSha256: undefined },
       { dsh: '0.3.0-rc.4' }, { unregulated: '1.5.1' },
       { dsh: '0.3.0-rc.2' }, { unregulated: '1.4.1' },

@@ -18,6 +18,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -268,6 +269,24 @@ internal class Hub(
         desk = null
     }
 
+    /** Consecutive failures share a delay until a live link completes a heartbeat. */
+    internal class LinkTiming {
+        private var retry = FIRST_RETRY
+
+        suspend fun backOff() {
+            delay(retry)
+            retry = (retry * 2).coerceAtMost(30_000L)
+        }
+
+        suspend fun keepAlive(pulse: suspend () -> Unit) {
+            while (currentCoroutineContext().isActive) {
+                delay(20_000)
+                pulse()
+                retry = FIRST_RETRY
+            }
+        }
+    }
+
     private fun watch(wait: Long = 0) {
         if (auth != Auth.SIGNED_IN || !active()) return
         val previous = watcher
@@ -275,7 +294,7 @@ internal class Hub(
         val next = scope.launch(start = CoroutineStart.LAZY) {
             previous?.join()
             delay(wait)
-            var backoff = 4_000L
+            val timing = LinkTiming()
             while (isActive && active()) {
                 try {
                     checking = true
@@ -298,7 +317,7 @@ internal class Hub(
                         delay(5_000)
                     } else {
                         selected = found
-                        connection.withLock { attach(found) }
+                        connection.withLock { attach(found, timing) }
                     }
                 } catch (error: SparkException) {
                     ensureActive()
@@ -312,8 +331,7 @@ internal class Hub(
                     if (error.problem !in retryable || error.problem == Problem.OFFLINE ||
                         error.problem == Problem.DISCONNECTED) reminders.disable()
                     if (error.problem !in retryable) return@launch
-                    delay(backoff)
-                    backoff = (backoff * 2).coerceAtMost(30_000L)
+                    timing.backOff()
                 }
             }
         }
@@ -362,7 +380,7 @@ internal class Hub(
         }
     }
 
-    private suspend fun attach(computer: Computer) {
+    private suspend fun attach(computer: Computer, timing: LinkTiming) {
         try {
             coroutineScope {
                 val link = team.connect(computer.id)
@@ -377,10 +395,7 @@ internal class Hub(
                 connected = current
                 current.show()
                 if (supported) launch { stream.collect() }
-                while (isActive) {
-                    delay(20_000)
-                    link.pulse()
-                }
+                timing.keepAlive(link::pulse)
             }
         } finally {
             connected = null
@@ -420,6 +435,7 @@ internal class Hub(
     }
 
     private companion object {
+        const val FIRST_RETRY = 4_000L
         val expired = setOf(Problem.SIGNED_OUT, Problem.ACCOUNT_DISABLED, Problem.KEYSTORE)
         val retryable = setOf(
             Problem.NETWORK, Problem.TIMEOUT, Problem.OFFLINE, Problem.DISCONNECTED, Problem.RATE_LIMIT,

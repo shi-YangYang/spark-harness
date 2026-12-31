@@ -43,3 +43,20 @@
   object-fit: contain;
   user-select: none;
 }
+.spark-wechat-tool .spark-wechat-row {
+  height: auto;
+  min-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  color: var(--dsw-alias-label-secondary);
+}
+.spark-wechat-tool .spark-wechat-title { flex-shrink: 1; min-width: 0; white-space: normal; }
+.spark-wechat-tool[data-tone="warning"] .spark-wechat-row { color: var(--dsw-alias-state-warn-label); }
+.spark-wechat-tool[data-tone="error"] .spark-wechat-row { color: var(--dsw-alias-state-error-primary); }
+.spark-wechat-tool .spark-wechat-inspect { flex: none; margin: 0; }
+.spark-wechat-tool pre {
+  margin: 4px 0;
+  max-height: min(36dvh, 20em);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}

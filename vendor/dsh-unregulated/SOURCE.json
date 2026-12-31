@@ -1,12 +1,12 @@
 {
-  "version": "1.6.0",
-  "commit": "30baedb7f75f31efc4eafded54b9ef00e04ab859",
+  "version": "1.6.1",
+  "commit": "7bf4f1ad05632698c4b2ad830342d72e6384c574",
   "repository": "https://github.com/shi-YangYang/dsh-unregulated",
   "scope": "kernel-runtime",
   "derived": {
     "package.json": {
       "from": "package.json",
-      "upstreamSha256": "3231c3b3e47ffd404fcf170e7423f6c1f924470974faec98b45d42ef9ee88538",
+      "upstreamSha256": "06e80dfbd6dd72a8743a3e4f46a56c78b1686154a2d6841cc82f52474ed9e99f",
       "fields": [
         "name",
         "description",
@@ -55,7 +55,7 @@
     "lib/refusal-retry.js": "b112bbf7f0b96aeacf865e77c077198886bb3656a94362d8f8d0d8b40949bdd7",
     "lib/seal.js": "bdd7a7ea44e15ef9486395c1b795f13f672c83f2e880dab2f12ef4655d66c2f8",
     "lib/tuning.js": "1d58c6f53aa08b235eecd54b38cdb3ef4913a84efa84321322dd9367d60d9a33",
-    "package.json": "af265a0a8a927ad04a07ff433a1769afdc9d9ff646e22d031386a70b375e763b",
+    "package.json": "fd0bd72bda435bff777a71323b8ec099f813af479404f0113a2128a7e8acc1e9",
     "prompts/unregulated.md": "ea97d8d2bf1fbfe9b019267157b3f7d07567523b02a069945789fdac3042ddb9",
     "tests/audit.test.mjs": "aae9950a74761370fb09ef21d58e802acc5d334727c3d51f67a98737bdb08808",
     "tests/diagnostics.test.mjs": "0053f24efe2aef05ebf7e6bdd019a43808236d92d74fa5d845d814ee61c0aba4",

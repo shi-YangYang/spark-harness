@@ -1,7 +1,7 @@
 import { randomUUID, type ECDH } from 'node:crypto'
 import { computerCipher, correlation, mobileKey, mobilePublic, phoneCipher } from './mobile-crypto.ts'
-import type { MobileAction, MobileResult } from './mobile.ts'
-import type { MobileDelivery, MobileEnvelope } from './mobile-wire.ts'
+import { mobileOutput, type MobileAction, type MobileResult } from './mobile.ts'
+import type { MobileDelivery, MobileEnvelope, MobileHeader } from './mobile-wire.ts'
 import { TeamError, type TeamClient } from './team.ts'
 
 export type MobileHostState = { computerId: string; connections: number }
@@ -12,7 +12,28 @@ export type MobileHostOptions = {
   handle: (input: MobileAction, signal: AbortSignal, channelId: string) => Promise<MobileResult>
 }
 
-async function respond(client: TeamClient, key: ECDH, delivery: MobileDelivery, signal: AbortSignal, handle: MobileHostOptions['handle']) {
+// A phone blocks further writes while a send is unresolved. Keep only the last
+// validated acceptance, scoped to this registration, never a replayable action.
+function withSendReceipt(handle: MobileHostOptions['handle']) {
+  let last: { requestId: string; workspaceId: string; sessionId: string } | undefined
+  return async (input: MobileAction, signal: AbortSignal, header: MobileHeader): Promise<MobileResult> => {
+    const result = await handle(input, signal, header.channelId)
+    if (input.action === 'send' && mobileOutput(input, result).action === 'send') {
+      last = { requestId: header.requestId, workspaceId: input.workspaceId, sessionId: input.sessionId }
+    }
+    if (input.action === 'history' && result.action === 'history') {
+      // Never trust an echoed query. Only this transport sees the original envelope.
+      if (result.sendReceipt !== undefined) return { action: 'error', code: 'failed' }
+      if (last && last.requestId === input.sendReceipt &&
+          last.workspaceId === input.workspaceId && last.sessionId === input.sessionId) {
+        return { ...result, sendReceipt: last.requestId }
+      }
+    }
+    return result
+  }
+}
+
+async function respond(client: TeamClient, key: ECDH, delivery: MobileDelivery, signal: AbortSignal, handle: ReturnType<typeof withSendReceipt>) {
   const { envelope, publicKey } = delivery
   const box = computerCipher(key, publicKey)
   const header = correlation(envelope)
@@ -31,7 +52,7 @@ async function respond(client: TeamClient, key: ECDH, delivery: MobileDelivery, 
   try { input = box.read(envelope) }
   catch { return deliver(box.reject(header)) }
   let result: MobileResult
-  try { result = await handle(input, deadline, header.channelId) }
+  try { result = await handle(input, deadline, header) }
   catch { result = { action: 'error', code: 'failed' } }
   if (!deadline.aborted) await deliver(box.reply(header, input, result))
 }
@@ -41,6 +62,7 @@ async function respond(client: TeamClient, key: ECDH, delivery: MobileDelivery, 
 export async function serveMobile(client: TeamClient, options: MobileHostOptions) {
   const key = mobileKey()
   const { computerId } = await client.mobile.open({ name: options.name, publicKey: mobilePublic(key) }, options.signal)
+  const handle = withSendReceipt(options.handle)
   const stop = new AbortController()
   const running = AbortSignal.any([options.signal, stop.signal])
   const jobs = new Map<string, AbortController>()
@@ -68,7 +90,7 @@ export async function serveMobile(client: TeamClient, options: MobileHostOptions
       const job = new AbortController()
       jobs.set(requestId, job)
       const signal = AbortSignal.any([running, job.signal])
-      void respond(client, key, request, signal, options.handle).catch(error => {
+      void respond(client, key, request, signal, handle).catch(error => {
         if (signal.aborted || (error instanceof TeamError && error.code === 'mobile_stale')) return
         stop.abort(error)
       }).finally(() => {

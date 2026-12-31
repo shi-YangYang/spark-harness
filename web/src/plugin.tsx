@@ -24,6 +24,8 @@ import { createInspection, RuntimeInspection } from './settings/RuntimeInspectio
 import { UpdateNotice, WorkbenchUpdates } from './settings/WorkbenchUpdates.tsx'
 import { Usage } from './usage/Usage.tsx'
 import { Wechat, WechatPanel, WechatTag } from './wechat/Wechat.tsx'
+import { WechatTool } from './wechat/WechatTool.tsx'
+import { wechatActions } from './wechat/wechat-tool-progress.ts'
 import { brandLocale } from './brand/brandLocale.ts'
 import { registerModelErrors } from './brand/modelErrors.tsx'
 import branding from './brand/brand.css'
@@ -169,7 +171,7 @@ export function apply(ctx: ClientContext) {
   }, ({ wide }) => <WechatTag client={client} wide={wide} />))
   ctx.slots.inject('plugins.item', () => ctx.slots.register({
     name: 'plugins.item', id: wechatPanel, label: '微信', order: 20,
-  }, ({ view }) => view === 'summary' ? '在标准模式下查询和发送微信消息。' : <Wechat client={client} />))
+  }, ({ view }) => view === 'summary' ? '在标准模式下收发微信消息，管理联系人、群聊、朋友圈和收藏。' : <Wechat client={client} />))
   registerSettings(ctx, id => navigate?.(id), client)
   registerMobile(ctx, client, id => navigate?.(id))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
@@ -190,6 +192,9 @@ export function apply(ctx: ClientContext) {
   ctx.slots.inject('tool.call.toolview', function* () {
     for (const key of ['list_friends', 'ask_friend_agent', 'get_friend_reply']) {
       yield ctx.slots.register({ name: 'tool.call.toolview', key }, FriendTool)
+    }
+    for (const key of Object.keys(wechatActions)) {
+      yield ctx.slots.register({ name: 'tool.call.toolview', key }, WechatTool)
     }
   })
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({

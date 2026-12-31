@@ -85,7 +85,11 @@ The Spark subscription sends your question and task context through the relay to
 
 **Use WeChat:** Each desktop launch signs out the previous Spark WeChat connection. Click **WeChat** (微信) in the sidebar, then **扫码登录** and scan the code with WeChat on your phone. When the badge says **已登录**, try “Check recent messages in the project group and save the latest attachment” in a personal Standard mode chat. Your model receives the results.
 
-Even in Read Only mode, Spark saves the messages you retrieve and attachments you download locally, by account. The desktop app defaults to `~/.spark-harness/native/wechat/` on Mac and `%USERPROFILE%\.spark-harness\native\wechat\` on Windows. Nothing goes into your project unless you ask to export it. Exporting requires Workspace Write or higher. **Full Access lets the assistant send messages and attachments without a second prompt.**
+Even in Read Only mode, Spark saves the messages you retrieve and attachments you download locally, by account. The desktop app defaults to `~/.spark-harness/native/wechat/` on Mac and `%USERPROFILE%\.spark-harness\native\wechat\` on Windows. Nothing goes into your project unless you ask to export it. Exporting requires Workspace Write or higher.
+
+**Full Access lets the assistant act on your WeChat requests without a second prompt, including opening red packets and accepting or returning transfers.** Try “Send both mockups from this project to the Heron WeChat group together.” You can also manage contacts, groups, Moments, favorites and stickers.
+
+**WeChat group mentions:** Include the group and the member’s name, for example, `在微信白鹭项目组里 @林夏，提醒他下午三点到会议室` (remind Lin Xia to come to the meeting room at 3 PM). If names overlap, provide the full group nickname. To notify everyone, explicitly use `@所有人`. WeChat group permissions apply.
 
 **Check costs:** Open **Token usage** (Token 用量) on your computer. The summary below the activity chart shows usage and estimated costs in USD for the selected period. Spark downloads OpenRouter’s public price list on demand and uses built-in rates offline. It calculates estimates locally without sending model names, usage or API keys to OpenRouter.
 

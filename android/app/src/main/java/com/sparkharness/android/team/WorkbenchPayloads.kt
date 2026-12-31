@@ -52,7 +52,7 @@ internal fun Wire.counters() = Counters(
     long("cacheReadTokens"), long("cacheWriteTokens"),
 )
 
-internal fun Wire.prompt() = Prompt(id("id"), obj("card") {
+internal fun Wire.prompt(draftKeys: Boolean) = Prompt(id("id"), obj("card") {
     when (text("kind")) {
         "desktop" -> PromptCard.Desktop
         "approval" -> PromptCard.Approval(enum("tool"), text("reason", 1, 400))
@@ -73,7 +73,9 @@ internal fun Wire.prompt() = Prompt(id("id"), obj("card") {
         )
         else -> fail(Problem.PROTOCOL)
     }
-})
+}, if (draftKeys) optional("draftKey", ::opaque) else null).also {
+    if (it.draftKey != null) protocol(it.draftKey != it.id && it.card is PromptCard.Questions && !it.card.continued)
+}
 
 internal fun Prompt.encode(answer: Answer) = json {
     when (val card = card) {

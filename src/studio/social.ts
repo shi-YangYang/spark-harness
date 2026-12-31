@@ -44,6 +44,7 @@ type Account = {
   taskAccessSupported: boolean
   unfinished: Map<number, UnfinishedAnswer>
   changingAccess: Map<string, symbol>
+  readReceipts: Map<string, Promise<void>>
   chatAccess: AbortController
   replyWaiters: Set<(friends: ReadonlyMap<string, Friend>) => void>
   summaries: { revision: string; consent?: AbortController }
@@ -253,7 +254,7 @@ export class Social {
     return {
       user, client, connection: { status: 'offline', dirty: false }, snapshot,
       grants: new TaskGrants(this.#db, this.#relay, user.handle), taskAccessSupported: false,
-      pending: new Map(), unfinished: new Map(), changingAccess: new Map(),
+      pending: new Map(), unfinished: new Map(), changingAccess: new Map(), readReceipts: new Map(),
       chatAccess: new AbortController(), replyWaiters: new Set(), summaries: { revision: randomUUID() },
       attempts: [], retryDelay: 1000, error: null, stop: () => {}
     }
@@ -557,8 +558,17 @@ export class Social {
 
   async read(input: StudioApi['read'][0]) {
     const s = this.#active(input)
-    await s.client.read(input.peer, input.through, input.friendshipId, input.channel)
-    if (s.snapshot?.friends.some(f => f.friendshipId === input.friendshipId && f.unread)) await this.#refresh(s)
+    const { peer, friendshipId, channel = 'agent', through } = input
+    // A phone and a reopened desktop chat can confirm the same row before the relay responds.
+    const key = JSON.stringify([peer, friendshipId, channel, through])
+    let receipt = s.readReceipts.get(key)
+    if (!receipt) {
+      receipt = s.client.read(peer, through, friendshipId, channel).then(() => {
+        if (s.snapshot?.friends.some(f => f.friendshipId === friendshipId && f.unread)) return this.#refresh(s)
+      }).finally(() => s.readReceipts.delete(key))
+      s.readReceipts.set(key, receipt)
+    }
+    await receipt
     this.#check(s, input)
     return ok
   }

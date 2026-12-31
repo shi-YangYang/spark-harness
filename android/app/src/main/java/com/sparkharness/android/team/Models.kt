@@ -43,7 +43,7 @@ data class Message(
     val partial: Boolean = false,
     val truncated: Boolean = false,
 )
-data class History(val session: Session, val messages: List<Message>, val hasMore: Boolean)
+data class History(val session: Session, val messages: List<Message>, val hasMore: Boolean, val sendReceipt: String? = null)
 data class Sessions(val sessions: List<Session>, val total: Int)
 
 enum class EntryKind { DIRECTORY, FILE }
@@ -60,7 +60,7 @@ data class Preview(
 )
 
 data class Pending(val session: Session, val prompt: Prompt? = null)
-data class Prompt(val id: String, val card: PromptCard)
+data class Prompt(val id: String, val card: PromptCard, val draftKey: String? = null)
 enum class ApprovalTool { READ, TODO_WRITE, ASK_USER_QUESTION }
 sealed interface PromptCard {
     data object Desktop : PromptCard

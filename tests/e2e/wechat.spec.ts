@@ -9,7 +9,7 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 const entry = (page: Page, name: string) => page.getByRole('navigation', { name: '插件导航' })
   .getByRole('button', { name, exact: true })
 const detail = (page: Page) => page.locator('[data-plugin-item-detail="spark-wechat"]')
-const disclosure = '查询结果发送给当前模型，完全权限下可直接发送消息和附件。'
+const disclosure = '当前模型可看到微信查询结果。开启「完全权限」后，助手会直接执行你要求的操作，包括拆红包、收款和退回转账，不再逐项确认。'
 const setHidden = (page: Page, value: boolean) => page.evaluate(hidden => {
   Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
   document.dispatchEvent(new Event('visibilitychange'))
@@ -139,6 +139,7 @@ test('WeChat uses the native plugin page for scanning, cancelling, retrying and 
   expect(reads).toEqual([])
   await wechat.click()
   const card = detail(alice)
+  await expect(card.getByText('在标准模式下收发微信消息，管理联系人、群聊、朋友圈和收藏。')).toBeVisible()
   const image = card.getByRole('img', { name: '微信登录二维码' })
   const scan = button(alice, '扫码登录')
   await expect(scan).toBeVisible()

@@ -145,6 +145,26 @@ test('mobile: only negotiated failed history can include a closed official failu
   ]) assert.deepEqual(mobileOutput(request, { ...result, session: { ...failed, ...change } }), rejected)
 })
 
+test('mobile: only an opted-in editable question may carry a separate draft identity', () => {
+  const legacy = { action: 'pending', workspaceId: 'w', sessionId: 's' } as const
+  const request = { ...legacy, draftKeys: true } as const
+  const card = {
+    kind: 'question', questions: [{ question: '地点', options: [], multi: false }], cancellable: true, continued: false,
+  }
+  const prompt = { id: 'submit', draftKey: 'd'.repeat(43), card }
+  const result = { action: 'pending', session, prompt }
+  const rejected = { action: 'error', code: 'failed' }
+  assert.deepEqual(mobileOutput(request, result), result)
+  assert.deepEqual(mobileOutput(legacy, result), rejected)
+  for (const change of [
+    { draftKey: 'short' }, { id: prompt.draftKey }, { card: { ...card, continued: true } },
+    { card: { kind: 'desktop' } }, { card: { kind: 'approval', tool: 'read', reason: '读取' } },
+  ]) assert.deepEqual(mobileOutput(request, { ...result, prompt: { ...prompt, ...change } }), rejected)
+  assert.equal(mobileAction.safeParse({
+    ...legacy, action: 'respond', promptId: 'submit', answer: { kind: 'cancel' }, draftKey: prompt.draftKey,
+  }).success, false)
+})
+
 test('mobile: bounded history keeps its cursor, flags excerpts and never forwards tool records', () => {
   const input = { action: 'history', workspaceId: 'w', sessionId: 's' } as const
   const page = {
@@ -220,6 +240,68 @@ test('mobile HTTP: role and account isolation, replace a computer or phone, disc
   await second.logout()
   assert.equal((await replacement.finished).code, 'unauthenticated')
   assert.deepEqual(await newPhone.mobile.computers(), { computers: [] })
+})
+
+test('mobile HTTP: a lost send reply is confirmed only by authorized history for that request, target and registration', async t => {
+  const { login } = await start(t)
+  const { client: desktop } = await login()
+  const { client: phone } = await login('Android')
+  const history = { action: 'history', workspaceId: 'w', sessionId: 's' } as const
+  const page: MobileResult = { action: 'history', session, messages: [], hasMore: false }
+  const denied = { action: 'error', code: 'denied' } as const
+  let allowed = true
+  let sends = 0
+  const handle: MobileHostOptions['handle'] = async input => {
+    if (!allowed) return denied
+    if (input.action === 'history') return { ...page, session: { ...session, id: input.sessionId } }
+    if (input.action !== 'send') return denied
+    sends++
+    if (sends === 2) return denied
+    if (sends === 3) return { action: 'send', session: { ...session, id: 'wrong' } }
+    return { action: 'send', session }
+  }
+  const host1 = await host(t, desktop, handle)
+  const original = await connectMobile(phone, host1.computerId)
+  const { call } = phone.mobile
+  const ids: string[] = []
+  phone.mobile.call = async (envelope, signal) => {
+    ids.push(envelope.requestId)
+    const reply = await call(envelope, signal)
+    if (ids.length === 1) throw new Error('lost reply')
+    return reply
+  }
+  await assert.rejects(original.call(send), /lost reply/)
+  await original.disconnect()
+  const next = await connectMobile(phone, host1.computerId)
+  const query = { ...history, sendReceipt: ids[0] }
+  const accepted = { ...page, sendReceipt: ids[0] }
+  assert.deepEqual(await next.call(history), page)
+  assert.deepEqual(await next.call({ ...query, sendReceipt: randomUUID() }), page)
+  assert.deepEqual(await next.call({ ...query, workspaceId: 'other' }), page)
+  assert.deepEqual(await next.call({ ...query, sessionId: 'other' }), { ...page, session: { ...session, id: 'other' } })
+  allowed = false
+  assert.deepEqual(await next.call(query), denied)
+  allowed = true
+  assert.deepEqual(await next.call(query), accepted)
+  assert.equal(sends, 1)
+  const rejected = { action: 'error', code: 'failed' }
+  assert.equal(mobileAction.safeParse({ ...send, sendReceipt: ids[0] }).success, false)
+  assert.deepEqual(mobileOutput(history, accepted), rejected)
+  assert.deepEqual(mobileOutput(query, { ...accepted, sendReceipt: randomUUID() }), rejected)
+  for (const refusal of [denied, rejected]) {
+    assert.deepEqual(await next.call(send), refusal)
+    assert.deepEqual(await next.call({ ...history, sendReceipt: ids.at(-1) }), page)
+  }
+  assert.deepEqual(await next.call(send), { action: 'send', session })
+  const latest = ids.at(-1)
+  assert.deepEqual(await next.call(query), page)
+  assert.deepEqual(await next.call({ ...history, sendReceipt: latest }), { ...page, sendReceipt: latest })
+  host1.stop.abort()
+  await host1.finished
+  const replacement = await host(t, desktop, handle)
+  const fresh = await connectMobile(phone, replacement.computerId)
+  assert.deepEqual(await fresh.call({ ...history, sendReceipt: latest }), page)
+  assert.equal(new Set(ids).size, ids.length)
 })
 
 test('mobile HTTP: queued, claimed, replayed, cancelled and stale calls bind both live sessions and one response', async t => {

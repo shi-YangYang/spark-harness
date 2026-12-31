@@ -42,7 +42,14 @@ internal class Seat {
     var search by mutableStateOf("")
     var searching by mutableStateOf(false)
     var days by mutableStateOf(0)
-    var uncertain by mutableStateOf(false)
+    private var needsReview by mutableStateOf(false)
+    var uncertain: Boolean
+        get() = needsReview
+        set(value) {
+            needsReview = value
+            if (!value) (recipient as? Recipient.Existing)?.sendRequest = null
+        }
+    val unresolvedSend get() = if (uncertain) (recipient as? Recipient.Existing)?.sendRequest else null
     var notice by mutableStateOf<String?>(null)
 
     val drafts = mutableStateMapOf<Target, String>()
@@ -50,15 +57,21 @@ internal class Seat {
     val friendDrafts = mutableStateMapOf<String, FriendDraft>()
     val readThrough = mutableMapOf<String, Long>()
     var picking by mutableStateOf<ImportTicket?>(null)
-    val hasDrafts get() = newDrafts.isNotEmpty() || drafts.isNotEmpty() || friendDrafts.isNotEmpty()
+    val hasDrafts get() = newDrafts.isNotEmpty() || drafts.isNotEmpty() || friendDrafts.isNotEmpty() ||
+        (recipient as? Recipient.Existing)?.answerDraft != null
 
-    fun existing(target: Target) = Recipient.Existing(target, drafts[target].orEmpty())
+    fun existing(target: Target) = (recipient as? Recipient.Existing)?.takeIf { it.target == target }
+        ?: Recipient.Existing(target, drafts[target].orEmpty())
 
     // The indexes contain only resumable drafts, never a blank editing buffer.
     fun save(address: Recipient, text: String) {
         address.text = text
         when (address) {
-            is Recipient.Existing -> drafts.saveText(address.target, text)
+            is Recipient.Existing -> {
+                // Even retyping the same words creates a different draft.
+                address.sendRequest = null
+                drafts.saveText(address.target, text)
+            }
             is Recipient.New -> if (text.isBlank()) newDrafts.remove(address.workspaceId) else newDrafts[address.workspaceId] = address
         }
     }

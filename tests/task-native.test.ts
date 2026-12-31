@@ -137,10 +137,15 @@ test('authorized Studio task reads and writes a note directly, keeps native cont
       const [first, read, followup] = rootCalls
       assert.equal(first.model, 'task-test')
       assert.match(JSON.stringify(first.messages), /个人偏好标识/)
+      const context = JSON.stringify(first.messages.filter(m => m.role === 'user'))
+      assert.match(context, /多个合理候选时先让用户选.*只列名称，同名才补必要区别.*选定前不读取或转述正文.*比较、汇总则直接按范围处理/)
+      assert.match(context, /起草或修改实用文稿.*保留所给事实的精度.*只给时刻不推定日期/)
+      assert.match(context, /不编造事实.*不擅自替用户承诺.*省略或留空/)
       for (const { messages } of rootCalls) {
         assertProgramRule(messages)
         const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n')
         assert.match(system, /当前发言人：好友 @alice（不是本机主人）/)
+        assert.match(system, /列文件选项时用纯文本，不附本机路径或文件链接/)
         assert.doesNotMatch(system, /@bob|任务发起人/)
         assert.doesNotMatch(JSON.stringify(messages), /来自好友 @alice 的任务/)
       }

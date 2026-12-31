@@ -5,7 +5,7 @@ import { kernelLayout } from '../kernel.ts'
 import { assertKernelLock, readKernelManifest } from '../kernel-contract.ts'
 
 // Native and queue components ship only with the installation, not a workbench update.
-export const wechatRevision = 'ad7c5206e6e89c7d7c2e337669cb9b46231bb1ab'
+export const wechatRevision = '38238969f1dd8938f99e4be43ac41305d5c14786'
 
 /** Bind to the original installation, not the currently active update directory. */
 export function runtimeFingerprint(root: string) {

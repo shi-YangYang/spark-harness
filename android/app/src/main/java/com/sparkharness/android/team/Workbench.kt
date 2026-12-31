@@ -51,32 +51,46 @@ class Workbench internal constructor(private val link: MobileChannel) {
         Sessions(list("sessions") { session() }, count("total"))
     }
 
-    private var supportsOfficialFailures: Boolean? = null
+    // Negotiate each read option once per connection. Never retry a transport error or a write.
+    private class ReadOption {
+        private var supported: Boolean? = null
+
+        suspend fun <T> read(load: suspend (Boolean) -> T): T {
+            supported?.let { return load(it) }
+            return try {
+                load(true).also { supported = true }
+            } catch (error: SparkException) {
+                if (!error.rejectedByDesktop || error.problem != Problem.INVALID_INPUT) throw error
+                supported = false
+                load(false)
+            }
+        }
+    }
+
+    private val historyFailures = ReadOption()
+    private val sendReceipts = ReadOption()
+    private val questionDrafts = ReadOption()
 
     suspend fun history(
         target: Target,
         before: Long? = null,
         after: Long? = null,
         limit: Int = 30,
-    ): History {
-        suspend fun read(officialFailures: Boolean) = link.call(action("history", target).apply {
+        sendReceipt: String? = null,
+    ): History = historyFailures.read { officialFailures ->
+        suspend fun load(receipt: String?) = link.call(action("history", target).apply {
             input(before == null || after == null)
             cursor("before", before)
             cursor("after", after)
             limit(limit)
             if (officialFailures) addProperty("officialFailures", true)
+            if (receipt != null) addProperty("sendReceipt", receipt)
         }, false) {
-            History(obj("session") { session(officialFailures) }, list("messages") { message() }, flag("hasMore"))
+            History(obj("session") { session(officialFailures) }, list("messages") { message() },
+                flag("hasMore"), optional("sendReceipt", ::uuid))
         }
-        supportsOfficialFailures?.let { return read(it) }
-        return try {
-            read(true).also { supportsOfficialFailures = true }
-        } catch (error: SparkException) {
-            // Only an older desktop's encrypted rejection of the new request shape warrants a second read.
-            if (!error.rejectedByDesktop || error.problem != Problem.INVALID_INPUT) throw error
-            supportsOfficialFailures = false
-            read(false)
-        }
+        if (sendReceipt == null) load(null)
+        else sendReceipts.read { supported -> load(if (supported) sendReceipt else null) }
     }
 
     suspend fun create(workspaceId: String, modelId: String? = null, presetId: String? = null): Session =
@@ -94,6 +108,7 @@ class Workbench internal constructor(private val link: MobileChannel) {
         modelId: String? = null,
         attachmentId: String? = null,
         jpeg: ByteArray? = null,
+        onRequest: ((String) -> Unit)? = null,
     ): Session = change(action("send", target).apply {
         input(attachmentId == null || jpeg == null)
         addProperty("text", checkedText(text))
@@ -107,7 +122,7 @@ class Workbench internal constructor(private val link: MobileChannel) {
                 addProperty("data", Base64.getEncoder().encodeToString(jpeg))
             })
         }
-    })
+    }, onRequest)
 
     suspend fun stop(target: Target): Session = change(action("stop", target))
 
@@ -123,8 +138,8 @@ class Workbench internal constructor(private val link: MobileChannel) {
     suspend fun archive(target: Target, archived: Boolean): Session =
         change(action("archive", target).apply { addProperty("archived", archived) })
 
-    private suspend fun change(body: JsonObject): Session =
-        link.call(body, true) { obj("session") { session() } }
+    private suspend fun change(body: JsonObject, onRequest: ((String) -> Unit)? = null): Session =
+        link.call(body, true, onRequest) { obj("session") { session() } }
 
     suspend fun files(
         workspaceId: String,
@@ -152,8 +167,12 @@ class Workbench internal constructor(private val link: MobileChannel) {
             )
         }
 
-    suspend fun pending(target: Target): Pending = link.call(action("pending", target), false) {
-        Pending(obj("session") { session() }, optional("prompt") { obj(it) { prompt() } })
+    suspend fun pending(target: Target): Pending = questionDrafts.read { draftKeys ->
+        link.call(action("pending", target).apply {
+            if (draftKeys) addProperty("draftKeys", true)
+        }, false) {
+            Pending(obj("session") { session() }, optional("prompt") { obj(it) { prompt(draftKeys) } })
+        }
     }
 
     suspend fun respond(target: Target, prompt: Prompt, answer: Answer): Session =

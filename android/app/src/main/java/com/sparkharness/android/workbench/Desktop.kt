@@ -26,6 +26,7 @@ internal val Page.watchesFriends get() = this == Page.FRIENDS || this == Page.AG
 private enum class FriendRefresh(val wait: Long) { CHANGED(220L), RETRY(2_500L) }
 
 private val workspacePages = setOf(Page.SESSIONS, Page.DRAFT, Page.CHAT, Page.FILES, Page.PREVIEW)
+private const val REATTACH = "连接已更新，请重新添加附件。"
 
 // Older desktops appended the route's own six-character prefix to duplicate
 // and fallback labels. Keep ordinary model names and the actual routes intact.
@@ -67,7 +68,7 @@ internal class Desktop(
         private set
     var retryPage by mutableStateOf<ListPosition?>(null)
         private set
-    private data class Feedback(val message: String, val readFor: Page? = null)
+    private data class Feedback(val message: String, val readFor: Page? = null, val sendRequest: String? = null)
     private var feedback by mutableStateOf<Feedback?>(null)
     var error: String?
         get() = feedback?.message
@@ -197,7 +198,7 @@ internal class Desktop(
         closed = true
         poll?.cancel()
         if (submitting) seat.uncertain = true
-        if (editor?.attachment != null || toAttach != null) seat.notice = "连接已更新，请重新添加附件。"
+        if (editor?.attachment != null || toAttach != null) seat.notice = REATTACH
         editor = null
         agent = null
         toAttach = null
@@ -205,9 +206,17 @@ internal class Desktop(
         files.reset()
     }
 
+    internal fun confirmSend(source: Chat, receipt: String): Boolean {
+        if (chat !== source || seat.unresolvedSend != receipt) return false
+        if (feedback?.sendRequest == receipt) feedback = null
+        if (seat.notice == REATTACH) seat.notice = null
+        seat.uncertain = false
+        return true
+    }
+
     private fun failed(failure: SparkException, readFor: Page? = null) {
         if (closed) return
-        if (failure.mayHaveCommitted && work == Work.WRITE) seat.uncertain = true
+        val unknownWrite = failure.mayHaveCommitted && work == Work.WRITE
         if (work == Work.MORE) retryPage = nextPage()
         val message = when (failure.problem) {
             Problem.NOT_FOUND -> when (page) {
@@ -230,7 +239,7 @@ internal class Desktop(
             else -> failure.problem.hint
         }
         if (readFor == null || feedback == null || feedback?.readFor == readFor) {
-            feedback = Feedback(message, readFor)
+            feedback = Feedback(message, readFor, if (unknownWrite) seat.unresolvedSend else null)
         }
         when (failure.problem) {
             Problem.SIGNED_OUT, Problem.ACCOUNT_DISABLED, Problem.NETWORK, Problem.OFFLINE,
@@ -316,9 +325,13 @@ internal class Desktop(
                 api.action()
                 null
             } catch (failure: SparkException) {
+                // A dropped stream can cancel Requests' failure callback before close().
+                // Keep the unresolved write on the seat before releasing the write lock.
+                if (!closed && failure.mayHaveCommitted) seat.uncertain = true
                 // Once creation was acknowledged, even a failed send must open the real
                 // conversation. Reconcile it by reading; never repeat either mutation.
                 if (!opening || page != Page.CHAT) throw failure
+                currentCoroutineContext().ensureActive()
                 failure
             } catch (cancelled: CancellationException) {
                 seat.uncertain = true

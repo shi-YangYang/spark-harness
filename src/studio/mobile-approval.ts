@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import type { MobileCard } from '../shared/mobile-prompts.ts'
@@ -22,7 +23,7 @@ export function safeQuestion(card: Extract<MobileCard, { kind: 'question' }>) {
 type Turn = NonNullable<ReturnType<MobileTurns['turn']>>
 type Permit = { turn: Turn; fileCurrent?: () => boolean; policyAllows?: () => boolean }
 type Approval = Extract<MobileCard, { kind: 'approval' }>
-const denied = '手机回合不允许执行此操作，请在电脑上重新发起。'
+const denied = '手机回合不允许执行此操作，请在电脑上重新发起。不要重试或改用其他工具。'
 const desktop = { kind: 'desktop' } as const
 
 /** Restrict the actual phone-origin turn, not the whole session. No mobile
@@ -33,6 +34,25 @@ export function approvalDetails(ctx: Context, files: ReturnType<typeof mobileFil
   const permits = new WeakMap<ToolExecution, Permit>()
   const key = (session: string, call: string) => JSON.stringify([session, call])
   const deny = (reason = denied): PreToolDecision => ({ kind: 'deny', reason })
+
+  // DSH refreshes runtime context after pre-step, before each model request.
+  // Use the same turn as the guard, including a desktop question answered by phone.
+  ctx.systemPrompt.context({
+    name: 'spark-harness:mobile-capabilities',
+    order: ctx.systemPrompt.getContextOrder('WEB_SURFACE') + 3,
+    required: true, interpolate: false,
+    text({ agent, session, modelSelection }) {
+      if (!agent || agent.session !== session || !modelSelection) return ''
+      const turn = turns.turn(agent)
+      if (turn?.revision === undefined) return ''
+      const tools = turns.current(agent, turn) && ctx.agentPresets.composedPreset(agent.ctx) === 'standard'
+        ? '仅可按权限提问（ask_user_question）、更新本会话待办（todo_write）和经单次确认读取工作区内指定的文本文件（read）。'
+        : '不可调用工具，直接用文字回答或提问。'
+      return '本轮由手机发起或接续。' + tools +
+        '即使工具列表中有其他操作也不可用。需要写文件等超出范围的操作时，直接说明未执行，请在电脑上重新发起。' +
+        '不要先试探；被拒绝后停止，不重试或换工具。'
+    },
+  })
 
   async function inspect(exec: ToolExecution, turn: Turn) {
     const { agent, name, signal, arguments: args } = exec

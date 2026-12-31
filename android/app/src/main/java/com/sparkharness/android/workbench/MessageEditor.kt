@@ -13,7 +13,10 @@ internal sealed class Recipient(val workspaceId: String, initial: String) {
     // Keep the live input (including indentation) through a trip to the attachment picker.
     var text by mutableStateOf(initial)
 
-    class Existing(val target: Target, initial: String) : Recipient(target.workspaceId, initial)
+    class Existing(val target: Target, initial: String) : Recipient(target.workspaceId, initial) {
+        var sendRequest: String? = null
+        var answerDraft by mutableStateOf<QuestionDraft?>(null)
+    }
     class New(workspaceId: String) : Recipient(workspaceId, "") {
         var modelId by mutableStateOf<String?>(null)
         var presetId by mutableStateOf<String?>(null)
