@@ -109,7 +109,7 @@ async function stageEasySearch(stage) {
   return runtimeFiles(stage, easySearchPackage)
 }
 
-// Easy-Search 0.1.1: missing counts must be absent, not undefined, in DSH's
+// Easy-Search 0.1.2: missing counts must be absent, not undefined, in DSH's
 // lossless JSON. Adapt only the verified staged module shared by both tools.
 async function adaptScholarCitations(stage) {
   const path = join(stage, scholarCitationsFile)

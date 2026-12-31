@@ -20,7 +20,7 @@ test('Easy-Search: native panel, commands, local tools and persistent opt-out', 
   const origin = new URL(alice.url()).origin
   const state = await panel(alice)
   expect(state).toMatchObject({
-    ns: 'easy-search', version: '0.1.1', writable: true, settings: { provider: 'auto' },
+    ns: 'easy-search', version: '0.1.2', writable: true, settings: { provider: 'auto' },
     integration: { searchProvider: 'easy-search', fetchProvider: 'easy-search' },
   })
   expect((await fetch(origin + '/api/easy-search/state')).status).toBe(401)
