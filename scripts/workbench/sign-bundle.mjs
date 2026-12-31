@@ -3,7 +3,7 @@ import { appendFileSync, createWriteStream, lstatSync, readdirSync } from 'node:
 import { link, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { assetFingerprint, bundleName } from '../release-draft.mjs'
+import { bundleName } from '../release-draft.mjs'
 import { releaseVersion } from '../release-version.mjs'
 import { readSource } from './publish.mjs'
 import { takeSigningKey } from './release-key.mjs'
@@ -67,9 +67,8 @@ async function signBundle() {
       for (const installer of installers) yield* installer.contents()
     }
     const digest = await writeBundle(bundleName(version), contents())
-    const fingerprint = assetFingerprint(version, [macos.sha256, windows.sha256, digest])
-    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'assets_sha256=' + fingerprint + '\n')
-    console.log('已签名并校验：' + bundleName(version) + '，制品摘要 ' + fingerprint)
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'bundle_sha256=' + digest + '\n')
+    console.log('已签名并校验：' + bundleName(version) + '，SHA-256 ' + digest)
   } finally {
     await Promise.all(installers.map(installer => installer.close()))
   }
