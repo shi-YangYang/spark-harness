@@ -131,7 +131,7 @@ export class TeamError extends Error {
 export const accessChanged = () => new TeamError(409, 'agent_access_changed', 'Agent 聊天权限已变化，请刷新后重试')
 export const accessUnsupported = () => new TeamError(501, 'agent_access_unsupported', '请先升级中转服务，再使用 Agent 聊天')
 export const accessRequestUnsupported = () => new TeamError(501, 'access_request_unsupported', '请先升级中转服务，再申请访问 Agent')
-export const taskUpgradeRequired = () => new TeamError(426, 'task_upgrade_required', '请升级工作台后再使用 Agent 聊天')
+export const taskUpgradeRequired = () => new TeamError(426, 'task_upgrade_required', '请升级 Spark Harness 后再使用 Agent 聊天')
 export const askDenied = () => new TeamError(403, 'agent_access_denied', '对方尚未允许你访问其 Agent')
 export const agentOnly = () => new TeamError(400, 'invalid_input', '只支持 Agent 聊天')
 

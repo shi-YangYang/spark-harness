@@ -197,8 +197,8 @@ export function apply(ctx: ClientContext) {
       yield ctx.slots.register({ name: 'tool.call.toolview', key }, WechatTool)
     }
   })
-  ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
-    name: 'conversation.input.dock', id: 'spark-friend-recipient', order: 15,
+  ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+    name: 'conversation.input.left', id: 'spark-friend-recipient', order: 15,
   }, props => <FriendDock {...props} ctx={ctx} client={client} handoff={handoff}
     showFriends={() => ctx.layout.selectPanel(panel)} />))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({

@@ -1,32 +1,70 @@
+/* The native input row is the size container even when a side panel is open. */
 .spark-row.spark-friend-dock {
+  flex: none;
+  gap: 4px;
+  white-space: nowrap;
+}
+.spark-friend-dock:empty, .spark-friend-feedback:empty { display: none; }
+.spark-friend-dock button {
+  height: 30px;
+  padding-inline: 8px;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+}
+.spark-friend-dock .spark-choose {
+  max-width: 200px;
+  border-radius: var(--dsw-radius-xl);
+  color: var(--dsw-alias-state-business-primary);
+  background: var(--dsw-alias-button-ghost-active-fill);
+}
+.spark-friend-dock .spark-choose:is(:hover, [aria-expanded="true"]) {
+  background: var(--dsw-alias-button-ghost-active-hover);
+}
+.spark-choose .spark-avatar { width: 20px; height: 20px; font-size: 12px; }
+.spark-choose svg { flex: none; }
+.spark-recipient, .spark-recipient-handle { overflow: hidden; text-overflow: ellipsis; }
+.spark-recipient-handle { max-width: 52%; font-weight: 400; color: var(--dsw-alias-label-secondary); }
+.spark-friend-dock .spark-view-agent { position: relative; width: 30px; padding: 0; }
+.spark-view-agent .spark-count {
+  position: absolute;
+  inset: -5px -5px auto auto;
+  min-width: 15px;
+  padding-inline: 4px;
+  line-height: 15px;
+  font-size: 10px;
+  pointer-events: none;
+}
+@container (max-width: 580px) {
+  .spark-friend-dock .spark-choose { max-width: 135px; }
+  .spark-recipient-handle { display: none; }
+}
+@container (max-width: 408px) {
+  .spark-friend-dock .spark-choose { max-width: 90px; padding-inline: 6px; }
+  .spark-choose-label, .spark-choose .spark-avatar { display: none; }
+}
+@container (max-width: 352px) {
+  .spark-choose .spark-avatar { display: grid; }
+  .spark-recipient { display: none; }
+}
+
+/* Only access, recovery and error messages can occupy a separate row. */
+.spark-row.spark-friend-feedback {
   align-self: center;
   box-sizing: border-box;
   width: calc(100% - 2 * var(--dsh-composer-side-clearance));
   max-width: var(--dsh-composer-card-max-width);
-  padding-inline: 6px;
   padding-block-start: var(--dsh-composer-dock-inset);
   flex-wrap: wrap;
-  gap: var(--spark-gap, 8px) 12px;
-  /* The native sticky composer fades at the top, behind this first row. */
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.spark-friend-dock:empty { display: none; }
-.spark-friend-dock button { flex: none; }
-.spark-friend-dock .spark-choose {
-  min-height: 32px;
-  padding-inline: 10px;
-  border-radius: var(--dsw-radius-xl);
-  color: var(--dsw-alias-state-business-primary);
-  background: var(--dsw-alias-button-ghost-active-fill);
-}
-.spark-friend-dock .spark-choose:hover { background: var(--dsw-alias-button-ghost-active-hover); }
-.spark-draft-hint { flex: 1 1 240px; }
 .spark-kept-draft { flex: 1 1 auto; min-width: 0; }
-.spark-friend-dock .spark-fill-address {
+.spark-friend-feedback .spark-fill-address {
   max-width: 100%;
   height: auto;
   padding-block: 6px;
@@ -36,17 +74,6 @@
 .spark-dock-access { flex-wrap: wrap; border-radius: var(--dsw-radius-md); }
 .spark-dock-access .spark-apply { min-height: 32px; padding-inline: 10px; font-size: 13px; }
 .spark-dock-access .spark-error { color: var(--dsw-alias-state-error-primary); }
-.spark-recipient { flex: 1 1 auto; }
-.spark-friend-dock .spark-recipient-actions { flex-wrap: wrap; gap: inherit; margin-inline-start: auto; }
-.spark-recipient .spark-avatar { width: 32px; height: 32px; font-size: 14px; }
-.spark-recipient .spark-identity > span { font-weight: 500; }
-.spark-recipient .spark-identity small { white-space: normal; overflow-wrap: anywhere; }
-.spark-friend-dock .spark-view-agent { position: relative; min-height: 32px; }
-.spark-view-agent .spark-count {
-  position: absolute;
-  inset: -9px -8px auto auto;
-  box-shadow: 0 0 0 2px var(--dsw-alias-bg-base);
-}
 .spark-agent-notice {
   position: absolute;
   width: 1px;
@@ -97,35 +124,17 @@
   color: var(--dsw-alias-state-business-primary);
   font-size: 13px;
 }
-.spark-friend-dock button:focus-visible, .spark-picker .spark-contact:focus-visible {
+:is(.spark-friend-dock, .spark-friend-feedback) button:focus-visible, .spark-picker .spark-contact:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
 }
 
 @media (min-width: 768px) {
-  /* The host already applies the same side clearance as the workspace row. */
-  .spark-row.spark-friend-dock {
-    padding-inline: 0;
-    color: var(--spark-ink);
-    --dsh-button-outline-color: var(--spark-field-border);
-  }
-  .spark-friend-dock button {
-    min-height: 32px;
-    border-radius: var(--dsw-radius-md);
-    font-weight: 500;
-  }
   .spark-friend-dock .spark-choose {
-    --dsw-alias-interactive-bg-hover: var(--spark-selection);
-    --dsw-alias-interactive-bg-active: var(--spark-selection);
-    gap: 6px;
-    border-radius: var(--dsw-radius-md);
     color: var(--spark-accent);
     background: color-mix(in srgb, var(--spark-selection) 58%, var(--dsw-alias-bg-base));
   }
   .spark-friend-dock .spark-choose:is(:hover, [aria-expanded="true"]) { background: var(--spark-selection); }
-  .spark-friend-dock .spark-recipient { gap: 10px; }
-  .spark-recipient .spark-identity > span { font-weight: 600; }
-  .spark-friend-dock :is(.spark-draft-hint, .spark-kept-draft) { font-size: 13px; }
   button.spark-share { color: var(--dsw-alias-label-secondary); }
 
   .spark-modal.spark-choice-dialog {
@@ -171,7 +180,7 @@
   .spark-picker .spark-identity > span { font-weight: 600; font-size: 15px; }
   .spark-picker .spark-subtle { font-size: 13px; }
   .spark-picker .spark-choice-action { color: var(--spark-accent); font-weight: 500; }
-  .spark-friend-dock button:focus-visible, .spark-choice-dialog button:focus-visible {
+  :is(.spark-friend-dock, .spark-friend-feedback) button:focus-visible, .spark-choice-dialog button:focus-visible {
     outline: var(--dsw-focus-ring-width) solid var(--spark-focus);
     outline-offset: 2px;
   }

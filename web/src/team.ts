@@ -8,7 +8,7 @@ import { serviceMessage } from './service-message.ts'
 
 const reopen = '请重新启动 Spark Harness 桌面'
 const disconnected = '实时更新中断，正在重连'
-const upgrade = '请升级工作台后再使用 Agent 聊天'
+const upgrade = '请升级 Spark Harness 后再使用 Agent 聊天'
 export class LoginRequired extends Error {}
 
 function agentMessage(message: Message) {
