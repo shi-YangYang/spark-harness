@@ -10,14 +10,13 @@ import { test } from 'node:test'
 import {
   desktopManifestBytes, desktopReleaseId, desktopTargets, installerName, MAX_INSTALLER_BYTES, verifyDesktopManifest,
 } from '../src/shared/desktop-release.ts'
-import { verifyRelease } from '../src/shared/release.ts'
 import { installerFixture, releaseFixture } from './release-fixture.ts'
 
 const mac = 'darwin-arm64'
 const win = 'win32-x64'
 
-test('format 2: signed desktop type, target and strict versions are independent of format 1', () => {
-  const { desktop, publicKey } = releaseFixture()
+test('format 2: desktop type, target and strict versions are signed; a former workbench cannot be installed', () => {
+  const { desktop, publicKey, pack: workbench } = releaseFixture()
   const pack = desktop(mac)
   const line = pack.subarray(0, pack.indexOf(10))
   const manifest = JSON.parse(line.toString())
@@ -25,7 +24,8 @@ test('format 2: signed desktop type, target and strict versions are independent 
   assert.deepEqual(verify(manifest), manifest)
   assert.deepEqual(desktopManifestBytes(manifest), line)
   assert.equal(desktopReleaseId(manifest), createHash('sha256').update(line).digest('hex'))
-  assert.throws(() => verifyRelease(pack, publicKey), /清单/)
+  const legacy = workbench()
+  assert.throws(() => verify(JSON.parse(legacy.subarray(0, legacy.indexOf(10)).toString())), /清单/)
   assert.throws(() => verifyDesktopManifest(manifest, publicKey, win), /平台/)
   assert.throws(() => verifyDesktopManifest({ ...manifest, target: win }, publicKey, win), /签名/)
   for (const item of [{ version: '0.2.1' }, { notes: '修改' }, { size: 1024 }, { sha256: 'a'.repeat(64) }]) {

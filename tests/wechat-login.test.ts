@@ -217,17 +217,19 @@ function harness(t: TestContext) {
   return { runtime, login, owner, account, contents, events, changes, start }
 }
 
-test('wechat: a temporary signed workbench cannot supply wx; a missing or linked program is unavailable', t => {
+test('wechat: host and wx come from the same application; a missing or linked program is unavailable', t => {
   const fileset = files()
   t.after(() => rmSync(fileset.root, { force: true, recursive: true }))
   const { root, launchDirectory, plugin } = fileset
   const settings = studioSettings(root, { SPARK_MODEL: 'local', SPARK_BASE_URL: 'https://models.example/v1' })
   const rows = profile(root, 'http://127.0.0.1:6667', settings, 'http://127.0.0.1:1234/v1', undefined, undefined,
-    { studio: join(root, 'update', 'studio'), updates: { mode: 'production', current: { id: 'test', version: '1' } } },
     false, undefined, launchDirectory)
   const entry = rows.find(row => 'insert' in row && row.insert)
   assert.ok(entry && 'insert' in entry && entry.insert)
-  const host = entry.insert.find(row => row.id === 'spark-harness')?.config as { wechat: WechatRuntime }
+  const pluginRow = entry.insert.find(row => row.id === 'spark-harness')
+  assert.equal(pluginRow?.name, fileURLToPath(new URL('../src/studio/host.ts', import.meta.url)))
+  const host = pluginRow?.config as { wechat: WechatRuntime }
+  assert.equal('updates' in host, false)
   assert.deepEqual(host.wechat, { root: fileURLToPath(new URL('../', import.meta.url)), launchDirectory })
   assert.ok(entry.insert.some(row => row.id === 'spark-program-files' && 'launchDirectory' in row.config &&
     row.config.launchDirectory === launchDirectory))

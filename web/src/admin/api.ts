@@ -5,7 +5,7 @@ import { androidVersionCode } from '../../../src/shared/android-version.ts'
 import type { LoginSettings } from '../../../src/relay/login.ts'
 import type { OfficialSettings } from '../../../src/relay/official-settings.ts'
 import type { BundleState } from '../../../src/relay/release-bundle.ts'
-import type { DesktopTarget } from '../../../src/shared/desktop-release.ts'
+import type { DesktopManifest, DesktopTarget } from '../../../src/shared/desktop-release.ts'
 import type {
   ReleaseDetail, ReleaseItem, ReleaseMetadata, ReleaseQuery, ReleaseState,
 } from '../../../src/relay/releases.ts'
@@ -18,10 +18,10 @@ export type LoginState = ReturnType<LoginSettings['status']>
 type OfficialState = ReturnType<OfficialSettings['status']>
 export type AdminAPI = ReturnType<typeof openSession>
 export type ReleaseAPI = ReturnType<AdminAPI['channel']>
-export type ReleaseChannel = 'workbench' | DesktopTarget
-export const channelNames = { workbench: '工作台', 'darwin-arm64': 'macOS', 'win32-x64': 'Windows' }
+export type ReleaseChannel = DesktopTarget
+export const channelNames = { 'darwin-arm64': 'macOS', 'win32-x64': 'Windows' }
 export const channelDetails = {
-  workbench: '工作台更新', 'darwin-arm64': '桌面应用 · macOS Apple Silicon', 'win32-x64': '桌面应用 · Windows x64',
+  'darwin-arm64': '桌面应用 · macOS Apple Silicon', 'win32-x64': '桌面应用 · Windows x64',
 }
 export type Preview = { file: File; version: string; notes: string; size: number }
 export type InstallerPreview = { file: File; version: string; target: InstallerTarget }
@@ -38,10 +38,13 @@ async function readHeader(file: File, state: ReleaseState | BundleState) {
   const end = bytes.indexOf(10)
   const invalid = new Error('无法读取版本信息，请选择完整的 Spark 更新包')
   if (end <= 0) throw invalid
-  let data
-  try { data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, end))) }
+  let data, header
+  try {
+    header = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, end))
+    data = JSON.parse(header)
+  }
   catch { throw invalid }
-  if (data?.app !== 'spark-harness') throw invalid
+  if (data?.app !== 'spark-harness' || JSON.stringify(data) !== header) throw invalid
   return { data, payloadSize: file.size - end - 1, invalid }
 }
 
@@ -49,14 +52,23 @@ function validVersion(version: unknown): version is string {
   return typeof version === 'string' && /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(version)
 }
 
-function validDescription(version: unknown, notes: unknown) {
-  return validVersion(version) && typeof notes === 'string' && !!notes.trim() && notes.length <= 2048
+// The signed headers are canonical. Check their layout before uploading a potentially large file.
+function desktopHeader(item: DesktopManifest) {
+  return item?.format === 2 && item.app === 'spark-harness' && item.kind === 'desktop' &&
+    Object.keys(item).join(',') === 'format,app,kind,target,version,notes,size,sha256,signature' &&
+    (item.target === 'darwin-arm64' || item.target === 'win32-x64') &&
+    validVersion(item.version) && item.version.split('.').every(n => Number(n) <= 65535) &&
+    typeof item.notes === 'string' && !!item.notes && item.notes.trim() === item.notes &&
+    item.notes.length <= 2048 && !item.notes.includes('\0') && !/\p{Cs}/u.test(item.notes) &&
+    Number.isSafeInteger(item.size) && item.size > 0 &&
+    typeof item.sha256 === 'string' && /^[a-f0-9]{64}$/.test(item.sha256) &&
+    typeof item.signature === 'string' && item.signature.length === 88
 }
 
 export function previewInstaller(file: File, state: BundleState): InstallerPreview {
   const name = /^Spark-Harness-([\d.]+)-(darwin-arm64\.dmg|win32-x64\.exe|android\.apk)$/.exec(file.name)
   if (!name || !validVersion(name[1])) {
-    throw new Error('请使用 GitHub 发布草稿中原名的 .dmg、.exe 或 .apk 安装包')
+    throw new Error('请选择保留原名的 .dmg、.exe 或 .apk 安装包')
   }
   const version = name[1]
   const target = name[2] === 'android.apk' ? 'android' : name[2] === 'darwin-arm64.dmg' ? 'darwin-arm64' : 'win32-x64'
@@ -73,16 +85,17 @@ export function previewInstaller(file: File, state: BundleState): InstallerPrevi
 
 export async function previewBundle(file: File, state: BundleState): Promise<Preview> {
   const { data, payloadSize, invalid } = await readHeader(file, state)
-  if (data.format !== 3 || data.kind !== 'bundle') throw new Error('请选择包含两个平台安装包的合并 .spark 更新包')
-  const { workbench, macos, windows } = data
-  if (workbench?.format !== 1 || macos?.format !== 2 || windows?.format !== 2 ||
-    macos.target !== 'darwin-arm64' || windows.target !== 'win32-x64' ||
-    typeof data.signature !== 'string' || data.signature.length !== 88) throw invalid
-  const { version, notes } = workbench
-  if (!validDescription(version, notes) || version.split('.').some((n: string) => Number(n) > 65535) ||
-    [workbench, macos, windows].some(item => item.app !== data.app || item.version !== version ||
-      item.notes !== notes || !Number.isSafeInteger(item.size) || item.size <= 0) ||
-    workbench.size + macos.size + windows.size !== payloadSize) throw invalid
+  if (data.format !== 4 || data.kind !== 'bundle' ||
+    Object.keys(data).join(',') !== 'format,app,kind,macos,windows,signature') {
+    throw new Error('请选择包含 macOS 和 Windows 的新版合并 .spark 更新包')
+  }
+  const { macos, windows } = data
+  if (!desktopHeader(macos) || macos.target !== 'darwin-arm64' || !desktopHeader(windows) || windows.target !== 'win32-x64' ||
+    typeof data.signature !== 'string' || data.signature.length !== 88 ||
+    macos.version !== windows.version || macos.notes !== windows.notes ||
+    macos.size > state.maxInstallerBytes || windows.size > state.maxInstallerBytes ||
+    macos.size + windows.size !== payloadSize) throw invalid
+  const { version, notes } = macos
   if (state.floor && version.localeCompare(state.floor, 'en', { numeric: true }) <= 0) {
     throw new Error('版本号须高于 ' + state.floor + '，请选择更新的发布包')
   }
@@ -91,14 +104,10 @@ export async function previewBundle(file: File, state: BundleState): Promise<Pre
 
 export async function preview(file: File, state: ReleaseState, channel: ReleaseChannel): Promise<Preview> {
   const { data, payloadSize, invalid } = await readHeader(file, state)
-  if (data.size !== payloadSize || data.size <= 0 || !validDescription(data.version, data.notes)) throw invalid
-  const target = data.format === 1 ? 'workbench' : data.format === 2 && data.kind === 'desktop' &&
-    (data.target === 'darwin-arm64' || data.target === 'win32-x64') ? data.target as DesktopTarget : undefined
-  if (!target) throw invalid
+  if (data.format !== 2) throw new Error('请选择 ' + channelNames[channel] + ' 单平台 .spark 更新包')
+  if (!desktopHeader(data) || data.size !== payloadSize) throw invalid
+  const target: DesktopTarget = data.target
   if (target !== channel) throw new Error('请选择「' + channelNames[channel] + '」更新包，或切换到「' + channelNames[target] + '」后再上传')
-  if (target !== 'workbench' && (data.version.split('.').some((n: string) => Number(n) > 65535) ||
-    typeof data.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(data.sha256) ||
-    typeof data.signature !== 'string' || data.signature.length !== 88)) throw invalid
   return { file, version: data.version, notes: data.notes, size: file.size }
 }
 
@@ -110,11 +119,38 @@ export class AdminError extends Error {
   }
 }
 
+export type UploadEvents = { cancel: AbortSignal; progress(percent: number): void }
+type Upload = UploadEvents & { file: File; metadata?: ReleaseMetadata }
 type Write = {
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   revision?: string
   json?: object
-  upload?: { file: File; metadata?: ReleaseMetadata; cancel?: AbortSignal }
+  upload?: Upload
+}
+
+// XHR observes bytes sent by the browser, not bytes read from disk. The request
+// remains cancellable after the last byte while the relay validates and commits it.
+async function sendFile(path: string, method: string, headers: Headers, signal: AbortSignal, upload: Upload) {
+  const url = new URL(path, location.origin)
+  const xhr = new XMLHttpRequest()
+  const abort = () => xhr.abort()
+  if (signal.aborted) throw new Error('已停止上传')
+  xhr.open(method, url)
+  headers.forEach((value, key) => xhr.setRequestHeader(key, value))
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    await new Promise<void>((resolve, reject) => {
+      xhr.upload.onprogress = event => upload.progress(Math.min(100, Math.floor(100 * event.loaded / upload.file.size)))
+      xhr.upload.onload = () => upload.progress(100)
+      xhr.onload = () => resolve()
+      xhr.onabort = xhr.onerror = xhr.ontimeout = () => reject(new Error('上传中断'))
+      xhr.send(upload.file)
+    })
+    if (signal.aborted || xhr.responseURL !== url.href) throw new Error('无法确认上传结果')
+    return new Response(xhr.responseText, { status: xhr.status })
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
 }
 
 function params(query: Record<string, string | number>) {
@@ -154,11 +190,13 @@ export function openSession(password: string, expired: () => void) {
       headers.set('Content-Type', 'application/octet-stream')
       if (write.upload.metadata) headers.set('X-Spark-Release-Metadata', encodeURIComponent(JSON.stringify(write.upload.metadata)))
     }
-    const upload = write?.upload?.cancel
-    const deadline = requestDeadline(upload ? 30 * 60 * 1000 : 30_000, controller.signal, upload ?? cancel)
+    const upload = write?.upload
+    const deadline = requestDeadline(upload ? 30 * 60 * 1000 : 30_000, controller.signal, upload?.cancel ?? cancel)
+    const url = '/v1/admin/' + path
+    const method = write?.method ?? 'GET'
     try {
-      const response = await fetch('/v1/admin/' + path, {
-        method: write?.method ?? 'GET', body: write?.upload?.file ?? JSON.stringify(write?.json), headers,
+      const response = upload ? await sendFile(url, method, headers, deadline.signal, upload) : await fetch(url, {
+        method, body: JSON.stringify(write?.json), headers,
         redirect: 'error', cache: 'no-store', mode: 'same-origin', credentials: 'omit',
         signal: deadline.signal,
       })
@@ -176,23 +214,23 @@ export function openSession(password: string, expired: () => void) {
       return data
     } catch (error) {
       if (error instanceof AdminError || cancel?.aborted) throw error
-      const check = write?.upload?.metadata ? '草稿' : '发布结果'
-      if (upload?.aborted) throw new AdminError(0, '已停止上传，请重新加载并核对' + check)
+      const check = upload?.metadata ? '草稿' : '发布结果'
+      if (upload?.cancel.aborted) throw new AdminError(0, '已停止上传，请重新加载并核对' + check)
       if (upload && deadline.timedOut) throw new AdminError(0, '上传超时，请重新加载并核对' + check)
       throw new AdminError(0, write ? '无法确认操作结果，请重新加载并核对后再操作' : '无法连接服务，请检查网络后重试')
     } finally { deadline.dispose() }
   }
 
   function channel(target: ReleaseChannel) {
-    const root = target === 'workbench' ? '' : 'desktop/' + target + '/'
+    const root = 'desktop/' + target + '/'
     return {
       target,
       releases: (query: ReleaseQuery, signal?: AbortSignal) =>
         request<ReleaseState>(root + 'releases' + params(query), undefined, signal),
       detail: (id: string) => request<ReleaseDetail>(root + 'releases/' + id),
-      saveDraft: (revision: string, file: File, metadata: ReleaseMetadata, previousId?: string, cancel?: AbortSignal) =>
+      saveDraft: (revision: string, file: File, metadata: ReleaseMetadata, events: UploadEvents, previousId?: string) =>
         request<ReleaseDetail>(root + (previousId ? 'drafts/' + previousId : 'drafts'), {
-          method: previousId ? 'PUT' : 'POST', revision, upload: { file, metadata, cancel },
+          method: previousId ? 'PUT' : 'POST', revision, upload: { file, metadata, ...events },
         }),
       edit: ({ item, revision }: ReleaseDetail, json: ReleaseMetadata) =>
         request<ReleaseDetail>(root + resource(item), { method: 'PATCH', revision, json }),
@@ -208,10 +246,10 @@ export function openSession(password: string, expired: () => void) {
   return {
     close, channel,
     bundle: () => request<BundleState>('bundle'),
-    publishBundle: (revision: string, file: File, cancel: AbortSignal) =>
-      request<BundleState>('bundle', { method: 'POST', revision, upload: { file, cancel } }),
-    publishInstaller: (revision: string, { file, version, target }: InstallerPreview, cancel: AbortSignal) =>
-      request<BundleState>('installers/' + target + '/' + version, { method: 'POST', revision, upload: { file, cancel } }),
+    publishBundle: (revision: string, file: File, events: UploadEvents) =>
+      request<BundleState>('bundle', { method: 'POST', revision, upload: { file, ...events } }),
+    publishInstaller: (revision: string, { file, version, target }: InstallerPreview, events: UploadEvents) =>
+      request<BundleState>('installers/' + target + '/' + version, { method: 'POST', revision, upload: { file, ...events } }),
     withdrawInstaller: (revision: string, target: InstallerTarget, version: string) =>
       request<BundleState>('installers/' + target + '/' + version, { method: 'DELETE', revision }),
     accounts: (query: AccountQuery, signal?: AbortSignal) =>

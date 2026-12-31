@@ -52,14 +52,14 @@ test('draft workflow is manual main only and grants write access only after prot
   })
   assert.deepEqual(workflow.permissions, { contents: 'read' })
   assert.deepEqual(workflow.concurrency, { group: 'spark-harness-draft-release', 'cancel-in-progress': false })
-  const { prepare, package: build, workbench, sign, android, android_sign: signAndroid, draft } = workflow.jobs
+  const { prepare, package: build, sign, android, android_sign: signAndroid, draft } = workflow.jobs
   const windows = workflow.jobs.windows_sign
   const gate = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
   assert.equal(prepare.if, gate)
   assert.equal(draft.if, gate)
   assert.equal(build.needs, 'prepare')
-  assert.equal(workbench.needs, 'prepare')
-  assert.deepEqual(sign.needs, ['prepare', 'package', 'windows_sign', 'workbench'])
+  assert.equal(workflow.jobs.workbench, undefined)
+  assert.deepEqual(sign.needs, ['prepare', 'package', 'windows_sign'])
   assert.equal(windows.needs, 'package')
   assert.equal(windows.if, gate)
   assert.equal(windows.environment, 'spark-release')
@@ -78,7 +78,6 @@ test('draft workflow is manual main only and grants write access only after prot
   assert.deepEqual(draft.needs, ['sign', 'android_sign'])
   assert.equal(prepare.environment, 'spark-release')
   assert.equal(sign.environment, 'spark-release')
-  assert.equal(workbench.permissions, undefined)
   assert.equal(sign.permissions, undefined)
   assert.equal(prepare.permissions, undefined)
   assert.equal(build.permissions, undefined)
@@ -90,7 +89,7 @@ test('draft workflow is manual main only and grants write access only after prot
     { runner: 'macos-15', platform: 'darwin', target: 'darwin-arm64' },
     { runner: 'windows-2025', platform: 'win32', target: 'win32-x64' },
   ])
-  for (const job of [prepare, build, windows, workbench, sign, android, signAndroid, draft]) {
+  for (const job of [prepare, build, windows, sign, android, signAndroid, draft]) {
     for (const step of job.steps) assert.doesNotMatch(step.run ?? '', /inputs\./)
     const checkout = job.steps.find((step: { uses?: string }) => step.uses?.startsWith('actions/checkout@'))
     assert.equal(checkout.with.ref, '${{ github.sha }}')
@@ -184,7 +183,7 @@ test('draft workflow is manual main only and grants write access only after prot
     GH_TOKEN: '${{ github.token }}',
   })
   assert.doesNotMatch(JSON.stringify(workflow), /self-hosted/)
-  assert.ok(workbench.steps.some((step: { run?: string }) => step.run === 'node scripts/workbench/workbench-payload.mjs'))
+  assert.doesNotMatch(JSON.stringify(workflow), /spark-workbench-input|workbench-payload|workbench\.bin/)
   assert.doesNotMatch(JSON.stringify(workflow), /\.sha256/)
   assert.ok(!draft.steps.some((step: { run?: string }) => step.run?.includes('npm ')))
   assert.equal(draft.steps.at(-1).run, 'node scripts/release-draft.mjs create')
@@ -192,10 +191,10 @@ test('draft workflow is manual main only and grants write access only after prot
 
 test('Actions transfers only the two final files unarchived and cleans up only this run’s signing inputs after draft success', () => {
   const { jobs } = parse(readFileSync('.github/workflows/release.yml', 'utf8'))
-  const { package: build, windows_sign: windows, android, workbench, sign, android_sign: signAndroid, draft, cleanup } = jobs
-  const temporary = [build.steps.at(-3), build.steps.at(-1), windows.steps.at(-1), android.steps.at(-1), workbench.steps.at(-1)]
+  const { package: build, windows_sign: windows, android, sign, android_sign: signAndroid, draft, cleanup } = jobs
+  const temporary = [build.steps.at(-3), build.steps.at(-1), windows.steps.at(-1), android.steps.at(-1)]
   const temporaryNames = [
-    'spark-windows-input', 'spark-installer-darwin-arm64', 'spark-installer-win32-x64', 'spark-android-unsigned', 'spark-workbench-input',
+    'spark-windows-input', 'spark-installer-darwin-arm64', 'spark-installer-win32-x64', 'spark-android-unsigned',
   ]
   for (const [i, step] of temporary.entries()) {
     assert.equal(step.uses, 'actions/upload-artifact@v4')
@@ -203,7 +202,7 @@ test('Actions transfers only the two final files unarchived and cleans up only t
     assert.equal(step.with['retention-days'], 1)
   }
   assert.deepEqual(sign.steps.at(-3).with, { pattern: 'spark-installer-*', path: 'dist/installers', 'merge-multiple': true })
-  assert.deepEqual(sign.steps.at(-4).with, { name: 'spark-workbench-input', path: 'dist/update-input' })
+  assert.equal(sign.steps.filter((step: { uses?: string }) => step.uses?.startsWith('actions/download-artifact@')).length, 1)
   const final = [sign.steps.at(-1), signAndroid.steps.at(-1)]
   const allSteps = Object.values<{ steps: { uses?: string }[] }>(jobs).flatMap(job => job.steps)
   assert.equal(allSteps.filter(step => step.uses?.startsWith('actions/upload-artifact@')).length, temporary.length + final.length)
@@ -269,9 +268,11 @@ test('release packaging uses the existing full project entry rather than an alte
   assert.equal(project.scripts.dist, 'node scripts/workbench/dist.mjs')
   assert.equal(project.scripts['dist:android'], 'node scripts/workbench/dist-android.mjs')
   assert.equal(project.scripts['dist:official'], undefined)
+  assert.equal(project.scripts['update:pack'], undefined)
   const distribute = readFileSync('scripts/workbench/dist.mjs', 'utf8')
   const runtime = readFileSync('scripts/workbench/distribution-runtime.mjs', 'utf8')
   assert.match(distribute, /stageRuntime\(work, project, target, windowsPin\)/)
+  assert.match(runtime, /stageWorkbench\(work, project, target, manifest\)/)
   assert.match(runtime, /import \{ prepareKernel \} from '\.\.\/build-kernel\.mjs'/)
   assert.match(runtime, /await prepareKernel\(\{ root, stage: runtime, \.\.\.target \}\)/)
   assert.doesNotMatch(distribute + runtime, /--official|prepareOfficialKernel|sparkKernel/)
@@ -455,7 +456,8 @@ test('creation verifies the unpublished draft and both uploads before tagging th
   assert.equal(create[create.indexOf('--target') + 1], sha)
   assert.equal(create[create.indexOf('--title') + 1], `Spark Harness ${plan.tag}`)
   assert.match(notes, /Complete Spark Harness desktop build/)
-  assert.match(notes, /one signed \.spark/)
+  assert.match(notes, /one signed \.spark update for the complete macOS arm64 and Windows x64 apps/)
+  assert.doesNotMatch(notes, /workbench/i)
   assert.doesNotMatch(create.join(' '), /Native DSH|\.sha256|checksums|\.dmg|\.exe/)
   assert.deepEqual(create.slice(3, create.indexOf('--repo')).map(file => basename(file)).sort(), names.toSorted())
   assert.ok(!create.includes('--clobber'))

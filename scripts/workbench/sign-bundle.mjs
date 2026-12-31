@@ -1,5 +1,5 @@
 import { createHash, sign } from 'node:crypto'
-import { appendFileSync, createWriteStream, lstatSync, readdirSync } from 'node:fs'
+import { appendFileSync, createWriteStream, readdirSync } from 'node:fs'
 import { link, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -16,12 +16,10 @@ async function signBundle() {
   if (signer.actual !== process.env.SPARK_INSTALLER_UPDATE_PUBLIC_KEY) {
     throw new Error('签名密钥与安装包内置公钥不一致，请重新运行整个工作流')
   }
-  const { manifestBytes, MAX_MANIFEST_BYTES, MAX_RELEASE_BYTES } = await import('../../src/shared/release.ts')
   const { desktopTargets, installerName } = await import('../../src/shared/desktop-release.ts')
   const { bundleManifestBytes, MAX_BUNDLE_MANIFEST_BYTES, verifyBundleManifest } =
     await import('../../src/shared/release-bundle.ts')
   const { signedInstaller } = await import('./desktop-update.mjs')
-  const { signWorkbench } = await import('./workbench-payload.mjs')
 
   const { version } = releaseVersion(JSON.parse(readSource('package.json')))
   const notes = 'Spark Harness ' + version
@@ -38,32 +36,19 @@ async function signBundle() {
     if (!/^[a-f0-9]{64}$/.test(digests[target] ?? '')) throw new Error('缺少构建作业的安装包摘要：' + target)
   }
 
-  const path = 'dist/update-input/workbench.bin'
-  if (lstatSync(path).size > MAX_RELEASE_BYTES) throw new Error('工作台输入过大')
-  const bytes = readSource(path)
-  const end = bytes.indexOf(10)
-  if (end < 1 || end > MAX_MANIFEST_BYTES) throw new Error('缺失工作台清单')
-  const line = bytes.subarray(0, end)
-  const metadata = JSON.parse(line.toString('utf8'))
-  if (metadata.version !== version || metadata.notes !== notes || metadata.signature !== undefined ||
-      !line.equals(manifestBytes(metadata))) throw new Error('工作台清单与本次版本不符')
-  const payload = bytes.subarray(end + 1)
-  const { manifest: workbench } = signWorkbench({ metadata, payload }, signer)
-
   const installers = []
   try {
     for (const target of desktopTargets) {
       installers.push(await signedInstaller({ target, version, notes, expectedDigest: digests[target] }, () => signer))
     }
     const [macos, windows] = installers.map(entry => entry.manifest)
-    const fields = { format: 3, app: 'spark-harness', kind: 'bundle', workbench, macos, windows }
+    const fields = { format: 4, app: 'spark-harness', kind: 'bundle', macos, windows }
     const signature = sign(null, bundleManifestBytes(fields), signer.key).toString('base64')
     const header = bundleManifestBytes(verifyBundleManifest({ ...fields, signature }, signer.actual))
     if (header.length > MAX_BUNDLE_MANIFEST_BYTES) throw new Error('合并清单过大')
     async function *contents() {
       yield header
       yield Buffer.from('\n')
-      yield payload
       for (const installer of installers) yield* installer.contents()
     }
     const digest = await writeBundle(bundleName(version), contents())

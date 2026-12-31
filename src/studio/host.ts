@@ -14,8 +14,6 @@ import { openDatabase } from '../shared/database.ts'
 import { normalizeModelEndpoint } from '../shared/model-endpoint.ts'
 import { relayAuthority } from '../shared/relay-ca.ts'
 import type { ModelKeySource } from '../shared/studio.ts'
-import { createUpdates } from '../updates/client.ts'
-import type { LaunchUpdates } from '../updates/launcher.ts'
 import { systemBrowser } from './dingtalk-browser.ts'
 import { installFriendContext } from './friend-context.ts'
 import { friendConversations } from './friend-conversations.ts'
@@ -46,7 +44,6 @@ export type HostOptions = ModelHeaderOptions & {
   relay: string
   developmentHandle?: string
   launchSource?: ModelKeySource
-  updates?: LaunchUpdates
   desktop?: boolean
   wechat?: WechatRuntime
 }
@@ -223,13 +220,9 @@ export async function apply(ctx: Context, config: HostOptions) {
     usage: query => query.channel === 'owner' ? summary(query.days) : report(query),
   }))
   const inspect = createRuntimeInspector(db, social, api.configuredModel, authority)
-  const updates = config.updates && createUpdates(config.home, config.relay, config.updates, () => http.notify(), undefined, authority)
-  ctx.effect(() => () => updates?.close())
-  const handler = http.handler(studioRoutes(social, friends.friendRecipient, currentModel, api, inspect, updates,
+  const handler = http.handler(studioRoutes(social, friends.friendRecipient, currentModel, api, inspect,
     { report, summary }, prompts, config.developmentHandle, wechat))
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/spark', auth: 'required', handler }))
-  // Check once per host, independent of pages, team logins, and account refreshes.
-  if (config.updates?.source) void updates?.check()
   // The native Web app publishes entries only after the loader settles. Collect after all contributors.
   ctx.on('webserver/entry-url', (_base, entries) => {
     queueMicrotask(() => {

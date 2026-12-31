@@ -1,12 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
+import { application } from '../kernel.ts'
 import { relayAuthority } from '../shared/relay-ca.ts'
 import type { DesktopAccessState as AccessState } from '../shared/studio.ts'
 import { TeamError } from '../shared/team.ts'
 import { createUpdates } from '../updates/client.ts'
 import { desktopActions } from '../updates/desktop.ts'
-import { baseUpdates, launchWorkbench, type Workbench } from '../updates/launcher.ts'
-import { legacyControls, legacyState } from '../updates/legacy.ts'
 import { systemBrowser } from './dingtalk-browser.ts'
 import { startNativeStudio, type StudioOptions } from './index.ts'
 import { connectNative, type NativeConnection } from './native-connection.ts'
@@ -48,7 +47,7 @@ function loginFailure(error: unknown, handoff: boolean) {
   return new TeamError(500, 'login_failed', '无法保存登录，请检查本机存储。')
 }
 
-/** One home reservation, one confirmed workbench version, and at most one
+/** One home reservation, one application update controller, and at most one
  * live native host. A browser cookie alone cannot establish a team identity. */
 export class DesktopAccess {
   readonly updates: ReturnType<typeof createUpdates>
@@ -56,9 +55,6 @@ export class DesktopAccess {
   readonly #login: TeamLogin
   readonly #onLock: (status: AccessState['status']) => void
   readonly #stop = new AbortController()
-  readonly #stopped = Promise.withResolvers<void>()
-  #selection?: Workbench
-  #menu?: ReturnType<typeof legacyControls>
   #state: AccessState
   #live?: Live
   #draining = Promise.resolve()
@@ -73,8 +69,7 @@ export class DesktopAccess {
     const authority = relayAuthority(options.relay, env.SPARK_RELAY_CA_FILE)
     this.#login = new TeamLogin(db, options.relay, systemBrowser(env.HOME || env.USERPROFILE), authority)
     this.#state = { status: this.#login.saved() ? 'resume' : 'signin' }
-    const launch = baseUpdates(env.SPARK_UPDATE_PUBLIC_KEY)
-    const desktop = desktopActions(launch.current.version, async signal => {
+    const desktop = desktopActions(application.version, async signal => {
       const live = this.#live
       if (!live) throw staleLogin()
       try { await verify(live.login, signal) }
@@ -84,11 +79,9 @@ export class DesktopAccess {
       }
       if (live !== this.#live) throw staleLogin()
     })
-    this.updates = createUpdates(options.home, options.relay, launch, () => {
-      this.#live?.host.notify()
-      this.#menu?.refresh()
-    }, desktop, authority)
-    if (launch.source) void this.updates.check()
+    this.updates = createUpdates(options.home, options.relay, { ...application, publicKey: env.SPARK_UPDATE_PUBLIC_KEY },
+      () => this.#live?.host.notify(), desktop, authority)
+    if (this.updates.enabled) void this.updates.check()
   }
 
   async state() {
@@ -105,30 +98,10 @@ export class DesktopAccess {
 
   methods() { return this.#login.methods({ reportUnavailable: true }) }
 
-  async #start(signal: AbortSignal) {
-    const options = { ...this.#options, port: 0, signal }
-    if (this.#selection) return startNativeStudio(options, this.#selection)
-    const env = options.env ?? process.env
-    const selected = await launchWorkbench(options.home, env.SPARK_UPDATE_PUBLIC_KEY, signal, async workbench => {
-      const app = await startNativeStudio(options, workbench)
-      // A sign-out tears down the host, not the application. Keep signed files
-      // and the selected version pinned until actual exit, including relogins.
-      return { app, workbench, close: app.close, stopped: this.#stopped.promise }
-    }, {
-      privateCA: !!env.SPARK_RELAY_CA_FILE,
-      activating: this.updates.state().desktopVersion === process.env.SPARK_UPDATE_EXPECTED && !!process.env.SPARK_UPDATE_EXPECTED,
-    })
-    this.#selection = selected.workbench
-    this.updates.activate(selected.workbench.updates)
-    return selected.app
-  }
-
   #lock(live: Live, state: AccessState) {
     if (live !== this.#live) return
     this.#live = undefined
     this.#onLock(state.status)
-    this.#menu?.close()
-    this.#menu = undefined
     this.updates.deactivate()
     clearInterval(live.timer)
     this.#state = state
@@ -181,22 +154,19 @@ export class DesktopAccess {
         login = await this.#login.signIn(input!, signal, identity => identity)
       }
       signal.throwIfAborted()
-      app = await this.#start(signal)
+      app = await startNativeStudio({ ...this.#options, port: 0, signal }, true)
       // A disable, password reset or logout while the kernel loaded wins.
       await verify(login, signal)
       signal.throwIfAborted()
       const expire = () => this.#lock(live, { status: 'expired', message: expired })
       const fail = () => this.#lock(live, { status: 'failed', message: startFailed })
-      const legacy = this.#selection?.legacyUpdates === true
-      const updates = legacy ? () => legacyState(this.updates.state()) : this.updates.state
-      host = await connectNative(app, agent, signal, updates, expire, fail, legacy)
+      host = await connectNative(app, agent, signal, this.updates.state, expire, fail)
       signal.throwIfAborted()
       const live: Live = {
         login, host, grant: randomBytes(32).toString('base64url'), checked: Date.now(),
         timer: setInterval(() => void this.#heartbeat(live), 15_000),
       }
       this.#live = live
-      if (legacy && this.updates.state().desktopVersion) this.#menu = legacyControls(this.updates)
       void app.locked.then(expire)
       void app.stopped.then(fail)
       return live.grant
@@ -257,6 +227,5 @@ export class DesktopAccess {
     await this.#opening?.done
     await this.#revoking
     await this.#draining
-    this.#stopped.resolve()
   }
 }

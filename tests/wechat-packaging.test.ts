@@ -7,7 +7,7 @@ import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { parse } from 'yaml'
-import { runtimeFingerprint, wechatRevision } from '../src/updates/runtime.ts'
+import { wechatRevision } from '../src/updates/runtime.ts'
 import { desktopRuntime } from './desktop-runtime.ts'
 
 const { bundleWechatOutbox, crossWindowsWechat, prepareWechatInputs } =
@@ -89,7 +89,7 @@ test('a cross-built Windows component requires an explicit digest and a PE32+ x6
   assert.throws(() => crossWindowsWechat(input()), /Windows x64/)
 })
 
-test('the installed shell seals the WeChat binary, queue and license; the workbench binds their source revision', async t => {
+test('one installed shell seals the workbench and its WeChat binary, queue and license together', async t => {
   const { root, shell, stage } = desktopRuntime(temporary(t))
   const dir = join(root, 'dist/wechat')
   mkdirSync(dir)
@@ -104,16 +104,12 @@ test('the installed shell seals the WeChat binary, queue and license; the workbe
     writeFileSync(join(dir, file), file)
   }
 
-  const { packages } = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'))
-  const kernel = JSON.parse(readFileSync(join(root, 'kernel.json'), 'utf8'))
-  const fingerprint = (wechat?: string) => digest(JSON.stringify(
-    { launcher: 'spark-workbench/1', packages, kernel, wechat },
-    (_, value) => value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value,
-  ))
-  const runtime = runtimeFingerprint(root)
-  assert.equal(runtime, fingerprint(wechatRevision))
-  assert.notEqual(runtime, fingerprint())
+  const client = join(root, 'dist/web/client.js')
+  const original = readFileSync(client)
+  writeFileSync(client, 'replaced independently')
+  assert.throws(() => verifyRuntime(root), /重新安装/)
+  writeFileSync(client, original)
+  verifyRuntime(root)
 })
 
 test('desktop builds overlap, settle before cleanup and merge only after both succeed', async t => {
@@ -171,5 +167,5 @@ test('only the explicit developer build and complete desktop packaging prepare W
   })
   const installer = jobs.package.steps.find((step: { id?: string }) => step.id === 'installer')
   assert.equal(installer.env.CARGO_BUILD_BUILD_DIR, cache.with.path)
-  assert.doesNotMatch(JSON.stringify(jobs.workbench), /rustup|cargo|build:wechat/)
+  assert.equal(jobs.workbench, undefined)
 })

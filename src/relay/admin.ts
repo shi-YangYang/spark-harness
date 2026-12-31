@@ -4,24 +4,22 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { promisify } from 'node:util'
 import { gzip } from 'node:zlib'
 import { z } from 'zod'
-import { MAX_RELEASE_BYTES } from '../shared/release.ts'
 import { displayNameSchema, handleSchema, passwordSchema, TeamError } from '../shared/team.ts'
 import type { Accounts } from './accounts.ts'
 import type { AdminAudit } from './audit.ts'
-import { DesktopReleases } from './desktop-releases.ts'
+import type { DesktopReleases } from './desktop-releases.ts'
 import { installerChannel, type Installers, installerVersion } from './installers.ts'
 import type { DingTalkLogin } from './dingtalk.ts'
-import { adminCredentials, json, Limits, parse, readBody, readJson } from './http.ts'
+import { adminCredentials, json, Limits, parse, readJson } from './http.ts'
 import { loginInput, type LoginOptions, type LoginSettings } from './login.ts'
 import { officialInput, type OfficialSettings } from './official-settings.ts'
 import type { createReleaseBundle } from './release-bundle.ts'
 import { releaseStatuses } from './release-catalog.ts'
-import type { Releases } from './releases.ts'
 
 // Older callers may still supply a public key. Only guard against reusing it as the admin password.
 export type AdminOptions = LoginOptions & { adminPassword?: string; updatePublicKey?: string }
 type AdminServices = {
-  releases: Releases; audit: AdminAudit; accounts: Accounts; login: LoginSettings; dingtalk: DingTalkLogin
+  audit: AdminAudit; accounts: Accounts; login: LoginSettings; dingtalk: DingTalkLogin
   official: OfficialSettings; officialChanged: () => void
   desktop: Map<string, DesktopReleases>; installers: Installers; bundle: ReturnType<typeof createReleaseBundle>
 }
@@ -166,7 +164,7 @@ export function createAdmin(options: AdminOptions) {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
     const route = req.method + ' ' + path
-    const { releases, desktop, installers, bundle, audit, accounts, login, dingtalk } = services
+    const { desktop, installers, bundle, audit, accounts, login, dingtalk } = services
     if ((req.method === 'GET' || req.method === 'HEAD') && !path.startsWith('/v1/')) return servePage(res, path, assetCache)
     if (route === 'GET /v1/downloads') {
       limits.take('installer-list:' + req.socket.remoteAddress, 600)
@@ -192,20 +190,8 @@ export function createAdmin(options: AdminOptions) {
       if (!manifest) return res.writeHead(204).end()
       return json(res, manifest)
     }
-    if (route === 'GET /v1/updates/latest') {
-      if (!releases.active) return res.writeHead(204).end()
-      return json(res, releases.active.manifest)
-    }
-    if (route.startsWith('GET /v1/updates/packages/')) {
-      const current = releases.active
-      if (!current || path !== '/v1/updates/packages/' + current.id) {
-        throw new TeamError(404, 'not_found', '更新包不存在或已撤回')
-      }
-      return res.writeHead(200, {
-        'Content-Type': 'application/octet-stream', 'Content-Length': current.bytes.length,
-        'Content-Disposition': 'attachment; filename="spark-harness-' + current.manifest.version + '.spark"',
-      }).end(current.bytes)
-    }
+    // Older clients still poll for workbench updates. Only full desktop updates are available.
+    if (route === 'GET /v1/updates/latest') return res.writeHead(204).end()
     if (!path.startsWith('/v1/admin/')) throw new TeamError(404, 'not_found', '接口不存在')
 
     // Never use forwarded client addresses or accept a team session as an administrator.
@@ -277,9 +263,10 @@ export function createAdmin(options: AdminOptions) {
       return json(res, audit.list(parse(auditQuery, Object.fromEntries(url.searchParams))))
     }
     const platform = /^\/v1\/admin\/desktop\/([^/]+)\/(.+)$/.exec(path)
-    const channel = platform ? desktop.get(platform[1]) : releases
+    if (!platform) throw new TeamError(404, 'not_found', '接口不存在')
+    const channel = desktop.get(platform[1])
     if (!channel) throw new TeamError(404, 'not_found', '不支持此平台')
-    const resource = platform ? platform[2] : path.slice('/v1/admin/'.length)
+    const resource = platform[2]
     if (req.method === 'GET' && resource === 'releases') {
       return revisionResponse(res, await channel.status(parse(releaseQuery, Object.fromEntries(url.searchParams))))
     }
@@ -287,9 +274,7 @@ export function createAdmin(options: AdminOptions) {
     const publishDraft = req.method === 'POST' && /^drafts\/([a-f0-9]{64})\/publish$/.exec(resource)
     if ((req.method === 'POST' && resource === 'drafts') || (req.method === 'PUT' && record?.[1] === 'drafts')) {
       const fields = draftMetadata(req)
-      const id = channel instanceof DesktopReleases
-        ? await channel.saveDraft(req, expected, record?.[2], fields)
-        : channel.saveDraft(await readBody(req, 'application/octet-stream', MAX_RELEASE_BYTES), expected, record?.[2], fields)
+      const id = await channel.saveDraft(req, expected, record?.[2], fields)
       return revisionResponse(res, await channel.detail(id), record ? 200 : 201)
     }
     if (record) {
@@ -303,8 +288,7 @@ export function createAdmin(options: AdminOptions) {
       if (req.method !== 'DELETE') throw new TeamError(404, 'not_found', '接口不存在')
       await channel.remove(id, kind, expected)
     } else if (req.method === 'POST' && resource === 'releases') {
-      if (channel instanceof DesktopReleases) await channel.publish(req, expected)
-      else channel.publish(await readBody(req, 'application/octet-stream', MAX_RELEASE_BYTES), expected)
+      await channel.publish(req, expected)
     } else if (publishDraft) {
       await channel.publish(publishDraft[1], expected)
     } else if (req.method === 'POST' && resource === 'withdraw') {

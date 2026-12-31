@@ -12,7 +12,6 @@ import { changed, desktopManifest, invalid, updateChannel } from './channel.ts'
 import { discard, localTarget, type Stage, stagePaths, verifyStage } from './desktop.ts'
 import { recordFailure, type UpdateFailure } from './feedback.ts'
 import { guardLocation, installation, installedVersion, replaceMac, replaceWindows } from './installers.ts'
-import { installed, selectedRelease } from './store.ts'
 
 type Request = Stage & { id: string }
 
@@ -140,9 +139,6 @@ async function run() {
       await safeLocation()
       await verifyStage(home, stage)
       if (await installedVersion(kernelRoot) !== current) throw changed()
-      const saved = installed(home)
-      const active = selectedRelease(saved, key, current)
-      if (saved?.pending || (active && compareVersions(manifest.version, active.manifest.version) <= 0)) throw changed()
       // An embedded relay stops with the service; it was checked just before
       // handoff. An independent relay can also revoke during shutdown/copy.
       if (remote) {

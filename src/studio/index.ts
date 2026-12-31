@@ -11,8 +11,7 @@ import { claimHome } from './home.ts'
 import { profile, seedProfile, wechatRoot } from './profile.ts'
 import { studioModel, studioSettings } from './settings.ts'
 import { logoutWechatOnHostExit, logoutWechatOnStartup } from './wechat/native.ts'
-import { kernelRequire } from '../kernel.ts'
-import { launchWorkbench, type Workbench } from '../updates/launcher.ts'
+import { application, kernelRequire } from '../kernel.ts'
 
 function environment(home: string, gateway: { token: string; url: string }, settings: Preferences, source: NodeJS.ProcessEnv) {
   const env: NodeJS.ProcessEnv = {
@@ -102,7 +101,7 @@ export async function startStudio(options: StudioOptions) {
 
 /** The official CLI owns the Web listener, signed browser logins, sessions, tools and UI. */
 export async function startNativeStudio({ home, relay, port, env = process.env, signal, developmentHandle }: StudioOptions,
-  desktop?: Workbench) {
+  desktop = false) {
   signal?.throwIfAborted()
   new TeamClient(relay)
   home = resolve(home)
@@ -158,20 +157,17 @@ export async function startNativeStudio({ home, relay, port, env = process.env, 
         throw error
       }
     }
-    const start = async (workbench: Workbench) => {
-      const overlay = profile(home, relay, settings, model.url, runtimeRequire.resolve, route.source, workbench, !!desktop,
-        developmentHandle, temp)
-      writeFileSync(patch, JSON.stringify(overlay), { mode: 0o600 })
-      if (typeof port === 'number') return startWeb(port)
-      try {
-        return await startWeb(port.preferred)
-      } catch (error) {
-        if (!(error instanceof WebPortInUse) || workbench.updates.mode !== 'development' || !port.preferred) throw error
-        return startWeb(0, port.preferred)
-      }
+    const overlay = profile(home, relay, settings, model.url, runtimeRequire.resolve, route.source, desktop,
+      developmentHandle, temp)
+    writeFileSync(patch, JSON.stringify(overlay), { mode: 0o600 })
+    let app
+    try {
+      app = await startWeb(typeof port === 'number' ? port : port.preferred)
+    } catch (error) {
+      if (!(error instanceof WebPortInUse) || application.mode !== 'development' ||
+        typeof port === 'number' || !port.preferred) throw error
+      app = await startWeb(0, port.preferred)
     }
-    const app = desktop ? await start(desktop) : await launchWorkbench(home, env.SPARK_UPDATE_PUBLIC_KEY, signal, start,
-      { privateCA: !!env.SPARK_RELAY_CA_FILE })
     // Both spontaneous exit and close() must drain the same launch before a relogin or unlock.
     const stopped = app.stopped.then(cleanup)
     return { ...app, stopped, async close() { await app.close(); await stopped } }

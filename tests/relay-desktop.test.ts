@@ -14,7 +14,7 @@ import type { ReleaseDetail, ReleaseMetadata, ReleaseState } from '../src/relay/
 import {
   desktopReleaseId, type DesktopTarget, MAX_DESKTOP_BYTES, verifyDesktopManifest,
 } from '../src/shared/desktop-release.ts'
-import { MAX_MANIFEST_BYTES, MAX_RELEASE_BYTES } from '../src/shared/release.ts'
+import { MAX_MANIFEST_BYTES } from '../src/shared/release.ts'
 import { installerFixture, releaseFixture } from './release-fixture.ts'
 import { adminAuthorization, adminPassword } from './team-account.ts'
 
@@ -83,7 +83,7 @@ test('desktop channels: raw installers, independent version floors and strict up
     Buffer.concat([Buffer.from('{"format":2,'), desktop(mac).subarray(1)])]) {
     assert.equal((await apple.post(bytes)).status, 422)
   }
-  const large = installerFixture(mac, MAX_RELEASE_BYTES + 5000)
+  const large = installerFixture(mac, 9 * 1024 * 1024)
   const bytes = desktop(mac, { notes: '新桌面' }, large)
   assert.equal((await apple.status()).maxBytes, MAX_DESKTOP_BYTES)
   assert.equal((await apple.post(bytes)).status, 201)
@@ -107,7 +107,7 @@ test('desktop channels: raw installers, independent version floors and strict up
   assert.deepEqual(Buffer.from(await (await windows.download(other.id)).arrayBuffer()), installerFixture(win))
   assert.equal((await get('/v1/updates/latest')).status, 204)
   const old = await fetch(origin + '/v1/admin/releases', { headers: admin })
-  assert.equal((await old.json() as ReleaseState).maxBytes, MAX_RELEASE_BYTES)
+  assert.equal(old.status, 404)
   assert.equal((await apple.post(desktop(mac, { version: '0.3.0' }), current.id)).status, 201)
   assert.equal((await apple.download(current.id)).status, 404)
   assert.equal((await apple.api('releases/' + current.id, 'DELETE', (await apple.status()).revision)).status, 200)

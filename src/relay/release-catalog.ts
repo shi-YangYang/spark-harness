@@ -14,34 +14,6 @@ export type ReleaseQuery = {
 }
 export type ReleasePage = { page: number; limit: number; total: number; items: ReleaseItem[] }
 
-// Keep binaries out of the projection (including the sortable union). Only the partial
-// index for the single current package is needed to distinguish a paused release.
-const catalog = `
-  WITH versions AS (
-    SELECT id, version, notes, size, publishedAt AS createdAt, publishedAt, withdrawnAt,
-      CASE WHEN withdrawnAt IS NOT NULL THEN 'withdrawn'
-           WHEN id = ? THEN 'active'
-           WHEN id = (SELECT id FROM releases WHERE package IS NOT NULL) THEN 'paused'
-           ELSE 'superseded' END AS status
-    FROM releases
-    UNION ALL
-    SELECT id, version, notes, size, createdAt, NULL, NULL, 'draft' FROM release_drafts
-  ), catalog AS (
-    SELECT v.*, coalesce(m.title, '') AS title, coalesce(m.remark, '') AS remark, m.runtime, m.sha256,
-      max(coalesce(m.updatedAt, 0), coalesce(v.withdrawnAt, 0), v.createdAt) AS updatedAt
-    FROM versions v LEFT JOIN release_metadata m ON m.id = v.id
-  )
-`
-
-export function findRelease(db: DatabaseSync, activeId: string | null, id: string) {
-  return db.prepare(catalog + 'SELECT * FROM catalog WHERE id = ?')
-    .get(activeId, id) as ReleaseItem | undefined
-}
-
-export function listReleases(db: DatabaseSync, activeId: string | null, query: ReleaseQuery) {
-  return listCatalog(db, catalog, [activeId], query)
-}
-
 export function listCatalog(db: DatabaseSync, catalog: string, params: (string | null)[], {
   page, limit, q, status,
 }: ReleaseQuery): ReleasePage {

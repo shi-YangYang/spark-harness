@@ -11,21 +11,12 @@ function stage(home, nonce) {
 }
 
 // This receives messages only from the base service. Neither the renderer
-// nor the downloaded Web Profile has a reference to this IPC connection.
-function updates(child, { signal, confirmUpdate, close, updateMenu }) {
+// nor the Web Profile has a reference to this IPC connection.
+function updates(child, { signal, confirmUpdate, close }) {
   let download, restart, pending, prompting = false
   child.on('message', async message => {
     if (!message?.sparkUpdate || signal.aborted || pending) return
     const { sparkUpdate: action, request, id, version, notes, size } = message
-    if (action === 'menu') {
-      updateMenu?.(message.primary && {
-        primary: message.primary, secondary: message.secondary,
-        choose(secondary) {
-          if (!signal.aborted && child.connected) child.send({ sparkMenu: request, secondary })
-        },
-      })
-      return
-    }
     if (prompting) {
       if (request && child.connected) child.send({ request, approved: false })
       return

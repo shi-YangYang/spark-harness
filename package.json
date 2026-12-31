@@ -29,7 +29,6 @@
     "build:web": "node scripts/workbench/build-extension.mjs",
     "build:relay": "node scripts/package-relay.mjs",
     "update:keys": "node scripts/workbench/update.mjs keys",
-    "update:pack": "node scripts/workbench/update.mjs pack",
     "update:desktop": "node scripts/workbench/update.mjs desktop",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src web/src tests",

@@ -16,8 +16,7 @@ import type { Download } from '../src/relay/installers.ts'
 import type { BundleState } from '../src/relay/release-bundle.ts'
 import { androidVersionCode } from '../src/shared/android-version.ts'
 import { desktopReleaseId, installerName, type DesktopTarget, verifyDesktopManifest } from '../src/shared/desktop-release.ts'
-import { MAX_RELEASE_BYTES, releaseId, verifyReleaseManifest } from '../src/shared/release.ts'
-import { MAX_BUNDLE_BYTES, MAX_BUNDLE_MANIFEST_BYTES } from '../src/shared/release-bundle.ts'
+import { MAX_BUNDLE_BYTES, MAX_BUNDLE_MANIFEST_BYTES, verifyBundleManifest } from '../src/shared/release-bundle.ts'
 import { apkFixture } from './apk-fixture.ts'
 import { installerFixture, releaseFixture } from './release-fixture.ts'
 import { adminAuthorization, adminPassword } from './team-account.ts'
@@ -73,42 +72,42 @@ async function start(t: TestContext, updatePublicKey?: string, database = tempor
   return { origin, endpoint, files, get, post, status, stop, audit, downloads, installer, put, withdraw }
 }
 
-test('one signed upload without a relay key serves the original format 1 and both raw installers after restart', async t => {
+test('one signed upload without a relay key serves only both complete raw installers after restart', async t => {
   const database = temporary(t)
   const publisher = releaseFixture()
-  const { publicKey, joinBundle, desktop, pack } = publisher
+  const { publicKey, joinBundle, desktop } = publisher
   const first = await start(t, undefined, database)
   const empty = await first.status()
   assert.equal(empty.configured, true)
   assert.equal(empty.maxBytes, MAX_BUNDLE_BYTES)
   assert.equal(empty.maxManifestBytes, MAX_BUNDLE_MANIFEST_BYTES)
   assert.deepEqual(empty.installers, [])
-  const info = { version: '1.2.3', notes: '桌面更新\n工作台更新' }
-  const installers = { [mac]: installerFixture(mac, MAX_RELEASE_BYTES + 1001), [win]: installerFixture(win) }
-  const bytes = joinBundle(pack(info), desktop(mac, info, installers[mac]), desktop(win, info, installers[win]))
+  const info = { version: '1.2.3', notes: '桌面更新\n修复问题' }
+  const installers = { [mac]: installerFixture(mac, 9 * 1024 * 1024), [win]: installerFixture(win) }
+  const bytes = joinBundle(desktop(mac, info, installers[mac]), desktop(win, info, installers[win]))
   const res = await first.post(empty.revision, bytes)
   assert.equal(res.status, 201)
   const state = await res.json() as BundleState
   assert.equal(res.headers.get('etag'), '"' + state.revision + '"')
   assert.notEqual(state.revision, empty.revision)
   assert.equal(state.floor, info.version)
-  assert.deepEqual(state.workbench, info)
+  assert.equal('workbench' in state, false)
   assert.deepEqual(state.installers.map(i => i.target), [mac, win])
   assert.equal(first.files().length, 2)
   const audit = await first.audit()
-  assert.deepEqual(audit.items.map(i => [i.action, i.platform]), [['publish', win], ['publish', mac], ['publish', null]])
+  assert.deepEqual(audit.items.map(i => [i.action, i.platform]), [['publish', win], ['publish', mac]])
   await first.stop()
 
   const next = await start(t, releaseFixture().publicKey, database)
   assert.deepEqual(await next.status(), state)
-  const current = verifyReleaseManifest(await (await next.get('/v1/updates/latest')).json(), publicKey)
-  const packageFile = await next.get('/v1/updates/packages/' + releaseId(current))
-  assert.deepEqual(Buffer.from(await packageFile.arrayBuffer()), pack(info))
+  assert.equal((await next.get('/v1/updates/latest')).status, 204)
+  assert.equal((await next.get('/v1/updates/packages/' + '0'.repeat(64))).status, 404)
   for (const { target, name, size, url } of state.installers) {
     assert.ok(target !== 'android')
     const root = '/v1/updates/desktop/' + target
     const manifest = verifyDesktopManifest(await (await next.get(root + '/latest')).json(), publicKey, target)
     assert.equal(manifest.version, info.version)
+    assert.equal(manifest.notes, info.notes)
     assert.equal(url, root + '/packages/' + desktopReleaseId(manifest))
     const response = await next.get(url)
     assert.equal(response.headers.get('content-disposition'), 'attachment; filename="' + name + '"')
@@ -123,7 +122,7 @@ test('one signed upload without a relay key serves the original format 1 and bot
 })
 
 test('combined packages require the admin, composite validator and intact contents; signature trust stays with clients', async t => {
-  const { publicKey, bundle, pack, desktop, joinBundle } = releaseFixture()
+  const { publicKey, bundle, legacyBundle, pack, desktop, joinBundle } = releaseFixture()
   const signed = bundle()
   const { endpoint, post, status, files } = await start(t, publicKey)
   const before = await status()
@@ -134,21 +133,29 @@ test('combined packages require the admin, composite validator and intact conten
   const a = desktop(mac, info)
   const b = desktop(win, info)
   const small = pack(info)
+  const legacy = legacyBundle()
   const outer = JSON.parse(signed.subarray(0, signed.indexOf(10)).toString())
+  assert.equal(verifyBundleManifest(outer, publicKey).format, 4)
+  const hybrid = { ...outer, workbench: JSON.parse(small.subarray(0, small.indexOf(10)).toString()) }
+  const raw = signed.subarray(signed.indexOf(10))
   outer.signature = outer.macos.signature
+  assert.throws(() => verifyBundleManifest(outer, publicKey), /签名/)
   const differentKey = await start(t, publicKey)
-  const mixed = joinBundle(small, a, releaseFixture().desktop(win, info))
+  const mixed = joinBundle(a, releaseFixture().desktop(win, info))
+  assert.throws(() => verifyBundleManifest(JSON.parse(mixed.subarray(0, mixed.indexOf(10)).toString()), publicKey), /签名/)
   assert.equal((await differentKey.post((await differentKey.status()).revision, mixed)).status, 201)
   const served = await (await differentKey.get('/v1/updates/desktop/' + win + '/latest')).json()
   assert.throws(() => verifyDesktopManifest(served, publicKey, win), /签名/)
   const outerOnly = await start(t, publicKey)
-  const changed = Buffer.concat([Buffer.from(JSON.stringify(outer)), signed.subarray(signed.indexOf(10))])
+  const changed = Buffer.concat([Buffer.from(JSON.stringify(outer)), raw])
   assert.equal((await outerOnly.post((await outerOnly.status()).revision, changed)).status, 201)
   for (const bytes of [
-    small, a, Buffer.alloc(MAX_BUNDLE_MANIFEST_BYTES + 1),
-    joinBundle(pack({ ...info, version: '0.3.0' }), a, b), joinBundle(pack(), a, b),
-    joinBundle(small, b, a), joinBundle(small, a, desktop(win, { ...info, size: 42 })),
-    joinBundle(small, a, desktop(win, info, installerFixture(mac))),
+    legacy, small, a, Buffer.alloc(MAX_BUNDLE_MANIFEST_BYTES + 1),
+    Buffer.concat([Buffer.from(JSON.stringify(hybrid)), raw]),
+    Buffer.concat([Buffer.from(JSON.stringify({ ...outer, format: 3 })), raw]),
+    joinBundle(desktop(mac, { ...info, version: '0.3.0' }), b), joinBundle(desktop(mac), b),
+    joinBundle(b, a), joinBundle(a, desktop(win, { ...info, size: 42 })),
+    joinBundle(a, desktop(win, info, installerFixture(mac))),
     signed.subarray(0, signed.length - 1), Buffer.concat([signed, Buffer.from('!')]),
   ]) assert.equal((await post(before.revision, bytes)).status, 422)
   for (const position of [signed.indexOf(10) + 1, signed.length - 3000, signed.length - 1]) {
@@ -160,7 +167,7 @@ test('combined packages require the admin, composite validator and intact conten
   assert.deepEqual(files(), [])
 })
 
-test('a conflict in the last channel rolls back earlier writes, audit, in-memory activation and staged files', async t => {
+test('a conflict in the last channel rolls back earlier writes, audit and staged files', async t => {
   const { publicKey, bundle, desktop } = releaseFixture()
   const { origin, post, status, files, audit, get } = await start(t, publicKey)
   const init = await post((await status()).revision, bundle())
@@ -216,7 +223,7 @@ test('combined upload cancellation and a concurrent single-channel publish leave
   assert.equal(response.statusCode, 412)
   assert.equal(files().length, 1)
   const current = await status()
-  assert.equal(current.workbench, null)
+  assert.equal('workbench' in current, false)
   assert.deepEqual(current.installers.map(file => file.target), [mac])
   assert.equal(current.floor, '0.2.0')
 })
@@ -242,7 +249,7 @@ test('direct installers: admin-only writes, exact public downloads, restart clea
   const current = await first.status()
   assert.equal(current.installers[0].source, 'upload')
   assert.equal(current.floor, null)
-  assert.equal(current.workbench, null)
+  assert.equal('workbench' in current, false)
   assert.equal((await first.get('/v1/updates/desktop/' + mac + '/latest')).status, 204)
   const [item] = await first.downloads()
   assert.deepEqual(item, {
@@ -322,10 +329,10 @@ test('one GitHub version works in either upload order without duplicate files or
 
 test('same-file promotion preserves in-flight public downloads and still honors subsequent withdrawal', async t => {
   const relay = await start(t)
-  const { pack, desktop, joinBundle } = releaseFixture()
+  const { desktop, joinBundle } = releaseFixture()
   const info = { version: '1.2.3', notes: '更新' }
   const bytes = installerFixture(mac, 12 * 1024 * 1024)
-  const bundle = joinBundle(pack(info), desktop(mac, info, bytes), desktop(win, info))
+  const bundle = joinBundle(desktop(mac, info, bytes), desktop(win, info))
   const post = await relay.put((await relay.status()).revision, mac, info.version, bytes)
   assert.equal(post.status, 201)
   const state = await post.json() as BundleState
@@ -353,7 +360,7 @@ test('same-file promotion preserves in-flight public downloads and still honors 
 
 test('a slow public listing ignores admin drafts and resolves concurrent installer changes', async t => {
   const relay = await start(t)
-  const { pack, bundle } = releaseFixture()
+  const { desktop, bundle } = releaseFixture()
   const initial = await relay.post((await relay.status()).revision, bundle())
   assert.equal(initial.status, 201)
   const state = await initial.json() as BundleState
@@ -381,9 +388,10 @@ test('a slow public listing ignores admin drafts and resolves concurrent install
   }
 
   const afterDraft = await overlap(async () => {
-    const workbench = await fetch(relay.origin + '/v1/admin/releases', { headers: admin })
-    const draft = await relay.post(workbench.headers.get('etag')!.slice(1, -1),
-      pack({ version: '1.0.0', notes: '仅草稿' }), relay.origin + '/v1/admin/drafts')
+    const channel = relay.origin + '/v1/admin/desktop/' + mac
+    const releases = await fetch(channel + '/releases', { headers: admin })
+    const draft = await relay.post(releases.headers.get('etag')!.slice(1, -1),
+      desktop(mac, { version: '1.0.0', notes: '仅草稿' }), channel + '/drafts')
     assert.equal(draft.status, 201)
   })
   assert.deepEqual(afterDraft, original)
@@ -582,7 +590,7 @@ test('Android survives relay upgrades and desktop publications, resumes anonymou
   assert.deepEqual(race.map(res => res.status).sort(), [201, 412])
   const state = await first.status()
   assert.equal(state.floor, desktop.floor)
-  assert.deepEqual(state.workbench, desktop.workbench)
+  assert.equal('workbench' in state, false)
   assert.deepEqual(state.installers.slice(0, 2), desktop.installers)
   const apk = (await first.downloads())[2]
   assert.match(apk.url, /^\/v1\/downloads\/android\/[0-9a-f]{64}$/)

@@ -35,7 +35,7 @@ function Target({ entry, loading, lookUp }: { entry: AuditEntry; loading: boolea
     @{entry.target}<Icon name="right" size={15} />
   </button>
   return <details>
-    <summary>{platformNames[entry.platform ?? 'workbench']} {entry.version}</summary>
+    <summary>{entry.platform ? platformNames[entry.platform] : '历史版本'} {entry.version}</summary>
     <p>版本 ID <Copy label="版本 ID" value={entry.target} /><code>{entry.target}</code></p>
     {entry.previousId && <p>原 ID <Copy label="原 ID" value={entry.previousId} /><code>{entry.previousId}</code></p>}
   </details>

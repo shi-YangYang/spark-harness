@@ -736,6 +736,25 @@ async function firstFriendTurn(page: Page, answer: string) {
   await expect(page.getByRole('heading', { name: /带入本机 DSH 的会话摘要/ })).toHaveCount(0)
 }
 
+async function expectInlineRecipient(page: Page) {
+  const dock = page.locator('.spark-friend-dock')
+  const access = page.getByRole('button', { name: /^访问模式，当前/ })
+  const model = button(page, '选择模型，当前 spark-demo')
+  const send = button(page, '发送消息')
+  const controls = access.or(dock.getByRole('button')).or(model).or(send)
+  await expect(dock.locator('.spark-choose')).toBeVisible()
+  await expect(access).toBeVisible()
+  await expect(model).toBeVisible()
+  await expect(send).toBeVisible()
+  // The native model selector can take a frame to collapse after a resize.
+  await expect.poll(() => controls.evaluateAll(nodes => {
+    const boxes = nodes.map(node => node.getBoundingClientRect())
+    const row = boxes[0].top + boxes[0].height / 2
+    return boxes.every((box, i) => box.width > 0 && box.right <= innerWidth &&
+      Math.abs(box.top + box.height / 2 - row) < 1 && (!i || box.left >= boxes[i - 1].right))
+  })).toBe(true)
+}
+
 test('friend sign-in: cancel and retry in the composer, then sign in separately from Friends', async ({ pair }) => {
   const { alice, calls, errors } = pair
   const trigger = button(alice, '登录 Spark')
@@ -835,18 +854,20 @@ test('friend picker: ignore stale lookups, protect ambiguous drafts and route lo
   await settled.promise
   await expect(placeholder).toContainText('我的 Agent')
   await editor.focus()
-  const hint = alice.locator('.spark-draft-hint')
+  const addressed = button(alice, '改选好友 Agent')
   await alice.keyboard.type('@beta ')
-  await expect(hint).toContainText('接着写想请对方办的事')
-  await expect(button(alice, '改选好友 Agent')).toHaveText('改选好友 Agent')
+  await expect(addressed).toHaveAccessibleDescription('何知夏 @beta')
+  await expect(addressed.getByText('何知夏', { exact: true })).toBeVisible()
+  await expect(alice.locator('.spark-friend-feedback')).toBeHidden()
   await beta.allow(false)
   const direct = button(alice, '申请访问')
   await expect(direct).toBeEnabled()
   await expect(direct).toHaveAccessibleDescription('@beta 的 Agent')
   await beta.allow(true)
-  await expect(hint).toContainText('接着写想请对方办的事')
+  await expect(addressed).toHaveAccessibleDescription('何知夏 @beta')
+  await expect(alice.locator('.spark-friend-feedback')).toBeHidden()
   await alice.keyboard.type('@coco ')
-  await expect(hint).not.toContainText('已填入')
+  await expect(addressed).toHaveCount(0)
   await expect(direct).toHaveCount(0)
   await select.click()
   await expect(button(alice, '选择 @beta 的 Agent')).toBeDisabled()
@@ -894,7 +915,7 @@ test('friend dock: request only the addressed namesake and keep every edit local
     if (['/spark/history', '/spark/read', '/spark/send', '/spark/taskAccess'].includes(path)) other.push(path)
   })
   await selectPreset(alice, '好友模式', 'spark-demo')
-  const dock = alice.locator('.spark-friend-dock')
+  const dock = alice.locator('.spark-friend-feedback')
   const editor = alice.locator('[data-composer-input="true"]')
   const apply = dock.getByRole('button', { name: '申请访问' })
   await expect(button(alice, '选择好友 Agent')).toBeVisible()
@@ -993,6 +1014,11 @@ test('friend handoff: keep the unsent question and change recipients only in the
   await selectPreset(alice, '好友模式', 'spark-demo')
   const editor = alice.locator('[data-composer-input="true"]')
   const question = '请帮我问问展览几点开门。'
+  const desktop = alice.viewportSize()!
+  await expectInlineRecipient(alice)
+  await alice.setViewportSize({ width: 412, height: 680 })
+  await expectInlineRecipient(alice)
+  await alice.setViewportSize(desktop)
   await editor.focus()
   await alice.keyboard.insertText(question)
 
@@ -1026,6 +1052,11 @@ test('friend handoff: keep the unsent question and change recipients only in the
 
   const change = button(alice, '改选好友 Agent')
   const chooseBeta = button(alice, '选择 @beta 的 Agent')
+  await expect(change).toHaveAccessibleDescription('何知夏 @' + handle)
+  await expectInlineRecipient(alice)
+  await alice.setViewportSize({ width: 412, height: 680 })
+  await expectInlineRecipient(alice)
+  await expect(change).toHaveAttribute('title', new RegExp('@' + handle))
   await change.click()
   await expect(chooseBeta).toBeEnabled()
   await alice.keyboard.press('Escape')
@@ -1034,6 +1065,7 @@ test('friend handoff: keep the unsent question and change recipients only in the
   await chooseBeta.click()
   await expect(editor).toHaveText('@beta ' + question)
   await expect(editor).toBeFocused()
+  await alice.setViewportSize(desktop)
 
   await button(alice, '好友').click()
   await agentEntry(alice, 'beta').click()
@@ -1063,7 +1095,7 @@ test('friend handoff: revocation keeps the current history and removes an open c
   await editor.focus()
   await alice.keyboard.insertText('还要带什么？')
   await beta.allow(false)
-  const dock = alice.locator('.spark-friend-dock')
+  const dock = alice.locator('.spark-friend-feedback')
   const apply = dock.getByRole('button', { name: '申请访问' })
   await expect(apply).toHaveAccessibleDescription('@beta 的 Agent')
   await apply.click()
@@ -1102,8 +1134,10 @@ test('friend handoff: a stale blank cannot be its own replacement and the picker
   await editor.focus()
   await alice.keyboard.insertText('@coco 原会话的草稿')
   await alice.setViewportSize({ width: 360, height: 680 })
-  const dock = alice.locator('.spark-friend-dock')
+  const dock = alice.locator('.spark-friend-feedback')
   await expect(dock).toContainText('对方未授权')
+  await expect(button(alice, '换一位')).toHaveAccessibleDescription('何知夏 @' + handle)
+  await expectInlineRecipient(alice)
   const account = dock.getByText('@' + handle, { exact: true })
   await expect(account).toBeInViewport({ ratio: 1 })
   expect(await account.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
@@ -1233,6 +1267,8 @@ test('friend mode sends the named task directly once, cannot relay a reply or us
   await expect(view).toBeVisible()
   // This includes the reverse-direction question from beta, not coco's reply.
   await expect(view.locator('.spark-count')).toHaveText('1')
+  await expectInlineRecipient(alice)
+  await expect(button(alice, '换一位').getByText('@beta', { exact: true })).toBeVisible()
   await capture(alice, 'friend-direct')
 
   const desktop = alice.viewportSize()!
@@ -1242,8 +1278,10 @@ test('friend mode sends the named task directly once, cannot relay a reply or us
     const box = node.getBoundingClientRect()
     return box.top + box.height / 2
   }
-  await expect(dock.getByText('@beta', { exact: true })).toBeVisible()
-  const row = await dock.locator('.spark-recipient').evaluate(center)
+  await expectInlineRecipient(alice)
+  await expect(button(alice, '换一位')).toHaveAccessibleDescription('何知夏 @beta')
+  await expect(alice.locator('.spark-friend-feedback')).toBeHidden()
+  const row = await dock.locator('.spark-choose').evaluate(center)
   expect(await view.evaluate(center)).toBeCloseTo(row, 0)
   expect(await button(alice, '换一位').evaluate(center)).toBeCloseTo(row, 0)
 
@@ -1253,8 +1291,9 @@ test('friend mode sends the named task directly once, cannot relay a reply or us
   await scroll.evaluate((el, delta) => { el.scrollTop += delta }, await share.evaluate(center) - row)
   const bottom = button(alice, '回到底部')
   await expect(bottom).toBeVisible()
-  expect(Math.abs(await share.evaluate(center) - await dock.locator('.spark-recipient').evaluate(center))).toBeLessThan(2)
-  await expect(dock).toHaveCSS('background-color', /^rgb\(/)
+  expect(Math.abs(await share.evaluate(center) - await dock.locator('.spark-choose').evaluate(center))).toBeLessThan(2)
+  await button(alice, '换一位').click({ trial: true })
+  await view.click({ trial: true })
   await expect(view.locator('.spark-count')).toBeInViewport({ ratio: 1 })
   await bottom.click()
   await expect(bottom).toHaveCount(0)
@@ -2839,7 +2878,7 @@ test('mixed legacy history and snapshots expose no private messages, counts or r
   await alice.route('**/spark/history', route => route.fulfill({ json: { messages: [incoming, privateMessage], hasMore: false } }))
   await entry.click()
   const log = alice.getByRole('log')
-  await expect(log.getByRole('alert')).toContainText('请升级工作台')
+  await expect(log.getByRole('alert')).toContainText('请升级 Spark Harness')
   await expect(log.getByRole('article')).toHaveCount(0)
 
   let friends: unknown[] = [{ ...friend, last: privateMessage, unread: 7, channels: { ...friend.channels, chat } }]
@@ -2849,7 +2888,7 @@ test('mixed legacy history and snapshots expose no private messages, counts or r
   const refresh = () => alice.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await refresh()
   await expect(log).toHaveCount(0)
-  await expect(alice.getByRole('alert')).toContainText('请升级工作台')
+  await expect(alice.getByRole('alert')).toContainText('请升级 Spark Harness')
   await expect(alice.locator('body')).not.toContainText(privateMessage.text)
   await expect(entry).toHaveCount(0)
   await expect(button(alice, '未读')).toHaveCount(0)
@@ -2860,7 +2899,7 @@ test('mixed legacy history and snapshots expose no private messages, counts or r
   friends = [{ ...friend, channels: undefined }]
   await refresh()
   await expect(entry).toHaveCount(0)
-  await expect(alice.getByRole('alert')).toContainText('请升级工作台')
+  await expect(alice.getByRole('alert')).toContainText('请升级 Spark Harness')
   expect(reads).toEqual([])
   expect(await beta.unread()).toBe(1)
   expect(errors).toEqual([])

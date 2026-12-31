@@ -112,8 +112,10 @@ If an older relay doesn't support requests, your teammate can still grant access
 
 **Client release:** After merging into `main`, choose `main` in GitHub **Actions → Draft Release** and fill in both fields: `version` and `android_version_code`. For the first release, enter `0.1.0` and `1`. Increase both for each upgrade, for example to `0.1.1` and `2`. When the workflow succeeds, open the draft for that version under GitHub **Releases**. Download its two attachments and upload them under **Versions** (版本管理) at `/myadmin` on your relay:
 
-- **`.spark`**: Under **Online update** (在线更新), review the version and confirm. This publishes the workbench, Mac and Windows updates and both desktop installers.
+- **`.spark`**: Under **Online update** (在线更新), review the version and confirm. This publishes updates and installers for macOS and Windows. Each app includes the workbench.
 - **`.apk`**: Under **Installers** (新版本安装包), upload the Android installer without renaming it. Users can install the new APK over the existing app.
+
+When switching to the two-platform bundle, upgrade the relay before running **Draft Release**. The updated relay does not accept older three-part `.spark` bundles.
 
 Once the draft and both attachments are verified, the workflow creates a public Git tag (such as `v0.1.1`) on the commit it built. The release stays in draft until you publish it. Use a new version number for each rebuild.
 

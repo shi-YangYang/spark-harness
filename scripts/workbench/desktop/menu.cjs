@@ -19,11 +19,6 @@ function editItems(flags) {
 }
 
 function installMenu(window) {
-  let controls
-  const updates = ['primary', 'secondary'].map(key => ({
-    id: 'update-' + key, label: '应用更新', visible: false,
-    click: () => controls?.choose(key === 'secondary'),
-  }))
   const contents = window.webContents
   const command = (id, label, key) => ({
     id, label, accelerator: 'CmdOrCtrl+' + key,
@@ -34,7 +29,7 @@ function installMenu(window) {
     label: app.getName(),
     submenu: [
       ...(app.isPackaged ? [{ role: 'about', label: '关于 Spark Harness' }, separator] : []),
-      preferences, ...updates, separator,
+      preferences, separator,
       { role: 'hide', label: '隐藏 Spark Harness' }, { role: 'hideOthers', label: '隐藏其他应用' },
       { role: 'unhide', label: '显示全部' }, separator, quit,
     ],
@@ -46,7 +41,7 @@ function installMenu(window) {
       separator,
       command('conversation', '当前会话', '1'),
       command('friends', '好友', '2'),
-      ...(mac ? [] : [separator, preferences, ...updates]),
+      ...(mac ? [] : [separator, preferences]),
       separator, { role: 'close', label: '关闭窗口', accelerator: 'CmdOrCtrl+W' },
       ...(mac ? [] : [quit]),
     ] },
@@ -74,19 +69,13 @@ function installMenu(window) {
     Menu.buildFromTemplate(items).popup({ window })
   })
   let active
-  return (state, workspace) => {
+  return workspace => {
     if (active !== workspace) {
       active = workspace
       if (!mac) window.setMenuBarVisibility(active)
       for (const id of ['fullscreen', 'maximize', 'new-session', 'conversation', 'friends', 'settings']) {
         menu.getMenuItemById(id).enabled = active
       }
-    }
-    controls = active ? state : undefined
-    for (const key of ['primary', 'secondary']) {
-      const item = menu.getMenuItemById('update-' + key)
-      if (controls?.[key]) item.label = controls[key]
-      item.visible = Boolean(controls?.[key])
     }
   }
 }

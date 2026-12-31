@@ -95,12 +95,11 @@ export type TeamState = {
 export type UpdateVersion = { id: string; version: string }
 export type UpdateState = {
   version: string
-  desktopVersion?: string
   mode: 'production' | 'development'
   status: 'disabled' | 'checking' | 'current' | 'available' | 'installing' | 'pending' | 'restarting' | 'error'
-  available?: UpdateVersion & { kind?: 'desktop'; notes: string; size: number }
+  available?: UpdateVersion & { notes: string; size: number }
   progress?: number
-  pending?: UpdateVersion & { kind?: 'desktop' }
+  pending?: UpdateVersion
   message?: string
   startup?: string
 }

@@ -23,7 +23,6 @@ import { MobileRelay } from './mobile.ts'
 import { OfficialRelay } from './official.ts'
 import { OfficialSettings } from './official-settings.ts'
 import { createReleaseBundle } from './release-bundle.ts'
-import { Releases } from './releases.ts'
 
 const credentials = loginSchema()
 const authHelp = '账号需为 3 至 32 位小写字母、数字、下划线或短横线，密码需为 8 至 256 位'
@@ -76,9 +75,8 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
   const admin = createAdmin(options)
   const db = openDatabase(options.database)
   const audit = new AdminAudit(db)
-  const releases = new Releases(db, audit)
   const desktop = createDesktopReleases(db, audit, options.database)
-  const bundle = createReleaseBundle(db, releases, desktop)
+  const bundle = createReleaseBundle(db, desktop)
   const limits = new Limits()
 
   async function route(req: IncomingMessage, res: ServerResponse) {
@@ -94,7 +92,7 @@ function initialize(options: RelayOptions, developmentHandle?: string) {
       path === '/v1/downloads' || path.startsWith('/v1/downloads/') ||
       path.startsWith('/v1/admin/') || path.startsWith('/v1/updates/')) {
       return admin(req, res, url, {
-        releases, desktop: desktop.channels, installers: desktop.installers, bundle, audit, accounts, login, dingtalk, official,
+        desktop: desktop.channels, installers: desktop.installers, bundle, audit, accounts, login, dingtalk, official,
         officialChanged: () => server.refreshOfficial(),
       })
     }
