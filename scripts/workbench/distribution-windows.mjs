@@ -35,17 +35,23 @@ export function installerInventory(root) {
   }
 }
 
-export async function makeExe(work, bundle, output, version) {
+// Electron resources and fuses are final before this point. A release signs
+// the actual payload before compression, then the unchanged NSIS output.
+export async function makeExe(work, bundle, output, version, signAndVerify, compile = execFileSync) {
   const payload = join(work, 'payload')
   await rename(bundle, payload)
   const { checks, cleanup } = installerInventory(payload)
+  if (signAndVerify) await signAndVerify(join(payload, 'Spark Harness.exe'))
   const layout = createHash('sha256').update(cleanup).digest('hex')
   await writeFile(join(work, 'checks.nsh'), '\uFEFF' + checks)
   await writeFile(join(work, 'cleanup.nsh'), '\uFEFF' + cleanup)
   await writeFile(join(work, 'setup.nsi'), '\uFEFF!define LAYOUT "' + layout + '"\n' + readSource('scripts/workbench/setup.nsi'))
   const option = process.platform === 'win32' ? '/' : '-'
-  execFileSync('makensis', [option + 'NOCONFIG', option + 'V2', option + 'DVERSION=' + version, 'setup.nsi'], {
+  const { PATH, SystemRoot, TEMP, TMP, TMPDIR, USERPROFILE, HOME, LANG, LC_CTYPE, LC_ALL } = process.env
+  compile('makensis', [option + 'NOCONFIG', option + 'V2', option + 'DVERSION=' + version, 'setup.nsi'], {
     cwd: work, stdio: 'inherit',
+    env: { PATH, SystemRoot, TEMP, TMP, TMPDIR, USERPROFILE, HOME, LANG, LC_CTYPE, LC_ALL },
   })
   await rename(join(work, 'SparkHarness-Windows.exe'), output)
+  if (signAndVerify) await signAndVerify(output)
 }

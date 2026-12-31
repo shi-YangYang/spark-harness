@@ -30,6 +30,7 @@ jobs:
     environment: spark-release
     outputs:
       public_key: ${{ steps.key.outputs.public_key }}
+      windows_cert_sha256: ${{ steps.key.outputs.windows_cert_sha256 }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -47,6 +48,7 @@ jobs:
         env:
           SPARK_UPDATE_PRIVATE_KEY: ${{ secrets.SPARK_UPDATE_PRIVATE_KEY }}
           SPARK_INSTALLER_UPDATE_PUBLIC_KEY: ${{ vars.SPARK_INSTALLER_UPDATE_PUBLIC_KEY }}
+          SPARK_WINDOWS_CERT_SHA256: ${{ vars.SPARK_WINDOWS_CERT_SHA256 }}
         run: node scripts/workbench/release-key.mjs
 
   package:
@@ -55,7 +57,7 @@ jobs:
       RUSTUP_TOOLCHAIN: '1.99.0'
     outputs:
       macos_sha256: ${{ steps.verify.outputs.macos_sha256 }}
-      windows_sha256: ${{ steps.verify.outputs.windows_sha256 }}
+      windows_input_sha256: ${{ steps.installer.outputs.windows_input_sha256 }}
     strategy:
       fail-fast: false
       matrix:
@@ -87,31 +89,84 @@ jobs:
         with:
           path: ${{ runner.temp }}/spark-wx-build
           key: spark-wx-v1-${{ matrix.runner }}-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('src/updates/runtime.ts', 'scripts/workbench/wechat.mjs', 'vendor/wx-bridge/**') }}
-      - name: Prepare NSIS
-        if: matrix.platform == 'win32'
-        shell: pwsh
-        run: |
-          choco install nsis --version=3.12.0 --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "${env:ProgramFiles(x86)}\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Install locked build and runtime dependencies
         run: npm ci --ignore-scripts --include=dev --include=optional --prefer-offline --no-audit --no-fund
-      - name: Build complete Spark Harness installer
+      - name: Build the complete desktop app and package the DMG
         id: installer
         env:
           SPARK_RELEASE_NPM_CI: 'true'
           CARGO_BUILD_BUILD_DIR: ${{ runner.temp }}/spark-wx-build
           SPARK_INSTALLER_RELAY_URL: ${{ vars.SPARK_INSTALLER_RELAY_URL }}
           SPARK_INSTALLER_UPDATE_PUBLIC_KEY: ${{ needs.prepare.outputs.public_key }}
+          SPARK_WINDOWS_CERT_SHA256: ${{ needs.prepare.outputs.windows_cert_sha256 }}
         run: npm run dist -- ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'win32'
+        with:
+          name: spark-windows-input
+          path: dist/windows-input
+          include-hidden-files: true
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 1
       - name: Verify installer and pass its digest to signing
         id: verify
+        if: matrix.platform == 'darwin'
         env:
           SPARK_INSTALLER_SHA256: ${{ steps.installer.outputs.installer_sha256 }}
         run: node scripts/release-draft.mjs verify ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'darwin'
         with:
           name: spark-installer-${{ matrix.target }}
+          path: dist/installers/${{ steps.verify.outputs.installer }}
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  windows_sign:
+    needs: package
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    environment: spark-release
+    runs-on: windows-2025
+    timeout-minutes: 30
+    outputs:
+      windows_sha256: ${{ steps.verify.outputs.windows_sha256 }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Prepare NSIS
+        shell: pwsh
+        run: |
+          choco install nsis --version=3.12.0 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "${env:ProgramFiles(x86)}\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - uses: actions/download-artifact@v5
+        with:
+          name: spark-windows-input
+          path: dist/windows-input
+      - name: Sign the desktop app, package NSIS and verify both signatures
+        id: installer
+        env:
+          SPARK_WINDOWS_INPUT_SHA256: ${{ needs.package.outputs.windows_input_sha256 }}
+          SPARK_WINDOWS_CERT_SHA256: ${{ vars.SPARK_WINDOWS_CERT_SHA256 }}
+          SPARK_WINDOWS_CERTIFICATE_BASE64: ${{ secrets.SPARK_WINDOWS_CERTIFICATE_BASE64 }}
+          SPARK_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.SPARK_WINDOWS_CERTIFICATE_PASSWORD }}
+        run: node scripts/workbench/sign-windows.mjs
+      - name: Verify the signed installer and pass its digest to the update signer
+        id: verify
+        env:
+          SPARK_INSTALLER_SHA256: ${{ steps.installer.outputs.installer_sha256 }}
+        run: node scripts/release-draft.mjs verify win32-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spark-installer-win32-x64
           path: dist/installers/${{ steps.verify.outputs.installer }}
           compression-level: 0
           if-no-files-found: error
@@ -226,7 +281,7 @@ jobs:
           retention-days: 1
 
   sign:
-    needs: [prepare, package, workbench]
+    needs: [prepare, package, windows_sign, workbench]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: spark-release
     runs-on: ubuntu-24.04
@@ -255,7 +310,7 @@ jobs:
         id: bundle
         env:
           SPARK_MACOS_SHA256: ${{ needs.package.outputs.macos_sha256 }}
-          SPARK_WINDOWS_SHA256: ${{ needs.package.outputs.windows_sha256 }}
+          SPARK_WINDOWS_SHA256: ${{ needs.windows_sign.outputs.windows_sha256 }}
           SPARK_INSTALLER_UPDATE_PUBLIC_KEY: ${{ needs.prepare.outputs.public_key }}
           SPARK_UPDATE_PRIVATE_KEY: ${{ secrets.SPARK_UPDATE_PRIVATE_KEY }}
         run: node scripts/workbench/sign-bundle.mjs

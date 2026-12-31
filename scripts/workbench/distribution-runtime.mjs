@@ -76,7 +76,7 @@ export function installerConfig(env, execute) {
   return installerSettings('SPARK_INSTALLER_UPDATE_PUBLIC_KEY', env, execute)
 }
 
-export function installerManifest(project, env = process.env) {
+export function installerManifest(project, env = process.env, windowsPin) {
   const value = env.SPARK_INSTALLER_RELAY_URL
   const url = URL.parse(value ?? '')
   // URL.parse normalizes shorthand and octal IPv4. Never ship a different IP.
@@ -91,7 +91,10 @@ export function installerManifest(project, env = process.env) {
   try { parseReleasePublicKey(sparkUpdatePublicKey) }
   catch { throw new Error('SPARK_INSTALLER_UPDATE_PUBLIC_KEY 必须是发行用 Ed25519 公钥') }
   const { name, version, type, license, exports, dsh, dependencies } = project
-  return { name, version, type, license, exports, dsh, dependencies, sparkRuntime: 'desktop-v1', sparkRelayUrl, sparkUpdatePublicKey }
+  return {
+    name, version, type, license, exports, dsh, dependencies, sparkRuntime: 'desktop-v1', sparkRelayUrl, sparkUpdatePublicKey,
+    ...(windowsPin && { sparkWindowsCertSha256: windowsPin }),
+  }
 }
 
 // Do not run prepareWorkbench: it publishes over a potentially live dist/.
@@ -142,7 +145,7 @@ export async function assembleRuntime(work, buildWechat, buildWorkbench) {
   return workbench.value
 }
 
-export async function stageRuntime(work, project, target) {
-  const manifest = installerManifest(project, installerConfig())
+export async function stageRuntime(work, project, target, windowsPin) {
+  const manifest = installerManifest(project, installerConfig(), windowsPin)
   return assembleRuntime(work, dir => stageWechat(dir, target), () => stageWorkbench(work, project, target, manifest))
 }

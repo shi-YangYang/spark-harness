@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { lstat, readFile, unlink } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { kernelRoot, packagedRelayUrl, packagedRuntime, packagedUpdatePublicKey } from '../kernel.ts'
+import { kernelRoot, packagedRelayUrl, packagedRuntime, packagedUpdatePublicKey, packagedWindowsCertSha256 } from '../kernel.ts'
 import { desktopReleaseId, verifyDesktopManifest } from '../shared/desktop-release.ts'
 import { remoteRelayUrl, sparkEnvironment } from '../shared/environment.ts'
 import { relayAuthority } from '../shared/relay-ca.ts'
@@ -156,7 +156,7 @@ async function run() {
     if (target === 'darwin-arm64') {
       await replaceMac(app, installer, current, manifest.version, beforeInstall, launch)
     } else {
-      await replaceWindows(app, installer, current, manifest.version, beforeInstall, launch)
+      await replaceWindows(app, installer, current, manifest.version, beforeInstall, launch, packagedWindowsCertSha256)
     }
   } catch {
     recordFailure(home, stage, problem)

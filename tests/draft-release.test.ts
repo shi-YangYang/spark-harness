@@ -54,12 +54,19 @@ test('draft workflow is manual main only and grants write access only after prot
   assert.deepEqual(workflow.permissions, { contents: 'read' })
   assert.deepEqual(workflow.concurrency, { group: 'spark-harness-draft-release', 'cancel-in-progress': false })
   const { prepare, package: build, workbench, sign, android, android_sign: signAndroid, draft } = workflow.jobs
+  const windows = workflow.jobs.windows_sign
   const gate = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
   assert.equal(prepare.if, gate)
   assert.equal(draft.if, gate)
   assert.equal(build.needs, 'prepare')
   assert.equal(workbench.needs, 'prepare')
-  assert.deepEqual(sign.needs, ['prepare', 'package', 'workbench'])
+  assert.deepEqual(sign.needs, ['prepare', 'package', 'windows_sign', 'workbench'])
+  assert.equal(windows.needs, 'package')
+  assert.equal(windows.if, gate)
+  assert.equal(windows.environment, 'spark-release')
+  assert.equal(windows.permissions, undefined)
+  assert.equal(windows['runs-on'], 'windows-2025')
+  assert.equal(build.environment, undefined)
   assert.equal(sign.if, gate)
   assert.equal(android.if, gate)
   assert.equal(android.needs, 'prepare')
@@ -84,7 +91,7 @@ test('draft workflow is manual main only and grants write access only after prot
     { runner: 'macos-15', platform: 'darwin', target: 'darwin-arm64' },
     { runner: 'windows-2025', platform: 'win32', target: 'win32-x64' },
   ])
-  for (const job of [prepare, build, workbench, sign, android, signAndroid, draft]) {
+  for (const job of [prepare, build, windows, workbench, sign, android, signAndroid, draft]) {
     for (const step of job.steps) assert.doesNotMatch(step.run ?? '', /inputs\./)
     const checkout = job.steps.find((step: { uses?: string }) => step.uses?.startsWith('actions/checkout@'))
     assert.equal(checkout.with.ref, '${{ github.sha }}')
@@ -97,34 +104,62 @@ test('draft workflow is manual main only and grants write access only after prot
   assert.equal(installs[0].run, 'npm ci --ignore-scripts --include=dev --include=optional --prefer-offline --no-audit --no-fund')
   assert.equal(build.steps.indexOf(installs[0]) + 1, build.steps.indexOf(installer))
   const check = build.steps.at(-2)
+  assert.equal(check.if, "matrix.platform == 'darwin'")
+  assert.equal(build.steps.at(-1).if, check.if)
   assert.equal(check.id, 'verify')
   assert.equal(check.run, 'node scripts/release-draft.mjs verify ${{ matrix.target }}')
   assert.equal(check.env.SPARK_INSTALLER_SHA256, '${{ steps.installer.outputs.installer_sha256 }}')
   assert.deepEqual(build.outputs, {
     macos_sha256: '${{ steps.verify.outputs.macos_sha256 }}',
-    windows_sha256: '${{ steps.verify.outputs.windows_sha256 }}',
+    windows_input_sha256: '${{ steps.installer.outputs.windows_input_sha256 }}',
   })
   assert.equal(build.steps.at(-1).with.path, 'dist/installers/${{ steps.verify.outputs.installer }}')
   const publicKey = '${{ needs.prepare.outputs.public_key }}'
   assert.deepEqual(installer?.env, {
     SPARK_RELEASE_NPM_CI: 'true', CARGO_BUILD_BUILD_DIR: '${{ runner.temp }}/spark-wx-build',
     SPARK_INSTALLER_RELAY_URL: '${{ vars.SPARK_INSTALLER_RELAY_URL }}', SPARK_INSTALLER_UPDATE_PUBLIC_KEY: publicKey,
+    SPARK_WINDOWS_CERT_SHA256: '${{ needs.prepare.outputs.windows_cert_sha256 }}',
   })
   const secret = '${{ secrets.SPARK_UPDATE_PRIVATE_KEY }}'
   assert.deepEqual(prepare.steps.at(-1).env, {
     SPARK_UPDATE_PRIVATE_KEY: secret, SPARK_INSTALLER_UPDATE_PUBLIC_KEY: '${{ vars.SPARK_INSTALLER_UPDATE_PUBLIC_KEY }}',
+    SPARK_WINDOWS_CERT_SHA256: '${{ vars.SPARK_WINDOWS_CERT_SHA256 }}',
   })
   assert.equal(prepare.steps.at(-1).run, 'node scripts/workbench/release-key.mjs')
   assert.equal(prepare.outputs.public_key, '${{ steps.key.outputs.public_key }}')
+  assert.equal(prepare.outputs.windows_cert_sha256, '${{ steps.key.outputs.windows_cert_sha256 }}')
+  assert.doesNotMatch(JSON.stringify(build), /secrets\.|makensis|install nsis/)
+  assert.doesNotMatch(JSON.stringify(windows), /npm |SPARK_UPDATE_|SPARK_ANDROID_|actions\/cache/)
+  const transfer = build.steps.at(-3)
+  assert.equal(transfer.if, "matrix.platform == 'win32'")
+  assert.equal(transfer.with['include-hidden-files'], true)
+  assert.equal(transfer.with['retention-days'], 1)
+  assert.deepEqual(windows.steps.at(-4).with, { name: 'spark-windows-input', path: 'dist/windows-input' })
+  assert.equal(transfer.with.name, windows.steps.at(-4).with.name)
+  assert.equal(transfer.with.path, windows.steps.at(-4).with.path)
+  const signed = windows.steps.at(-3)
+  assert.equal(signed.id, 'installer')
+  assert.equal(signed.run, 'node scripts/workbench/sign-windows.mjs')
+  assert.deepEqual(signed.env, {
+    SPARK_WINDOWS_INPUT_SHA256: '${{ needs.package.outputs.windows_input_sha256 }}',
+    SPARK_WINDOWS_CERT_SHA256: '${{ vars.SPARK_WINDOWS_CERT_SHA256 }}',
+    SPARK_WINDOWS_CERTIFICATE_BASE64: '${{ secrets.SPARK_WINDOWS_CERTIFICATE_BASE64 }}',
+    SPARK_WINDOWS_CERTIFICATE_PASSWORD: '${{ secrets.SPARK_WINDOWS_CERTIFICATE_PASSWORD }}',
+  })
+  assert.equal(windows.steps.at(-2).run, 'node scripts/release-draft.mjs verify win32-x64')
+  assert.equal(windows.steps.at(-2).env.SPARK_INSTALLER_SHA256, '${{ steps.installer.outputs.installer_sha256 }}')
+  assert.equal(windows.outputs.windows_sha256, '${{ steps.verify.outputs.windows_sha256 }}')
+  assert.equal(windows.steps.at(-1).with.name, 'spark-installer-win32-x64')
+  assert.equal(windows.steps.at(-1).with.path, 'dist/installers/${{ steps.verify.outputs.installer }}')
   assert.deepEqual(sign.steps.at(-2).env, {
     SPARK_UPDATE_PRIVATE_KEY: secret, SPARK_INSTALLER_UPDATE_PUBLIC_KEY: publicKey,
     SPARK_MACOS_SHA256: '${{ needs.package.outputs.macos_sha256 }}',
-    SPARK_WINDOWS_SHA256: '${{ needs.package.outputs.windows_sha256 }}',
+    SPARK_WINDOWS_SHA256: '${{ needs.windows_sign.outputs.windows_sha256 }}',
   })
   assert.equal(sign.steps.at(-2).run, 'node scripts/workbench/sign-bundle.mjs')
   assert.equal(sign.outputs.assets_sha256, '${{ steps.bundle.outputs.assets_sha256 }}')
   assert.equal(sign.steps.at(-1).with.path, 'dist/installers/Spark-Harness-${{ env.SPARK_RELEASE_VERSION }}.spark')
-  assert.equal(JSON.stringify(workflow).split('secrets.').length - 1, 3)
+  assert.equal(JSON.stringify(workflow).split('secrets.').length - 1, 5)
   assert.doesNotMatch(JSON.stringify(workflow), /(?:secrets\.SPARK_ANDROID_SIGNING_BUNDLE|vars\.SPARK_ANDROID_CERT_SHA256)\b/)
   assert.doesNotMatch(JSON.stringify(android), /secrets\.|SPARK_ANDROID_|SPARK_UPDATE_|spark-installer-/)
   assert.doesNotMatch(JSON.stringify(signAndroid), /gradle|npm |SPARK_UPDATE_|spark-installer-/)
@@ -198,7 +233,7 @@ test('release packaging uses the existing full project entry rather than an alte
   assert.equal(project.scripts['dist:official'], undefined)
   const distribute = readFileSync('scripts/workbench/dist.mjs', 'utf8')
   const runtime = readFileSync('scripts/workbench/distribution-runtime.mjs', 'utf8')
-  assert.match(distribute, /stageRuntime\(work, project, target\)/)
+  assert.match(distribute, /stageRuntime\(work, project, target, windowsPin\)/)
   assert.match(runtime, /import \{ prepareKernel \} from '\.\.\/build-kernel\.mjs'/)
   assert.match(runtime, /await prepareKernel\(\{ root, stage: runtime, \.\.\.target \}\)/)
   assert.doesNotMatch(distribute + runtime, /--official|prepareOfficialKernel|sparkKernel/)
@@ -352,6 +387,8 @@ test('creation sends only verified assets, fixed SHA and draft flag, then observ
   const create = calls.find(args => args[1] === 'create')!
   assert.equal(calls.filter(args => args[1] === 'create').length, 1)
   assert.match(create[create.indexOf('--notes') + 1], /signed Android APK/)
+  assert.match(create[create.indexOf('--notes') + 1], /Windows app and installer are self-signed/)
+  assert.doesNotMatch(create[create.indexOf('--notes') + 1], /Windows is unsigned/)
   assert.ok(create.includes('--draft'))
   assert.equal(create[create.indexOf('--target') + 1], sha)
   assert.equal(create[create.indexOf('--title') + 1], `Spark Harness ${plan.tag}`)

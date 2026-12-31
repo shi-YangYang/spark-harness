@@ -1,5 +1,6 @@
 import { createPrivateKey, createPublicKey } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
+import { windowsCertificatePin } from '../../src/updates/windows-signature.ts'
 
 // Dedicated Actions entry. Never discover a developer's .env or signing key on disk.
 export function takeSigningKey() {
@@ -23,5 +24,8 @@ if (import.meta.main) {
   if (expected && expected !== actual) {
     throw new Error('仓库变量 SPARK_INSTALLER_UPDATE_PUBLIC_KEY 与发行签名公钥不一致，请核对后再打包')
   }
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'public_key=' + actual + '\n')
+  const pin = windowsCertificatePin(process.env.SPARK_WINDOWS_CERT_SHA256)
+  if (process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, 'public_key=' + actual + '\nwindows_cert_sha256=' + pin + '\n')
+  }
 }

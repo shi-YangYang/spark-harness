@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import type { DesktopTarget } from '../shared/desktop-release.ts'
 import { invalid } from './channel.ts'
+import { verifyWindowsFile, windowsPowerShell } from './windows-signature.ts'
 
 const execute = promisify(execFile)
 const bundleName = 'Spark Harness.app'
@@ -39,9 +40,10 @@ export async function guardLocation(app: string, personal: (string | undefined)[
   }
 }
 
-export async function installedVersion(runtime: string) {
+export async function installedVersion(runtime: string, windowsPin?: string) {
   const info = JSON.parse(await readFile(join(runtime, 'package.json'), 'utf8'))
   if (info.name !== 'spark-harness' || info.sparkRuntime !== 'desktop-v1') throw invalid()
+  if (windowsPin !== undefined && info.sparkWindowsCertSha256 !== windowsPin) throw invalid()
   return info.version as string
 }
 
@@ -148,7 +150,7 @@ export async function replaceMac(app: string, installer: string, current: string
 
 // Paths and versions are passed as data, never interpolated into the command.
 // Do not override PowerShell policy, unblock a file, or request elevation.
-const inspectWindows = `
+const inspectLocalWindows = `
 $ErrorActionPreference = 'Stop'
 $v = [Diagnostics.FileVersionInfo]::GetVersionInfo($env:SPARK_INSTALL_FILE)
 if ($v.ProductName -cne 'Spark Harness' -or $v.ProductVersion -cne $env:SPARK_INSTALL_VERSION -or
@@ -162,17 +164,23 @@ if ($old.Status -ne 'NotSigned' -and ($old.Status -ne 'Valid' -or
 `
 
 export async function replaceWindows(app: string, installer: string, current: string, version: string,
-  beforeInstall: () => Promise<void>, launch: () => Promise<'ready' | 'failed' | 'unknown'>) {
-  const { SystemRoot, LOCALAPPDATA, APPDATA, USERPROFILE, TEMP, TMP, SPARK_HOME } = process.env
-  if (!SystemRoot || !isAbsolute(SystemRoot)) throw invalid()
-  const system32 = join(SystemRoot, 'System32')
+  beforeInstall: () => Promise<void>, launch: () => Promise<'ready' | 'failed' | 'unknown'>, pin: string | undefined) {
+  const { executable, env: system } = windowsPowerShell()
   const env = {
-    SystemRoot, LOCALAPPDATA, APPDATA, USERPROFILE, TEMP, TMP, SPARK_HOME, PATH: system32,
+    ...system, SPARK_HOME: process.env.SPARK_HOME,
     SPARK_INSTALL_FILE: installer, SPARK_INSTALL_VERSION: version, SPARK_INSTALL_ROOT: app, SPARK_INSTALL_BASE: current,
   }
-  await execute(join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), [
-    '-NoProfile', '-NonInteractive', '-Command', inspectWindows,
-  ], { env, timeout: 60_000, windowsHide: true })
+  const desktop = join(app, 'Spark Harness.exe')
+  if (pin !== undefined) {
+    // The old runtime was authenticated at launch. Never source a trust
+    // decision from the downloaded installer, the relay or the user's .env.
+    await verifyWindowsFile(desktop, current, false, pin)
+    await verifyWindowsFile(installer, version, true, pin)
+  } else {
+    // Only local development builds lack a release pin.
+    await execute(executable, ['-NoProfile', '-NonInteractive', '-Command', inspectLocalWindows],
+      { env, timeout: 60_000, windowsHide: true })
+  }
   await beforeInstall()
   // NSIS owns its mutex, registered current-user path, file locks, staging
   // and rollback. Never time out and kill it in the middle of its transaction.
@@ -188,8 +196,12 @@ export async function replaceWindows(app: string, installer: string, current: st
     await delay(150)
   }
   if (finished) throw invalid()
-  const actual = await installedVersion(join(app, 'resources', 'runtime')).catch(() => undefined)
-  const started = actual === version ? await launch() : 'failed'
+  // A missing/changed pin or altered installed app must send the failure
+  // receipt to NSIS so it restores the existing installation before relaunch.
+  const actual = await installedVersion(join(app, 'resources', 'runtime'), pin).catch(() => undefined)
+  const ready = actual === version && (pin === undefined ||
+    await verifyWindowsFile(desktop, version, false, pin).then(() => true, () => false))
+  const started = ready ? await launch() : 'failed'
   const reply = join(dir, started === 'ready' ? 'accepted' : started)
   await writeFile(reply, '', { flag: 'wx' })
   const ok = await setup

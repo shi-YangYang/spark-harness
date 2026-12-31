@@ -119,6 +119,8 @@ npm run dev
 
 **首次设置**：升级中转站和电脑版后，手机才能连接。在 GitHub 创建仅允许 `main` 发布的 `spark-release` 环境，把发行私钥（Ed25519 PKCS#8 PEM）保存为环境 Secret `SPARK_UPDATE_PRIVATE_KEY`，把团队 HTTPS 地址保存为仓库变量 `SPARK_INSTALLER_RELAY_URL`。Android 另用环境 Secret `SPARK_ANDROID_SIGNING_BUNDLE_V2`（PKCS#8 私钥和对应的 X.509 证书按顺序拼接 PEM 后做一次 Base64 编码）与环境变量 `SPARK_ANDROID_CERT_SHA256_V2`（证书 SHA-256，大写、无冒号）。GitHub 签名，客户端验证更新。中转站不验签，不需要发行密钥，只上传自己确认过的正式安装包和更新包。升级请沿用各平台原签名；未配置过公钥的旧桌面客户端需先安装一次新版。
 
+**Windows 签名**：Draft Release 自动签署主程序和安装包。在 `spark-release` 中，将加密 PFX 的 Base64 和密码分别保存为 Secret `SPARK_WINDOWS_CERTIFICATE_BASE64`、`SPARK_WINDOWS_CERTIFICATE_PASSWORD`，把证书 SHA-256 指纹（大写、无冒号）保存为变量 `SPARK_WINDOWS_CERT_SHA256`。升级沿用同一张自签名代码证书（`CN=Spark Harness`，RSA 3072）。Windows 仍可能提示风险。本地 Windows 开发包不签名，从未签名版切换时请手动安装首个签名版。
+
 **本地打包**：在同一提交下登录 GitHub CLI。桌面用 `npm run dist:mac -- --version 0.1.0`（Apple Silicon Mac）或 `npm run dist:win -- --version 0.1.0`（Mac 或 Windows）。在已配置 V2 签名、Mac 钥匙串、JDK 17 和 Android SDK 36 的 Mac 上，用 `npm run dist:android -- --version 0.1.0 --android-version-code 1`。Android 编号不能省略。本地省略版本号时默认用 `package.json`，成品在 `dist/installers/`。
 
 将发行私钥对应的 Ed25519 公钥（Base64 编码的 SPKI DER）保存为仓库变量 `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`。如不通过 GitHub 读取配置，请同时设置 `SPARK_INSTALLER_RELAY_URL` 和对应的校验信息：桌面用 `SPARK_INSTALLER_UPDATE_PUBLIC_KEY`，Android 用 `SPARK_ANDROID_CERT_SHA256_V2`。
