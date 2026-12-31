@@ -415,14 +415,25 @@ test('assets cannot redirect uploads to linked files', { skip: process.platform 
   }
 })
 
-test('creation sends only verified assets, fixed SHA and draft flag, then observes the same draft', async t => {
+const ref = 'refs/tags/v0.1.3'
+const tag = { ref, object: { type: 'commit', sha } }
+const createRef = ['api', '--method', 'POST', 'repos/example/spark-harness/git/refs', '-f', 'ref=' + ref, '-f', 'sha=' + sha]
+const getRef = ['api', 'repos/example/spark-harness/git/ref/tags/v0.1.3']
+
+function uploadedAssets(directory: string) {
+  return names.map(name => ({
+    name, size: lstatSync(join(directory, name)).size, state: 'uploaded', digest: 'sha256:' + digest(name),
+  }))
+}
+
+test('creation verifies the unpublished draft and both uploads before tagging the exact build commit', async t => {
   const directory = artifacts(t)
   const calls: string[][] = []
-  const expected = names.toSorted().map(name => ({ name, size: lstatSync(join(directory, name)).size }))
+  const expected = uploadedAssets(directory)
   const execute = (command: string, args: string[]) => {
     assert.equal(command, 'gh')
     calls.push(args)
-    if (args[0] === 'api') return '0'
+    if (args[0] === 'api') return args.includes('--jq') ? '0' : JSON.stringify(tag)
     if (args[1] === 'create') return 'https://github.com/example/spark-harness/releases/tag/untagged-test'
     assert.equal(args[1], 'view')
     return JSON.stringify({ isDraft: true, targetCommitish: sha, tagName: plan.tag, assets: expected })
@@ -430,6 +441,11 @@ test('creation sends only verified assets, fixed SHA and draft flag, then observ
   assert.match(await createDraft(plan, directory, execute, bundleDigest, apkDigest), /untagged-test/)
   const create = calls.find(args => args[1] === 'create')!
   assert.equal(calls.filter(args => args[1] === 'create').length, 1)
+  assert.ok(calls.slice(0, 2).every(args => args[0] === 'api' && args.includes('--jq')))
+  assert.deepEqual(calls.slice(2), [
+    create, ['release', 'view', plan.tag, '--repo', plan.repository, '--json', 'isDraft,targetCommitish,tagName,assets'],
+    createRef, getRef,
+  ])
   const notes = create[create.indexOf('--notes') + 1]
   assert.deepEqual([...notes.matchAll(/^- (\S+):/gm)].map(match => match[1]), names)
   assert.match(notes, /signed Android APK/)
@@ -465,18 +481,22 @@ test('bad artifacts, duplicate versions or failed readback never trigger an over
   await assert.rejects(createDraft(plan, artifacts(t, [...names, ...plan.installers]), () => { called = true }, bundleDigest, apkDigest), /必须只包含/)
   assert.equal(called, false)
   const directory = artifacts(t)
-  for (const response of ['0\n1', '']) {
+  for (const [releases, refs] of [['0\n1', '0'], ['0', '1'], ['', '0']]) {
     await assert.rejects(createDraft(plan, directory, (_command: string, args: string[]) => {
       assert.equal(args[0], 'api')
-      return response
-    }, bundleDigest, apkDigest), response ? /版本已存在/ : /无法核对/)
+      assert.ok(args.includes('--jq'))
+      return args.includes('--paginate') ? releases : refs
+    }, bundleDigest, apkDigest), releases ? /版本已存在/ : /无法核对/)
   }
-  const assets = names.map(name => ({ name, size: lstatSync(join(directory, name)).size }))
+  const assets = uploadedAssets(directory)
   const calls: string[][] = []
   for (const mismatch of [
     { isDraft: false }, { isDraft: 'false' }, { targetCommitish: 'main' }, { tagName: 'v0.1.0' },
     { assets: [assets[0]] }, { assets: [...assets, { name: plan.installers[0], size: 50 }] },
     { assets: [assets[0], assets[0]] }, { assets: [assets[0], { ...assets[1], size: assets[1].size + 1 }] },
+    { assets: [{ ...assets[0], state: 'starter' }, assets[1]] },
+    { assets: [assets[0], { ...assets[1], digest: null }] },
+    { assets: [{ ...assets[0], digest: assets[1].digest }, assets[1]] },
   ]) {
     await assert.rejects(createDraft(plan, directory, (_command: string, args: string[]) => {
       calls.push(args)
@@ -485,5 +505,31 @@ test('bad artifacts, duplicate versions or failed readback never trigger an over
       return JSON.stringify({ isDraft: true, targetCommitish: sha, tagName: plan.tag, assets, ...mismatch })
     }, bundleDigest, apkDigest), /回读与预期/)
   }
-  assert.ok(calls.every(args => args[0] === 'api' || ['create', 'view'].includes(args[1])))
+  assert.ok(calls.every(args => args[0] === 'api' ? args.includes('--jq') : ['create', 'view'].includes(args[1])))
+})
+
+test('tag conflicts and invalid Git refs stop without moving a tag or modifying the verified draft', async t => {
+  const directory = artifacts(t)
+  const draft = { isDraft: true, targetCommitish: sha, tagName: plan.tag, assets: uploadedAssets(directory) }
+  for (const [created, observed] of [
+    [new Error('HTTP 422 Reference already exists')],
+    [{ ...tag, ref: 'refs/tags/v0.1.30' }],
+    [tag, new Error('HTTP 404')],
+    [tag, { ...tag, ref: 'refs/heads/v0.1.3' }],
+    [tag, { ref, object: { type: 'tag', sha } }],
+    [tag, { ref, object: { type: 'commit', sha: 'b'.repeat(40) } }],
+  ]) {
+    const calls: string[][] = []
+    await assert.rejects(createDraft(plan, directory, (_command: string, args: string[]) => {
+      calls.push(args)
+      if (args.includes('--jq')) return '0'
+      if (args[1] === 'create') return 'draft-url'
+      if (args[1] === 'view') return JSON.stringify(draft)
+      const response = args.includes('POST') ? created : observed
+      if (response instanceof Error) throw response
+      return JSON.stringify(response)
+    }, bundleDigest, apkDigest), /草稿已创建.*标签 v0\.1\.3/)
+    const view = calls.findIndex(args => args[1] === 'view')
+    assert.deepEqual(calls.slice(view + 1), observed ? [createRef, getRef] : [createRef])
+  }
 })

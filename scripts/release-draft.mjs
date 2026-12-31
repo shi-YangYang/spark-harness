@@ -81,6 +81,24 @@ export async function verifyAssets(plan, directory, bundleDigest, apkDigest) {
   return files
 }
 
+function createVersionTag(plan, execute) {
+  const base = `repos/${plan.repository}/git`
+  const ref = 'refs/tags/' + plan.tag
+  function checkRef(response) {
+    const tag = JSON.parse(response)
+    if (tag.ref !== ref || tag.object?.type !== 'commit' || tag.object.sha !== plan.sha) {
+      throw new Error('GitHub 标签与本次构建不符')
+    }
+  }
+  try {
+    // Creating a ref fails if another writer claimed the version. Never move it.
+    checkRef(execute('gh', ['api', '--method', 'POST', base + '/refs', '-f', 'ref=' + ref, '-f', 'sha=' + plan.sha]))
+    checkRef(execute('gh', ['api', base + '/ref/tags/' + plan.tag]))
+  } catch (cause) {
+    throw new Error(`草稿已创建，但未能确认标签 ${plan.tag}。请核对标签是否指向 ${plan.sha}，不会自动覆盖或删除。`, { cause })
+  }
+}
+
 export async function createDraft(plan, directory, execute = run,
   bundleDigest = process.env.SPARK_RELEASE_BUNDLE_SHA256, apkDigest = process.env.SPARK_ANDROID_APK_SHA256) {
   const assets = await verifyAssets(plan, directory, bundleDigest, apkDigest)
@@ -96,12 +114,17 @@ export async function createDraft(plan, directory, execute = run,
   const release = JSON.parse(execute('gh', [
     'release', 'view', plan.tag, '--repo', plan.repository, '--json', 'isDraft,targetCommitish,tagName,assets',
   ]))
-  const expected = assets.map(file => basename(file))
+  const uploaded = file => {
+    const name = basename(file)
+    const asset = release.assets.find(item => item.name === name)
+    const digest = name === plan.bundle ? bundleDigest : apkDigest
+    return asset?.state === 'uploaded' && asset.size === lstatSync(file).size && asset.digest === 'sha256:' + digest
+  }
   if (release.isDraft !== true || release.targetCommitish !== plan.sha || release.tagName !== plan.tag
-      || release.assets.length !== expected.length || release.assets.map(asset => asset.name).sort().some((name, i) => name !== expected[i])
-      || release.assets.some(asset => asset.size !== lstatSync(join(directory, asset.name)).size)) {
+      || !Array.isArray(release.assets) || release.assets.length !== assets.length || !assets.every(uploaded)) {
     throw new Error('GitHub 草稿回读与预期不符；请检查草稿，不会自动发布或覆盖')
   }
+  createVersionTag(plan, execute)
   return url
 }
 
@@ -111,7 +134,7 @@ if (import.meta.main) {
   const plan = releasePlan(JSON.parse(readFileSync('package.json', 'utf8')), process.env)
   if (mode === 'prepare') {
     assertUnusedRelease(plan)
-    console.log(`准备 ${plan.tag}，Android versionCode ${plan.androidVersionCode}，提交 ${plan.sha}，仅创建发行草稿。`)
+    console.log(`准备 ${plan.tag}，Android versionCode ${plan.androidVersionCode}，提交 ${plan.sha}。草稿核验后创建公开标签，不公开发行。`)
   } else if (mode === 'verify') {
     console.log(await verifyInstaller(plan, 'dist/installers', process.argv[3]))
   } else console.log(await createDraft(plan, 'dist/installers'))
