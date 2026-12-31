@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { X509Certificate } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { inspect, promisify } from 'node:util'
 import { kernelLayout } from '../src/kernel.ts'
-import { installedVersion } from '../src/updates/installers.ts'
-import { assertWindowsSignature, windowsCertificatePin } from '../src/updates/windows-signature.ts'
+import { installedVersion, replaceWindows } from '../src/updates/installers.ts'
+import { assertWindowsSignature, runWindowsInspection, windowsCertificatePin } from '../src/updates/windows-signature.ts'
 import { releaseFixture } from './release-fixture.ts'
 
 const scripts = new URL('../scripts/workbench/', import.meta.url)
@@ -21,6 +22,17 @@ const pin = 'A2'.repeat(32)
 function fixture(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'spark win-sign ')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
+  return root
+}
+
+function systemRoot(t: TestContext) {
+  const root = fixture(t)
+  const previous = process.env.SystemRoot
+  process.env.SystemRoot = root
+  t.after(() => {
+    if (previous === undefined) delete process.env.SystemRoot
+    else process.env.SystemRoot = previous
+  })
   return root
 }
 
@@ -132,10 +144,7 @@ test('Windows credentials are mandatory, consumed before subprocesses and delive
   ]) assert.throws(() => takeWindowsIdentity({ ...vars, ...bad }))
   const identity = takeWindowsIdentity(vars)
   assert.deepEqual(vars, { SPARK_WINDOWS_CERT_SHA256: pin })
-  if (!process.env.SystemRoot) {
-    process.env.SystemRoot = fixture(t)
-    t.after(() => { delete process.env.SystemRoot })
-  }
+  if (!process.env.SystemRoot) systemRoot(t)
   let input: Buffer | undefined
   const execute = (exe: string, args: string[], options: { env: NodeJS.ProcessEnv; input: Buffer }) => {
     assert.match(exe, /powershell\.exe$/)
@@ -154,6 +163,63 @@ test('Windows credentials are mandatory, consumed before subprocesses and delive
   })
   assert.ok(input && input.every(byte => byte === 0))
 })
+
+test('Windows inspection closes stdin immediately and limits only the NSIS receipt check to 15 seconds', async t => {
+  if (!process.env.SystemRoot) systemRoot(t)
+  const execute = promisify(execFile)
+  const reader = `
+    process.stdin.on('data', () => process.exit(2))
+    process.stdin.on('end', () => console.log('EOF'))
+  `
+  for (const [stage, budget] of [
+    ['releaseApp', 120_000], ['releaseInstaller', 120_000], ['releaseEmbedded', 120_000], ['releaseTamper', 120_000],
+    ['currentApp', 60_000], ['updateInstaller', 60_000], ['local', 60_000], ['installedApp', 15_000],
+  ] as const) {
+    let timeout
+    const result = await runWindowsInspection(stage, 'fixture', {}, (_exe, _args, options) => {
+      timeout = options.timeout
+      return execute(process.execPath, ['-e', reader], { ...options, timeout: 3000 })
+    })
+    assert.equal(timeout, budget, stage)
+    assert.equal(result, 'EOF')
+  }
+})
+
+test('Windows inspection distinguishes a killed verifier from a nonzero exit without echoing the command or output', async t => {
+  if (!process.env.SystemRoot) systemRoot(t)
+  const execute = promisify(execFile)
+  for (const [stage, action, expected] of [
+    ['releaseApp', 'setInterval(() => {}, 1000)', /发行主程序验签超时（120 秒）/],
+    ['releaseEmbedded', 'process.exit(7)', /解包主程序验签失败（PowerShell 退出码 7）/],
+  ] as const) {
+    const attempt = runWindowsInspection(stage, 'fixture-script', {}, (_exe, _args, options) =>
+      execute(process.execPath, ['-e', `console.log('fixture-cert'); console.error('fixture-path'); ${action}`],
+        { ...options, timeout: stage === 'releaseApp' ? 100 : 3000 }))
+    await assert.rejects(attempt, (error: Error) => {
+      assert.match(error.message, expected)
+      assert.doesNotMatch(inspect(error), /fixture-|Command failed|stdout:|stderr:/)
+      return true
+    })
+  }
+})
+
+test('Windows update stops before installation on a bad signed digest or a failed local inspection',
+  { skip: process.platform === 'win32' && 'The isolated PowerShell stand-in uses /bin/sh' }, async t => {
+    const root = systemRoot(t)
+    const bin = join(root, 'System32/WindowsPowerShell/v1.0')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'powershell.exe'), `#!/bin/sh
+      case "$4" in
+        *WinVerifyTrust*) printf '80096010' ;;
+        *Get-AuthenticodeSignature*) exit 9 ;;
+        *) exit 11 ;;
+      esac
+    `, { mode: 0o700 })
+    const blocked = async () => { throw new Error('should not install or launch') }
+    const update = (identity?: string) => replaceWindows(root, 'setup.exe', '0.1.2', version, blocked, blocked, identity)
+    await assert.rejects(update(pin), /Authenticode 文件签名验证失败/)
+    await assert.rejects(update(), /本地安装包验签失败（PowerShell 退出码 9）/)
+  })
 
 test('only verified or untrusted-root results for the exact self-signed code certificate are accepted',
   { skip: process.platform === 'win32' && 'The isolated OpenSSL fixture uses POSIX /dev/null' }, t => {

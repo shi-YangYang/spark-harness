@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, type ExecFileException, type ExecFileOptionsWithStringEncoding, type PromiseWithChild } from 'node:child_process'
 import { X509Certificate } from 'node:crypto'
 import { isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -135,17 +135,46 @@ export function windowsFileInfo(file: string, version: string, installer: boolea
   }
 }
 
-export async function windowsSignatureReport(file: string, version: string, installer: boolean) {
-  const { executable, env } = windowsPowerShell()
-  const { stdout } = await execute(executable, ['-NoProfile', '-NonInteractive', '-Command', inspect], {
-    env: { ...env, ...windowsFileInfo(file, version, installer) }, windowsHide: true,
-    // The post-install app check shares NSIS's 120s receipt window with
-    // up to 100s of native startup. The installer is checked before that.
-    timeout: installer ? 60_000 : 15_000,
-  })
-  return stdout.trim()
+const checks = {
+  releaseApp: { label: '发行主程序验签', timeout: 120_000 },
+  releaseInstaller: { label: '发行安装包验签', timeout: 120_000 },
+  releaseEmbedded: { label: '解包主程序验签', timeout: 120_000 },
+  releaseTamper: { label: '篡改检查', timeout: 120_000 },
+  currentApp: { label: '安装前主程序验签', timeout: 60_000 },
+  updateInstaller: { label: '更新安装包验签', timeout: 60_000 },
+  local: { label: '本地安装包验签', timeout: 60_000 },
+  // Only this check shares NSIS's 120s receipt window with up to 100s of startup.
+  installedApp: { label: '安装后主程序验签', timeout: 15_000 },
 }
 
-export async function verifyWindowsFile(file: string, version: string, installer: boolean, pin: string) {
-  assertWindowsSignature(await windowsSignatureReport(file, version, installer), pin)
+type SignedFileCheck = Exclude<keyof typeof checks, 'local'>
+type Run = (exe: string, args: string[], options: ExecFileOptionsWithStringEncoding) => PromiseWithChild<{ stdout: string }>
+
+export async function runWindowsInspection(stage: keyof typeof checks, script: string, variables: NodeJS.ProcessEnv,
+  run: Run = execute) {
+  const { label, timeout } = checks[stage]
+  try {
+    const { executable, env } = windowsPowerShell()
+    const result = run(executable, ['-NoProfile', '-NonInteractive', '-Command', script], {
+      env: { ...env, ...variables }, windowsHide: true, timeout,
+    })
+    // Unlike signing, inspection never reads credentials. Give PowerShell EOF immediately.
+    result.child.stdin?.end()
+    return (await result).stdout.trim()
+  } catch (error) {
+    // execFile errors contain the entire command, stdout and stderr.
+    const { killed, signal, code } = error as ExecFileException
+    if (killed && signal === 'SIGTERM') throw new Error(`Windows ${label}超时（${timeout / 1000} 秒）`)
+    if (typeof code === 'number') throw new Error(`Windows ${label}失败（PowerShell 退出码 ${code}）`)
+    throw new Error(`Windows ${label}失败，无法执行 PowerShell 检查`)
+  }
+}
+
+export async function windowsSignatureReport(file: string, version: string, stage: SignedFileCheck) {
+  const installer = stage === 'releaseInstaller' || stage === 'updateInstaller'
+  return runWindowsInspection(stage, inspect, windowsFileInfo(file, version, installer))
+}
+
+export async function verifyWindowsFile(file: string, version: string, stage: SignedFileCheck, pin: string) {
+  assertWindowsSignature(await windowsSignatureReport(file, version, stage), pin)
 }

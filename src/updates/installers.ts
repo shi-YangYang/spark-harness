@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import type { DesktopTarget } from '../shared/desktop-release.ts'
 import { invalid } from './channel.ts'
-import { verifyWindowsFile, windowsPowerShell } from './windows-signature.ts'
+import { runWindowsInspection, verifyWindowsFile, windowsPowerShell } from './windows-signature.ts'
 
 const execute = promisify(execFile)
 const bundleName = 'Spark Harness.app'
@@ -165,21 +165,17 @@ if ($old.Status -ne 'NotSigned' -and ($old.Status -ne 'Valid' -or
 
 export async function replaceWindows(app: string, installer: string, current: string, version: string,
   beforeInstall: () => Promise<void>, launch: () => Promise<'ready' | 'failed' | 'unknown'>, pin: string | undefined) {
-  const { executable, env: system } = windowsPowerShell()
-  const env = {
-    ...system, SPARK_HOME: process.env.SPARK_HOME,
-    SPARK_INSTALL_FILE: installer, SPARK_INSTALL_VERSION: version, SPARK_INSTALL_ROOT: app, SPARK_INSTALL_BASE: current,
-  }
+  const files = { SPARK_INSTALL_FILE: installer, SPARK_INSTALL_VERSION: version, SPARK_INSTALL_ROOT: app }
+  const env = { ...windowsPowerShell().env, ...files, SPARK_HOME: process.env.SPARK_HOME, SPARK_INSTALL_BASE: current }
   const desktop = join(app, 'Spark Harness.exe')
   if (pin !== undefined) {
     // The old runtime was authenticated at launch. Never source a trust
     // decision from the downloaded installer, the relay or the user's .env.
-    await verifyWindowsFile(desktop, current, false, pin)
-    await verifyWindowsFile(installer, version, true, pin)
+    await verifyWindowsFile(desktop, current, 'currentApp', pin)
+    await verifyWindowsFile(installer, version, 'updateInstaller', pin)
   } else {
     // Only local development builds lack a release pin.
-    await execute(executable, ['-NoProfile', '-NonInteractive', '-Command', inspectLocalWindows],
-      { env, timeout: 60_000, windowsHide: true })
+    await runWindowsInspection('local', inspectLocalWindows, files)
   }
   await beforeInstall()
   // NSIS owns its mutex, registered current-user path, file locks, staging
@@ -200,7 +196,7 @@ export async function replaceWindows(app: string, installer: string, current: st
   // receipt to NSIS so it restores the existing installation before relaunch.
   const actual = await installedVersion(join(app, 'resources', 'runtime'), pin).catch(() => undefined)
   const ready = actual === version && (pin === undefined ||
-    await verifyWindowsFile(desktop, version, false, pin).then(() => true, () => false))
+    await verifyWindowsFile(desktop, version, 'installedApp', pin).then(() => true, () => false))
   const started = ready ? await launch() : 'failed'
   const reply = join(dir, started === 'ready' ? 'accepted' : started)
   await writeFile(reply, '', { flag: 'wx' })
