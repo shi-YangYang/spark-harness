@@ -10,7 +10,7 @@ const download = 'wx_download_messages'
 const bundles = 'wx_manage_message_downloads'
 const program = 'wx_download_miniprogram'
 const jobs = 'wx_manage_media_jobs'
-const app_id = 'wx0123456789abcdef'
+const app_id = 'wx' + 'a'.repeat(16)
 const selection = { message_ids: ['msg-1', 'msg-2', 'msg-1'], from_chat: room, standard: true, cached_only: true }
 const selected = ['messages', 'download', 'msg-1', 'msg-2', '--from', room, '--standard', '--cached-only']
 
@@ -223,7 +223,7 @@ test('wechat maintenance: mini program fetch and unpack retain only verified dow
   ])
   f.state.respond = args => {
     writeFileSync(args[4], 'mismatch')
-    return { appId: 'wx0000000000000000', output: args[4] }
+    return { appId: 'wx' + 'b'.repeat(16), output: args[4] }
   }
   assert.equal((await f.call(program, { app_id })).status, 'denied')
   assert.deepEqual(readdirSync(f.directory), [])
