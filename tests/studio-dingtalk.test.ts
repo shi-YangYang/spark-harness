@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { createRelay } from '../src/relay/index.ts'
 import { TeamClient, type Session } from '../src/shared/team.ts'
-import type { OpenBrowser } from '../src/studio/dingtalk-browser.ts'
+import { systemBrowser, type OpenBrowser } from '../src/studio/dingtalk-browser.ts'
 import { Social } from '../src/studio/social.ts'
 import { adminAuthorization, adminPassword, createAccount } from './team-account.ts'
 
@@ -36,7 +36,10 @@ function desktop(t: TestContext, openBrowser: OpenBrowser) {
 // HTTPS origin to a private HTTP server; never access DingTalk or open a browser.
 async function connected(t: TestContext, beforeRelay?: (url: URL, init: RequestInit) => Promise<void>) {
   const launches: URL[] = []
-  const desktopState = desktop(t, async url => { launches.push(new URL(url)) })
+  const desktopState = desktop(t, systemBrowser(undefined, 'darwin', async (_command, args) => {
+    const link = new URL(args.at(-1)!)
+    launches.push(new URL(link.searchParams.get('url')!))
+  }))
   const server = createRelay({
     database: ':memory:', adminPassword, publicHost: 'relay.example', httpsPort: '8443',
     dingtalkKey: randomBytes(32).toString('hex'),
@@ -73,7 +76,7 @@ async function connected(t: TestContext, beforeRelay?: (url: URL, init: RequestI
     assert.equal((await updated.json()).dingtalk.enabled, enabled)
   }
 
-  async function authorize(index: number, accept = true) {
+  async function authorize(index: number, outcome: 'single' | 'aliases' | 'denied' = 'single') {
     await t.waitFor(() => assert.ok(launches[index]))
     const auth = launches[index]
     assert.equal(auth.origin + auth.pathname, 'https://login.dingtalk.com/oauth2/auth')
@@ -82,7 +85,9 @@ async function connected(t: TestContext, beforeRelay?: (url: URL, init: RequestI
     const callback = new URL(auth.searchParams.get('redirect_uri')!)
     assert.equal(callback.href, relay + '/v1/auth/dingtalk/callback')
     callback.searchParams.set('state', auth.searchParams.get('state')!)
-    callback.searchParams.set(accept ? 'authCode' : 'error', accept ? 'fixture-code' : 'denied')
+    if (outcome === 'denied') callback.searchParams.set('error', 'denied')
+    else callback.searchParams.set('authCode', 'fixture-code')
+    if (outcome === 'aliases') callback.searchParams.set('code', 'fixture-code')
     const result = await fetch(callback, { redirect: 'manual' })
     assert.equal(result.status, 303)
     const target = new URL(result.headers.get('location')!)
@@ -102,7 +107,7 @@ test('desktop DingTalk: exact callback only, no exposed credentials, one handoff
   const attempt = randomUUID()
   const owner = new AbortController()
   const login = social.loginDingTalk(attempt, owner.signal)
-  const target = await authorize(0)
+  const target = await authorize(0, 'aliases')
   await assert.rejects(social.loginDingTalk(randomUUID()), { code: 'login_busy' })
   assert.equal(launches.length, 1)
   social.cancelDingTalk(randomUUID()) // stale renderer
@@ -175,7 +180,7 @@ test('desktop DingTalk: a denial and an administrator change before exchange nev
   const { social, db, enable, authorize } = await connected(t)
   await enable(true)
   const denied = assert.rejects(social.loginDingTalk(randomUUID()), { code: 'dingtalk_denied' })
-  const cancelled = await authorize(0, false)
+  const cancelled = await authorize(0, 'denied')
   assert.match(await (await localFetch(cancelled)).text(), /授权未完成/)
   await denied
   const stale = assert.rejects(social.loginDingTalk(randomUUID()), { code: 'dingtalk_expired' })
@@ -257,16 +262,17 @@ for (const stop of ['cancel', 'disconnect', 'close']) {
   })
 }
 
-function simulated(t: TestContext) {
+function simulated(t: TestContext, open?: OpenBrowser) {
   const launches: string[] = []
   const cancellations: string[] = []
   const options = {
     failBrowser: false, lifetime: 300_000, delay: Promise.resolve(),
     adjust: (_url: URL) => {},
   }
-  const { social } = desktop(t, async url => {
+  const { social } = desktop(t, async (url, signal) => {
     launches.push(url)
     if (options.failBrowser) throw new Error('private launcher details ' + url)
+    await open?.(url, signal)
   })
   const starts: { state: string; port: number }[] = []
   t.mock.method(TeamClient.prototype, 'startDingTalk', async (port: number) => {
@@ -292,6 +298,72 @@ function simulated(t: TestContext) {
     assert.equal(social.state().user, null)
   }
   return { social, launches, starts, options, closed }
+}
+
+test('desktop DingTalk: open the registered client first; only launch failure falls back to the same URL', async () => {
+  const url = 'https://login.dingtalk.com/oauth2/auth?redirect_uri=https%3A%2F%2Frelay.example%2Fcallback&scope=openid%20corpid&state=abc'
+  const link = 'dingtalk://dingtalkclient/page/link?url=' + encodeURIComponent(url) + '&pc_slide=true'
+  const { signal } = new AbortController()
+  for (const platform of ['darwin', 'win32', 'linux'] as const) {
+    const calls: { command: string; args: string[]; env: NodeJS.ProcessEnv }[] = []
+    const open = systemBrowser(undefined, platform, async (command, args, env) => {
+      calls.push({ command, args, env })
+      if (calls.length === 2) throw new Error('unavailable client')
+    })
+    await open(url, signal)
+    assert.equal(calls.length, 1)
+    const first = calls[0]
+    if (platform === 'linux') {
+      assert.equal(first.command, '/usr/bin/xdg-open')
+      assert.deepEqual(first.args, [url])
+      continue
+    }
+    if (platform === 'darwin') {
+      assert.equal(first.command, '/usr/bin/open')
+      assert.deepEqual(first.args, ['-b', 'com.alibaba.DingTalkMac', link])
+    } else {
+      assert.ok(first.command.endsWith('\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'))
+      assert.deepEqual(first.args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-Command'])
+      assert.ok(first.args[3].includes('HKEY_CLASSES_ROOT\\dingtalk'))
+      assert.ok(first.args[3].includes('URL Protocol'))
+      assert.doesNotMatch(first.args.join(' '), /relay\.example|login\.dingtalk|state=abc/)
+      assert.equal(first.env.SPARK_DINGTALK_LINK, link)
+    }
+    await open(url, signal)
+    assert.equal(calls.length, 3)
+    assert.deepEqual(calls[1], first)
+    assert.equal(calls[2].args.at(-1), url)
+    assert.equal(calls[2].env.SPARK_DINGTALK_LINK, undefined)
+    assert.ok(platform === 'darwin' ? calls[2].command === '/usr/bin/open' : calls[2].command.endsWith('\\rundll32.exe'))
+  }
+})
+
+for (const stop of ['cancel', 'expired', 'failed'] as const) {
+  test(`desktop DingTalk: no delayed fallback after ${stop} while launching the native client`, async t => {
+    const launch = Promise.withResolvers<void>()
+    const done = Promise.withResolvers<void>()
+    const run = t.mock.fn(() => launch.promise)
+    const open = systemBrowser(undefined, 'win32', run)
+    const { social, starts, options, closed } = simulated(t, (url, signal) => open(url, signal).finally(done.resolve))
+    if (stop === 'expired') options.lifetime = 60
+    const attempt = randomUUID()
+    const result = assert.rejects(social.loginDingTalk(attempt), {
+      code: stop === 'cancel' ? 'dingtalk_cancelled' : 'dingtalk_' + stop,
+    })
+    await t.waitFor(() => assert.equal(run.mock.callCount(), 1))
+    if (stop === 'cancel') social.cancelDingTalk(attempt)
+    if (stop === 'failed') {
+      const { state, port } = starts[0]
+      const response = await localFetch(`http://127.0.0.1:${port}/dingtalk/callback?state=${state}&error=failed`)
+      assert.equal(response.status, 200)
+      await response.body?.cancel()
+    }
+    await result
+    launch.reject(new Error('late error'))
+    await done.promise
+    assert.equal(run.mock.callCount(), 1)
+    await closed(0)
+  })
 }
 
 test('desktop DingTalk: reject altered destinations, state and parameters before opening a browser', async t => {

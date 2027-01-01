@@ -700,6 +700,35 @@ test('DingTalk directory: verified company only, paginated search, account chang
   assert.equal(agentAccess?.canAsk, false)
 })
 
+test('DingTalk: matching authorization code aliases redeem once; ambiguous callbacks never reach the provider', async t => {
+  const { calls } = provider(t)
+  const { admin, save, begin, callback, post } = await start(t, options)
+  await save(app, (await admin('login')).revision)
+  for (const query of ['authCode=auth-code&code=auth-code', 'code=auth-code&authCode=auth-code',
+    'authCode=auth-code', 'code=auth-code']) {
+    const pending = await begin()
+    const before = calls.length
+    const ticket = (await callback(pending.state, query)).get('ticket')
+    assert.ok(ticket)
+    assert.equal(calls.length, before + 2)
+    assert.equal(JSON.parse(String(calls[before].init.body)).code, 'auth-code')
+    await callback(pending.state, query, 410)
+    await post('exchange', { ...pending, ticket })
+    await post('exchange', { ...pending, ticket }, 410)
+  }
+  const valid = calls.length
+  for (const query of ['', 'authCode=', 'code=', 'authCode=auth-code&code=', 'authCode=&code=auth-code',
+    'authCode=left&code=right', 'authCode=a&authCode=a', 'code=a&code=a', 'code=a&code=a&authCode=a',
+    'authCode=a&code=a&authCode=a', 'authCode=a%20b&code=a%20b', 'code=' + 'x'.repeat(2049)]) {
+    const { state } = await begin()
+    assert.equal((await callback(state, query)).get('error'), 'failed')
+    await callback(state, 'authCode=auth-code', 410)
+  }
+  const denied = await callback((await begin()).state, 'authCode=a&code=a&error=denied')
+  assert.equal(denied.get('error'), 'denied')
+  assert.equal(calls.length, valid)
+})
+
 test('DingTalk: corporate proof, one-use verifier exchange, stable independent identity and revocation', async t => {
   const mock = provider(t)
   const { server, url, admin, post, begin, callback, verified, methods, save } = await start(t, options)

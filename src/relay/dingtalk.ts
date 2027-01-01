@@ -25,6 +25,16 @@ function redirect(res: ServerResponse, port: number, state: string, result: { ti
   res.writeHead(303, { Location: 'http://127.0.0.1:' + port + '/dingtalk/callback?' + query }).end()
 }
 
+// DingTalk can send both spellings of one grant. Never pick a winner for
+// conflicting aliases or tolerate a repeated parameter, even with equal values.
+function authorizationCode(query: URLSearchParams) {
+  const authCodes = query.getAll('authCode')
+  const codes = query.getAll('code')
+  if (authCodes.length > 1 || codes.length > 1) return
+  if (authCodes.length && codes.length && authCodes[0] !== codes[0]) return
+  return authCodes[0] ?? codes[0]
+}
+
 /** A browser knows only the opaque state and one-use ticket. Session credentials
  * are issued by POST to the desktop that generated the challenge, never by GET. */
 export class DingTalkLogin {
@@ -72,8 +82,8 @@ export class DingTalkLogin {
     }
     if (pending.expiresAt <= Date.now()) return reject('expired')
     if (query.has('error')) return reject('denied')
-    const codes = [...query.getAll('authCode'), ...query.getAll('code')]
-    if (codes.length !== 1 || !/^[!-~]{1,2048}$/.test(codes[0])) return reject('failed')
+    const code = authorizationCode(query)
+    if (!code || !/^[!-~]{1,2048}$/.test(code)) return reject('failed')
 
     // Claim the callback before the first await. A duplicate must not consume or
     // replace a previously verified ticket, even during an upstream request.
@@ -81,7 +91,7 @@ export class DingTalkLogin {
     const signal = AbortSignal.any([pending.request.signal, AbortSignal.timeout(12_000)])
     let identity: DingTalkIdentity
     try {
-      identity = await verifyIdentity(this.#settings.current(), codes[0], signal)
+      identity = await verifyIdentity(this.#settings.current(), code, signal)
     } catch {
       return reject(pending.request.signal.aborted ? 'expired' : 'failed')
     }
