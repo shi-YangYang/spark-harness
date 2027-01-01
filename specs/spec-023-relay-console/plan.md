@@ -16,3 +16,6 @@ S3：公共 API、鉴权、企业身份、版本分发与持久化。按 Decisio
 - 参考[钉钉浏览器委托授权](https://open-dingtalk.github.io/developerpedia/docs/develop/permission/token/browser/get_user_app_token_browser/)：固定 login.dingtalk.com/oauth2/auth，scope=openid%20corpid，带指定 corpId、state、response_type=code、prompt=consent。服务端 POST api.dingtalk.com/v1.0/oauth2/userAccessToken 先比对返回的 corpId，再经 x-acs-dingtalk-access-token 获取 /v1.0/contact/users/me 的稳定身份。仅领取会话时创建账号，不保存外部令牌。
 - 参照[原生应用回环交接](https://www.rfc-editor.org/rfc/rfc8252.html#section-7.3)：系统浏览器授权，本机宿主临时监听 127.0.0.1 随机高端口，以随机 verifier 的 SHA-256 挑战绑定发起设备。中转回调只可重定向至固定协议、回环地址、路径及受限端口，返回一次性短票据与 state；持有 verifier 的宿主再走 POST 兑换。不是让钉钉接受任意回调，也不是把团队令牌放到 URL。浏览器不带回令牌、用户资料或上游错误。短期事务限制总数与速率，配置变化、过期或取消失效。客户端不开放任意 URL/命令，保留桌面网络及弹窗限制。
 - 测试使用 tests/ 专用的管理员密码建号工具，再走用户登录；不得在产品代码提供测试模式下的公开注册或授权旁路。
+
+## 钉钉回调兼容（S3）
+在中转回调入口解析两个授权码别名，不用查询串提供的企业信息。用隔离中转与模拟上游复现同值双字段回调，检查上游调用次数、换票、冲突拒绝及重放。只使用合成数据，不保存真实参数值。
