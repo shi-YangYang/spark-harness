@@ -64,6 +64,7 @@ test('team login: optional DingTalk, cancel and retry, expired settings and pass
   await dingtalk.press('Enter')
   await expect(cancel).toBeFocused()
   await expect(dialog.getByRole('status')).toContainText('等待钉钉授权')
+  await expect(dialog.getByRole('status')).toContainText('请在钉钉或浏览器中确认登录')
   await expect(button('登录')).toHaveCount(0)
   await expect.poll(() => attempts.length).toBe(1)
   await capture('waiting')
@@ -112,6 +113,7 @@ test('desktop entry: refresh visible options quietly, preserving input and expli
   const origin = 'https://spark.test'
   const actions: string[] = []
   const finish = Promise.withResolvers<void>()
+  const authorize = Promise.withResolvers<void>()
   let reads = 0
   await page.clock.install()
   await page.clock.pauseAt(new Date(Date.now() + 1000))
@@ -128,9 +130,12 @@ test('desktop entry: refresh visible options quietly, preserving input and expli
       return route.fulfill({ json: { password: true, dingtalk: reads > 1, unavailable: reads === 1 } })
     }
     actions.push(method)
-    if (method === 'loginDingTalk') return route.fulfill({
-      status: 403, json: { code: 'dingtalk_disabled', message: '钉钉登录未开启，请使用账号密码登录' },
-    })
+    if (method === 'loginDingTalk') {
+      await authorize.promise
+      return route.fulfill({
+        status: 403, json: { code: 'dingtalk_disabled', message: '钉钉登录未开启，请使用账号密码登录' },
+      })
+    }
     if (actions.length === 2) return route.fulfill({
       status: 401, json: { code: 'credentials', message: '账号或密码不正确。' },
     })
@@ -176,6 +181,9 @@ test('desktop entry: refresh visible options quietly, preserving input and expli
   await expect.poll(() => reads).toBe(3)
   expect(actions).toEqual([])
   await provider.click()
+  try {
+    await expect(page.getByRole('status')).toContainText('请在钉钉或浏览器中确认登录')
+  } finally { authorize.resolve() }
   await expect(page.getByRole('alert')).toContainText('钉钉登录未开启')
   await expect(provider).toHaveCount(0)
   await password.fill('fixture-only')

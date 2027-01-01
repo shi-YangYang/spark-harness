@@ -137,7 +137,7 @@ export function SignInDialog({ relay, connection, onClose }: SignInProps & { onC
         {waiting ? <>
           <div className="spark-dingtalk-status" role="status">
             <strong><StateDot state="ongoing" />等待钉钉授权</strong>
-            请在系统浏览器中完成授权，5 分钟内有效。
+            请在钉钉或浏览器中确认登录，5 分钟内有效。
           </div>
           <Button type="button" ref={cancelButton} variant="outline" onClick={cancel}>取消登录</Button>
         </> : <>
@@ -147,7 +147,7 @@ export function SignInDialog({ relay, connection, onClose }: SignInProps & { onC
           {enabled && <>
             <span className="spark-signin-divider" aria-hidden="true">或</span>
             <Button type="button" className="spark-dingtalk" variant="outline" disabled={!!busy}
-              title="在系统浏览器中授权" onClick={signInWithDingTalk}><IconGlobeOutlineRegular size={19} />钉钉一键登录</Button>
+              onClick={signInWithDingTalk}><IconGlobeOutlineRegular size={19} />钉钉一键登录</Button>
           </>}
         </>}
       </div>

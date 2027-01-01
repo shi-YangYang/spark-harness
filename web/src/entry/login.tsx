@@ -219,7 +219,7 @@ function Login() {
         : <small>没有账号？请联系管理员开通。</small>}
     </form>
     {waiting ? <div className="progress">
-      <p role="status">请在系统浏览器中完成授权，5 分钟内有效。</p>
+      <p role="status">请在钉钉或浏览器中确认登录，5 分钟内有效。</p>
       <button className="secondary" ref={cancelButton} onClick={cancel}>取消登录</button>
     </div> : status === 'opening' ? <div role="status" className="loading" aria-label="正在连接" /> : !form &&
       <div className="progress">

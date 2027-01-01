@@ -9,12 +9,12 @@ const provider = 'https://login.dingtalk.com/oauth2/auth?'
 const identifier = /^[a-zA-Z0-9._~-]{1,128}$/
 const errors = {
   dingtalk_disabled: [403, '钉钉登录未开启，请使用账号密码登录'],
-  dingtalk_browser: [503, '无法打开系统浏览器，请检查默认浏览器或使用账号密码登录'],
+  dingtalk_browser: [503, '无法打开钉钉授权页，请检查默认浏览器或使用账号密码登录'],
   dingtalk_redirect: [502, '钉钉登录地址与团队中转不匹配，请联系管理员'],
   dingtalk_expired: [410, '钉钉登录已超时或失效，请重试'],
   dingtalk_cancelled: [409, '已取消钉钉登录'],
   dingtalk_denied: [403, '未同意钉钉授权，请重试或使用账号密码登录'],
-  dingtalk_failed: [403, '钉钉授权失败，请确认所属企业后重试'],
+  dingtalk_failed: [403, '钉钉授权未完成，请重试或使用账号密码登录'],
   account_disabled: [403, '账号已停用，请联系管理员'],
   busy: [429, '登录请求较多，请稍后重试'],
   unreachable: [503, '无法连接中转服务，请检查网络后重试'],
@@ -67,7 +67,7 @@ export async function dingTalkLogin(guest: TeamClient, relay: string, open: Open
   const challenge = createHash('sha256').update(verifier).digest('base64url')
   const received = Promise.withResolvers<Callback>()
   let state: string | undefined
-  let waiting = false
+  const launcher = new AbortController()
   let timer: NodeJS.Timeout | undefined
   const server = createServer({ maxHeaderSize: 4096, headersTimeout: 5000, requestTimeout: 5000 }, (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
@@ -75,9 +75,9 @@ export async function dingTalkLogin(guest: TeamClient, relay: string, open: Open
     res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Connection', 'close')
-    const result = waiting && state && callback(req, state)
+    const result = !launcher.signal.aborted && state && callback(req, state)
     if (!result) return res.writeHead(400).end()
-    waiting = false
+    launcher.abort()
     // The relay can still reject an already-used ticket. Only Studio confirms sign-in.
     const message = 'ticket' in result ? '已收到钉钉授权' : '钉钉授权未完成'
     res.once('close', () => received.resolve(result))
@@ -87,7 +87,7 @@ export async function dingTalkLogin(guest: TeamClient, relay: string, open: Open
   })
 
   function stopListening() {
-    waiting = false
+    launcher.abort()
     clearTimeout(timer)
     if (!server.listening) return
     server.close()
@@ -122,8 +122,9 @@ export async function dingTalkLogin(guest: TeamClient, relay: string, open: Open
     const lifetime = Math.min(transaction.expiresAt - Date.now(), 300_000)
     if (lifetime <= 0) throw failure('dingtalk_expired')
     timer = setTimeout(() => received.resolve({ error: 'dingtalk_expired' }), lifetime)
-    waiting = true
-    void open(url).catch(() => received.resolve({ error: 'dingtalk_browser' }))
+    void open(url, launcher.signal).catch(() => {
+      if (!launcher.signal.aborted) received.resolve({ error: 'dingtalk_browser' })
+    })
     const result = await received.promise
     stopListening()
     signal.throwIfAborted()
