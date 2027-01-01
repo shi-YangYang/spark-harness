@@ -8,7 +8,7 @@ import {
 import { MAX_MANIFEST_BYTES } from '../shared/release.ts'
 import { TeamError } from '../shared/team.ts'
 import type { AdminAudit, ReleaseAction } from './audit.ts'
-import { DesktopFiles, type DesktopPackage, readDesktopManifest, type Retirement } from './desktop-files.ts'
+import { DesktopFiles, type DesktopPackage, readDesktopManifest, type Retirement, type UploadSource } from './desktop-files.ts'
 import { Installers } from './installers.ts'
 import { listCatalog } from './release-catalog.ts'
 import {
@@ -86,7 +86,7 @@ export class DesktopReleases {
     return this.#db.prepare('SELECT revision, floor FROM desktop_control WHERE target = ?').get(this.target) as Control
   }
 
-  #match(expected?: string) {
+  match(expected?: string) {
     const { revision, floor } = this.control()
     if (expected !== '"' + revision + '"') throw new TeamError(412, 'release_changed', '版本列表已变化，请刷新后重试')
     return floor
@@ -178,7 +178,7 @@ export class DesktopReleases {
   // All slow operations happen before BEGIN. Compare the same revision again inside
   // the transaction; return only files that became unreachable in that commit.
   #save(next: DesktopPackage, action: 'draft' | 'publish', expected?: string, previousId?: string, fields?: ReleaseMetadata) {
-    return transaction(this.#db, () => this.#write(next, action, this.#match(expected), previousId, fields))
+    return transaction(this.#db, () => this.#write(next, action, this.match(expected), previousId, fields))
   }
 
   // The caller has matched the combined validator inside this transaction.
@@ -235,14 +235,14 @@ export class DesktopReleases {
     return retired
   }
 
-  saveDraft(req: IncomingMessage, expected: string | undefined, previousId?: string, fields?: ReleaseMetadata) {
-    this.#match(expected)
-    return this.#files.upload(req, this.target,
+  saveDraft(source: UploadSource, expected: string | undefined, previousId?: string, fields?: ReleaseMetadata) {
+    this.match(expected)
+    return this.#files.upload(source, this.target,
       next => this.#save(next, 'draft', expected, previousId, fields))
   }
 
   async publish(source: IncomingMessage | string, expected?: string) {
-    this.#match(expected)
+    this.match(expected)
     if (typeof source !== 'string') {
       await this.#files.upload(source, this.target, next => this.#save(next, 'publish', expected))
       return
@@ -250,7 +250,7 @@ export class DesktopReleases {
     const next = this.#checked(this.#draft(source))
     try { await this.#files.verify(next) }
     catch (error) {
-      this.#match(expected)
+      this.match(expected)
       if (error instanceof TeamError && error.status === 429) throw error
       throw new TeamError(422, 'release_invalid', '草稿安装包校验失败，请重新上传')
     }
@@ -260,7 +260,7 @@ export class DesktopReleases {
 
   edit(id: string, kind: Kind, { title, remark }: ReleaseMetadata, expected?: string) {
     transaction(this.#db, () => {
-      this.#match(expected)
+      this.match(expected)
       const item = this.#item(id, kind)
       this.#db.prepare('UPDATE desktop_releases SET title = ?, remark = ?, updatedAt = ? WHERE target = ? AND id = ?')
         .run(title, remark, Date.now(), this.target, id)
@@ -270,7 +270,7 @@ export class DesktopReleases {
 
   async withdraw(id: string, expected?: string) {
     const file = transaction(this.#db, () => {
-      this.#match(expected)
+      this.match(expected)
       const row = this.#db.prepare(`SELECT version, file FROM desktop_releases WHERE target = ? AND id = ? AND ${current}`)
         .get(this.target, id)
       if (!row) throw new TeamError(409, 'release_inactive', '该版本不在分发中，请刷新后重试')
@@ -285,7 +285,7 @@ export class DesktopReleases {
 
   async remove(id: string, kind: Kind, expected?: string) {
     const file = transaction(this.#db, () => {
-      this.#match(expected)
+      this.match(expected)
       const item = this.#item(id, kind)
       if (item.status === 'paused' || item.status === 'active') {
         throw new TeamError(409, 'release_current', '请先撤回当前版本，再删除记录')

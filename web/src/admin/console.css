@@ -188,6 +188,7 @@ nav button[aria-current] svg { color: var(--accent); }
 }
 .transfer { display: grid; gap: 7px; color: var(--muted); font-size: var(--small); }
 .transfer > div { display: flex; justify-content: space-between; gap: 10px; }
+.transfer .transfer-rate { flex-wrap: wrap; row-gap: 2px; font-variant-numeric: tabular-nums; }
 .transfer strong { color: var(--ink); white-space: nowrap; }
 .transfer progress {
   width: 100%;

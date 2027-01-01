@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { FileHandle } from 'node:fs/promises'
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { ServerResponse } from 'node:http'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { androidVersionCode, parseAndroidVersionCode } from '../shared/android-version.ts'
@@ -11,6 +11,7 @@ import { TeamError } from '../shared/team.ts'
 import type { AdminAudit } from './audit.ts'
 import {
   type DesktopFiles, type DesktopPackage, downloadName, type Installer, type InstallerFile, type InstallerTarget, type Retirement,
+  type UploadBody, type UploadSource,
 } from './desktop-files.ts'
 import type { DesktopReleases } from './desktop-releases.ts'
 import { requireNewer } from './releases.ts'
@@ -36,10 +37,10 @@ function installerId({ target, version, size, sha256 }: Installer) {
   return createHash('sha256').update(JSON.stringify([target, version, size, sha256])).digest('hex')
 }
 
-async function receive(req: IncomingMessage, file: FileHandle, target: InstallerTarget, version: string) {
+async function receive({ stream }: UploadBody, file: FileHandle, target: InstallerTarget, version: string) {
   const hash = createHash('sha256')
   let size = 0
-  for await (const bytes of req.iterator({ destroyOnReturn: false })) {
+  for await (const bytes of stream.iterator({ destroyOnReturn: false })) {
     size += bytes.length
     if (size > MAX_INSTALLER_BYTES) throw new TeamError(413, 'too_large', '安装包过大')
     hash.update(bytes)
@@ -144,15 +145,15 @@ export class Installers {
     }, id)
   }
 
-  async publish(req: IncomingMessage, channel: Channel, version: string, match: () => void) {
+  async publish(source: UploadSource, channel: Channel, version: string, match: () => void) {
     match()
     const { target } = channel
     const floor = this.#upload(target)?.version ?? (channel.target === 'android' ? null : channel.control().floor)
     const previous = version === floor ? this.#current(channel) : undefined
     if (!previous) requireNewer(version, floor)
     const alreadyAvailable = previous && !!await this.#inspect(previous)
-    await this.#files.stageUpload(req, MAX_INSTALLER_BYTES,
-      stage => stage(file => receive(req, file, target, version), installerId),
+    await this.#files.stageUpload(source, MAX_INSTALLER_BYTES,
+      (stage, body) => stage(file => receive(body, file, target, version), installerId),
       next => transaction(this.#db, () => {
         match()
         const old = this.#upload(target)

@@ -194,14 +194,14 @@ export function ReleaseDrawer({ api, state, id, close, saved, finish }: {
       <FailureNotice error={error ?? file.error} reload={() => finish()} />
       {file.reading && <small role="status">正在读取更新包…</small>}
       {!editing && item && busy && <small role="status">{busy}</small>}
-      {upload.percent !== undefined && <UploadProgress percent={upload.percent} />}
+      {upload.progress && <UploadProgress {...upload.progress} />}
       <div className="buttons" key={editing ? 'edit' : 'view'}>
         {editing ? <>
-          {upload.percent !== undefined ? <button type="button" onClick={upload.cancel}>停止上传</button> :
+          {upload.progress ? !upload.submitted && <button type="button" onClick={upload.cancel}>停止上传</button> :
             <button type="button" disabled={!!busy}
               onClick={() => item && !error?.stale ? edit(false) : close()}>取消</button>}
           <button className="primary" type="submit" disabled={blocked || !!file.reading || !!file.error || !changed || !!(selection && old)}>
-            {upload.percent === 100 ? '正在处理…' : busy || (item ? '保存更改' : '保存草稿')}
+            {upload.submitted ? '正在处理…' : busy || (item ? '保存更改' : '保存草稿')}
           </button>
         </> : item && <>
           {!current && <button type="button" className="danger plain remove" disabled={blocked} onClick={() => setQuestion('remove')}>

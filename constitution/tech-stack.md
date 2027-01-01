@@ -42,6 +42,7 @@ GitHub Draft Release 仅手动选择 main，绑定事件 SHA，version 和 andro
 
 Windows 发行包在独立的 windows_sign 作业中完成 Authenticode 签名。仅此步骤从 spark-release 读取 SPARK_WINDOWS_CERTIFICATE_BASE64（加密 PFX）和 SPARK_WINDOWS_CERTIFICATE_PASSWORD；环境变量 SPARK_WINDOWS_CERT_SHA256 是证书 DER 的 SHA-256（大写，无分隔符），写入发行版 runtime/package.json 的 sparkWindowsCertSha256。先签已完成资源和 Fuses 修改的应用，再封装 NSIS 并签安装包。签发和在线升级使用同一套 WinVerifyTrust 与证书指纹校验，不更改 Windows 信任库；合并更新仍对最终 EXE 使用原有发行签名。
 中转管理接口 GET /v1/admin/bundle 提供组合版本标识和现有安装包链接；POST 同一路径用 If-Match 提交一次格式 4 合并包，不接收旧三段包。由同一数据库事务切换两个桌面通道，提交后才清理旧文件。客户端只通过本平台格式 2 接口下载。管理员可独立上传 DMG、EXE 或 APK 到 /v1/admin/installers/:target/:version，不改变桌面在线更新。GET /v1/downloads 仅列出当前可用的安装包。
+管理台版本文件通过已鉴权的 `/v1/admin/uploads` 分片传输，按 2 MiB 分片摘要、目标、版本快照和草稿元数据匹配续传。中转只暂存未发布的字节，按确认偏移续传。全部收齐后，管理台在原发布或保存接口携带 `X-Spark-Upload-Id`；回执丢失按原标识查询，不自动重复发布。会话与回执限时保存在单个中转进程中，重启不保留。旧客户端仍可按原接口单次上传。
 本地桌面版与 Actions 共用打包清单，必须提供 SPARK_INSTALLER_RELAY_URL 和 SPARK_INSTALLER_UPDATE_PUBLIC_KEY，写入 runtime/package.json 的 sparkRelayUrl、sparkUpdatePublicKey。本地未设置这两个变量时通过 gh 获取同名仓库变量。CD 从私钥派生公钥，并核对已设置的仓库公钥。客户端按 SPARK_RELAY_URL、SPARK_PUBLIC_HOST（含可选端口）、安装包默认地址的顺序选择中转。
 
 DSH 和 SDK 精确锁定 0.4.0-rc.2，配套 Cordis 4.3.0、cordis-plugin-include 1.3.0（[Decision 128](../.ai/decisions/128-dsh-04.md)）。vendor/dsh-unregulated 保存内核所需的 1.6.1 补丁引擎、提示词、拒绝重试及配套模块、测试和来源哈希；SOURCE.json 记录范围、来源、派生改动和逐文件哈希，构建不依赖邻接源仓库。scripts/kernel-patch.mjs 在隔离 HOME、DSH_HOME 和 Node 权限模式的子进程中向临时内核应用完整补丁表与宿主修补，并报告真实结果。

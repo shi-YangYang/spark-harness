@@ -58,6 +58,7 @@ export function limitBodyTime(req: IncomingMessage, ms = 30000) {
   const timer = setTimeout(() => { if (!req.complete) req.destroy() }, ms).unref()
   deadlines.set(req, timer)
   req.once('close', () => clearTimeout(timer))
+  return timer
 }
 
 export function checkBody(req: IncomingMessage, type: string, maximum: number) {
@@ -70,7 +71,7 @@ export function checkBody(req: IncomingMessage, type: string, maximum: number) {
   }
 }
 
-export async function readBody(req: IncomingMessage, type: string, maximum: number) {
+export async function readBody(req: IncomingMessage, type: string, maximum: number, idle?: NodeJS.Timeout) {
   checkBody(req, type, maximum)
   const chunks: Buffer[] = []
   let bytes = 0
@@ -81,6 +82,7 @@ export async function readBody(req: IncomingMessage, type: string, maximum: numb
       throw new TeamError(413, 'too_large', '请求过大')
     }
     chunks.push(chunk)
+    idle?.refresh()
   }
   return Buffer.concat(chunks)
 }

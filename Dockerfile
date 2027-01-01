@@ -14,7 +14,7 @@ COPY scripts/package-relay.mjs scripts/build-admin.mjs scripts/
 COPY src/main.ts src/
 COPY src/relay/ src/relay/
 COPY src/shared/android-version.ts src/shared/database.ts src/shared/desktop-release.ts src/shared/environment.ts src/shared/notifications.ts src/shared/relay-http.ts \
-     src/shared/mobile-wire.ts src/shared/model-endpoint.ts src/shared/release.ts src/shared/release-bundle.ts src/shared/team.ts src/shared/
+     src/shared/mobile-wire.ts src/shared/model-endpoint.ts src/shared/release.ts src/shared/release-bundle.ts src/shared/team.ts src/shared/upload.ts src/shared/
 COPY web/public/spark.svg web/public/
 COPY web/src/service-message.ts web/src/
 COPY web/src/admin/ web/src/admin/

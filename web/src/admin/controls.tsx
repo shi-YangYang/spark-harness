@@ -1,6 +1,8 @@
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { AdminError, type UploadEvents } from './api.ts'
+import { AdminError } from './api.ts'
+import { size } from './format.ts'
 import { Icon, type SymbolName } from './icons.tsx'
+import type { Progress, UploadEvents } from './upload.ts'
 
 export { time, size } from './format.ts'
 
@@ -163,36 +165,51 @@ export function useAction() {
 // useAction serializes writes; each transfer owns its progress until the response settles.
 export function useUpload() {
   const active = useRef<AbortController | null>(null)
-  const [percent, setPercent] = useState<number>()
-  const cancel = () => active.current?.abort()
+  const [progress, setProgress] = useState<Progress>()
+  const cancel = () => active.current?.abort('stop')
   useLayoutEffect(() => () => active.current?.abort(), [])
 
   async function send<T>(request: (events: UploadEvents) => Promise<T>) {
     const controller = new AbortController()
     active.current = controller
-    setPercent(0)
+    setProgress({ phase: 'preparing', percent: 0 })
     try {
       return await request({
         cancel: controller.signal,
         progress(value) {
-          if (active.current === controller) setPercent(previous => Math.max(previous ?? 0, value))
+          if (active.current === controller) setProgress(value)
         },
       })
     } finally {
       active.current = null
-      setPercent(undefined)
+      setProgress(undefined)
     }
   }
-  return { send, cancel, percent }
+  return { send, cancel, progress, submitted: progress?.phase === 'processing' || progress?.phase === 'checking' }
 }
 
-export function UploadProgress({ percent }: { percent: number }) {
+function remaining(seconds: number) {
+  if (seconds < 60) return seconds + ' 秒'
+  if (seconds < 3600) return Math.ceil(seconds / 60) + ' 分钟'
+  const minutes = Math.ceil(seconds / 60)
+  return Math.floor(minutes / 60) + ' 小时' + (minutes % 60 ? ' ' + minutes % 60 + ' 分钟' : '')
+}
+
+const transferLabels = {
+  preparing: '正在检查文件…', sending: '正在上传', reconnecting: '正在重新连接…',
+  processing: '上传完成，服务器正在处理…', checking: '正在核对结果…',
+}
+
+export function UploadProgress({ percent, phase, speed, seconds }: Progress) {
   return <div className="transfer">
     <div>
-      <span role="status">{percent < 100 ? '正在上传' : '上传完成，服务器正在处理…'}</span>
+      <span role="status">{transferLabels[phase]}</span>
       <strong>{percent}%</strong>
     </div>
     <progress aria-label="上传进度" value={percent} max={100} />
+    {speed && seconds && <div className="transfer-rate">
+      <span>{size(Math.max(1, Math.round(speed)))}/s</span><span>预计剩余 {remaining(seconds)}</span>
+    </div>}
   </div>
 }
 

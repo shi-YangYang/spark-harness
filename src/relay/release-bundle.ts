@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import type { IncomingMessage } from 'node:http'
 import type { DatabaseSync } from 'node:sqlite'
 import { transaction } from '../shared/database.ts'
 import { desktopReleaseId, type DesktopManifest, MAX_INSTALLER_BYTES } from '../shared/desktop-release.ts'
@@ -8,7 +7,7 @@ import {
   bundleManifestBytes, MAX_BUNDLE_BYTES, MAX_BUNDLE_MANIFEST_BYTES, parseBundleManifest,
 } from '../shared/release-bundle.ts'
 import { TeamError } from '../shared/team.ts'
-import type { StageInstaller } from './desktop-files.ts'
+import type { StageInstaller, UploadBody, UploadSource } from './desktop-files.ts'
 import type { createDesktopReleases } from './desktop-releases.ts'
 import type { ListedInstaller } from './installers.ts'
 import { requireNewer } from './releases.ts'
@@ -29,8 +28,8 @@ function header(line: Buffer) {
 }
 
 // Buffer only the bounded header. Stream each complete installer directly to staging.
-async function receive(req: IncomingMessage, floor: string | null, stage: StageInstaller) {
-  const chunks = req.iterator({ destroyOnReturn: false })
+async function receive({ stream, length: declared }: UploadBody, floor: string | null, stage: StageInstaller) {
+  const chunks = stream.iterator({ destroyOnReturn: false })
   let chunk: Buffer = Buffer.alloc(0)
   async function refill() {
     if (chunk.length) return
@@ -65,8 +64,7 @@ async function receive(req: IncomingMessage, floor: string | null, stage: StageI
       if (end >= 0) break
     }
     const { macos, windows } = header(line.subarray(0, length))
-    const declared = req.headers['content-length']
-    if (declared && Number(declared) !== length + 1 + macos.size + windows.size) throw invalid()
+    if (declared !== undefined && declared !== length + 1 + macos.size + windows.size) throw invalid()
     requireNewer(macos.version, floor)
     const mac = await desktop(macos)
     const win = await desktop(windows)
@@ -108,9 +106,9 @@ export function createReleaseBundle(db: DatabaseSync, desktop: ReturnType<typeof
     }
   }
 
-  async function publish(req: IncomingMessage, expected?: string) {
+  async function publish(source: UploadSource, expected?: string) {
     const { floor } = match(expected)
-    await desktop.files.stageUpload(req, MAX_BUNDLE_BYTES, stage => receive(req, floor, stage), next =>
+    await desktop.files.stageUpload(source, MAX_BUNDLE_BYTES, (stage, body) => receive(body, floor, stage), next =>
       transaction(db, () => {
         match(expected)
         return [...mac.publishStaged(next.mac), ...win.publishStaged(next.win)]

@@ -15,6 +15,7 @@ import { RelayServer } from '../../src/relay/events.ts'
 import type { createRelay } from '../../src/relay/index.ts'
 import type { ReleaseDetail, ReleaseState } from '../../src/relay/releases.ts'
 import { openDatabase } from '../../src/shared/database.ts'
+import { UPLOAD_PART_BYTES as partSize } from '../../src/shared/upload.ts'
 import { apkFixture } from '../apk-fixture.ts'
 import { installerFixture, releaseFixture } from '../release-fixture.ts'
 import { adminAuthorization, createAccount } from '../team-account.ts'
@@ -130,7 +131,7 @@ async function verifyUpload(page: Page, relay: Relay, send: () => Promise<void>,
   { throttle, processing }: { throttle?: boolean; processing?: () => Promise<void> } = {}) {
   const resume = Promise.withResolvers<void>()
   function hold(req: IncomingMessage, res: ServerResponse) {
-    if (req.headers['content-type'] !== 'application/octet-stream') return
+    if (!req.headers['x-spark-upload-id']) return
     const end = res.end
     res.end = (...args: unknown[]) => {
       void resume.promise.then(() => Reflect.apply(end, res, args))
@@ -151,6 +152,7 @@ async function verifyUpload(page: Page, relay: Relay, send: () => Promise<void>,
     if (cdp) {
       await expect(progress).toHaveAttribute('value', /^[1-9]\d?$/)
       await expect(page.getByText(/^[1-9]\d?%$/)).toBeVisible()
+      await expect(page.locator('.transfer-rate')).toContainText(/B\/s.*预计剩余/)
     }
     await expect(progress).toHaveAttribute('max', '100')
     await expect(progress).toHaveAttribute('value', '100')
@@ -348,7 +350,7 @@ test('relay admin: one drop routes by type and only the latest valid preview can
   const bundle = { name: 'Spark.spark', buffer: relay.publisher.bundle({ version: '1.0.0', notes: '改进工作台' }) }
   const writes: string[] = []
   page.on('request', request => {
-    if (request.method() !== 'GET') writes.push(new URL(request.url()).pathname)
+    if (request.method() !== 'GET') writes.push(new URL(request.url()).pathname.replace(/\/uploads\/[a-f0-9-]{36}\//, '/parts/'))
   })
   await signIn()
   await dropFiles(updates, installer)
@@ -427,13 +429,14 @@ test('relay admin: one drop routes by type and only the latest valid preview can
   await dropFiles(label('选择安装包'), bundle)
   await expect(updates).toContainText('保留下载页上较新的版本')
   await expect(publishInstaller).toHaveCount(0)
-  expect(writes).toEqual(['/v1/admin/installers/win32-x64/1.1.0'])
+  const directWrites = ['/v1/admin/uploads', '/v1/admin/parts/0', '/v1/admin/installers/win32-x64/1.1.0']
+  expect(writes).toEqual(directWrites)
   await publishUpdate.click()
   await expect(page.getByRole('status')).toContainText('在线更新已发布，下载页保留了较新的桌面安装包')
   await expect(updates).not.toContainText('当前版本')
   expect((await (await fetch(relay.origin + macLatest)).json()).version).toBe('1.0.0')
   await expect(link).toHaveAttribute('download', installer.name)
-  expect(writes).toEqual(['/v1/admin/installers/win32-x64/1.1.0', '/v1/admin/bundle'])
+  expect(writes).toEqual([...directWrites, '/v1/admin/uploads', '/v1/admin/parts/0', '/v1/admin/bundle'])
 })
 
 test('relay admin: one confirmed bundle publishes online updates and both installer downloads', async ({ page, relay }) => {
@@ -538,34 +541,143 @@ async function olderWebView(page: Page) {
   })
 }
 
-test('relay admin: WebView can sign in and times out a stalled upload without repeating it', async ({ page, relay }) => {
+test('relay admin: slow WebView upload outlasts 30 minutes and checks a lost final reply without repeating it', async ({ page, relay }) => {
+  const { signIn, button, upload, capture } = controls(page)
+  await olderWebView(page)
+  // Replay one minute of progress at a time, then send the original part to the real relay.
+  await page.addInitScript(() => {
+    const send = XMLHttpRequest.prototype.send
+    XMLHttpRequest.prototype.send = function (body) {
+      if (!(body instanceof Blob)) return send.call(this, body)
+      let steps = 0
+      const next = () => this.upload.dispatchEvent(new ProgressEvent('progress', {
+        loaded: Math.floor(++steps * body.size / 33), total: body.size, lengthComputable: true,
+      }))
+      next()
+      const timer = window.setInterval(() => {
+        next()
+        if (steps === 32) {
+          window.clearInterval(timer)
+          send.call(this, body)
+        }
+      }, 60_000)
+    }
+  })
+  await page.reload()
+  await signIn()
+  await page.setViewportSize({ width: 320, height: 640 })
+  await upload(relay.publisher.bundle())
+  const commits: string[] = []
+  const checks: string[] = []
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (request.method() === 'GET' && path.startsWith('/v1/admin/uploads/')) checks.push(path.split('/').pop()!)
+  })
+  await page.route(relay.origin + '/v1/admin/bundle', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    commits.push(route.request().headers()['x-spark-upload-id'])
+    const response = await route.fetch()
+    expect(response.status()).toBe(201)
+    await route.fulfill({ status: 504, json: { message: '未收到回执' } })
+  })
+  await button('确认发布').click()
+  const progress = page.getByRole('progressbar', { name: '上传进度' })
+  await expect(progress).toHaveAttribute('value', /^[1-9]$/)
+  for (let i = 0; i < 30; i++) await page.clock.fastForward(60_000)
+  await expect(progress).toHaveAttribute('value', /^9\d$/)
+  await expect(page.locator('.transfer-rate')).toContainText(/B\/s.*预计剩余/)
+  await expect(button('取消上传')).toBeEnabled()
+  expect(commits).toEqual([])
+  await page.clock.fastForward(60_000)
+  await page.clock.resume()
+  await expect(page.getByText('当前版本 0.2.0')).toBeVisible()
+  expect(commits).toHaveLength(1)
+  expect(checks).toEqual(commits)
+  await expect(progress).toHaveCount(0)
+  await capture('upload-recovered')
+})
+
+test('relay admin: lost chunk acknowledgement and refresh resume only the missing bytes', async ({ page, relay }) => {
+  const { signIn, button, upload } = controls(page)
+  const { desktop, joinBundle } = relay.publisher
+  const file = joinBundle(
+    desktop('darwin-arm64', {}, installerFixture('darwin-arm64', partSize + 1024)),
+    desktop('win32-x64'),
+  )
+  await olderWebView(page)
+  await page.reload()
+  await signIn()
+  const parts: string[] = []
+  const checks: string[] = []
+  const commits: string[] = []
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (request.method() === 'GET' && path.startsWith('/v1/admin/uploads/')) checks.push(path)
+    if (request.method() === 'POST' && path === '/v1/admin/bundle') commits.push(request.headers()['x-spark-upload-id'])
+  })
+  await page.route(url => /^\/v1\/admin\/uploads\/[^/]+\/\d+$/.test(url.pathname), async route => {
+    parts.push(new URL(route.request().url()).pathname)
+    if (parts.length === 1) {
+      expect((await route.fetch()).status()).toBe(200)
+      return route.fulfill({ status: 504, json: {} })
+    }
+    if (parts.length === 2) return route.abort('internetdisconnected')
+    return route.continue()
+  })
+  await upload(file)
+  await button('确认发布').click()
+  await expect(page.getByText('正在重新连接…')).toBeVisible()
+  await page.clock.fastForward(750)
+  await expect.poll(() => parts.length).toBe(2)
+  const id = parts[0].split('/').at(-2)!
+  const session = '/v1/admin/uploads/' + id
+  expect(parts).toEqual([session + '/0', session + '/' + partSize])
+  expect(checks).toEqual([session])
+  expect(commits).toEqual([])
+  await page.reload()
+  await page.clock.resume()
+  await signIn()
+  await upload(file)
+  await button('确认发布').click()
+  await expect(page.getByText('当前版本 0.2.0')).toBeVisible()
+  expect(parts).toEqual([session + '/0', session + '/' + partSize, session + '/' + partSize])
+  expect(commits).toEqual([id])
+})
+
+test('relay admin: stalled chunks stop after bounded retries and never issue a publish', async ({ page, relay }) => {
   const { signIn, button, upload } = controls(page)
   await olderWebView(page)
   await page.reload()
   await signIn()
   await upload(relay.publisher.bundle())
+  let parts = 0
+  let commits = 0
   const release = Promise.withResolvers<void>()
-  let writes = 0
-  await page.route(relay.origin + '/v1/admin/bundle', async route => {
-    if (route.request().method() !== 'POST') return route.continue()
-    writes++
-    await release.promise
-    await route.abort()
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url() === relay.origin + '/v1/admin/bundle') commits++
+  })
+  await page.route(url => url.pathname.startsWith('/v1/admin/uploads/') && url.pathname.endsWith('/0'), async route => {
+    if (++parts === 1) await release.promise
+    await route.abort('internetdisconnected')
   })
   try {
     await button('确认发布').click()
-    await expect.poll(() => writes).toBe(1)
-    await page.clock.fastForward(30 * 60 * 1000 - 1)
-    await expect(button('取消上传')).toBeEnabled()
-    await page.clock.fastForward(1)
-    await expect(page.getByRole('alert')).toContainText('上传超时，请重新加载并核对发布结果')
-    await expect(button('确认发布')).toHaveCount(0)
+    await expect.poll(() => parts).toBe(1)
+    await page.clock.fastForward(90_000)
+    await expect(page.getByText('正在重新连接…')).toBeVisible()
+    for (let i = 1; i <= 6; i++) {
+      await page.clock.fastForward(20_000)
+      await expect.poll(() => parts).toBe(i + 1)
+      if (i < 6) await expect(page.getByText('正在重新连接…')).toBeVisible()
+    }
+    await expect(page.getByRole('alert')).toContainText('重新选择同一文件续传')
     await expect(page.getByRole('progressbar')).toHaveCount(0)
+    await expect(button('确认发布')).toHaveCount(0)
+    expect(commits).toBe(0)
   } finally { release.resolve() }
   await page.clock.resume()
   await button('重新加载').click()
   await expect(button('刷新')).toBeEnabled()
-  expect(writes).toBe(1)
 })
 
 test('relay admin: corrupt payload, stale revision, cancelled upload and rejected credentials never silently retry', async ({ page, relay }) => {
@@ -602,7 +714,7 @@ test('relay admin: corrupt payload, stale revision, cancelled upload and rejecte
   await upload(next)
   const started = Promise.withResolvers<void>()
   const pending = Promise.withResolvers<void>()
-  await page.route(api, async route => {
+  await page.route(url => url.pathname.startsWith('/v1/admin/uploads/') && url.pathname.endsWith('/0'), async route => {
     started.resolve()
     await pending.promise
     await route.abort()

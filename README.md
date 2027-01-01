@@ -115,6 +115,8 @@ If an older relay doesn't support requests, your teammate can still grant access
 - **`.spark`**: Under **Online update** (在线更新), review the version and confirm. This publishes updates and installers for macOS and Windows. Each app includes the workbench.
 - **`.apk`**: Under **Installers** (新版本安装包), upload the Android installer without renaming it. Users can install the new APK over the existing app.
 
+Uploads retry automatically after brief interruptions. If you refresh the page, check whether the version is already published. If not, select the same file and confirm to resume. Uploads start over if the relay restarts or the saved progress expires.
+
 When switching to the two-platform bundle, upgrade the relay before running **Draft Release**. The updated relay does not accept older three-part `.spark` bundles.
 
 Once the draft and both attachments are verified, the workflow creates a public Git tag (such as `v0.1.1`) on the commit it built. The release stays in draft until you publish it. Use a new version number for each rebuild.

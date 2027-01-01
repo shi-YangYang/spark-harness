@@ -4,9 +4,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { promisify } from 'node:util'
 import { gzip } from 'node:zlib'
 import { z } from 'zod'
+import { MAX_DESKTOP_BYTES, MAX_INSTALLER_BYTES } from '../shared/desktop-release.ts'
+import { MAX_BUNDLE_BYTES } from '../shared/release-bundle.ts'
 import { displayNameSchema, handleSchema, passwordSchema, TeamError } from '../shared/team.ts'
 import type { Accounts } from './accounts.ts'
 import type { AdminAudit } from './audit.ts'
+import type { UploadSource } from './desktop-files.ts'
 import type { DesktopReleases } from './desktop-releases.ts'
 import { installerChannel, type Installers, installerVersion } from './installers.ts'
 import type { DingTalkLogin } from './dingtalk.ts'
@@ -15,6 +18,7 @@ import { loginInput, type LoginOptions, type LoginSettings } from './login.ts'
 import { officialInput, type OfficialSettings } from './official-settings.ts'
 import type { createReleaseBundle } from './release-bundle.ts'
 import { releaseStatuses } from './release-catalog.ts'
+import { uploadPlan, type Uploads } from './uploads.ts'
 
 // Older callers may still supply a public key. Only guard against reusing it as the admin password.
 export type AdminOptions = LoginOptions & { adminPassword?: string; updatePublicKey?: string }
@@ -22,6 +26,7 @@ type AdminServices = {
   audit: AdminAudit; accounts: Accounts; login: LoginSettings; dingtalk: DingTalkLogin
   official: OfficialSettings; officialChanged: () => void
   desktop: Map<string, DesktopReleases>; installers: Installers; bundle: ReturnType<typeof createReleaseBundle>
+  uploads: Uploads
 }
 const assets = new URL(import.meta.url.endsWith('.ts') ? '../../dist/admin/' : '../../admin/', import.meta.url)
 const files = new Map([
@@ -64,6 +69,46 @@ function draftMetadata(req: IncomingMessage) {
   try { data = JSON.parse(decodeURIComponent(String(header))) }
   catch { throw new TeamError(400, 'invalid_input', metadataHelp) }
   return parse(metadata, data, metadataHelp)
+}
+
+// Initiation checks the same destination and revision as final submission.
+// Each publisher still rechecks its own preconditions in the write transaction.
+function uploadTarget(path: string, req: IncomingMessage, { bundle, desktop, installers }: AdminServices) {
+  const expected = req.headers['if-match']
+  const check = () => bundle.match(expected)
+  if (path === 'bundle') return {
+    check, method: 'POST', maximum: MAX_BUNDLE_BYTES,
+    async write(source: UploadSource) {
+      await bundle.publish(source, expected)
+      return bundle.status()
+    },
+  }
+  const direct = /^installers\/([^/]+)\/([^/]+)$/.exec(path)
+  if (direct) {
+    const channel = installerChannel(desktop, direct[1])
+    if (!channel) throw new TeamError(404, 'not_found', '不支持此平台')
+    const version = parse(installerVersion(channel.target), direct[2], '请检查安装包版本号')
+    return {
+      check, method: 'POST', maximum: MAX_INSTALLER_BYTES,
+      async write(source: UploadSource) {
+        await installers.publish(source, channel, version, check)
+        return bundle.status()
+      },
+    }
+  }
+  const draft = /^desktop\/([^/]+)\/drafts(?:\/([a-f0-9]{64}))?$/.exec(path)
+  if (draft) {
+    const channel = desktop.get(draft[1])
+    if (!channel) throw new TeamError(404, 'not_found', '不支持此平台')
+    const fields = draftMetadata(req)
+    return {
+      check: () => channel.match(expected), method: draft[2] ? 'PUT' : 'POST', maximum: MAX_DESKTOP_BYTES,
+      async write(source: UploadSource) {
+        const id = await channel.saveDraft(source, expected, draft[2], fields)
+        return channel.detail(id)
+      },
+    }
+  }
 }
 
 function revisionResponse(res: ServerResponse, data: { revision: string }, status = 200) {
@@ -164,7 +209,7 @@ export function createAdmin(options: AdminOptions) {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
     const route = req.method + ' ' + path
-    const { desktop, installers, bundle, audit, accounts, login, dingtalk } = services
+    const { desktop, installers, bundle, uploads, audit, accounts, login, dingtalk } = services
     if ((req.method === 'GET' || req.method === 'HEAD') && !path.startsWith('/v1/')) return servePage(res, path, assetCache)
     if (route === 'GET /v1/downloads') {
       limits.take('installer-list:' + req.socket.remoteAddress, 600)
@@ -207,25 +252,46 @@ export function createAdmin(options: AdminOptions) {
       else limits.take('admin-auth:' + peer, 60)
       throw new TeamError(401, 'admin_auth', '管理员密码错误或中转未开启管理访问')
     }
+    const part = /^\/v1\/admin\/uploads\/([a-f0-9-]{36})(?:\/(\d{1,10}))?$/.exec(path)
+    if (part && req.method === 'PUT' && part[2] !== undefined) {
+      // Up to 513 chunks per bundle. Never exhaust the budget for real writes.
+      limits.take('admin-chunk:' + peer, 2048)
+      return json(res, await uploads.put(req, part[1], Number(part[2])))
+    }
     if (req.method === 'GET') limits.take('admin-read:' + peer, 600)
     else limits.take('admin-write:' + peer, 60)
 
+    if (part && part[2] === undefined) {
+      if (req.method === 'GET') return json(res, uploads.status(part[1]))
+      if (req.method === 'DELETE') {
+        uploads.cancel(part[1])
+        return json(res, { ok: true })
+      }
+    }
+    if (req.method === 'POST' || req.method === 'PUT') {
+      const plan = route === 'POST /v1/admin/uploads' ? parse(uploadPlan, await readJson(req)) : undefined
+      const key = plan?.path ?? path.slice('/v1/admin/'.length)
+      const target = uploadTarget(key, req, services)
+      if (plan) {
+        if (!target) throw new TeamError(400, 'invalid_input', '上传目标无效')
+        target.check()
+        return json(res, uploads.start(req, plan, target.maximum))
+      }
+      if (target?.method === req.method) {
+        const result = await uploads.publish(req, key, target.write)
+        return revisionResponse(res, result, req.method === 'PUT' ? 200 : 201)
+      }
+    }
     const expected = req.headers['if-match']
     const installer = /^\/v1\/admin\/installers\/([^/]+)\/([^/]+)$/.exec(path)
-    if (installer && (req.method === 'POST' || req.method === 'DELETE')) {
+    if (installer && req.method === 'DELETE') {
       const channel = installerChannel(desktop, installer[1])
       if (!channel) throw new TeamError(404, 'not_found', '不支持此平台')
       const version = parse(installerVersion(channel.target), installer[2], '请检查安装包版本号')
-      const match = () => bundle.match(expected)
-      if (req.method === 'POST') await installers.publish(req, channel, version, match)
-      else await installers.withdraw(channel.target, version, match)
-      return revisionResponse(res, await bundle.status(), req.method === 'POST' ? 201 : 200)
+      await installers.withdraw(channel.target, version, () => bundle.match(expected))
+      return revisionResponse(res, await bundle.status())
     }
     if (route === 'GET /v1/admin/bundle') return revisionResponse(res, await bundle.status())
-    if (route === 'POST /v1/admin/bundle') {
-      await bundle.publish(req, expected)
-      return revisionResponse(res, await bundle.status(), 201)
-    }
     if (route === 'GET /v1/admin/accounts') {
       return json(res, accounts.list(parse(accountQuery, Object.fromEntries(url.searchParams))))
     }
@@ -272,11 +338,6 @@ export function createAdmin(options: AdminOptions) {
     }
     const record = /^(drafts|releases)\/([a-f0-9]{64})$/.exec(resource)
     const publishDraft = req.method === 'POST' && /^drafts\/([a-f0-9]{64})\/publish$/.exec(resource)
-    if ((req.method === 'POST' && resource === 'drafts') || (req.method === 'PUT' && record?.[1] === 'drafts')) {
-      const fields = draftMetadata(req)
-      const id = await channel.saveDraft(req, expected, record?.[2], fields)
-      return revisionResponse(res, await channel.detail(id), record ? 200 : 201)
-    }
     if (record) {
       const kind = record[1] === 'drafts' ? 'draft' : 'release'
       const id = record[2]

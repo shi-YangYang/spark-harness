@@ -4,6 +4,7 @@ import { type FileHandle, open, unlink } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import type { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import {
   type DesktopManifest, desktopManifestBytes, desktopReleaseId, type DesktopTarget, installerName, MAX_DESKTOP_BYTES,
@@ -18,6 +19,8 @@ export type InstallerTarget = DesktopTarget | 'android'
 export type Installer = Pick<DesktopManifest, 'version' | 'size' | 'sha256'> & { target: InstallerTarget }
 export type InstallerFile<M extends Installer = Installer> = { id: string; file: string; manifest: M; versionCode?: number }
 export type DesktopPackage = InstallerFile<DesktopManifest>
+export type UploadSource = IncomingMessage | { file: FileHandle; size: number }
+export type UploadBody = { stream: Readable; length?: number }
 export type Retirement = string | { file: string; replacement: DesktopPackage }
 export type StageInstaller = <M extends Installer>(
   receive: (file: FileHandle) => Promise<M>, identify: (manifest: M) => string,
@@ -46,12 +49,12 @@ export function readDesktopManifest(line: Buffer, target: DesktopTarget) {
 }
 
 // A single bounded header, followed by the raw installer. Never read ahead of the disk writer.
-async function receive(req: IncomingMessage, file: FileHandle, target: DesktopTarget) {
+async function receive({ stream, length: declared }: UploadBody, file: FileHandle, target: DesktopTarget) {
   const line = Buffer.allocUnsafe(MAX_MANIFEST_BYTES)
   let length = 0
   let written = 0
   let manifest: DesktopManifest | undefined
-  for await (const part of req.iterator({ destroyOnReturn: false })) {
+  for await (const part of stream.iterator({ destroyOnReturn: false })) {
     let bytes: Buffer = part
     if (!manifest) {
       const end = bytes.indexOf(10)
@@ -61,15 +64,14 @@ async function receive(req: IncomingMessage, file: FileHandle, target: DesktopTa
       length += count
       if (end < 0) continue
       manifest = readDesktopManifest(line.subarray(0, length), target)
-      const declared = req.headers['content-length']
-      if (declared && Number(declared) !== length + 1 + manifest.size) throw invalid()
+      if (declared !== undefined && declared !== length + 1 + manifest.size) throw invalid()
       bytes = bytes.subarray(end + 1)
     }
     written += bytes.length
     if (written > manifest.size) throw invalid()
     if (bytes.length) await file.writeFile(bytes)
   }
-  if (!req.complete || !manifest || written !== manifest.size) throw invalid()
+  if (!manifest || written !== manifest.size) throw invalid()
   return manifest
 }
 
@@ -172,20 +174,39 @@ export class DesktopFiles {
     }
   }
 
-  async upload(req: IncomingMessage, target: DesktopTarget, commit: (next: DesktopPackage) => Retirement[]) {
-    const next = await this.stageUpload(req, MAX_DESKTOP_BYTES,
-      stage => stage(file => receive(req, file, target), desktopReleaseId), commit)
+  // Only this process can use the open descriptor. No private upload is ever
+  // addressable as a release, even if the process exits before finishing.
+  async temporaryUpload() {
+    const path = this.#path(randomUUID() + '.bin')
+    const file = await open(path, 'wx+', 0o600)
+    try { await unlink(path) }
+    catch (error) {
+      await file.close()
+      throw error
+    }
+    return file
+  }
+
+  admitWriter() {
+    if (this.#writers >= 2) throw busy()
+    this.#writers++
+    return () => { this.#writers-- }
+  }
+
+  async upload(source: UploadSource, target: DesktopTarget, commit: (next: DesktopPackage) => Retirement[]) {
+    const next = await this.stageUpload(source, MAX_DESKTOP_BYTES,
+      (stage, body) => stage(file => receive(body, file, target), desktopReleaseId), commit)
     return next.id
   }
 
   // Single-channel and combined uploads share admission, disk verification and
   // cleanup. Only a successful synchronous DB commit transfers ownership.
-  async stageUpload<T>(req: IncomingMessage, limit: number, read: (stage: StageInstaller) => Promise<T>,
+  async stageUpload<T>(source: UploadSource, limit: number, read: (stage: StageInstaller, body: UploadBody) => Promise<T>,
     commit: (next: T) => Retirement[]) {
-    checkBody(req, 'application/octet-stream', limit)
-    if (this.#writers >= 2) throw busy()
-    limitBodyTime(req, TRANSFER_TIMEOUT)
-    this.#writers++
+    const req = 'headers' in source ? source : undefined
+    if (req) checkBody(req, 'application/octet-stream', limit)
+    const release = this.admitWriter()
+    let body: UploadBody | undefined
     const pending: string[] = []
     const stage: StageInstaller = async (receiveFile, identify) => {
       const name = randomUUID() + '.bin'
@@ -206,22 +227,30 @@ export class DesktopFiles {
       } finally { await file.close() }
     }
     try {
-      const next = await read(stage)
-      if (!req.complete || req.socket.destroyed) throw invalid()
+      if ('headers' in source) {
+        limitBodyTime(source, TRANSFER_TIMEOUT)
+        const length = source.headers['content-length']
+        body = { stream: source, length: length === undefined ? undefined : Number(length) }
+      } else {
+        body = { stream: source.file.createReadStream({ start: 0, autoClose: false }), length: source.size }
+      }
+      const next = await read(stage, body)
+      if (req && (!req.complete || req.socket.destroyed)) throw invalid()
       const retired = commit(next)
       pending.length = 0
       await Promise.all(retired.map(old => this.remove(old)))
       return next
     } catch (error) {
-      if (!req.complete && !req.destroyed) limitBodyTime(req)
-      req.resume()
+      if (req && !req.complete && !req.destroyed) limitBodyTime(req)
+      req?.resume()
       if ((error as NodeJS.ErrnoException).code === 'ENOSPC') {
         throw new TeamError(507, 'release_space', '中转存储空间不足，请清理后重试')
       }
       throw error
     } finally {
       await Promise.all(pending.map(name => this.remove(name)))
-      this.#writers--
+      if (!req) body?.stream.destroy()
+      release()
     }
   }
 

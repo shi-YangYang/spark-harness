@@ -62,7 +62,7 @@ function Pending({ selection, installers, upload, remove, publish }: {
     ref.current?.scrollIntoView({ block: 'nearest' })
   }, [selection])
   const direct = 'target' in selection
-  const busy = upload.percent !== undefined
+  const busy = !!upload.progress
   const newer = !direct && installers.some(item => item.source === 'upload' && item.target !== 'android' &&
     item.version.localeCompare(selection.version, 'en', { numeric: true }) > 0)
   const destination = direct ? platforms[selection.target] : 'macOS 和 Windows'
@@ -73,12 +73,12 @@ function Pending({ selection, installers, upload, remove, publish }: {
     </div>
     <small><bdi>{selection.file.name}</bdi> · {size(selection.file.size)}</small>
     {!direct && <p className="multiline" tabIndex={0}>{selection.notes}</p>}
-    {upload.percent !== undefined && <UploadProgress percent={upload.percent} />}
+    {upload.progress && <UploadProgress {...upload.progress} />}
     <div className="line pending-actions">
       {!busy && <p>{direct ? '只更新此平台的下载，在线更新不变。'
         : newer ? '同步桌面安装包，保留下载页上较新的版本。' : '同时更新 macOS 和 Windows 安装包。'}</p>}
       <div className="buttons">
-        {busy ? <button onClick={upload.cancel}>取消上传</button> :
+        {busy ? !upload.submitted && <button onClick={upload.cancel}>取消上传</button> :
           <button className="plain" onClick={remove}>{direct ? '移除安装包' : '移除'}</button>}
         <button className="primary" disabled={busy} onClick={publish}>{direct ? '确认发布安装包' : '确认发布'}</button>
       </div>

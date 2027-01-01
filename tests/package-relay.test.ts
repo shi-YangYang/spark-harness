@@ -28,7 +28,8 @@ test('standalone relay: publish a fresh package from the Docker inputs without l
     'src/relay/events.ts', 'src/relay/http.ts', 'src/relay/index.ts', 'src/relay/installers.ts', 'src/relay/login.ts',
     'src/relay/messages.ts', 'src/relay/mobile.ts', 'src/relay/release-bundle.ts', 'src/relay/release-catalog.ts',
     'src/relay/official.ts', 'src/relay/official-response.ts', 'src/relay/official-settings.ts', 'src/shared/model-endpoint.ts',
-    'src/relay/releases.ts', 'src/shared/database.ts', 'src/shared/environment.ts', 'src/shared/mobile-wire.ts', 'src/shared/notifications.ts',
+    'src/relay/releases.ts', 'src/relay/uploads.ts', 'src/shared/upload.ts',
+    'src/shared/database.ts', 'src/shared/environment.ts', 'src/shared/mobile-wire.ts', 'src/shared/notifications.ts',
     'src/shared/relay-http.ts', 'src/shared/release.ts', 'src/shared/release-bundle.ts', 'src/shared/team.ts',
   ]
   assert.deepEqual(inputs.sort(), [
@@ -36,6 +37,7 @@ test('standalone relay: publish a fresh package from the Docker inputs without l
     'web/src/admin/index.html',
     'web/src/admin/download.html', 'web/src/admin/download.tsx', 'web/src/admin/download.css', 'web/src/admin/format.ts',
     'web/src/admin/admin.css', 'web/src/admin/admin.tsx', 'web/src/admin/api.ts', 'web/src/admin/requestDeadline.ts',
+    'web/src/admin/transport.ts', 'web/src/admin/upload.ts',
     'web/src/admin/icons.tsx', 'web/src/admin/controls.tsx', 'web/src/admin/dialogs.tsx',
     'web/src/admin/Releases.tsx', 'web/src/admin/ReleaseBundle.tsx', 'web/src/admin/ReleaseDrawer.tsx',
     'web/src/admin/Accounts.tsx', 'web/src/admin/Login.tsx', 'web/src/admin/Official.tsx', 'web/src/admin/Audit.tsx', 'web/src/admin/console.css',
@@ -87,6 +89,7 @@ test('standalone relay: publish a fresh package from the Docker inputs without l
   assert.ok(minimal.toString('utf8').startsWith('"use strict";'))
   assert.match(minimal.toString('utf8'), /OpenCode Go API Key/)
   assert.match(minimal.toString('utf8'), /Basic /)
+  assert.match(minimal.toString('utf8'), /X-Spark-Upload-Id/)
   assert.doesNotMatch(minimal.toString('utf8'), /Bearer |SPARK_ADMIN_PASSWORD/)
   copyFileSync('tsconfig.json', join(cwd, 'tsconfig.json'))
   const again = build()

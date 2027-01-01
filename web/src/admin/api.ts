@@ -9,8 +9,10 @@ import type { DesktopManifest, DesktopTarget } from '../../../src/shared/desktop
 import type {
   ReleaseDetail, ReleaseItem, ReleaseMetadata, ReleaseQuery, ReleaseState,
 } from '../../../src/relay/releases.ts'
-import { serviceMessage } from '../service-message.ts'
-import { requestDeadline } from './requestDeadline.ts'
+import { AdminError, adminRequest } from './transport.ts'
+import { sendFile, type UploadEvents } from './upload.ts'
+
+export { AdminError } from './transport.ts'
 
 export type AccountQuery = Parameters<Accounts['list']>[0]
 export type AuditQuery = Parameters<AdminAudit['list']>[0]
@@ -111,46 +113,12 @@ export async function preview(file: File, state: ReleaseState, channel: ReleaseC
   return { file, version: data.version, notes: data.notes, size: file.size }
 }
 
-export class AdminError extends Error {
-  status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-  }
-}
-
-export type UploadEvents = { cancel: AbortSignal; progress(percent: number): void }
 type Upload = UploadEvents & { file: File; metadata?: ReleaseMetadata }
 type Write = {
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   revision?: string
   json?: object
   upload?: Upload
-}
-
-// XHR observes bytes sent by the browser, not bytes read from disk. The request
-// remains cancellable after the last byte while the relay validates and commits it.
-async function sendFile(path: string, method: string, headers: Headers, signal: AbortSignal, upload: Upload) {
-  const url = new URL(path, location.origin)
-  const xhr = new XMLHttpRequest()
-  const abort = () => xhr.abort()
-  if (signal.aborted) throw new Error('已停止上传')
-  xhr.open(method, url)
-  headers.forEach((value, key) => xhr.setRequestHeader(key, value))
-  signal.addEventListener('abort', abort, { once: true })
-  try {
-    await new Promise<void>((resolve, reject) => {
-      xhr.upload.onprogress = event => upload.progress(Math.min(100, Math.floor(100 * event.loaded / upload.file.size)))
-      xhr.upload.onload = () => upload.progress(100)
-      xhr.onload = () => resolve()
-      xhr.onabort = xhr.onerror = xhr.ontimeout = () => reject(new Error('上传中断'))
-      xhr.send(upload.file)
-    })
-    if (signal.aborted || xhr.responseURL !== url.href) throw new Error('无法确认上传结果')
-    return new Response(xhr.responseText, { status: xhr.status })
-  } finally {
-    signal.removeEventListener('abort', abort)
-  }
 }
 
 function params(query: Record<string, string | number>) {
@@ -186,39 +154,21 @@ export function openSession(password: string, expired: () => void) {
     const headers = new Headers({ Authorization: authorization })
     if (write?.revision) headers.set('If-Match', '"' + write.revision + '"')
     if (write?.json) headers.set('Content-Type', 'application/json')
-    if (write?.upload) {
-      headers.set('Content-Type', 'application/octet-stream')
-      if (write.upload.metadata) headers.set('X-Spark-Release-Metadata', encodeURIComponent(JSON.stringify(write.upload.metadata)))
-    }
     const upload = write?.upload
-    const deadline = requestDeadline(upload ? 30 * 60 * 1000 : 30_000, controller.signal, upload?.cancel ?? cancel)
-    const url = '/v1/admin/' + path
     const method = write?.method ?? 'GET'
     try {
-      const response = upload ? await sendFile(url, method, headers, deadline.signal, upload) : await fetch(url, {
-        method, body: JSON.stringify(write?.json), headers,
-        redirect: 'error', cache: 'no-store', mode: 'same-origin', credentials: 'omit',
-        signal: deadline.signal,
-      })
-      if (response.status === 401) {
+      if (upload) {
+        if (upload.metadata) headers.set('X-Spark-Release-Metadata', encodeURIComponent(JSON.stringify(upload.metadata)))
+        return await sendFile<T>(path, method, headers, upload, controller.signal)
+      }
+      return await adminRequest<T>(path, { method, headers, body: JSON.stringify(write?.json), cancel }, controller.signal)
+    } catch (error) {
+      if (error instanceof AdminError && error.status === 401) {
         if (authorization) expired()
         close()
-        throw new AdminError(401, '管理员密码错误或中转未开启管理访问')
       }
-      const data = await response.json()
-      if (!response.ok) {
-        const message = data.code === 'key_missing' || data.code === 'not_configured'
-          ? '钉钉登录配置不完整，请刷新页面并检查登录设置。' : data.message
-        throw new AdminError(response.status, serviceMessage(message, '操作未完成，请刷新后核对结果。'))
-      }
-      return data
-    } catch (error) {
-      if (error instanceof AdminError || cancel?.aborted) throw error
-      const check = upload?.metadata ? '草稿' : '发布结果'
-      if (upload?.cancel.aborted) throw new AdminError(0, '已停止上传，请重新加载并核对' + check)
-      if (upload && deadline.timedOut) throw new AdminError(0, '上传超时，请重新加载并核对' + check)
-      throw new AdminError(0, write ? '无法确认操作结果，请重新加载并核对后再操作' : '无法连接服务，请检查网络后重试')
-    } finally { deadline.dispose() }
+      throw error
+    }
   }
 
   function channel(target: ReleaseChannel) {
